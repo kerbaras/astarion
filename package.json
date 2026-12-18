@@ -13,7 +13,8 @@
     "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js",
     "sim": "pnpm build && node sim/dist/src/run.js",
     "sim:eval": "pnpm build && node sim/dist/src/eval.js",
-    "sim:replay": "pnpm build && node sim/dist/src/replay.js"
+    "sim:replay": "pnpm build && node sim/dist/src/replay.js",
+    "sim:rules": "pnpm build && node sim/dist/src/eval-rules.js"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

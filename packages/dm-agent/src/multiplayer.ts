@@ -13,6 +13,7 @@ import { advanceCombat } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { resolveContextSystem } from "./context-system.js";
 import type { ContextTranscript, DmContextSystem, DmContextSystemOption, SceneCompaction } from "./context-system.js";
+import type { RulesSearch } from "./rules-index.js";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
@@ -215,7 +216,7 @@ export class MultiplayerGame {
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
       seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
-      canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio } = {},
+      canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio; rulesSearch?: RulesSearch } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -277,6 +278,7 @@ export class MultiplayerGame {
         sessionId: this.id,
         model: this.#model,
         savedState: this.#savedContextState,
+        rulesSearch: host.rulesSearch,
       });
       if (saved?.actions === undefined && this.#pending.size) {
         const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"

@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { tableKnowledge } from "../src/context-system.js";
+import type { BrainContextRequest } from "../src/context-system.js";
+import { loadExternalKit } from "../src/kit.js";
+import { RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools, rulesTextAddendum } from "../src/rulekeeper.js";
+import { createRulesSearch, keywordRulesSearch, parseRulesText, rulesTerms, rulesTextFor } from "../src/rules-index.js";
+import type { RulesText } from "../src/rules-index.js";
+import { citesPublicRules, loadRulesManual } from "../src/rules-manual.js";
+import { systemTable } from "../src/system-table.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
+
+const dnd5e = { id: "dnd5e", version: "1.0.0" };
+const srd = () => rulesTextFor(dnd5e)!;
+
+test("a rules text splits into one citable entry per heading down to ####, keeping deeper ones inside", () => {
+  const sections = parseRulesText([
+    "Attribution before any chapter is not a section.",
+    "# Combat", "", "## Cover", "", "Half cover gives +2 to AC.",
+    "## Actions in Combat", "", "Lead text.", "### Dash", "", "Extra movement.", "#### Note", "Still Dash.", "##### Aside", "Deeper.",
+    "# Conditions", "## Prone", "- Crawl only.",
+  ].join("\n"), "SRD 5.1");
+  assert.deepEqual(sections.map(({ id, title, source }) => [id, title, source]), [
+    ["srd.combat.cover", "Cover", "SRD 5.1 › Combat › Cover"],
+    ["srd.combat.actions-in-combat", "Actions in Combat", "SRD 5.1 › Combat › Actions in Combat"],
+    ["srd.combat.actions-in-combat.dash", "Actions in Combat › Dash", "SRD 5.1 › Combat › Actions in Combat › Dash"],
+    ["srd.combat.actions-in-combat.dash.note", "Actions in Combat › Dash › Note", "SRD 5.1 › Combat › Actions in Combat › Dash › Note"],
+    ["srd.conditions.prone", "Prone", "SRD 5.1 › Conditions › Prone"],
+  ]);
+  assert.equal(sections[3].text, "Still Dash.\n##### Aside\nDeeper.");
+  assert.throws(() => parseRulesText("# A\n## B\nx\n## B\ny", "SRD"), /Duplicate rules section srd\.a\.b/u);
+});
+
+test("5e ships the SRD 5.1 rules text with conditions and weapon properties; other systems ship none", () => {
+  const { sections, source } = srd();
+  assert.equal(source, "SRD 5.1");
+  assert.ok(sections.length > 100);
+  for (const id of ["srd.conditions.prone", "srd.combat.cover", "srd.combat.actions-in-combat.ready", "srd.weapon-properties.finesse",
+    "srd.combat.making-an-attack.melee-attacks.grappling"]) {
+    assert.ok(sections.some((section) => section.id === id), id);
+  }
+  assert.equal(rulesTextFor(d20Ruleset), undefined);
+  assert.equal(rulesTextFor({ id: "blades-in-the-dark", version: "1.0.0" }), undefined);
+});
+
+test("keyword search finds exact rules terms and their inflections", () => {
+  assert.deepEqual(rulesTerms("Prone, grappled GRAPPLING"), ["pron", "grappl", "grappl"]);
+  assert.equal(keywordRulesSearch(srd(), "Prone", 3)[0].id, "srd.conditions.prone");
+  assert.equal(keywordRulesSearch(srd(), "grappling", 3)[0].id, "srd.conditions.grappled");
+  assert.ok(keywordRulesSearch(srd(), "falling damage", 3).some(({ id }) => id === "srd.adventuring.the-environment.falling"));
+  assert.deepEqual(keywordRulesSearch(srd(), "the of and", 3), []);
+});
+
+const tiny: RulesText = { system: "dnd5e", source: "SRD 5.1", sections: parseRulesText("# C\n## Prone\nCrawl.\n## Cover\nHalf cover.", "SRD 5.1") };
+
+function fakeQdrant(t: test.TestContext, options: { points?: number; fail?: boolean } = {}) {
+  const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    const path = new URL(url).pathname;
+    const body = request.body ? JSON.parse(String(request.body)) : undefined;
+    calls.push({ method: request.method!, path, body });
+    if (options.fail) return new Response(null, { status: 503 });
+    if (request.method === "GET") {
+      return options.points === undefined ? new Response(null, { status: 404 }) : Response.json({ result: { points_count: options.points } });
+    }
+    if (path.endsWith("/points/query")) return Response.json({ result: { points: [{ payload: { id: "srd.c.cover" } }] } });
+    return Response.json({ result: true });
+  });
+  return calls;
+}
+
+test("hybrid search builds a named collection once with dense and sparse vectors, then fuses both", async (t) => {
+  const calls = fakeQdrant(t);
+  const embedded: string[][] = [];
+  const search = createRulesSearch({ url: undefined, embed: async (texts) => (embedded.push(texts), texts.map(() => [1])) });
+  assert.deepEqual(await search(tiny, "behind a wall", 2), { mode: "hybrid", sections: [tiny.sections[1]] });
+  await search(tiny, "Prone", 2);
+  const [create, upsert] = calls.filter(({ method }) => method === "PUT");
+  assert.match(create.path, /^\/collections\/astarion_rules_dnd5e_[0-9a-f]{16}$/u);
+  assert.deepEqual(create.body, { vectors: { dense: { size: 1536, distance: "Cosine" } }, sparse_vectors: { keywords: { modifier: "idf" } } });
+  assert.deepEqual((upsert.body!.points as { payload: unknown }[]).map(({ payload }) => payload), [{ id: "srd.c.prone" }, { id: "srd.c.cover" }]);
+  assert.equal(calls.filter(({ method }) => method === "PUT").length, 2);
+  assert.deepEqual(embedded[0], ["SRD 5.1 › C › Prone\nCrawl.", "SRD 5.1 › C › Cover\nHalf cover."]);
+  const query = calls.filter(({ path }) => path.endsWith("/points/query")).at(-1)!.body!;
+  assert.deepEqual(query.query, { fusion: "rrf" });
+  assert.deepEqual((query.prefetch as { using: string }[]).map(({ using }) => using), ["dense", "keywords"]);
+});
+
+test("hybrid search reuses a complete collection and falls back to keywords while Qdrant is down", async (t) => {
+  const calls = fakeQdrant(t, { points: 2 });
+  const search = createRulesSearch({ url: undefined, embed: async (texts) => texts.map(() => [1]) });
+  await search(tiny, "cover", 1);
+  assert.equal(calls.filter(({ method }) => method === "PUT").length, 0);
+  t.mock.restoreAll();
+  fakeQdrant(t, { fail: true });
+  t.mock.method(console, "warn", () => {});
+  const down = createRulesSearch({ url: undefined, embed: async (texts) => texts.map(() => [1]) });
+  assert.deepEqual(await down(tiny, "prone", 1), { mode: "keyword", sections: [tiny.sections[0]] });
+  assert.throws(() => createRulesSearch({ url: "http://qdrant.example:6333", embed: async () => [] }), /loopback/u);
+});
+
+function table5e(t: test.TestContext) {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+  const store = new SqliteCanonLog(":memory:");
+  t.after(() => store.close());
+  const sessionId = "table";
+  const ctx = { sessionId, actor: "dm" };
+  store.initialize({ ...kit, ruleset: dnd5e }, 42, ctx, { topologyId: "mill" });
+  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "resolve_rule", action: "create_character", args: systemTable(dnd5e)!.starter("hero_1", "Ada", "guerrero") }, ctx);
+  store.record({ type: "set_sheet", playerId: "hero_1", sheet: { id: "hero_1", name: "Ada", job: "guerrero" } }, ctx);
+  const state = store.project();
+  const request: BrainContextRequest = { state, sessionId, knowledge: tableKnowledge(state, sessionId), events: store.read(), turn: 1,
+    inputs: [], planContext: {} as BrainContextRequest["planContext"] };
+  return { store, ctx, request };
+}
+
+test("on 5e the Rulekeeper searches the SRD text and a ruleAnswer citing its section reaches the table", async (t) => {
+  const { store, ctx, request } = table5e(t);
+  const model = { async generate(): Promise<never> { throw new Error("Unexpected model call"); } };
+  const tools = rulekeeperTools(model, request);
+  const search = tools.find(({ tool }) => tool.name === "rules_search")!;
+  const { mode, sections } = await search.execute({ query: "Prone" }) as { mode: string; sections: { id: string; source: string }[] };
+  assert.equal(mode, "keyword");
+  assert.deepEqual(sections[0], { id: "srd.conditions.prone", title: "Prone", source: "SRD 5.1 › Conditions › Prone",
+    text: srd().sections.find(({ id }) => id === "srd.conditions.prone")!.text });
+  assert.match(String((await search.execute({ query: "" }) as { error: string }).error), /query/u);
+  assert.match(rulesTextAddendum(request.state), /rules_search/u);
+  assert.match(RULEKEEPER_LOOKUP_ADDENDUM, /Sin cita no hay respuesta/u);
+
+  const ruleAnswer = { text: "Si estás a 5 pies o menos de una criatura derribada, la atacás con ventaja.", citations: ["srd.conditions.prone"] };
+  const result = executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [], intents: [{
+    id: "ask", kind: "query", actor: "hero_1", span: "¿Tengo ventaja contra el orco derribado?", question: "¿Tengo ventaja contra el orco derribado?", ruleAnswer,
+  }] }, store, ctx);
+  assert.deepEqual(result.results.map(({ status, queryAnswer }) => [status, queryAnswer]), [["applied", ruleAnswer.text]]);
+  const uncited = executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [], intents: [{
+    id: "ask-again", kind: "query", actor: "hero_1", span: "¿Y si me derriban?", question: "¿Y si me derriban?",
+    ruleAnswer: { text: "Te morís.", citations: ["srd.made-up"] },
+  }] }, store, ctx);
+  assert.deepEqual(uncited.results.map(({ status, queryAnswer, unansweredQuery }) => [status, queryAnswer, unansweredQuery]),
+    [["applied", undefined, true]]);
+});
+
+test("citations are public rules of the run's own system", () => {
+  assert.equal(citesPublicRules(["srd.conditions.prone", "5e-check"], dnd5e), true);
+  const creature = systemTable(dnd5e)!.rules!.find(({ kind }) => kind === "creature")!;
+  assert.equal(citesPublicRules([creature.id], dnd5e), false);
+  const manual = loadRulesManual()[0].id;
+  assert.equal(citesPublicRules([manual], dnd5e), false);
+  assert.equal(citesPublicRules([manual], d20Ruleset), true);
+  assert.equal(citesPublicRules(["srd.conditions.prone"], d20Ruleset), false);
+});
+
+test("d20 games keep the manual lookup and get no rules_search", () => {
+  const tools = rulekeeperTools({ async generate(): Promise<never> { throw new Error("Unexpected model call"); } },
+    { state: { run: { ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } } } } as BrainContextRequest);
+  assert.deepEqual(tools.map(({ tool }) => tool.name), ["apply", "rules_lookup", "rules_ruling", "rules_preview"]);
+});

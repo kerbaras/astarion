@@ -14,6 +14,7 @@ import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
 import { hasHostBudget, openHostBudget, spendCapNotice } from "./host-budget.js";
 import { loadExternalKit } from "./kit.js";
+import { createRulesSearch } from "./rules-index.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { tokenRates } from "./pricing.js";
@@ -178,6 +179,7 @@ async function main() {
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único, --context gm-storyteller suma solo el Storyteller y --context gm-long-qdrant agrega historial público largo y memoria Qdrant.\n"
+      + "En partidas 5e, el Rulekeeper busca en el texto del SRD 5.1 por palabra clave; con ASTARION_QDRANT_URL también por significado (embeddings de OpenAI).\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
       + "host pide a OpenAI el modo Fast (--service-tier priority, el doble por token) para los modelos con tarifa Fast publicada; --service-tier default vuelve al nivel estándar, y serve lo usa por defecto.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
@@ -303,6 +305,9 @@ async function main() {
         contextSystem: longQdrant
           ? createLongQdrantGameMasterContextSystem({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
           : hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
+        rulesSearch: process.env.ASTARION_QDRANT_URL
+          ? createRulesSearch({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
+          : undefined,
       });
     return;
   }

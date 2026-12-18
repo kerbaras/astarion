@@ -1,5 +1,6 @@
 import type { CanonEvent, Projection } from "@astarion/engine";
 import type { DmModel, Message, Tool } from "./model.js";
+import type { RulesSearch } from "./rules-index.js";
 import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
 import type { NarrationContext, NarrationTranscript, SceneCompaction } from "./narration-context.js";
 import type { SceneOutcome } from "./scene-outcome.js";
@@ -150,6 +151,8 @@ export type DmContextSystemInit = {
   sessionId: string;
   model: DmModel;
   savedState?: unknown;
+  /** How the Rulekeeper searches a system's rules text; keywords only when absent. */
+  rulesSearch?: RulesSearch;
 };
 
 export type DmContextSystemFactory = (init: DmContextSystemInit) => DmContextSystem;

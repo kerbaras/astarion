@@ -5,6 +5,7 @@ import {
 } from "@astarion/engine/rulesets/d20";
 import type { DiceSpec } from "@astarion/engine/rulesets/d20";
 import { systemTable } from "./system-table.js";
+import { rulesTextFor } from "./rules-index.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { kitBossForNpc, kitMonster } from "./combat-driver.js";
@@ -193,8 +194,15 @@ export function ruleEntries(state: Projection, sessionId: string): RuleEntry[] {
   return [...loadRulesManual(), ...engineRuleEntries(), ...kitRuleEntries(state), ...sceneRuleEntries(state, sessionId)];
 }
 
-/** Whether every citation names a public rule: the manual or the engine's tables, never the kit's creatures or scene checks. */
-export function citesPublicRules(citations: readonly string[]) {
-  const ids = new Set([...loadRulesManual(), ...engineRuleEntries()].map(({ id }) => id));
+/**
+ * Whether every citation names a public rule of the run's system: for d20 the manual or the engine's tables, for a
+ * registered system its rules, spells and items plus its rules text; never the kit's creatures or scene checks.
+ */
+export function citesPublicRules(citations: readonly string[], ruleset: Projection["run"]["ruleset"]) {
+  const system = systemTable(ruleset);
+  const entries = system
+    ? [...(system.rules ?? []).filter(({ kind }) => kind !== "creature" && kind !== "check"), ...rulesTextFor(ruleset)?.sections ?? []]
+    : [...loadRulesManual(), ...engineRuleEntries()];
+  const ids = new Set(entries.map(({ id }) => id));
   return citations.every((id) => ids.has(id));
 }

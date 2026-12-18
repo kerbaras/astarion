@@ -9,6 +9,7 @@ import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
 import type { DmContextSystemOption } from "./context-system.js";
+import type { RulesSearch } from "./rules-index.js";
 import type { DmModel } from "./index.js";
 import { createNarrationAudio } from "./narration-audio.js";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
@@ -170,7 +171,8 @@ function lockDataDir(dataDir: string) {
 }
 
 type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
-  terminalReward?: TerminalReward; transcribe?: Transcriber; contextSystem?: DmContextSystemOption; narratorVoiceId?: string };
+  terminalReward?: TerminalReward; transcribe?: Transcriber; contextSystem?: DmContextSystemOption; narratorVoiceId?: string;
+  rulesSearch?: RulesSearch };
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;

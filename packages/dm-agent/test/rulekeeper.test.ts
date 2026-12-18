@@ -142,7 +142,7 @@ test("the lookup tool finds the active kit's NPC blocks, alternate boss variants
   const [prop] = await lookup("carta_de_contencion");
   assert.equal(prop.id, "item.kit.carta_de_contencion");
   assert.ok(prop.data && "holderNpcId" in prop.data && !("releases" in prop.data) && !("fact" in prop.data));
-  for (const entry of [vigia, queen, prop]) assert.equal(citesPublicRules([entry.id]), false);
+  for (const entry of [vigia, queen, prop]) assert.equal(citesPublicRules([entry.id], d20Ruleset), false);
   assert.deepEqual(store.read(), events);
 });
 

@@ -20,7 +20,7 @@ import type { GameMasterMemory } from "./gm-long-qdrant.js";
 import { investigateTool } from "./investigate.js";
 import { joinNarratorDirection } from "./narrator.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { RULEKEEPER_APPLY_ADDENDUM, RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
+import { RULEKEEPER_APPLY_ADDENDUM, RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools, rulesTextAddendum } from "./rulekeeper.js";
 import { mentionsTableTerm } from "./table-knowledge.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
@@ -121,7 +121,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
     .addNode("storyteller", node("storyteller", "game-master.storyteller", async ({ request }: BrainState) =>
       ({ story: await storyteller.buildBrainContext(request) })))
     .addNode("rulekeeper", node("rulekeeper", "game-master.rulekeeper", ({ request }: BrainState) =>
-      ({ rules: [...rulekeeperTools(init.model, request).filter(({ tool }) => tool.name !== "rules_ruling" && tool.name !== "rules_preview"), actTool(init.model, request)] })))
+      ({ rules: [...rulekeeperTools(init.model, request, init.rulesSearch).filter(({ tool }) => tool.name !== "rules_ruling" && tool.name !== "rules_preview"), actTool(init.model, request)] })))
     .addNode("cartographer", node("cartographer", "game-master.cartographer", ({ request }: BrainState) => {
       if (!request.state.sceneWorld?.atlas) return { map: undefined };
       const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
@@ -137,7 +137,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
         : "";
       return { bundle: {
         ...story,
-        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
+        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}${rulesTextAddendum(request.state)}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, investigateTool(request, gatedCuesFor(request)), ...map?.tools ?? [], detectTool(request)],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,

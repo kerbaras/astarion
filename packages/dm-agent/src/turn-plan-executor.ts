@@ -1351,15 +1351,17 @@ function adjudicateIntent(
 
       case "query": {
         const hero = sheets.get(intent.actor);
-        if (!hero) {
+        if (!hero && !projectPartyCharacters(state).some(({ id }) => id === intent.actor)) {
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
         }
-        const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
-        const { sheet: own, rules, answersQuestion: answeredBySheet } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations)
+        const otherNames = [...sheets.values()].filter(({ id }) => id !== intent.actor).map(({ name }) => name);
+        const { sheet: own, rules, answersQuestion: answeredBySheet } = hero
+          ? queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames)
+          : { sheet: [], rules: [], answersQuestion: false };
+        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations, state.run.ruleset)
           ? intent.ruleAnswer.text : undefined;
         const answersQuestion = answeredBySheet || ruleAnswer !== undefined;
-        const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${hero.id}:${line}`, line])
+        const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${intent.actor}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
         const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;
