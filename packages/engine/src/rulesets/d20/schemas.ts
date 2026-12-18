@@ -229,6 +229,8 @@ export const improvisationSchema = z.strictObject({
     z.strictObject({ kind: z.literal("healing"), to: effectToSchema, tier: improvisationTierSchema }),
     z.strictObject({ kind: z.literal("condition"), condition: conditionIdSchema }),
   ])).max(3),
+  onFailure: z.strictObject({ harm: improvisationTierSchema.optional(), condition: conditionIdSchema.optional() })
+    .refine(({ harm, condition }) => harm || condition, "A failure cost needs harm or a condition").optional(),
 });
 export type Improvisation = z.infer<typeof improvisationSchema>;
 

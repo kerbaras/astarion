@@ -263,6 +263,42 @@ test("an improvised action resolves through the same effects, and registering it
     /built-in preset/);
 });
 
+test("a failed improvised check costs the actor what the planner staked, and a success costs nothing", () => {
+  const jump = improvised({
+    id: "saltar_cascada", name: "Saltar la cascada", target: "self",
+    roll: { kind: "check", stat: "AGI", skill: "atletismo", difficulty: "media" },
+    effects: [], onFailure: { harm: "leve", condition: "derribado" },
+  });
+  assert.deepEqual(priceImprovisation(jump).effects, [
+    { when: "failure", to: "self", stat: "hp", op: "sub", value: "1d4" },
+    { when: "failure", to: "self", stat: "condition", op: "set", value: "derribado" },
+  ]);
+  const actor = asCharacter(makeCharacter("valen", "guerrero"));
+  const faces = [1, 3];
+  const fell = resolve({ kind: "improvise", actor, improvisation: jump }, rngDice(() => faces.shift()!)) as ActOutcome;
+  assert.equal(fell.check?.success, false);
+  assert.equal(fell.check?.failForwardComplication, true);
+  assert.equal(fell.actor.sheet.hp, actor.sheet.hp - 3);
+  assert.ok(fell.actor.sheet.conditions.some(({ kind }) => kind === "derribado"));
+  assert.equal(fell.targetDowned, false);
+
+  const landed = resolve({ kind: "improvise", actor, improvisation: jump }, rngDice(() => 20)) as ActOutcome;
+  assert.equal(landed.check?.success, true);
+  assert.deepEqual(landed.effects, []);
+  assert.equal(landed.actor.sheet.hp, actor.sheet.hp);
+
+  const shove = improvised({ effects: [], onFailure: { harm: "media" } });
+  const target = goblin();
+  const slipped = resolve({ kind: "improvise", actor, target, improvisation: shove }, rngDice(() => 1)) as ActOutcome;
+  assert.equal(slipped.actor.sheet.hp, actor.sheet.hp - 1);
+  assert.equal(slipped.target.sheet.hp, target.sheet.hp, "the actor's own cost never lands on the target");
+
+  assert.throws(() => priceImprovisation({ ...jump, roll: undefined }), /needs a check/);
+  assert.throws(() => priceImprovisation({ ...jump, roll: { kind: "attack", stat: "weapon" }, target: "enemy" }), /needs a check/);
+  assert.throws(() => priceImprovisation(jump, actor, 6), /revision 7/);
+  assert.deepEqual(priceImprovisation({ ...jump, onFailure: undefined }, actor, 6).effects, []);
+});
+
 test("seed 44: improvising with a health potion checks stock before rolling and spends it", () => {
   const jaz = makeCharacter("jaz", "mago");
   const actor = { ...jaz, inventory: { ...jaz.inventory, consumables: { pocion_vida: 1, pocion_mana: 0 } } };

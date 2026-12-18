@@ -1243,6 +1243,62 @@ test("runtime 2 resolves an improvised rope throw and hiding without changing au
   assert.match(facts, /Esconderse.*no lo consigue/iu);
 });
 
+test("a failed improvised check costs the hero what the planner staked, and the narration must voice it", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const inputs = [
+    { seat: "ana", text: "Salto la cascada" },
+    { seat: "bea", text: "Salto detrás de Ana" },
+  ];
+  const jump = { roll: "check", stat: "AGI", skill: "atletismo", difficulty: "media", target: "self" } as const;
+  const fall = { cost: "resbala en las rocas mojadas y cae al agua helada", harm: "leve", condition: "derribado" } as const;
+  const critiques: { kind: string; nudged: boolean }[] = [];
+  let attempts = 0;
+  const events = store.read();
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [
+          { id: "ana_jump", kind: "improvise", actor: "ana", span: inputs[0].text, involves: [],
+            improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, ...(attempt > 0 && { onFailure: fall }) } },
+          { id: "bea_jump", kind: "improvise", actor: "bea", span: inputs[1].text, involves: [],
+            improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, onFailure: fall } },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+    onCritique: (critique) => critiques.push(critique) });
+  assert.equal(attempts, 2);
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["costless_failure", true]]);
+
+  const sheet = (id: string) => replay(store.read()).party.get(id)!.sheet as CharacterSheet;
+  const before = { ana: sheet("ana").hp, bea: sheet("bea").hp };
+  const typed = [["ana", 1], ["ana", 3], ["bea", 20]];
+  let done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  while (done.pendingRoll) {
+    const [seat, face] = typed.shift()!;
+    assert.equal(done.pendingRoll.playerId, seat);
+    done = executeTurnPlan(plan, store, ctx, {
+      manualRolls: true, existingResults: done.results,
+      resumedRoll: { rollId: done.pendingRoll.rollId, answer: { faces: [face as number] } },
+    });
+  }
+  assert.deepEqual(typed, [], "Ana types her own harm die after the 1");
+  assert.deepEqual(done.results.map(({ status }) => status), ["applied", "applied"]);
+  const ana = sheet("ana");
+  assert.equal(ana.hp, before.ana - 3);
+  assert.ok(ana.conditions.some(({ kind }) => kind === "derribado"));
+  assert.equal(sheet("bea").hp, before.bea, "a success costs nothing");
+
+  const finalEvents = store.read();
+  const outcome = buildSceneOutcome({ state: replay(finalEvents, "pinned"), events: finalEvents, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const fell = outcome.beats.find(({ fact }) => /Ana intenta saltar la cascada/u.test(fact));
+  assert.equal(fell?.requiredText, fall.cost);
+  assert.match(fell!.fact, new RegExp(`pero falla: ${fall.cost}; 3 de daño a Ana, Ana queda derribado`, "u"));
+  assert.doesNotMatch(fell!.fact, /no lo consigue/u);
+  assert.match(outcome.beats.map(({ fact }) => fact).join("\n"), /Bea intenta saltar la cascada y lo consigue/u);
+});
+
 test("a feature action prefix does not override a literal rope throw, but securing the walkway still uses the transition", async (t) => {
   const kit = sluiceKit();
   kit.kit.npcs.find(({ id }) => id === "guard")!.name = "Lucho";
@@ -1289,31 +1345,85 @@ test("a feature action prefix does not override a literal rope throw, but securi
   assert.equal(walkway(), "secured");
 });
 
-test("an improvised check cannot find someone who is not in the scene", async (t) => {
+test("a search for someone not in the scene is a real check whose success finds what is there", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const inputs = [{ id: "ana-1", seat: "ana", text: "Busco a la Reina Druida" }];
-  const search = { id: "queen", kind: "improvise", actor: "ana", span: inputs[0].text,
-    improvisation: { id: "buscar_reina", name: "Buscar a la Reina Druida", target: "self", roll: "check", stat: "INT",
-      skill: "investigar", difficulty: "media" } };
+  const improvisation = { id: "buscar_reina", name: "Buscar a la Reina Druida", target: "self", roll: "check", stat: "INT",
+    skill: "investigar", difficulty: "media" } as const;
+  const search = { id: "queen", kind: "improvise", actor: "ana", span: inputs[0].text, improvisation };
+  const finding = "La silueta coronada entre los árboles del patio es una rama torcida.";
   const drafts = [
     [search],
-    [{ ...search, involves: [{ kind: "person", name: "Reina Druida" }] }],
-    [{ id: "queen", kind: "scene_question", actor: "ana", span: inputs[0].text,
-      questionOutcome: { status: "unknown", reason: "En el patio no hay nadie que responda a ese título." } }],
+    [{ ...search, involves: [{ kind: "sought_person", name: "Reina Druida" }] }],
+    [{ ...search, involves: [{ kind: "sought_person", name: "Reina Druida" }], improvisation: { ...improvisation, finding } }],
   ];
+  const repairs: string[] = [];
+  const critiques: PlanCritique[] = [];
+  let attempt = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (attempt > 0 && repair?.role === "user") repairs.push(repair.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ana-1"], intents: drafts[attempt++] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+    onCritique: (critique) => critiques.push(critique) });
+  assert.equal(attempt, 3);
+  assert.match(repairs[0], /listá en involves/u);
+  assert.deepEqual(critiques.map(({ kind }) => kind), ["empty_information_check"]);
+  assert.equal(plan.intents[0].kind, "improvise");
+
+  let done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(done.pendingRoll?.playerId, "ana");
+  done = executeTurnPlan(plan, store, ctx, { manualRolls: true, existingResults: done.results,
+    resumedRoll: { rollId: done.pendingRoll!.rollId, answer: { faces: [20] } } });
+  const after = store.read();
+  const outcome = buildSceneOutcome({ state: replay(after, "pinned"), events: after, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact);
+  assert.ok(facts.includes("Ana intenta buscar a la Reina Druida."), "a success on a false premise never says she found her");
+  assert.equal(outcome.beats.find(({ requiredText }) => requiredText === finding)?.fact, finding);
+});
+
+test("an improvisation cannot call or affect someone who is not in the scene", async (t) => {
+  const { ctx, store } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "ana-1", seat: "ana", text: "Llamo a la Reina Druida" }];
+  const call = { id: "queen", kind: "improvise", actor: "ana", span: inputs[0].text,
+    involves: [{ kind: "person", name: "Reina Druida" }],
+    improvisation: { id: "llamar_reina", name: "Llamar a la Reina Druida", target: "self", roll: "none" } };
+  const question = { id: "queen", kind: "scene_question", actor: "ana", span: inputs[0].text,
+    questionOutcome: { status: "unknown", reason: "En el patio no hay nadie que responda a ese título." } };
   const repairs: string[] = [];
   const plan = await planTurn({
     async generate(_system, messages) {
       const repair = messages.at(-1);
-      if (repairs.length < drafts.length && messages.length > 1 && repair?.role === "user") repairs.push(repair.text);
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ana-1"], intents: drafts[repairs.length] } }] };
+      if (messages.length > 1 && repair?.role === "user") repairs.push(repair.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ana-1"], intents: [repairs.length ? question : call] } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-  assert.equal(repairs.length, 2);
-  assert.match(repairs[0], /listá en involves/u);
-  assert.match(repairs[1], /«Reina Druida» no está en la escena/u);
+  assert.equal(repairs.length, 1);
+  assert.match(repairs[0], /«Reina Druida» no está en la escena/u);
   assert.deepEqual(plan.intents.map(({ kind }) => kind), ["scene_question"]);
+
+  const draft = (involves: unknown[]) => planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, span: "Busco la trampilla con Lucho", involves,
+        improvisation: { id: "buscar_trampilla", name: "Buscar la trampilla", target: "self", roll: "check", stat: "INT",
+          skill: "investigar", difficulty: "media", finding: "Hay una argolla bajo la paja." } }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Busco la trampilla con Lucho" }] });
+  await assert.rejects(draft([{ kind: "person", name: "Lucho" }]), /«Lucho» no está en la escena/u,
+    "a search may not lean on an absent helper");
+  await assert.rejects(draft([{ kind: "sought_person", name: "Lucho" }, { kind: "person", name: "Lucho" }]),
+    /«Lucho» no está en la escena/u);
+  await assert.rejects(planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, involves: [{ kind: "sought_person", name: "Reina Druida" }] }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs }),
+  /Solo una prueba de Percibir o Investigar busca a «Reina Druida»/u);
 });
 
 test("improvised item use is checked against the actor's inventory", async (t) => {

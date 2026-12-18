@@ -41,7 +41,8 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema, special: z.boolean().optional() });
 const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
-  quickLook: z.literal(true).optional(), finding: z.string().trim().min(1).max(240).optional() });
+  quickLook: z.literal(true).optional(), failureCost: z.string().trim().min(1).max(240).optional(),
+  finding: z.string().trim().min(1).max(240).optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -178,10 +179,10 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const improvised = "improvisation" in input;
   const quickLook = improvised && input.quickLook === true;
   if (quickLook) {
-    const { roll, target, effects, range, itemId, consumedItemIds, requiredItems, requiredSkills } = input.improvisation;
+    const { roll, target, effects, range, itemId, consumedItemIds, requiredItems, requiredSkills, onFailure } = input.improvisation;
     if (!targetId || targetId === actorId || target !== "any" || roll?.kind !== "check" || roll.stat !== "PER"
       || roll.skill !== "percibir" || effects.length || range || itemId || consumedItemIds || requiredItems || requiredSkills
-      || input.reachFeatureId || stat) throw new Error("A quick look must be an unmodified Perception check without effects");
+      || onFailure || input.failureCost || input.reachFeatureId || stat) throw new Error("A quick look must be an unmodified Perception check without effects");
   }
   const actor = ready(state, sessionId, actorId, quickLook ? "quickLook" : "action");
   if (improvised && state.sessions.get(sessionId)?.leftBehind?.has(actorId)) {
@@ -189,6 +190,7 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   }
   let action = improvised ? input.improvisation : sourcedPreset(input, actor);
   const roll = action.roll;
+  if (improvised && input.failureCost && roll?.kind !== "check") throw new Error("Only an improvised check has a failure cost");
   const local = localActions(state, sessionId);
   const combat = state.sessions.get(sessionId)?.combat;
   if ((roll?.kind === "attack" || (improvised && action.target === "enemy")) && !combat) throw new Error("Attacks require active combat");

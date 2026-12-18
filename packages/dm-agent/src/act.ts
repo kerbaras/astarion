@@ -18,11 +18,12 @@ const actArgs = z.strictObject({
   targetId: z.string().min(1).optional().describe("ID canónico del objetivo, si es otra persona, criatura o elemento de la escena."),
   hostile: z.boolean().optional().describe("true si la maniobra va contra un objetivo que se resiste, como derribar o desarmar a alguien: abre combate si no lo hay."),
   effect: effectSchema.optional().describe("Solo si la maniobra daña, cura, impone una condición o gasta consumibles; el motor fija los números."),
+  onFailure: sceneImprovisationSchema.shape.onFailure,
   finding: sceneImprovisationSchema.shape.finding,
 });
 export type ActArgs = z.infer<typeof actArgs>;
 
-export const ACT_ADDENDUM = `- act: cuando un jugador intenta algo libre que ninguna acción canónica cubre, pasale su héroe, sus palabras literales, un nombre breve y el objetivo. Marcá hostile si va contra alguien que se resiste. El Rulekeeper decide la Prueba o el ataque, el motor la valida sin tirar dados y te devuelve el intent listo: copialo tal cual en submit_turn_plan. Si vuelve rejected, usá el motivo y las alternativas; no fijes vos stat ni dificultad.`;
+export const ACT_ADDENDUM = `- act: cuando un jugador intenta algo libre que ninguna acción canónica cubre, pasale su héroe, sus palabras literales, un nombre breve y el objetivo. Marcá hostile si va contra alguien que se resiste. Si hay riesgo, pasá onFailure con lo que le cuesta fallar; solo se usa si el Rulekeeper pide una Prueba improvisada. El Rulekeeper decide la Prueba o el ataque, el motor la valida sin tirar dados y te devuelve el intent listo: copialo tal cual en submit_turn_plan. Si vuelve rejected, usá el motivo y las alternativas; no fijes vos stat ni dificultad.`;
 
 const jsonSchema = (schema: z.ZodType) => {
   const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
@@ -59,7 +60,8 @@ function intentFor(args: ActArgs, id: string, ruled: Record<string, unknown> | n
   }
   const check = (ruled?.improvisation ?? { roll: "none" }) as { roll: "check" | "none" };
   return { ...base, kind: "improvise", ...target,
-    improvisation: { ...maneuver, target: maneuverTarget(args, request, check.roll), ...check } };
+    improvisation: { ...maneuver, target: maneuverTarget(args, request, check.roll), ...check,
+      ...(check.roll === "check" && args.onFailure && { onFailure: args.onFailure }) } };
 }
 
 /**

@@ -39,6 +39,12 @@ export const sceneImprovisationSchema = improvisedActionSchema.omit({ itemId: tr
   consumedItemIds: improvisationSchema.shape.consumedItemIds.describe(
     "IDs de todos los consumibles que la maniobra gasta, descarta o destruye. Omití los que solo muestra, sostiene o usa sin gastarlos.",
   ),
+  onFailure: z.strictObject({
+    cost: z.string().trim().min(1).max(240)
+      .describe("Qué sale mal si falla, concreto y en la ficción, sin comillas ni diálogo; por ejemplo, resbala en las rocas y cae al agua."),
+    harm: improvisationTierSchema.optional().describe("Si el fallo lastima al actor; el motor fija el daño."),
+    condition: conditionIdSchema.optional().describe("Condición que el fallo deja en el actor."),
+  }).optional().describe("Solo con roll:\"check\": el costo de fallar la prueba; el motor lo aplica al actor solo si falla."),
   finding: z.string().trim().min(1).max(240).optional().describe(
     "Para una prueba de Percibir, Investigar o Saber: el dato concreto y nuevo que el personaje obtiene si la supera, sin comillas ni diálogo.",
   ),
@@ -50,7 +56,7 @@ export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer
 }
 
 export function toImprovisation(
-  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, itemId, consumedItemIds, finding: _, ...preset }:
+  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, itemId, consumedItemIds, onFailure, finding: _, ...preset }:
     z.infer<typeof sceneImprovisationSchema> & Pick<Improvisation, "itemId">,
   declaration?: string,
   allowNarrative = false,
@@ -75,6 +81,9 @@ export function toImprovisation(
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
     ...(roll === "check" && { roll: { kind: "check", stat, difficulty, ...(skill && { skill }) } }),
     effects,
+    ...((onFailure?.harm || onFailure?.condition) && {
+      onFailure: { ...(onFailure.harm && { harm: onFailure.harm }), ...(onFailure.condition && { condition: onFailure.condition }) },
+    }),
   });
 }
 

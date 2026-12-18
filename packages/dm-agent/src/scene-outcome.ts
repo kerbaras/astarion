@@ -532,16 +532,19 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const { action, args } = event.payload;
         const targetId = action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined;
         const acted = outcome as unknown as ActedOutcome;
-        if (action === "improvise" && targetId && acted.check?.success === false && !acted.effects.length
+        const failureCost = action === "improvise" && acted.check?.success === false && typeof args.failureCost === "string"
+          ? publicFinding(args.failureCost, knowledge ??= tableKnowledge(state, sessionId))?.replace(/[\s.]+$/u, "") : undefined;
+        if (action === "improvise" && targetId && acted.check?.success === false && !acted.effects.length && !failureCost
           && /\bdistraer\b/iu.test(acted.preset.name)) {
           const failedDistraction = { actor: nameOf(acted.actor.sheet.id), attempt: acted.preset.name, target: nameOf(targetId) };
           return beat(`${failedDistraction.actor} intenta distraer a ${failedDistraction.target}, pero no logra desviar su atención`,
             { failedDistraction });
         }
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event.payload), knowledge ??= tableKnowledge(state, sessionId));
         fact = acted.attack && (world?.npcs.has(acted.actor.sheet.id) || world?.npcs.has(acted.target.sheet.id))
           ? describeCombatStrike(acted, nameOf)
           : describeAct(outcome, nameOf, Boolean(event.payload.inspiration), targetId,
-            targetId ? world?.npcs.get(targetId)?.archetype : undefined);
+            targetId ? world?.npcs.get(targetId)?.archetype : undefined, failureCost, Boolean(finding));
         if (mode === "live" && action === "improvise" && !acted.attack && !acted.check && !acted.effects.length
           && !Object.keys((outcome as ActOutcome).itemsSpent ?? {}).length) {
           const visit = targetId && world?.visits.get(sessionId)?.filter(({ entered }) => entered.seq <= event.seq).at(-1);
@@ -559,9 +562,11 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event.payload), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
+        });
+        if (failureCost) return beat(fact, {
+          requiredText: failureCost, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
@@ -805,7 +810,8 @@ function describeCombatStrike({ actor, target, attack, targetDowned, effects }: 
 }
 
 /** Who acted, the roll, and what changed. */
-function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean, targetId?: string, targetDescription?: string): string {
+function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean, targetId?: string,
+  targetDescription?: string, failureCost?: string, found = false): string {
   const outcome = raw as unknown as ActedOutcome;
   const actor = nameOf(outcome.actor.sheet.id);
   const target = targetDescription ?? nameOf(targetId ?? outcome.target.sheet.id);
@@ -815,17 +821,19 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
   const changes = outcome.effects.flatMap(({ targetId, stat, op, value, amount, before, after }) => {
     const who = nameOf(targetId);
     const applied = before === null || after === null ? amount : Math.abs(after - before);
-    if (stat === "hp" && op === "sub" && applied !== null) return [`${applied} de daño a ${who}`];
+    if (stat === "hp" && op === "sub" && applied !== null) {
+      return [`${applied} de daño a ${who}${after === 0 && (targetId !== outcome.target.sheet.id || targetId === outcome.actor.sheet.id) ? ", que cae" : ""}`];
+    }
     if (RESOURCE[stat] && op === "add" && applied !== null) return [`${who} recupera ${applied} ${RESOURCE[stat]}`];
     if (stat === "condition" && op === "set") return [`${who} queda ${String(value)}`];
     return [];
   });
   const roll = outcome.attack
     ? ` y ${outcome.attack.hit ? "impacta" : "falla"}`
-    : outcome.check ? (outcome.improvised ? outcome.check.success ? " y lo consigue" : ", pero no lo consigue"
+    : outcome.check ? (outcome.improvised ? outcome.check.success ? found ? "" : " y lo consigue" : failureCost ? `, pero falla: ${failureCost}` : ", pero no lo consigue"
       : `: ${outcome.check.success ? "éxito" : "fallo"} (${outcome.check.total} contra CD ${outcome.check.dc})`)
       : outcome.improvised ? " y lo consigue" : "";
-  return `${used}${roll}${changes.length ? `: ${changes.join(", ")}` : ""}${outcome.targetDowned ? `; ${target} cae` : ""}`;
+  return `${used}${roll}${changes.length ? `${failureCost ? ";" : ":"} ${changes.join(", ")}` : ""}${outcome.targetDowned && outcome.target.sheet.id !== outcome.actor.sheet.id ? `; ${target} cae` : ""}`;
 }
 
 export function isPartyDefeated(state: Projection) {
