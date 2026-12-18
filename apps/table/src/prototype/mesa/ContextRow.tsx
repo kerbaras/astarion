@@ -28,7 +28,7 @@ export function ContextRow({ elapsed }: { elapsed: number }) {
     if (state.ptt === "transcribing") return <span className="context-text">Pasando a texto…</span>;
     if (state.undo) return <span className="context-text">Enviado. Ciro lo toma en un momento.</span>;
     if (state.request) return <span className="context-text">Ciro te pide {state.request.label} · CD {state.request.dc}</span>;
-    if (state.mic === "llamada") {
+    if (state.mic === "llamada" && state.narration !== "paused") {
       if (state.muted) return <span className="context-text">Silenciado</span>;
       if (state.callSpeaking) return <span className="context-text is-live">Hablás vos</span>;
       if (ciroHasFloor) return <span className="context-text">Ciro tiene la palabra: tu micrófono espera</span>;
