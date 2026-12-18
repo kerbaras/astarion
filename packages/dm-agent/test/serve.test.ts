@@ -360,7 +360,7 @@ for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
   test(`${id} conditional departure requires a successful system action`, async (t) => {
     for (const result of id === "blades-in-the-dark" ? ["failure", "success", "zero effect"] : ["failure", "success"]) {
       await t.test(result, () => {
-        const succeeds = result === "success";
+        const succeeds = result !== "failure";
         const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
         const ruleset = { id, version: "1.0.0" };
         kit.kit.topologies[0].routes = [{ id: "alley_route", method: "travel", from: "printworks", to: "alley", requires: [] }];
