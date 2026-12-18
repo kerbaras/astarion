@@ -50,6 +50,17 @@ test("advantage keeps the higher d10 before it explodes, and a wounded actor tak
   create("ada", { hp: 10 });
   const result = rule("check", { actorId: "ada", attribute: "mind", difficulty: 30, advantage: true, modifier: 1 }, [[3, 10], [4]]);
   assert.deepEqual(result.roll, { faces: [3, 10], face: 10, extra: 4, total: 15, mode: "advantage", critical: true, fumble: false });
+  const plain = rule("check", { actorId: "ada", attribute: "mind", difficulty: 1, advantage: false, disadvantage: false }, [[5]]);
+  assert.equal(plain.roll.face, 5);
+  const initiative = rule("roll_initiative", { actors: ["ada"] }, [[3]]) as unknown as { rolls: { initiative: number }[] };
+  assert.equal(initiative.rolls[0].initiative, 5);
+});
+
+test("d10 sheets reject skill and attack IDs too long for a roll label", (t) => {
+  const { create } = game(t);
+  const id = `a${"x".repeat(64)}`;
+  assert.throws(() => create("ada", { attacks: { [id]: { damage: { count: 1, sides: 6 } } } }), /64/);
+  assert.throws(() => create("ada", { skills: { [id]: { attribute: "mind", rank: 1 } } }), /64/);
 });
 
 test("d10 house rules default off and are pinned when enabled", (t) => {

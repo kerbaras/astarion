@@ -41,7 +41,7 @@ Create each PC or NPC with `create_character`: five attributes (`body`, `reflex`
 - `check`: a skill, an attribute or both (the attribute overrides the skill's usual one) against `difficulty`. `modifier`, `advantage` and `disadvantage` cover the situation; advantage rolls 2d10 and keeps the higher die before it explodes or fumbles.
 - `opposed_check`: the actor must beat the opponent's total; ties go to the opponent. Add the opponent's ID to `manual` when its player rolls.
 - `roll_initiative` (1d10 + reflex), then `start_combat`/`next_turn`. `attack` uses a profile's attribute, skill and weapon bonus against the target's defense, once per turn in combat. A natural 1 always misses. Armor reduces each hit's damage; a natural 10 on a hit ignores armor.
-- `damage` (armor applies unless `ignoreArmor: true`) and `heal` apply adjudicated effects. At half HP or less an actor takes -2 on every roll. A monster dies at 0 HP. A character goes down at 0 and dies from any further damage, or at once when the damage left over reaches its maximum HP.
+- `damage` (armor applies unless `ignoreArmor: true`) and `heal` apply adjudicated effects. At half HP or less an actor takes -2 on every d10 roll (checks, attacks and initiative), not on damage. A monster dies at 0 HP. A character goes down at 0 and dies from any further damage, or at once when the damage left over reaches its maximum HP.
 
 Check options work as in 5e: `natural20Passes` makes a natural 10 always pass a check, and `inspirationCap` lets a failed check earn Inspiration, spent as advantage with `useInspiration: true`.
 
