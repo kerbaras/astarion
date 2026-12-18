@@ -141,10 +141,10 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown ni texto extra) con esta form
     "freeCues": ["detalles ambientales/visibles 100% públicos que el Narrador puede sumar libremente sin cambiar estado (máx 4)"],
     "gatedCues": [{"id": "id_corto", "trigger": "qué dispara la atención", "requiredCheck": "ej. PER CD 12", "secret": "qué se revela solo con tirada/acción"}]
   },
-  "sceneEdits": []
+  "sceneEdits": [{"type": "revise_scene" | "create_scene" | "change_location_scene", "...": "ver abajo"}]
 }
-Cambios de escena (sceneEdits, opcional, máx ${MAX_SCENE_EDITS}, casi siempre []):
-- Proponelos solo cuando algo que ya pasó en canon exige que el mundo reaccione (un robo, una muerte, una amenaza provocada) y ninguna escena de world.hiddenForGmOnly.sceneMap lo refleja. Nunca para dar pistas, anunciarle algo a la mesa ni adelantar lo que decide una tirada.
+Cambios de escena (sceneEdits, máx ${MAX_SCENE_EDITS}; [] si el mundo no tiene por qué cambiar). Sos quien mueve el mundo fuera de cámara:
+- Proponelos cuando algo ya narrado o en canon (una entrada forzada, un robo, una muerte, una amenaza provocada, un PNJ que huye a avisar) debería cambiar cómo reacciona el mundo y ninguna escena de world.hiddenForGmOnly.sceneMap lo refleja todavía. Nunca para dar pistas, anunciarle algo a la mesa ni adelantar lo que decide una tirada.
 - {"type": "revise_scene", "sceneId", "set": {"question", "sensoryFrame", "description", "mood", "gmNotes"}, "addNpcIds", "addFeatures", "addPressureCues", "reason"}: ajusta una escena existente, también la actual; todo es opcional salvo sceneId y reason, y nada se borra.
 - {"type": "create_scene", "sceneId": "id_nuevo_snake_case", "locationId", "name", "question", "description", "mood", "gmNotes", "npcIds", "features", "pressureCues", "reason"}: crea una escena nueva en una locación; queda inactiva hasta que la actives.
 - {"type": "change_location_scene", "locationId", "sceneId", "reason"}: activa otra escena de una locación con partyHere:false (si la creás, va después del create_scene).
