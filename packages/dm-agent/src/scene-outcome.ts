@@ -36,7 +36,7 @@ export type OutcomeBeat = {
   crossingQuote?: { trailingPunctuation: string };
   quoteParts?: string[];
   handoffLead?: string;
-  playerCallout?: { speaker: string; target?: string };
+  playerCallout?: { speaker: string; target?: string; mode?: TurnPlanIntent["calloutMode"] };
   introduces?: string[];
   revealsInFinding?: string[];
   /** What the NPC asks in return when the line proposes one of their authored offers. */
@@ -1306,10 +1306,10 @@ export function buildSceneOutcome(params: {
       .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
   };
   const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
-  const clauseBeat = (ref: string, seat: string, reason: string) => {
+  const clauseBeat = (ref: string, seat: string, response: string) => {
     const actor = nameOf(seat);
-    const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
-    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason : `${actor}: ${safeReason}`);
+    const safeResponse = publicAnswer(response) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
+    const fact = sentence(mentionsPhrase(safeResponse, actor) ? safeResponse : `${actor}: ${safeResponse}`);
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -1476,7 +1476,8 @@ export function buildSceneOutcome(params: {
       || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
-      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }) };
+      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }),
+        ...(intent.calloutMode && { mode: intent.calloutMode }) };
       const lead = playerCalloutLead(playerCallout);
       const fact = sentence(span ? `${lead}: «${span}»` : lead);
       beats.push({ ref, ...eventBeat(fact, span
@@ -1891,9 +1892,6 @@ export function buildSceneOutcome(params: {
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
   }
-  for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
-    beats.push(clauseBeat(`clause:${i}`, seat, reason));
-  }
   for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
     const safeAnswer = publicAnswer(answer);
     if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
@@ -1981,8 +1979,10 @@ export const replyAnswerRef = (id: string) => `owed:${id}`;
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
-const playerCalloutLead = ({ speaker, target }: NonNullable<OutcomeBeat["playerCallout"]>) =>
-  target ? `${speaker} le grita a ${target}` : `${speaker} grita`;
+const playerCalloutLead = ({ speaker, target, mode }: NonNullable<OutcomeBeat["playerCallout"]>) => {
+  const verb = mode === "ask" ? "pregunta" : mode === "say" ? "dice" : "grita";
+  return target ? `${speaker} le ${verb} a ${target}` : `${speaker} ${verb}`;
+};
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
   && !beat.handoffLead && !beat.introduces?.length && !beat.settled && !beat.price);
 
@@ -2193,6 +2193,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
           attempt: text(beat.failedDistraction.attempt), target: text(beat.failedDistraction.target) } }),
         ...(quote && { quote: introduces.length ? visibleText(quote) : text(quote) }),
         ...(beat.playerCallout && { playerCallout: {
+          ...beat.playerCallout,
           speaker: text(beat.playerCallout.speaker), ...(beat.playerCallout.target && { target: text(beat.playerCallout.target) }),
         } }),
         ...(introduces.length && { introduces }),
