@@ -16,6 +16,7 @@ import {
 } from "../src/context-system.js";
 import type {
   BrainContextRequest,
+  ContextSyncRequest,
   DmContextSystem,
   DmContextSystemFactory,
   NarratorContextRequest,
@@ -579,4 +580,93 @@ test("MultiplayerGame preserves saveState across subsequent #save checkpoints wh
   assert.equal(seenSavedStates.length, 2);
   assert.equal(seenSavedStates[0], undefined);
   assert.deepEqual(seenSavedStates[1], { count: 2 });
+});
+
+test("MultiplayerGame commits the Storyteller's scene edits through the engine between turns, never mid-turn", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-mp-scene-edits-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const audited: Record<string, unknown>[] = [];
+  const canon = () => {
+    const reader = new SqliteCanonLog(path, undefined, { readOnly: true });
+    try { return reader.read(); } finally { reader.close(); }
+  };
+  const revisions = () => canon().flatMap((event) => event.type === "scene_revised" ? [event] : []);
+  let propose: ContextSyncRequest["proposeSceneEdits"];
+  let sceneId = "";
+  let revisedMidTurn: boolean | undefined;
+
+  const sceneEditor: DmContextSystem = {
+    id: "scene-editor",
+    buildBrainContext({ turn }) {
+      if (turn === 2) {
+        propose?.([{ type: "revise_scene", sceneId, set: { mood: "Desconfiado" }, reason: "La plaza sospecha" }]);
+        revisedMidTurn = revisions().length > 1;
+      }
+      return {};
+    },
+    buildNarratorContext: () => ({}),
+    onTurnEnd({ sessionId, state, proposeSceneEdits }) {
+      if (propose) return;
+      propose = proposeSceneEdits;
+      sceneId = state.sessions.get(sessionId)!.sceneId!;
+      proposeSceneEdits?.([
+        { type: "revise_scene", sceneId, set: { mood: "De luto" }, reason: "El pueblo llora al sheriff" },
+        { type: "revise_scene", sceneId: "nowhere", set: { mood: "Raro" }, reason: "Escena inexistente" },
+      ]);
+    },
+  };
+
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const { inputs } = JSON.parse((messages[0] as { role: "user"; text: string }).text) as {
+        inputs: { seat: string; text: string }[];
+      };
+      return {
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            declarations: inputs.map(({ seat, text }) => ({ actor: seat, kind: "observe", span: text })),
+            intents: inputs.map(({ seat, text }, i) => ({ id: `o${i}`, kind: "observe", actor: seat, span: text })),
+          },
+        }],
+      };
+    },
+    narrator: {
+      async generate(_system, messages) {
+        const outcome = JSON.parse((messages[0] as { role: "user"; text: string }).text) as SceneOutcome;
+        return { text: JSON.stringify(goodDraft(outcome)) };
+      },
+    },
+  };
+
+  const game = new MultiplayerGame(model, "ctx-scene-edits", path, (event) => audited.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 43, kitCampaign: loadDemoKitCampaign(),
+  }, { contextSystem: sceneEditor });
+  t.after(async () => { await game.close(); });
+
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  const runBeat = async (turn: number) => {
+    game.submit(ana.token, turn, "Miro la plaza.");
+    game.submit(bea.token, turn, "Escucho a la gente.");
+    for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn === turn; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(game.state(0, 0, 0, null).turn, turn + 1);
+  };
+
+  await runBeat(1);
+  assert.deepEqual(revisions().map(({ actor, payload }) => [actor, payload.set?.mood]), [["storyteller", "De luto"]]);
+  assert.deepEqual(audited.filter(({ event }) => event === "scene_edit_rejected").map(({ sceneId, reason }) => [sceneId, reason]),
+    [["nowhere", "Unknown scene: nowhere"]]);
+
+  await runBeat(2);
+  const closed = game.close();
+  propose?.([{ type: "revise_scene", sceneId, set: { mood: "Vacío" }, reason: "La plaza se vacía" }]);
+  await closed;
+  assert.equal(revisedMidTurn, false);
+  assert.deepEqual(revisions().map(({ payload }) => payload.set?.mood), ["De luto", "Desconfiado", "Vacío"]);
+  assert.equal(replay(canon()).sceneWorld!.scenes.get(sceneId)!.definition.mood, "Vacío");
 });

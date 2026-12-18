@@ -187,6 +187,36 @@ const setPressurePaused = z.strictObject({ paused: z.boolean() });
 const declineSpotlight = z.strictObject({ sceneId: idSchema, playerId: idSchema });
 const reason = z.string().trim().min(1).max(300);
 const changeLocationScene = z.strictObject({ locationId: idSchema, sceneId: idSchema, reason });
+const sceneText = z.string().trim().min(1).max(400);
+const authoredFeature = z.strictObject({
+  id: idSchema, name: z.string().trim().min(1).max(80), initialState: idSchema, states: z.array(idSchema).min(1).max(6),
+  zone: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
+  approach: sceneText.optional(),
+  transitions: z.array(z.strictObject({
+    id: idSchema, from: idSchema, to: idSchema, action: sceneText, finding: sceneText.optional(),
+  })).max(6).optional(),
+});
+const sceneContent = {
+  question: sceneText, sensoryFrame: sceneText.optional(), description: sceneText.optional(), mood: sceneText.optional(),
+  gmNotes: sceneText.optional(),
+};
+/** A scene the Game Master improvises at a location; it only becomes current through a location scene change. */
+const createScene = z.strictObject({
+  sceneId: idSchema, locationId: idSchema, name: z.string().trim().min(1).max(80), ...sceneContent,
+  npcIds: z.array(idSchema).max(6).optional(),
+  features: z.array(authoredFeature).max(6).optional(),
+  pressureCues: z.array(sceneText).max(3).optional(),
+  reason,
+});
+/** Changes to an existing scene: replaced text, and NPCs, features and pressure cues added to what is already there. */
+const reviseScene = z.strictObject({
+  sceneId: idSchema,
+  set: z.strictObject({ ...sceneContent, question: sceneText.optional() }).optional(),
+  addNpcIds: z.array(idSchema).max(6).optional(),
+  addFeatures: z.array(authoredFeature).max(6).optional(),
+  addPressureCues: z.array(sceneText).max(3).optional(),
+  reason,
+});
 export const locationSceneCauseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("trigger"), triggerId: idSchema }),
   z.strictObject({ kind: z.literal("proposal"), reason }),
@@ -248,6 +278,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   ...directorCommandSchema.options,
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
+  createScene.extend({ type: z.literal("create_scene") }),
+  reviseScene.extend({ type: z.literal("revise_scene") }),
   moveEntity.extend({ type: z.literal("move_entity") }),
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
   showAsset.extend({ type: z.literal("show_asset") }),
@@ -353,6 +385,17 @@ const locationSceneChangedEvent = z.strictObject({
     locationId: idSchema, fromSceneId: idSchema, toSceneId: idSchema, cause: locationSceneCauseSchema,
   }),
 });
+const sceneAuthoringEvents = [
+  z.strictObject({ ...envelope, type: z.literal("scene_created"), payload: createScene }),
+  z.strictObject({ ...envelope, type: z.literal("scene_revised"), payload: reviseScene }),
+] as const;
+/** The commands that change the scene map: what an agent may propose to create, revise or switch scenes. */
+export const sceneEditCommandSchema = z.discriminatedUnion("type", [
+  changeLocationScene.extend({ type: z.literal("change_location_scene") }),
+  createScene.extend({ type: z.literal("create_scene") }),
+  reviseScene.extend({ type: z.literal("revise_scene") }),
+]);
+export type SceneEditCommand = z.infer<typeof sceneEditCommandSchema>;
 const entityMovedEvent = z.strictObject({
   ...envelope, type: z.literal("entity_moved"),
   payload: z.strictObject({
@@ -402,7 +445,7 @@ const directorEventSchema = z.discriminatedUnion("type", [
 const assetShownEvent = z.strictObject({ ...envelope, type: z.literal("asset_shown"), payload: showAsset });
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...tableEvents,
+  checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, ...sceneAuthoringEvents, entityMovedEvent, ...tableEvents,
   assetShownEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
@@ -414,7 +457,7 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, assetShownEvent, ...tableEvents, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, ...sceneAuthoringEvents, entityMovedEvent, assetShownEvent, ...tableEvents, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

@@ -9,6 +9,7 @@ import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
 import { applyEntityMove, applyLocationSceneChange } from "./locations.js";
+import { applySceneCreated, applySceneRevised } from "./scene-authoring.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
@@ -61,6 +62,10 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return applyBossTactic(state, event);
     case "location_scene_changed":
       return applyLocationSceneChange(state, event);
+    case "scene_created":
+      return applySceneCreated(state, event);
+    case "scene_revised":
+      return applySceneRevised(state, event);
     case "entity_moved":
       acceptTableMove(state, event);
       return applyEntityMove(state, event);

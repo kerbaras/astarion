@@ -294,3 +294,87 @@ test("a roaming entity starts where the kit puts it and moves only through valid
   const forged = [...log.read(), { ...moved, seq: moved.seq + 1 }];
   assert.throws(() => replay(forged), /Entity dragon is at temple, not ranch/u);
 });
+
+test("an improvised scene joins its location off-screen and the party finds it there after a switch", (t) => {
+  const { log, record, travel, cleanse } = table(t);
+  const created = record({
+    type: "create_scene", sceneId: "ranch_raided", locationId: "ranch", name: "Raided ranch",
+    question: "Who took the horses?", mood: "Smoke and silence", gmNotes: "One raider stayed behind.",
+    npcIds: ["warden"],
+    features: [{ id: "stable", name: "Stable", initialState: "broken", states: ["broken", "searched"],
+      transitions: [{ id: "search_stable", from: "broken", to: "searched", action: "Search the stable", finding: "Fresh hoofprints" }] }],
+    pressureCues: ["A horn sounds from the hills"],
+    reason: "Raiders struck while the party was away",
+  }, "storyteller");
+  assert.equal(created.type, "scene_created");
+  const ranch = () => log.project().sceneWorld!.atlas.locations.get("ranch")!;
+  assert.equal(ranch().currentSceneId, "ranch_calm");
+  record({ type: "change_location_scene", locationId: "ranch", sceneId: "ranch_raided", reason: "The raid is over" }, "storyteller");
+  record({ type: "create_scene", sceneId: "town_mourning", locationId: "town", name: "Mourning", question: "Who is to blame?",
+    reason: "The town mourns" }, "storyteller");
+  assert.throws(() => record({ type: "change_location_scene", locationId: "town", sceneId: "town_mourning", reason: "Now" }),
+    /Location town is on-screen/u);
+
+  travel("to_temple");
+  cleanse();
+  travel("to_ranch");
+  const state = log.project();
+  assert.equal(state.sessions.get("first")!.sceneId, "ranch_raided");
+  const scene = projectScene(state, "first")!;
+  assert.deepEqual([scene.regionId, scene.x, scene.y, scene.mood], ["vale", 5, 2, "Smoke and silence"]);
+  assert.equal(scene.features.get("stable")?.state, "broken");
+  assert.ok(scene.npcs.has("warden"));
+  assert.deepEqual(state.sceneWorld!.scenes.get("ranch_raided")!.definition.pressureMoves,
+    [{ id: `cue-${created.seq}-1`, kind: "cue", cue: "A horn sounds from the hills" }]);
+  assert.ok(!state.sceneWorld!.topology.scenes.some(({ id }) => id === "ranch_raided"));
+  assert.deepEqual(scene.reachableExits.map(({ id }) => id), ["ranch_back"]);
+  travel("ranch_back");
+  assert.equal(log.project().sessions.get("first")!.sceneId, "nave");
+  assert.deepEqual(replay(log.read()), log.project());
+});
+
+test("a revision rewrites an on-screen scene's text and adds to it, and the Director can draw its new pressure", (t) => {
+  const { log, record } = table(t);
+  const revised = record({
+    type: "revise_scene", sceneId: "square",
+    set: { mood: "Grieving", gmNotes: "The killer hides among the mourners." },
+    addFeatures: [{ id: "bier", name: "Bier", initialState: "covered", states: ["covered", "uncovered"] }],
+    addPressureCues: ["The crowd turns on the strangers"],
+    reason: "The town mourns its sheriff",
+  }, "storyteller");
+  assert.equal(revised.type, "scene_revised");
+  const scene = projectScene(log.project(), "first")!;
+  assert.deepEqual([scene.mood, scene.question], ["Grieving", "Who needs help?"]);
+  assert.deepEqual([...scene.features.keys()], ["gate", "bier"]);
+  assert.equal(log.project().sceneWorld!.topology.scenes[0].mood, "wary");
+
+  const complete = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "square", turn,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+  complete(1);
+  const pressed = complete(2);
+  assert.equal(pressed.type === "exploration_turn_completed" && pressed.payload.pressureMoveId, `cue-${revised.seq}-1`);
+  assert.deepEqual(replay(log.read()), log.project());
+});
+
+test("scene edits that would break the map are refused before anything is written", (t) => {
+  const { log, record } = table(t);
+  const before = log.read();
+  const create = (extra: Record<string, unknown>) => () => record({ type: "create_scene", sceneId: "camp", locationId: "ranch",
+    name: "Camp", question: "Who keeps watch?", reason: "Raiders make camp", ...extra });
+  const revise = (extra: Record<string, unknown>) => () => record({ type: "revise_scene", sceneId: "square", reason: "Change", ...extra });
+  const refusals: [() => unknown, RegExp][] = [
+    [create({ sceneId: "square" }), /Scene square already exists/u],
+    [create({ locationId: "moon" }), /Unknown location: moon/u],
+    [create({ npcIds: ["ghost"] }), /Unknown NPC: ghost/u],
+    [create({ npcIds: ["warden", "warden"] }), /listed in a scene only once/u],
+    [create({ features: [{ id: "fire", name: "Fire", initialState: "out", states: ["lit"] }] }), /must start in one of its distinct states/u],
+    [create({ features: [{ id: "fire", name: "Fire", initialState: "lit", states: ["lit", "out"],
+      transitions: [{ id: "douse", from: "lit", to: "ash", action: "Douse it" }] }] }), /transition douse must join two of its states/u],
+    [revise({ sceneId: "moon", set: { mood: "Odd" } }), /Unknown scene: moon/u],
+    [revise({}), /must change something/u],
+    [revise({ addNpcIds: ["warden"] }), /listed in a scene only once/u],
+    [revise({ addFeatures: [{ id: "gate", name: "Gate", initialState: "open", states: ["open"] }] }), /Feature gate already exists/u],
+  ];
+  for (const [command, error] of refusals) assert.throws(command, error);
+  assert.deepEqual(log.read(), before);
+});

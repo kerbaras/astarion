@@ -447,3 +447,52 @@ test("gm-storyteller chime-in cues carry free cues and direction but never gated
   assert.equal(moved.chimeInCues?.({ sessionId: ctx.sessionId, state, knowledge,
     isPublicText: (text) => knowledge.isPublicTranscriptText(text) }), undefined, "cues from another scene are stale");
 });
+
+test("gm-storyteller shows the Storyteller the scene map and hands its valid scene edits to the host", async (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const sceneId = state.sessions.get(ctx.sessionId)!.sceneId!;
+  const revise = { type: "revise_scene", sceneId, set: { mood: "Tenso" }, reason: "La plaza reacciona al robo" };
+  type SceneMap = { currentSceneId: string; locations: { partyHere: boolean; scenes: string[] }[]; npcIds: string[] };
+  let sceneMap: SceneMap | undefined;
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const { world } = JSON.parse((messages.at(-1) as { text: string }).text) as { world: { hiddenForGmOnly: { sceneMap: SceneMap } } };
+      sceneMap = world.hiddenForGmOnly.sceneMap;
+      return {
+        text: JSON.stringify({
+          gmBrief: { nextFocus: "Que el pueblo reaccione" },
+          narratorBrief: {},
+          cueSheet: {},
+          sceneEdits: [revise, { type: "delete_scene", sceneId }, { ...revise, set: { mood: "Fuera de cupo" } }],
+        }),
+      };
+    },
+  };
+  const system = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model });
+  const saved: unknown[] = [];
+  const proposed: unknown[][] = [];
+  const audited: Record<string, unknown>[] = [];
+  const transcript: ContextTranscript = {
+    enteredAt: 1, narration: [], players: [], rolls: [], names: new Map([["ana", "Ana"]]),
+  };
+
+  await system.onTurnEnd?.({
+    sessionId: ctx.sessionId, model, state, events, transcript, knowledge,
+    saveState: (next) => saved.push(next),
+    audit: (event) => audited.push(event),
+    proposeSceneEdits: (commands) => proposed.push([...commands]),
+  });
+
+  assert.equal(sceneMap?.currentSceneId, sceneId);
+  const here = sceneMap!.locations.filter(({ partyHere }) => partyHere);
+  assert.equal(here.length, 1);
+  assert.ok(here[0].scenes.includes(sceneId));
+  assert.ok(sceneMap!.npcIds.length > 0);
+  assert.deepEqual(proposed, [[revise]]);
+  assert.deepEqual(audited.filter(({ event }) => event === "storyteller_scene_edit_skipped").map(({ count }) => count), [1]);
+  assert.equal(saved.length, 1);
+  assert.ok(!("sceneEdits" in (saved[0] as object)));
+});
