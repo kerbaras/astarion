@@ -171,7 +171,7 @@
   background: var(--surface-2);
   border: 1px solid var(--rule-strong);
   border-radius: var(--r);
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
 }
 
 .ribbons {

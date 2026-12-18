@@ -56,7 +56,7 @@
 }
 
 .sheet-title {
-  font: 600 24px/30px var(--font-display);
+  font: 600 24px/1.25 var(--font-display);
   font-variation-settings: "opsz" 36, "SOFT" 0, "WONK" 0;
 }
 
@@ -218,17 +218,18 @@
 }
 
 .segmented {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  display: flex;
+  flex-wrap: wrap;
   margin-top: var(--s-6);
   border-bottom: 1px solid var(--rule);
 }
 
 .segmented button {
+  flex: 1 1 0;
+  min-width: max-content;
   position: relative;
   min-height: 44px;
-  font: 600 16px/20px var(--font-ui);
+  font: 600 16px/1.25 var(--font-ui);
   color: var(--bone-2);
 }
 
@@ -529,7 +530,7 @@ button.timeline-body:active {
 
 .dice-total {
   font-size: 72px;
-  line-height: 76px;
+  line-height: 1.056;
 }
 
 .dice-total.is-failure {

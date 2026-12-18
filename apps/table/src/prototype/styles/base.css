@@ -13,7 +13,7 @@ body {
   margin: 0;
   background: var(--ground);
   color: var(--bone);
-  font: 400 16px/24px var(--font-ui);
+  font: 400 16px/1.5 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -84,36 +84,36 @@ a {
 
 /* Type scale. Nothing below 13px; no uppercase except stat abbreviations. */
 .display {
-  font: 600 34px/38px var(--font-display);
+  font: 600 34px/1.118 var(--font-display);
   font-variation-settings: "opsz" 72, "SOFT" 0, "WONK" 1;
   letter-spacing: -0.01em;
 }
 
 .title {
-  font: 600 24px/30px var(--font-display);
+  font: 600 24px/1.25 var(--font-display);
   font-variation-settings: "opsz" 36, "SOFT" 0, "WONK" 0;
 }
 
 .story {
-  font: 400 19px/30px var(--font-story);
+  font: 400 19px/1.579 var(--font-story);
   font-optical-sizing: auto;
   max-width: var(--measure);
 }
 
 .heading {
-  font: 700 18px/24px var(--font-ui);
+  font: 700 18px/1.333 var(--font-ui);
 }
 
 .body {
-  font: 400 16px/24px var(--font-ui);
+  font: 400 16px/1.5 var(--font-ui);
 }
 
 .label {
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
 }
 
 .caption {
-  font: 400 13px/18px var(--font-ui);
+  font: 400 13px/1.385 var(--font-ui);
   color: var(--bone-3);
 }
 
@@ -130,21 +130,21 @@ a {
 .numeral {
   font-weight: 700;
   font-size: 20px;
-  line-height: 24px;
+  line-height: 1.2;
 }
 
 .numeral-lg {
   font-size: 32px;
-  line-height: 36px;
+  line-height: 1.125;
 }
 
 .numeral-xl {
   font-size: 48px;
-  line-height: 52px;
+  line-height: 1.083;
 }
 
 .abbr {
-  font: 700 13px/18px var(--font-ui);
+  font: 700 13px/1.385 var(--font-ui);
   letter-spacing: 0.04em;
   color: var(--bone-2);
 }
@@ -167,7 +167,7 @@ a {
   gap: var(--s-2);
   min-height: var(--hit);
   padding: 0 var(--s-5);
-  font: 600 16px/20px var(--font-ui);
+  font: 600 16px/1.25 var(--font-ui);
   text-decoration: none;
   transition: background-color var(--t-state), color var(--t-state), border-color var(--t-state);
 }
@@ -314,7 +314,7 @@ a {
   padding: 0 var(--s-3);
   border: 1px solid var(--rule-strong);
   border-radius: var(--r-chip);
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
 }
 
 .chip-pm {
@@ -330,7 +330,7 @@ a {
   padding: 0 var(--s-2);
   border: 1px solid var(--rule-strong);
   border-radius: var(--r-chip);
-  font: 600 13px/20px var(--font-ui);
+  font: 600 13px/1.538 var(--font-ui);
   color: var(--bone-2);
 }
 
@@ -342,7 +342,7 @@ a {
   border: 1px solid var(--rule-strong);
   border-radius: var(--r-chip);
   color: var(--bone);
-  font: 400 16px/24px var(--font-ui);
+  font: 400 16px/1.5 var(--font-ui);
   resize: none;
 }
 
@@ -363,13 +363,13 @@ a {
 }
 
 .meter-label {
-  font: 700 13px/18px var(--font-ui);
+  font: 700 13px/1.385 var(--font-ui);
   letter-spacing: 0.04em;
   color: var(--bone-2);
 }
 
 .meter-grave {
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
   color: var(--ember);
 }
 
@@ -434,23 +434,24 @@ a {
 }
 
 .wordmark-name {
-  font: 600 32px/32px var(--font-display);
+  font: 600 32px/1 var(--font-display);
   font-variation-settings: "opsz" 72, "SOFT" 0, "WONK" 1;
   letter-spacing: -0.01em;
 }
 
 .wordmark-lg .wordmark-name {
   font-size: 44px;
-  line-height: 44px;
+  line-height: 1;
 }
 
 .wordmark-product {
   align-self: flex-end;
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
   color: var(--bone-2);
 }
 
 .proto-band {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

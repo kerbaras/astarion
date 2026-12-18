@@ -11,6 +11,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* Only scrolls when enlarged text makes the bars taller than half the screen. */
+  overflow-y: auto;
 }
 
 @media (min-width: 520px) {
@@ -23,7 +25,9 @@
 }
 
 .top-bar {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
   min-height: var(--top-bar);
@@ -37,7 +41,7 @@
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 7em;
   min-height: var(--hit);
   justify-content: center;
   padding: 0 var(--s-2);
@@ -47,9 +51,6 @@
 
 .top-title > .caption {
   max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .top-title:active {
@@ -61,14 +62,11 @@
   align-items: center;
   gap: var(--s-1);
   max-width: 100%;
-  font: 700 16px/22px var(--font-ui);
+  font: 700 16px/1.375 var(--font-ui);
 }
 
 .top-scene-text {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .top-scene svg {
@@ -81,7 +79,7 @@
   padding: var(--s-1) var(--s-2);
   border: 1px solid var(--rule-strong);
   border-radius: var(--r-chip);
-  font: 600 13px/18px var(--font-ui);
+  font: 600 13px/1.385 var(--font-ui);
   color: var(--bone-2);
   font-variant-numeric: tabular-nums lining-nums;
 }
@@ -97,6 +95,7 @@
 
 /* Initiative: discs in order, the ribbon over whoever acts. */
 .initiative {
+  flex: none;
   border-bottom: 1px solid var(--rule);
   background: var(--ground);
 }
@@ -156,7 +155,7 @@
 .reader-frame {
   position: relative;
   flex: 1;
-  min-height: 0;
+  min-height: 50%;
 }
 
 .reader {
@@ -215,7 +214,7 @@
 }
 
 .scene-title {
-  font: 600 24px/30px var(--font-display);
+  font: 600 24px/1.25 var(--font-display);
   font-variation-settings: "opsz" 36, "SOFT" 0, "WONK" 0;
 }
 
@@ -238,7 +237,7 @@
 
 .speaker {
   display: block;
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
   color: var(--bone-2);
 }
 
@@ -281,14 +280,14 @@
 
 .ledger-math {
   font-size: 14px;
-  line-height: 20px;
+  line-height: 1.429;
   color: var(--bone-2);
   font-weight: 400;
 }
 
 .result {
   margin-left: auto;
-  font: 700 14px/20px var(--font-ui);
+  font: 700 14px/1.429 var(--font-ui);
 }
 
 .result.is-success,
@@ -321,7 +320,7 @@
 }
 
 .ooc {
-  font: italic 400 13px/18px var(--font-ui);
+  font: italic 400 13px/1.385 var(--font-ui);
   color: var(--bone-3);
   text-align: center;
 }
@@ -367,12 +366,13 @@
   background: var(--ground);
   border: 1px solid var(--ember);
   border-radius: 999px;
-  font: 600 14px/20px var(--font-ui);
+  font: 600 14px/1.429 var(--font-ui);
   white-space: nowrap;
 }
 
 /* Voice dock: one context line, three controls. */
 .dock {
+  flex: none;
   position: relative;
   padding: 0 var(--s-3) max(var(--s-4), var(--safe-bottom));
   background: var(--surface);
@@ -403,7 +403,7 @@
   gap: 0 var(--s-2);
   min-height: var(--hit);
   padding: 0 var(--s-2);
-  font: 400 14px/20px var(--font-ui);
+  font: 400 14px/1.429 var(--font-ui);
 }
 
 .context-text {
@@ -492,6 +492,7 @@
 }
 
 .ptt-wrap {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -551,7 +552,7 @@
 
 .ptt-label {
   color: var(--bone-2);
-  white-space: nowrap;
+  text-align: center;
 }
 
 .roll-button {
