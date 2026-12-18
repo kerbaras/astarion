@@ -115,6 +115,17 @@ const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const dialogueQuotes = /[«»“”"]/gu;
+const speechVerb = "(?:grit|pregunt|susurr|contest|exclam|murmur)(?:o|a|an|amos)|respond(?:o|e|en|emos)|digo|decimos|dic(?:e|en)";
+const speechAttribution = (speaker: string) => {
+  const name = [...(speaker.split(/\s+/u)[0] ?? speaker).normalize("NFD")]
+    .map((char) => /\p{M}/u.test(char) ? "" : `${escapeRegex(char)}\\p{M}*`).join("");
+  return new RegExp(`^(?:${name}(?:\\s+[\\p{L}\\p{M}]+){0,2},?\\s+)?(?:(?:le|les|te)\\s+)?(?:${speechVerb})(?:\\s+(?:a|al)\\s+[^:«“"]{1,40}?)?\\s*:\\s*(?=\\S)`, "iu");
+};
+const withoutAttribution = (span: string, speaker: string) => {
+  const text = span.normalize("NFD");
+  const lead = speechAttribution(speaker).exec(text);
+  return (lead ? text.slice(lead[0].length) : text).normalize("NFC");
+};
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [
   /\bdesde donde est[aá]s\b/iu,
@@ -1539,8 +1550,8 @@ export function buildSceneOutcome(params: {
       && (intent.kind === "callout" || intent.dialogueKind === "callout"))
       || legacyAllyCallout
       || recoveredCallout(result))) {
-      const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
+      const span = publicQuestionText(withoutAttribution(intent.span, speaker));
       const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
       const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
       const lead = playerCalloutLead(playerCallout);

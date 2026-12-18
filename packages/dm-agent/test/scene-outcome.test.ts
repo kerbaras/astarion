@@ -592,6 +592,39 @@ for (const { actor, targetId, shout, loud, refusal, attribution } of [
   assert.ok(!narration.text.includes(refusal), narration.text);
 });
 
+for (const { actor, targetId, span, loud, name, attribution, words } of [
+  { actor: "ana", targetId: "bea", span: "Le grito a Bea: Vamos, rápido antes que vengan los guardias.", loud: "shout" as const,
+    attribution: "Ana le grita a Bea:", words: "Vamos, rápido antes que vengan los guardias." },
+  { actor: "bea", targetId: "ana", span: "Bea le dice: Salgamos corriendo.", loud: undefined,
+    attribution: "Bea le dice a Ana:", words: "Salgamos corriendo." },
+  { actor: "cai", targetId: undefined, span: "Les pregunto: «¿Seguimos por el sendero?»", loud: "ask" as const,
+    attribution: "Caio pregunta:", words: "¿Seguimos por el sendero?" },
+  { actor: "ana", targetId: "bea", span: "Ana Robles le dice a Bea: Vámonos.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Vámonos." },
+  { actor: "bea", targetId: undefined, span: "Bea dice: Vámonos.", loud: undefined, attribution: "Bea dice:", words: "Vámonos." },
+  { actor: "ana", targetId: "bea", span: "Gritale al centinela: no te acerques.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Gritale al centinela: no te acerques." },
+  { actor: "ana", targetId: "bea", span: "Mi padre siempre dice: nunca te rindas.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Mi padre siempre dice: nunca te rindas." },
+  { actor: "ana", targetId: "bea", span: "Le preguntamos a Bea: ¿Seguimos?", loud: "ask" as const,
+    attribution: "Ana le pregunta a Bea:", words: "¿Seguimos?" },
+  { actor: "ana", targetId: "bea", span: "Le dijimos al centinela: no te acerques.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Le dijimos al centinela: no te acerques." },
+  { actor: "ana", targetId: "bea", span: "Matias le dice a Bea: Vamos.", loud: undefined, name: "Matías",
+    attribution: "Matías le dice a Bea:", words: "Vamos." },
+  { actor: "ana", targetId: "bea", span: "Gritá al centinela: no te acerques.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Gritá al centinela: no te acerques." },
+  { actor: "ana", targetId: "bea", span: "유나 le grita a Bea: ¡Corre!", loud: "shout" as const, name: "유나",
+    attribution: "유나 le grita a Bea:", words: "¡Corre!" },
+]) test(`a callout quotes only the spoken words, not the player's attribution: ${span}`, async (t) => {
+  const { store, ctx } = setup(t);
+  if (name) store.record({ type: "set_sheet", playerId: actor, sheet: sheet(actor, name) }, ctx);
+  const { outcome } = play(store, ctx, 1, [{ id: "shout", kind: "callout", actor, targetId, span, calloutMode: loud }]);
+  assert.equal(outcome.beats.find(({ ref }) => ref === "r:shout")?.quote, words);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.ok(narration.text.includes(`${attribution} «${words}»`), narration.text);
+});
+
 test("a callout keeps the player's delivery and a reply owed to a hero is not put in their mouth", async (t) => {
   const { store, ctx } = setup(t);
   store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana Robles") }, ctx);
