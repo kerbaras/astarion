@@ -586,15 +586,19 @@ export function projectCharacterSheets(state: Projection): Map<string, Character
   return result;
 }
 
+export function projectPartyCharacters(state: Projection) {
+  const system = systemTable(state.run.ruleset);
+  return system ? system.sheets(state).filter(({ id, kind }) => kind === "character" && state.party.has(id))
+    : [...projectCharacterSheets(state).values()];
+}
+
 type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number];
 
 /** The heroes the Director may invite to act: those with the table and still standing. */
 export function spotlightSeats(state: Projection, sessionId: string): string[] {
-  const sheets = projectCharacterSheets(state);
-  return presentHeroes(state, sessionId).filter((id) => {
-    const hero = sheets.get(id);
-    return hero && hero.hp > 0 && !hero.caido;
-  });
+  const ready = new Set(projectPartyCharacters(state).filter((hero) =>
+    hero.hp > 0 && ("caido" in hero ? !hero.caido : !hero.dead)).map(({ id }) => id));
+  return presentHeroes(state, sessionId).filter((id) => ready.has(id));
 }
 
 /** The scene a travel intent heads for, by its destination or its route. */
@@ -814,7 +818,7 @@ export function buildPlanContext(
   const combat = session?.combat;
   const checks = scene ? world?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const resolutionRoute = sceneResolutionRoute(state, sessionId);
-  const sheets = projectCharacterSheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
   const party = [...sheets.values()].map((hero) => ({
@@ -823,22 +827,22 @@ export function buildPlanContext(
     job: hero.job,
     hp: hero.hp,
     maxHp: hero.maxHp,
-    mp: hero.mp,
-    maxMp: hero.maxMp,
-    inspiration: inspirationBalance(state, hero.id),
-    zone: scene?.positions.get(hero.id) ?? hero.zone,
-    caido: hero.caido,
+    inspiration: "caido" in hero ? inspirationBalance(state, hero.id) : hero.inspiration,
+    zone: scene?.positions.get(hero.id) ?? ("caido" in hero ? hero.zone : "cuerpo_a_cuerpo" as const),
+    caido: "caido" in hero ? hero.caido : hero.dead || hero.hp === 0,
     escapedTo: session?.escapePositions?.get(hero.id)?.destinationId ?? null,
     leftIn: leftIn(state, sessionId, hero.id),
-    conditions: hero.conditions.map(({ kind }) => kind),
-    weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),
-    jobSkills: hero.jobSkills.flatMap((id) => {
+    conditions: hero.conditions.map((condition) => typeof condition === "string" ? condition : condition.kind),
+    mp: "caido" in hero ? hero.mp : 0,
+    maxMp: "caido" in hero ? hero.maxMp : 0,
+    weapons: "caido" in hero ? hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })) : [],
+    jobSkills: "caido" in hero ? hero.jobSkills.flatMap((id) => {
       const skill = JOB_SKILLS[id];
       return skill ? [{ id, name: skill.name, mpCost: skill.mpCost }] : [];
-    }),
-    consumables: Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
-      .map(([id, qty]) => ({ id, qty })),
-    trainedSkills: hero.trainedSkills,
+    }) : [],
+    consumables: "caido" in hero ? Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
+      .map(([id, qty]) => ({ id, qty })) : [],
+    trainedSkills: "caido" in hero ? hero.trainedSkills : [],
   }));
 
   const knowledge = tableKnowledge(state, sessionId);
@@ -2113,7 +2117,7 @@ function critiqueTurnPlan(
   const scene = projectScene(state, sessionId);
   if (!scene) return undefined;
   const sheets = projectCharacterSheets(state);
-  const partyIds = [...sheets.keys()];
+  const partyIds = projectPartyCharacters(state).map(({ id }) => id);
   const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
   const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
   const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];

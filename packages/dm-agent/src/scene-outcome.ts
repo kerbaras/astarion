@@ -19,7 +19,7 @@ import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 
@@ -175,12 +175,11 @@ const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
 });
 
 function names(state: Projection, sessionId: string) {
-  const sheets = projectCharacterSheets(state);
-  const systemSheets = systemTable(state.run.ruleset)?.sheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const monsters = state.sceneWorld?.actions.get(sessionId)?.monsters;
   let knowledge: ReturnType<typeof tableKnowledge> | undefined;
   return (id: string) => {
-    const hero = sheets.get(id) ?? systemSheets?.find((sheet) => sheet.id === id && state.party.has(id));
+    const hero = sheets.get(id);
     if (hero) return hero.name;
     const npc = state.sceneWorld?.npcs.get(id);
     const name = monsters?.get(id)?.name ?? npc?.name ?? id;
@@ -1999,7 +1998,7 @@ export function buildSceneOutcome(params: {
   const outcome = visibleOutcome({
     scene: scene ? { name: scene.name, question: openQuestion,
       ...(!sameScene && !revisitedScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
-    party: systemTable(state.run.ruleset) ? [...state.party.keys()].map(nameOf) : sheets.map(({ name }) => name),
+    party: projectPartyCharacters(state).map(({ name }) => name),
     authoredNames: knowledge.publicNames,
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats: distinctFindings(beats),

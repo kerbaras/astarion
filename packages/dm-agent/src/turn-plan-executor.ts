@@ -27,7 +27,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, rende
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -1573,7 +1573,8 @@ function adjudicateIntent(
             ),
           };
         }
-        const actorIds = presentHeroes(state, sessionId).filter((id) => sheets.has(id));
+        const partyIds = new Set(projectPartyCharacters(state).map(({ id }) => id));
+        const actorIds = presentHeroes(state, sessionId).filter((id) => partyIds.has(id));
         const travelEvents = recordTravel({
           type: "travel",
           sceneId: scene.id,
@@ -1719,7 +1720,7 @@ function adjudicateIntent(
             );
           }
         }
-        const recipients = [...new Set([intent.actor, ...sheets.keys()])];
+        const recipients = [...new Set([intent.actor, ...projectPartyCharacters(state).map(({ id }) => id)])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
         const currentLine = response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
           || (response.kind === "refusal" && response.reason === "boundary")
