@@ -4574,6 +4574,43 @@ test("destinationless retreat moves one band outward, breaks melee, and holds at
   }
 });
 
+test("outside combat, backing away from danger resolves as ordinary movement", (t) => {
+  for (const [zone, targetId, expected] of [
+    ["cuerpo_a_cuerpo", undefined, "cerca"], ["cerca", undefined, "lejos"], ["cerca", "guard", "lejos"],
+    ["lejos", undefined, "lejos"], ["cerca", "bea", "cerca"],
+  ] as const) {
+    const { store, ctx, play, state, combat } = combatTable(t);
+    store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), zone } }, ctx);
+    const position = () => state().sceneWorld?.actions.get(ctx.sessionId)?.positions.get("ana") ?? state().party.get("ana")?.sheet.zone;
+    const [result] = play("ana", { kind: "move_local", moveAction: "disengage", ...targetId && { targetId } },
+      "Retrocedo despacio, sin perder de vista la masa").results;
+    const scenario = JSON.stringify({ zone, targetId, result });
+    assert.equal(result.status, "applied", scenario);
+    assert.equal(position(), expected, scenario);
+    assert.equal(result.eventSeqs.length, zone === expected ? 0 : 1, scenario);
+    assert.equal(combat(), undefined, "a retreat does not start a fight");
+  }
+});
+
+test("outside combat, a retreat heads for a landmark further out and away from one that is not", (t) => {
+  for (const [zone, featureZone, expected, arrived] of [
+    ["cuerpo_a_cuerpo", "lejos", "cerca", false], ["cerca", "lejos", "lejos", true],
+    ["cerca", "cerca", "lejos", undefined], ["cerca", "cuerpo_a_cuerpo", "lejos", undefined],
+  ] as const) {
+    const kit = sluiceKit();
+    kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!.zone = featureZone;
+    const { store, ctx, play, state, combat } = combatTable(t, 12, kit);
+    store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), zone } }, ctx);
+    const [result] = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "door" },
+      "Retrocedo, con la puerta como referencia").results;
+    const scenario = JSON.stringify({ zone, featureZone, result });
+    assert.equal(result.status, "applied", scenario);
+    assert.deepEqual(result.approach, arrived === undefined ? undefined : { targetId: "door", arrived }, scenario);
+    assert.equal(state().sceneWorld?.actions.get(ctx.sessionId)?.positions.get("ana") ?? zone, expected, scenario);
+    assert.equal(combat(), undefined);
+  }
+});
+
 test("a same-band combat move without a destination explains why it cannot resolve", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
   const execution = play("ana", { kind: "move_local", zone: "cerca" }, "Me arrimo por el costado");
