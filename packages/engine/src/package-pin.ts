@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { parseAdventurePackage } from "@astarion/package-schema";
+import { parseAdventurePackage, rulesetRefSchema } from "@astarion/package-schema";
 import type { CanonEvent, RunStarted } from "./events.js";
 
 export const LEGACY_RUNTIME_VERSION = 1;
@@ -19,6 +19,9 @@ export function verifyPackagePin(run: RunStarted["payload"]) {
   if (hashCampaignPackage(run.campaignPackage) !== run.packageHash) {
     throw new Error("Campaign package hash mismatch");
   }
+  const campaign = run.campaignPackage;
+  const ref = rulesetRefSchema.parse(campaign && typeof campaign === "object" && "ruleset" in campaign ? campaign.ruleset : undefined);
+  if (ref.id !== run.ruleset.id || ref.version !== run.ruleset.version) throw new Error("Campaign package ruleset pin mismatch");
 }
 
 export function resolvePinnedCampaign(header: CanonEvent | undefined) {

@@ -6,7 +6,8 @@
   "exports": {
     ".": "./dist/src/index.js",
     "./sqlite": "./dist/src/sqlite.js",
-    "./rulesets/d20": "./dist/src/rulesets/d20/index.js"
+    "./rulesets/d20": "./dist/src/rulesets/d20/index.js",
+    "./rulesets/dnd5e": "./dist/src/rulesets/dnd5e/index.js"
   },
   "dependencies": { "@astarion/package-schema": "workspace:*", "zod": "^4.6.7" }
 }
