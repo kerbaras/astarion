@@ -30,9 +30,9 @@ import {
 } from "../src/turn-plan.js";
 import type { MessageReply, TurnPlan } from "../src/turn-plan.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome } from "../src/scene-outcome.js";
-import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
-import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import type { TurnPlanIntent } from "../src/turn-plan.js";
+import { executeTurnPlan, heldTripTime, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import type { DeparturePlan, PlanExecutionResult } from "../src/turn-plan-executor.js";
+import type { IntentResult, TurnPlanIntent } from "../src/turn-plan.js";
 import { loadDemoKitCampaign, restoreKitCampaign, textSnapshot } from "../src/text-session.js";
 
 test("private motives and fears may be explicitly unanswered in a talk intent", () => {
@@ -1896,6 +1896,30 @@ test("a trip that never leaves passes no game time; a trip taken passes the time
   assert.equal(taken.tableRejections, undefined);
   const types = store.read().filter(({ seq }) => taken.committedSeqs.includes(seq)).map(({ type }) => type);
   assert.ok(types.indexOf("time_passed") < types.indexOf("scene_traveled"), "the trip's time passes as the party sets out");
+});
+
+test("a carried departure takes the time of the plan that declared its own route, not an unused fallback or a sibling route", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].routes.push({ id: "side_door", from: "yard", to: "inside", method: "travel", requires: [] });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const state = replay(store.read(), d20Ruleset);
+  const pending = (minutes: number, intents: TurnPlanIntent[], results: IntentResult["status"][]): DeparturePlan => ({
+    plan: { runId: "run_1", turn: minutes, sequence: 0, inputs: [{ seat: "ana", text: "Nos vamos." }], intents,
+      tableActions: { passTime: { minutes, reason: "El viaje" } } },
+    results: intents.map(({ id, kind, actor }, i) => ({ intentId: id, kind, actor, status: results[i], eventSeqs: [], summary: "" })),
+  });
+  const declared = pending(12, [{ id: "go", kind: "travel", actor: "ana", span: "Nos vamos", routeId: "side_door" }], ["rejected"]);
+  const fallback = pending(30, [
+    { id: "short", kind: "travel", actor: "ana", span: "Nos vamos", routeId: "shortcut" },
+    { id: "door", kind: "travel", actor: "ana", span: "Nos vamos", routeId: "side_door",
+      fallbackFor: { intentId: "short", onRejection: ["combat_restriction"] } },
+  ], ["rejected", "not_chosen"]);
+  const sibling = pending(40, [{ id: "in", kind: "travel", actor: "ana", span: "Nos vamos", destinationId: "inside" }], ["rejected"]);
+  const carried: TurnPlanIntent = { id: "handoff-travel_ana", kind: "travel", actor: "ana", span: "Nos vamos",
+    routeId: "side_door", destinationId: "inside" };
+
+  assert.equal(heldTripTime(state, ctx.sessionId, [declared, fallback, sibling], [carried])?.minutes, 12);
+  assert.equal(heldTripTime(state, ctx.sessionId, [declared, sibling], [{ ...carried, routeId: "enter_travel" }])?.minutes, 40);
 });
 
 test("trip time carried from an earlier turn passes only if the party sets out, even when someone rests", (t) => {

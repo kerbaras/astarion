@@ -471,6 +471,15 @@ export function withheldTripTime({ intents, tableActions }: TurnPlan, results: r
   return results.some(({ kind, status }) => (kind === "travel" || kind === "rest") && status === "applied") ? undefined : passTime;
 }
 
+/** Trip time held back by the newest pending plan that declared one of these departures by the same actor and route. */
+export function heldTripTime(state: Projection, sessionId: string, plans: readonly DeparturePlan[],
+  departures: readonly TurnPlanIntent[]) {
+  const held = (traveler: TurnPlanIntent) => departures.some(({ actor, routeId }) => traveler.actor === actor
+    && (traveler.routeId ?? openTravelRoute(state, sessionId, traveler)?.id) === routeId);
+  return [...plans].reverse().filter((entry) => departureTravelers(state, sessionId, entry).some(held))
+    .map(({ plan, results }) => withheldTripTime(plan, results)).find(Boolean);
+}
+
 export function completedConditionalDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
   plans: readonly DeparturePlan[], since?: { seq: number; turn: number }): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
