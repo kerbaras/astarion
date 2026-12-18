@@ -265,10 +265,10 @@ test("the Brain is instructed to treat chat as onroll unless it is explicitly ma
   assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["intent", "ooc"]);
 });
 
-test("an offroll example does not require a skill intent", async (t) => {
+for (const span of ["offroll: Un ejemplo. Uso Curar sobre Bea.", "Una duda. Offroll: Un ejemplo. Uso Curar sobre Bea."])
+test(`an offroll example does not require a skill intent: ${span}`, async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
-  const span = "offroll: Un ejemplo. Uso Curar sobre Bea.";
   let attempts = 0;
   const planned = await planTurn({
     async generate() {

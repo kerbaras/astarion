@@ -1515,7 +1515,6 @@ function declaredActionProblem(
   clarification: ClarificationDraft | undefined,
   selectedSpan: (intent: TurnPlanIntent) => string | undefined,
 ) {
-  const onrollInputs = inputs.filter(({ text }) => !/^\s*offroll(?![\p{L}\p{M}\p{N}_])/iu.test(text));
   const textBySeat = new Map<string, string[]>();
   for (const { seat, text } of inputs) {
     const texts = textBySeat.get(seat) ?? [];
@@ -1524,7 +1523,10 @@ function declaredActionProblem(
   }
   const retracting = new Set([...textBySeat].filter(([, texts]) => hasRetractionCue(texts.join("\n"), scene))
     .map(([seat]) => seat));
-  const declarations = onrollInputs.map((input) => ({ ...input, actions: explicitDeclarations(input.text, scene) }));
+  const offrollMarker = /(?:^|(?<=[.!;…\n]))\s*offroll(?![\p{L}\p{M}\p{N}_])/iu;
+  const declarations = inputs.map((input) => ({
+    ...input, actions: explicitDeclarations(input.text.slice(0, offrollMarker.exec(input.text)?.index), scene),
+  }));
   const freshActors = new Set(declarations.filter(({ carriedOver, actions }) => !carriedOver && actions.length)
     .map(({ seat }) => seat));
   for (const intent of intents) {
@@ -1534,7 +1536,7 @@ function declaredActionProblem(
     }
     if (intent.kind !== "support") continue;
     const span = declarationWords(intent.span);
-    const actorInputs = inputs.filter(({ seat }) => seat === intent.actor);
+    const actorInputs = declarations.filter(({ seat }) => seat === intent.actor);
     const sources = freshActors.has(intent.actor) ? actorInputs.filter(({ carriedOver }) => !carriedOver) : actorInputs;
     if (!span || (!selectedSpan(intent) && !sources.some(({ text }) => declarationContains(text, intent.span)))
         || explicitDeclarations(intent.span, scene).length) {
