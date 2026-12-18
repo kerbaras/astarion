@@ -57,10 +57,7 @@ function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { typ
   const scene = projectScene(state, sessionId);
   if (!world || !scene) return [];
   const unpaid = world.topology.jobRewards?.filter(({ id }) => !state.world.quests.has(`job_reward_${id}`)) ?? [];
-  const dealDone = (id: string) => {
-    const route = world.topology.routes.find((candidate) => candidate.id === id);
-    return route?.method === "social" && dealStruck(world.npcs.get(route.npcId), sessionId, route.offerId);
-  };
+  const dealDone = (id: string) => socialDealDone(state, sessionId, id);
   const payable = unpaid.filter(({ npcId }) => {
     const npc = scene.npcs.get(npcId);
     return npc && npc.disposition !== DEFEATED_DISPOSITION;
@@ -70,6 +67,30 @@ function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { typ
   if (!job) return [];
   const party = presentHeroes(state, sessionId).filter((id) => actorIds?.includes(id));
   return payReward(state, jobRewardQuestId(job.id), party, cause.sourceId, recipientLabel(job.npcId), job.amount, job.proof);
+}
+
+export type JobClaim = { commands: Command[] } | { refusal: "unknown" | "paid" | "absent" | "unfinished" };
+
+/** A hero claims a job's pay from its payer: paid now when the job is done in canon, else the reason it is not. */
+export function claimJobReward(state: Projection, sessionId: string, jobId: string, presenterId: string,
+  recipientLabel: (npcId: string) => string): JobClaim {
+  const world = state.sceneWorld;
+  const job = world?.topology.jobRewards?.find(({ id }) => id === jobId);
+  if (!world || !job) return { refusal: "unknown" };
+  if (state.world.quests.has(jobRewardQuestId(job.id))) return { refusal: "paid" };
+  const payer = projectScene(state, sessionId)?.npcs.get(job.npcId);
+  if (!payer || payer.disposition === DEFEATED_DISPOSITION) return { refusal: "absent" };
+  const walked = world.visits.get(sessionId)?.some(({ routeId }) => routeId !== undefined && job.routeIds.includes(routeId));
+  if (!walked && !job.routeIds.some((id) => socialDealDone(state, sessionId, id))) return { refusal: "unfinished" };
+  const commands = payReward(state, jobRewardQuestId(job.id), presentHeroes(state, sessionId), presenterId,
+    recipientLabel(job.npcId), job.amount, job.proof);
+  return commands.length ? { commands } : { refusal: "absent" };
+}
+
+function socialDealDone(state: Projection, sessionId: string, routeId: string) {
+  const world = state.sceneWorld;
+  const route = world?.topology.routes.find((candidate) => candidate.id === routeId);
+  return route?.method === "social" && dealStruck(world!.npcs.get(route.npcId), sessionId, route.offerId);
 }
 
 export function recordTravel(travel: Extract<Command, { type: "travel" }>, key: string, read: () => Projection,

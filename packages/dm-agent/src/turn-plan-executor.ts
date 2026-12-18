@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "./narration-audio.js";
 import { isDeepStrictEqual } from "node:util";
-import { arrivalSceneId, bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -27,7 +27,7 @@ import { citesPublicRules } from "./rules-manual.js";
 import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
-import { recordTravel } from "./terminal-reward.js";
+import { claimJobReward, recordTravel } from "./terminal-reward.js";
 import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, npcLeads, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
@@ -688,6 +688,7 @@ export function executeTurnPlan(
       const intent = plan.intents.find(({ id }) => id === waiting.intentId);
       if (intent) waiting.eventSeqs.push(...systemCheckEffects(intent, resumedEvent, stateAfterAnswer,
         context.sessionId, recordIdempotent).map(({ seq }) => seq));
+      if (intent) Object.assign(waiting, theftAfter(intent, waiting, resumedEvent, () => replay(store.read(), ruleset), recordIdempotent));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), ruleset), context.sessionId);
       waiting.eventSeqs.push(...regrouped.map(({ seq }) => seq));
@@ -1716,6 +1717,59 @@ function adjudicateIntent(
         };
       }
 
+      case "buy": {
+        const npc = scene && intent.npcId ? scene.npcs.get(intent.npcId) : undefined;
+        if (!scene || !npc || npc.disposition === DEFEATED) {
+          return { result: reject(intent, "invalid_target", "Ese vendedor no está presente en esta escena.", state, sessionId) };
+        }
+        if (inCombat) return { result: reject(intent, "combat_restriction", "No se puede comerciar durante un combate.", state, sessionId) };
+        const seller = npcName(npc.id, npc.name);
+        const ware = state.sceneWorld?.npcs.get(npc.id)?.wares?.find(({ id }) => id === intent.wareId);
+        if (!ware) {
+          return { result: reject(intent, "invalid_source", "Ese PNJ no vende esa mercancía.", state, sessionId,
+            `no encuentra eso entre lo que vende ${seller}`) };
+        }
+        const quantity = intent.quantity ?? 1;
+        const coins = state.party.get(intent.actor)?.inventory.get("coins") ?? 0;
+        const previous = recordIdempotent.previous(intent.id, "buy");
+        if (!previous && coins < ware.price * quantity) {
+          return { result: reject(intent, "missing_item", "No alcanzan las monedas.", state, sessionId,
+            `no puede pagar ${quantity > 1 ? `${quantity} × ${ware.name}` : ware.name}: cuesta ${ware.price * quantity} po y tiene ${coins} po`) };
+        }
+        const event = previous ?? recordIdempotent({ type: "buy_ware", sceneId: scene.id, npcId: npc.id, playerId: intent.actor,
+          wareId: ware.id, quantity, cause: { sourceId: intent.actor } }, intent.id, "buy");
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [event.seq],
+          summary: `Compra ${ware.name} por ${ware.price * quantity} po.`, spentAction: false } };
+      }
+
+      case "claim_reward": {
+        if (!scene || !intent.jobId) {
+          return { result: reject(intent, "invalid_target", "No hay una escena activa para cobrar.", state, sessionId) };
+        }
+        if (inCombat) return { result: reject(intent, "combat_restriction", "No se cobra un encargo durante un combate.", state, sessionId) };
+        const job = state.sceneWorld?.topology.jobRewards?.find(({ id }) => id === intent.jobId);
+        const payer = job && (state.sceneWorld?.npcs.get(job.npcId));
+        const payerName = payer ? npcName(payer.id, payer.name) : "nadie";
+        const previous = recordIdempotent.previous(intent.id, "claim-0");
+        const claim = previous ? undefined
+          : claimJobReward(state, sessionId, intent.jobId, intent.actor, (id) => npcName(id, state.sceneWorld?.npcs.get(id)?.name ?? id));
+        if (claim && "refusal" in claim) {
+          const obstacle = {
+            unknown: "no tiene un encargo con paga que reclamar por eso",
+            paid: `no cobra de nuevo, porque ${payerName} ya pagó ese encargo`,
+            absent: `no puede cobrar acá, porque ${payerName} no está presente para pagar`,
+            unfinished: `no cobra todavía, porque ${payerName} paga cuando el encargo quede cumplido${job ? ` y le presenten ${job.proof}` : ""}, y todavía no lo está`,
+          }[claim.refusal];
+          return { result: reject(intent, claim.refusal === "unknown" ? "invalid_source" : "rule_rejected",
+            `Encargo ${intent.jobId}: ${claim.refusal}.`, state, sessionId, obstacle) };
+        }
+        const eventSeqs: number[] = [];
+        if (claim) for (const [index, command] of claim.commands.entries()) eventSeqs.push(recordIdempotent(command, intent.id, `claim-${index}`).seq);
+        else for (let index = 0, event = previous; event; event = recordIdempotent.previous(intent.id, `claim-${++index}`)) eventSeqs.push(event.seq);
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
+          summary: `${payerName} paga el encargo.`, spentAction: false } };
+      }
+
       case "talk": {
         if (!scene) {
           return { result: reject(intent, "invalid_target", "No hay una escena activa para dialogar.", state, sessionId) };
@@ -2142,9 +2196,17 @@ function adjudicateIntent(
         if (!intent.improvisation || intent.improvisation.id.startsWith(recallPresetPrefix)) {
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
+        if (intent.steal) {
+          const victim = scene && intent.targetId ? scene.npcs.get(intent.targetId) : undefined;
+          if (!victim || victim.disposition === DEFEATED) {
+            return { result: reject(intent, "invalid_target", "No hay a quién quitarle eso en esta escena.", state, sessionId) };
+          }
+        }
         const improvisation = toImprovisation(freeExplorationImprovisation(intent, state, sessionId) && !intent.targetId
           ? { ...intent.improvisation, target: "self" } : intent.improvisation, intent.span, true);
-        return adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+        const acted = adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+        const event = acted.result.status === "applied" ? recordIdempotent.previous(intent.id, "act") : undefined;
+        return event ? { ...acted, result: theftAfter(intent, acted.result, event, read, recordIdempotent) } : acted;
       }
 
       case "skill": {
@@ -2377,6 +2439,24 @@ function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentRes
     intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
     eventSeqs: events.map(({ seq }) => seq), summary: summarizeRuleOutcome(events[0]), spentAction: false,
   };
+}
+
+/** A successful theft hands the thief what the NPC carries, or notes that it carried nothing. */
+function theftAfter(intent: TurnPlanIntent, result: IntentResult, event: CanonEvent, read: () => Projection,
+  record: IntentRecorder): IntentResult {
+  if (!intent.steal || !intent.targetId || event.type !== "rule_resolved" || event.payload.action !== "improvise") return result;
+  const outcome = event.payload.outcome as { kind?: string; check?: { success: boolean } | null };
+  if (outcome.kind !== "acted" || outcome.check?.success === false) return result;
+  const previous = record.previous(intent.id, "steal");
+  if (previous) return { ...result, eventSeqs: [...new Set([...result.eventSeqs, previous.seq])] };
+  const state = read();
+  const scene = projectScene(state, event.sessionId);
+  if (!scene || !state.sceneWorld || !npcPurse(state.sceneWorld, event.sessionId, scene.id, intent.targetId).length) {
+    return { ...result, stoleNothingFrom: intent.targetId };
+  }
+  const robbed = record({ type: "steal_from_npc", sceneId: scene.id, npcId: intent.targetId, playerId: intent.actor,
+    cause: { sourceId: intent.actor } }, intent.id, "steal");
+  return { ...result, eventSeqs: [...result.eventSeqs, robbed.seq] };
 }
 
 function systemCheckEffects(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,

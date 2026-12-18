@@ -3778,6 +3778,96 @@ test("a paid job reads as closed in the Brain's context when the party returns t
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
 });
 
+function economyKit() {
+  const kit = sluiceKit();
+  const topology = kit.kit.topologies[0];
+  for (const route of topology.routes.filter(({ id }) => id === "enter_travel" || id === "talk")) route.crossing = "El grupo vuelve con el plano.";
+  topology.jobRewards = [{ id: "survey", routeIds: ["enter_travel", "talk"], npcId: "harbormaster", amount: 25, proof: "el plano" }];
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "harbormaster", name: "Capitana", archetype: "Mercader", offers: [],
+    wares: [{ id: "racion", name: "ración de viaje", price: 2 }, { id: "soga", name: "soga de cáñamo", price: 1 }] });
+  topology.scenes[0].npcIds.push("harbormaster");
+  topology.scenes[1].npcIds.push("harbormaster");
+  return kit;
+}
+
+const outcomeText = (store: SqliteCanonLog, ctx: { sessionId: string }, execution: PlanExecutionResult) =>
+  renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId,
+    execution, delivered: [] }));
+
+test("a hero buys a ware at its kit price from their own coins, and hears the price when short", (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, economyKit());
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 5 }, ctx);
+  const merchant = buildPlanContext(state(), store.read(), ctx.sessionId, []).scene?.npcs.find(({ id }) => id === "harbormaster");
+  assert.deepEqual(merchant?.wares, [{ id: "racion", name: "ración de viaje", price: 2 }, { id: "soga", name: "soga de cáñamo", price: 1 }]);
+  assert.equal(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "ana")?.coins, 5);
+
+  const bought = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "racion", quantity: 2 }, "Le compro dos raciones");
+  assert.equal(bought.results[0].status, "applied", JSON.stringify(bought.results[0].rejection));
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 1);
+  assert.equal(state().party.get("ana")?.inventory.get("racion"), 2);
+  assert.match(outcomeText(store, ctx, bought), /Ana le compra ración de viaje × 2 a mercader y paga 4 po\./);
+
+  const short = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "racion" }, "Y otra ración");
+  assert.equal(short.results[0].rejection?.code, "missing_item");
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 1);
+  assert.match(outcomeText(store, ctx, short), /no puede pagar ración de viaje: cuesta 2 po y tiene 1 po/);
+  assert.throws(() => store.record({ type: "buy_ware", sceneId: "yard", npcId: "harbormaster", playerId: "ana", wareId: "racion",
+    quantity: 1, cause: { sourceId: "ana" } }, ctx), /Not enough coins/);
+});
+
+test("claiming a job's pay tells the table why while it is unfinished, then pays it once it is done in canon", (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, economyKit());
+  const early = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "Le muestro un plano falso y le pido la paga");
+  assert.equal(early.results[0].status, "rejected");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
+  assert.match(outcomeText(store, ctx, early), /Ana: no cobra todavía, porque mercader paga cuando el encargo quede cumplido y le presenten el plano, y todavía no lo está\./);
+
+  const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" }, "Le demostramos que el dique está firme");
+  assert.equal(deal.results[0].status, "applied", JSON.stringify(deal.results[0].rejection));
+  const paid = play("bea", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "Le damos el plano a la capitana");
+  assert.equal(paid.results[0].status, "applied", JSON.stringify(paid.results[0].rejection));
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 12);
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 13);
+  assert.match(outcomeText(store, ctx, paid), /Bea presenta el plano; .* paga 25 po: 12 po para cada integrante y 1 po más para Bea\./);
+
+  const again = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "¿Y nuestra paga?");
+  assert.match(outcomeText(store, ctx, again), /no cobra de nuevo, porque mercader ya pagó ese encargo/);
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+});
+
+test("a successful theft hands the thief what the NPC carries, after a manual roll too", (t) => {
+  const kit = economyKit();
+  kit.kit.npcs.find(({ id }) => id === "harbormaster")!.loot = [{ kind: "coins", amount: 30 }];
+  const { store, ctx, state } = combatTable(t, 12, kit);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq, inputs: [{ seat: "bea", text: "Le arranco la bolsa de oro" }],
+    intents: [{ id: "i1", actor: "bea", span: "Le arranco la bolsa de oro", kind: "improvise", targetId: "harbormaster", steal: true,
+      improvisation: { id: "arrancar_la_bolsa", name: "Arrancar la bolsa", target: "any", roll: "check", stat: "FUE", difficulty: "media" } }],
+  };
+  const asked = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.ok(asked.pendingRoll);
+  const done = executeTurnPlan(plan, store, ctx, { manualRolls: true, existingResults: asked.results,
+    resumedRoll: { rollId: asked.pendingRoll.rollId, answer: { faces: [20] } } });
+  assert.equal(done.results[0].status, "applied");
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 30);
+  assert.match(outcomeText(store, ctx, done), /Bea le quita a mercader lo que lleva encima: 30 monedas\./);
+
+  const twice = executeTurnPlan({ ...plan, turn: 2, sequence: store.read().at(-1)!.seq,
+    intents: [{ ...plan.intents[0], improvisation: { id: "arrancar_la_bolsa", name: "Arrancar la bolsa", target: "any", roll: "none" } }],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 30);
+  assert.equal(twice.results[0].stoleNothingFrom, "harbormaster");
+});
+
+test("a theft that succeeds on an NPC carrying nothing tells the table so", (t) => {
+  const { store, ctx, play } = combatTable(t, 12, economyKit());
+  const robbed = play("ana", { kind: "improvise", targetId: "harbormaster", steal: true,
+    improvisation: { id: "vaciar_bolsillos", name: "Vaciarle los bolsillos", target: "any", roll: "none" } }, "Le vacío los bolsillos");
+  assert.equal(robbed.results[0].stoleNothingFrom, "harbormaster");
+  assert.equal(store.read().some(({ type }) => type === "npc_robbed"), false);
+  assert.match(outcomeText(store, ctx, robbed), /Ana no encuentra monedas ni nada de valor encima de mercader\./);
+});
+
 test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
   const { store, ctx, rules } = combatTable(t);
   const plan = (turn: number, actor: string, text: string): TurnPlan => ({
