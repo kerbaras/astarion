@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Dice } from "../../dice.js";
-import type { JsonValue, Ruleset, SystemContext } from "../../ruleset.js";
+import type { JsonValue, Ruleset, SystemContext, SystemSheet } from "../../ruleset.js";
 import { ACTION_ATTRIBUTES, actions, ATTRIBUTES, EFFECTS, HARM_LEVELS, HARM_SLOTS } from "./schemas.js";
 import type { ActionRating, Attribute, Clock, Effect, Scoundrel } from "./schemas.js";
 
@@ -198,12 +198,76 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
   }
 }
 
+const starters = {
+  guerrero: { playbook: "Cutter", actions: { skirmish: 2, command: 1 } },
+  asesino: { playbook: "Lurk", actions: { prowl: 2, finesse: 1 } },
+  mago: { playbook: "Whisper", actions: { attune: 2, study: 1 } },
+  sanador: { playbook: "Leech", actions: { tinker: 2, wreck: 1 } },
+} satisfies Record<string, { playbook: string; actions: Partial<Record<ActionRating, number>> }>;
+
+const harmLabels = { lesser: "Daño leve", moderate: "Daño moderado", severe: "Daño grave" };
+const actionRatings = Object.keys(ACTION_ATTRIBUTES) as ActionRating[];
+
+function hostedSheet(scoundrel: Scoundrel): SystemSheet {
+  const inactive = scoundrel.dead || scoundrel.retired;
+  return {
+    id: scoundrel.id, name: scoundrel.name, kind: "character", job: scoundrel.playbook ?? "Canalla", level: 0,
+    hp: inactive ? 0 : 1, maxHp: 1, defense: 0, defenseLabel: "", inspiration: 0, dead: scoundrel.dead,
+    showVitals: false,
+    attributes: actionRatings.map((label) => ({ label, value: scoundrel.actions[label] ?? 0, detail: ACTION_ATTRIBUTES[label] })),
+    facts: HARM_LEVELS.map((level) => ({ label: harmLabels[level], value: scoundrel.harm[level].join(", ") || "—" })),
+    resources: [
+      { label: "Estrés", remaining: scoundrel.stress, max: scoundrel.stressMax },
+      { label: "Trauma", remaining: scoundrel.trauma, max: MAX_TRAUMA },
+      { label: "Armadura", remaining: scoundrel.armor - scoundrel.armorUsed, max: scoundrel.armor },
+    ],
+    conditions: scoundrel.retired ? ["Retirado"] : scoundrel.dead ? ["Muerto"] : [],
+    actions: actionRatings,
+  };
+}
+
 export const bladesRuleset = {
   id: "blades-in-the-dark",
   version: "1.0.0",
   resolve,
   system: {
     defaultChecks: { natural20Passes: false, inspirationCap: 0 },
+    table: {
+      label: "Blades in the Dark",
+      instructions: "Para una acción arriesgada usá kind:check o kind:skill con action_roll. Elegí la acción, posición y efecto según la ficción. Usá harm para registrar una herida que la ficción ya establece y que no se resiste. No abras iniciativa: incluso los enfrentamientos se resuelven con reservas de d6.",
+      die: 6,
+      actions: { action_roll: actions.action_roll, resistance_roll: actions.resistance_roll,
+        use_armor: actions.use_armor, harm: actions.harm, indulge_vice: actions.indulge_vice, recover: actions.recover },
+      sheets: (state) => Object.values(bladesState(state.systemState ?? null).scoundrels).map(hostedSheet),
+      starterAction: "create_scoundrel",
+      starter(id, name, role) {
+        const template = get<Record<string, JsonValue>>(starters, role) ?? starters.guerrero;
+        return { scoundrel: { id, name, ...template } };
+      },
+      prepare(_state, _actorId, _action, { targetId: _targetId, ...args }) {
+        return args;
+      },
+      describeRoll(action, outcome) {
+        const roll = (outcome as { roll?: PoolRoll }).roll;
+        if (!roll) return;
+        const results = { critical: "crítico", success: "éxito", partial: "éxito con complicación", failure: "fallo" };
+        return { label: action, faces: roll.faces, kept: roll.highest, result: results[roll.result] };
+      },
+      actionSucceeded(action, outcome) {
+        if (action !== "action_roll") return;
+        const roll = (outcome as { roll?: PoolRoll }).roll;
+        return roll && roll.result !== "failure";
+      },
+      describeOutcome(action, outcome, actorName) {
+        if (action !== "action_roll") return;
+        switch ((outcome as { roll?: PoolRoll }).roll?.result) {
+          case "critical": return `${actorName} consigue lo que intentaba con un efecto mayor`;
+          case "success": return `${actorName} consigue lo que intentaba`;
+          case "partial": return `${actorName} consigue lo que intentaba, pero hay una complicación`;
+          case "failure": return `${actorName} no consigue lo que intentaba`;
+        }
+      },
+    },
     reduce(event, context) {
       if (event.type !== "rule_resolved") return context.state;
       const { scoundrels, clocks } = bladesState(context.state);

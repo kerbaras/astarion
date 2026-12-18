@@ -384,6 +384,10 @@ export function lintAdventureKit(kit: Kit): string[] {
       }
       const paths = objective.routeIds.flatMap((routeId) =>
         reference(routes, routeId, objectiveOwner, `route in topology ${id}:`) ? [routes.get(routeId)!] : []);
+      if (objective.routePolicy === "any") {
+        if (!paths.some(({ id }) => playableRoutes.has(id))) issues.push(`${objectiveOwner} needs a playable path`);
+        continue;
+      }
       const alternatives = new Set(objective.routeIds);
       const hasPath = (methods: Route["method"][], combatAllowed: boolean) => {
         const candidates = paths.filter((route) => methods.includes(route.method));

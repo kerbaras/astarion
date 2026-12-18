@@ -210,11 +210,17 @@ export function tableRollResults(events: readonly CanonEvent[], after: number, s
     if (event.type === "rule_resolved" && system) {
       if (event.seq <= after) return [];
       const { action, args } = event.payload;
+      const actor = typeof args.actorId === "string" ? names.get(args.actorId) ?? args.actorId : "";
+      const custom = system.describeRoll?.(action, event.payload.outcome);
+      if (custom) {
+        const { label, faces, kept, result } = custom;
+        return [{ seq: event.seq, ...line(`${actor} · ${label}: ${kept} → ${result}`,
+          ...(system.die ? [{ count: faces.length, sides: system.die, faces, total: kept }] : [])) }];
+      }
       const outcome = event.payload.outcome as { roll?: { faces: number[]; face: number; total: number }; success?: boolean; hit?: boolean; total?: number; amount?: number };
       if (!outcome.roll) return [];
       const { face, total } = outcome.roll;
       const faces = outcome.roll.faces ?? [face];
-      const actor = typeof args.actorId === "string" ? names.get(args.actorId) ?? args.actorId : "";
       const result = action === "attack" ? (outcome.hit ? `impacto, ${outcome.total ?? outcome.amount ?? "—"} daño` : "fallo")
         : outcome.success === undefined ? "" : outcome.success ? "éxito" : "fallo";
       return [{ seq: event.seq, ...line(`${actor} · ${action}: ${total}${result && ` → ${result}`}`,

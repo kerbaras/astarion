@@ -13,8 +13,9 @@ export function tableSystemSheet(hero: SystemSheet & { systemLabel: string }): S
     defense: hero.defense, stats: { FUE: 0, AGI: 0, PER: 0, VIT: 0, INT: 0 },
     skills: [],
     abilities: [], inventory: { weapons: [], armor: [], consumables: [], coins: 0 },
-    conditions: hero.conditions, down: hero.hp === 0,
-    system: { label: hero.systemLabel, defenseLabel: hero.defenseLabel, attributes: hero.attributes, facts: hero.facts, resources: hero.resources },
+    conditions: hero.conditions, down: hero.showVitals !== false && hero.hp === 0,
+    system: { label: hero.systemLabel, defenseLabel: hero.defenseLabel, showVitals: hero.showVitals,
+      attributes: hero.attributes, facts: hero.facts, resources: hero.resources },
   };
 }
 

@@ -33,6 +33,23 @@ function canonDemoRun(seed: number) {
   return { log, record, travel, deal, transition, scene };
 }
 
+test("Ink and Iron cannot reach the theft ending until the ledger is taken", () => {
+  const kit: CampaignPackageV2 = JSON.parse(readFileSync(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url), "utf8"));
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    log.initialize(kit, 42, context);
+    log.record({ type: "resolve_rule", action: "create_scoundrel", args: { scoundrel: { id: "ana", name: "Ana" } } }, context);
+    log.record({ type: "set_sheet", playerId: "ana", sheet: { id: "ana", name: "Ana", job: "asesino" } }, context);
+    log.record({ type: "enter_scene", sceneId: "printworks", cause }, context);
+    const escape = () => log.record({ type: "travel", sceneId: "printworks", routeId: "alley_route", actorIds: ["ana"], cause }, context);
+    assert.throws(escape, /Feature window has not reached a final state/);
+    assert.equal(objectiveOutcome(log.project(), context.sessionId), undefined);
+    log.record({ type: "transition_feature", sceneId: "printworks", featureId: "window", transitionId: "take_ledger", cause }, context);
+    escape();
+    assert.equal(objectiveOutcome(log.project(), context.sessionId)?.achieved, true);
+  } finally { log.close(); }
+});
+
 test("dry sluice: authored social and stealth routes open from committed deals and Features, and the finale records the objective", () => {
   const run = canonDemoRun(2);
   try {

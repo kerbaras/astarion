@@ -1590,6 +1590,7 @@ function declaredActionProblem(
   scene: PlanContext["scene"],
   clarification: ClarificationDraft | undefined,
   selectedSpan: (intent: TurnPlanIntent) => string | undefined,
+  system: ReturnType<typeof systemTable>,
 ) {
   const textBySeat = new Map<string, string[]>();
   for (const { seat, text } of inputs) {
@@ -1619,8 +1620,14 @@ function declaredActionProblem(
   for (const { seat, actions, carriedOver } of declarations) {
     if (retracting.has(seat) || (carriedOver && freshActors.has(seat))) continue;
     for (const action of actions) {
+      const feature = action.kind === "interact" ? scene?.features.find(({ id }) => id === action.featureId) : undefined;
+      const systemTransition = system?.actionSucceeded && feature && feature.zone === undefined
+        && feature.transitions.some(({ id, from }) => id === action.id && from === feature.state);
       const matches = (intent: TurnPlanIntent) => intent.actor === seat && (
         (action.featureMatch === "prefix" && intent.kind === "improvise" && declarationContains(action.span, intent.span))
+        || (systemTransition && intent.systemAction && Object.hasOwn(system.actions, intent.systemAction.action)
+          && (intent.kind === "check" || intent.kind === "skill")
+          && intent.featureId === action.featureId && intent.transitionId === action.id && declarationContains(action.span, intent.span))
         || (intent.kind === action.kind && (intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
             : intent.featureId === action.featureId && intent.transitionId === action.id)));
@@ -2258,8 +2265,8 @@ export async function planTurn(
   const system = systemTable(params.state.run.ruleset);
   const rulesInstructions = system
     ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
-      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId. El primer ataque a una criatura de escena abre el combate; no asumas que impactó.
-- ${system.instructions}\n`)
+      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId.${system.turn ? " El primer ataque a una criatura de escena abre el combate; no asumas que impactó." : ""}
+- ${system.instructions}${system.actionSucceeded ? "\n- Si una prueba ya incluye realizar una transición disponible de un feature sin zone ni requiresCheck, poné featureId y transitionId en el mismo intent de la prueba. No agregues otro interact para hacer esa misma acción; el motor aplica la transición solo si la prueba logra su objetivo." : ""}\n`)
     : plannerInstructions;
   const instructions = (brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions) + (assets.length
     ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
@@ -2368,7 +2375,7 @@ export async function planTurn(
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
-            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan));
+            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan, system));
       }
     }
     if (parsed.success && !problem) {

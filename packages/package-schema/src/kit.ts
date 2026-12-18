@@ -121,6 +121,7 @@ const objectiveRequirementSchema = z.discriminatedUnion("type", [
 ]);
 const objectiveSchema = z.strictObject({
   ...identified, topologyId: idSchema, goal: text, routeIds: ids,
+  routePolicy: z.literal("any").optional(),
   requires: z.array(objectiveRequirementSchema).optional(),
 });
 

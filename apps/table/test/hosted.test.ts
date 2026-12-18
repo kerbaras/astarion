@@ -11,6 +11,8 @@ import { Feed } from "../src/ui/Feed";
 import { RollCard } from "../src/ui/RollCard";
 import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
 import { Table } from "../src/ui/Table";
+import { SheetPanel } from "../src/ui/Panels";
+import { Vitals } from "../src/ui/Vitals";
 import * as tableHooks from "../src/hooks/useTable";
 
 const game = "game_" + "a".repeat(32);
@@ -26,6 +28,32 @@ const deadline = 1730000000000;
 afterEach(() => vi.useRealTimers());
 
 describe("Hosted Mesa", () => {
+  it("renders a hosted Blades sheet without hit points or defense", () => {
+    const state = hostedState();
+    state.panels.character = {
+      id: seat.playerId, name: seat.name, kind: "character", job: "Lurk", level: 0, hp: 1, maxHp: 1,
+      defense: 0, defenseLabel: "", inspiration: 0, dead: false, caido: false, zone: "cuerpo_a_cuerpo",
+      systemLabel: "Blades in the Dark", showVitals: false,
+      attributes: [{ label: "prowl", value: 2, detail: "prowess" }], actions: ["prowl"], conditions: [],
+      facts: [{ label: "Daño leve", value: "Magullado" }],
+      resources: [{ label: "Estrés", remaining: 2, max: 9 }, { label: "Trauma", remaining: 0, max: 4 }],
+    };
+    const view = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId)
+      .reduce(applyTableEvent, emptyTable);
+    const sheet = view.sheets[seat.playerId];
+    const onInfo = vi.fn();
+    const html = renderToStaticMarkup(createElement(SheetPanel, { sheet, onInfo, onRoll: vi.fn(), onUse: vi.fn(), party: [], seats: [] }));
+    expect(html).toContain("Blades in the Dark");
+    expect(html).toContain('stat-value">2</span><span class="stat-id">PROWL');
+    expect(html).toContain("Magullado");
+    expect(html).toContain("Estrés: 2/9");
+    expect(html).toContain("Trauma: 0/4");
+    expect(html).not.toContain("Puntos de vida");
+    const vitals = renderToStaticMarkup(createElement(Vitals, { sheet, speaking: false, onInfo }));
+    expect(vitals).toContain("Lurk");
+    expect(vitals).not.toMatch(/def-chip|Puntos de vida|Nivel/);
+  });
+
   it("collects shown assets for reconnecting seats and spotlights a live reveal just once", () => {
     const state = hostedState();
     state.handouts = [{ id: "map", kind: "map", title: "El Bosque", src: "/handouts/map.svg", seq: 12, presented: true }];

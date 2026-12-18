@@ -97,7 +97,7 @@ function describeHero(state: Projection, target: string) {
     const ratio = down ? 0 : sheet.hp / Math.max(sheet.maxHp, 1);
     return {
       kind: "hero", name: sheet.name, job: sheet.job, ...("weapon" in sheet && { weapon: sheet.weapon, armor: sheet.armor }),
-      health: HEALTH.find(([cap]) => ratio <= cap)![1],
+      ...("showVitals" in sheet && sheet.showVitals === false ? { facts: sheet.facts } : { health: HEALTH.find(([cap]) => ratio <= cap)![1] }),
       conditions: sheet.conditions.map((condition) => typeof condition === "string" ? condition : condition.kind),
     };
   }

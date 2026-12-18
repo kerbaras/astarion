@@ -597,7 +597,8 @@ export class MultiplayerGame {
     const setup = { sessionId: this.id, actor: !seatId && this.#settings.seatInvites ? "shared-seat" : "setup" };
     const table = systemTable(replay(this.#store.read()).run.ruleset);
     if (table) {
-      this.#store.record({ type: "resolve_rule", action: "create_character", args: table.starter(playerId, displayName, job) }, setup);
+      this.#store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
+        args: table.starter(playerId, displayName, job) }, setup);
       this.#store.record({ type: "set_sheet", playerId, sheet: { id: playerId, name: displayName, job } }, setup);
       this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job });
       this.#seen.set(playerId, Date.now());
