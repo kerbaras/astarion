@@ -10,12 +10,12 @@ export const freshDeath = () => ({ successes: 0, failures: 0, stable: false, dea
 
 export function has(actor: Character, ...conditions: Condition[]): boolean {
   return conditions.some((condition) =>
-    (condition === "unconscious" && actor.hp === 0)
+    (condition === "unconscious" && actor.hp === 0 && !conditionImmune(actor, condition))
     || (actor.conditions.includes(condition) && !(condition === "poisoned" && actor.conditions.includes("petrified"))));
 }
 
 export function conditionImmune(actor: Character, condition: Condition): boolean {
-  return actor.conditionImmunities.includes(condition) || (condition === "poisoned" && has(actor, "petrified"));
+  return actor.conditionImmunities.includes(condition) || (condition === "poisoned" && actor.conditions.includes("petrified"));
 }
 
 export function incapacitated(actor: Character): boolean {
@@ -60,7 +60,7 @@ export function applyDamage(actor: Character, components: Damage[], magical: boo
       target.death.stable = false;
       target.death.failures = Math.min(3, target.death.failures + (critical ? 2 : 1));
       target.death.dead = target.death.failures === 3;
-    } else if (!has(target, "prone")) {
+    } else if (has(target, "unconscious") && !has(target, "prone") && !conditionImmune(target, "prone")) {
       target.conditions = [...target.conditions, "prone"];
     }
   }

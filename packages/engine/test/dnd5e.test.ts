@@ -96,6 +96,19 @@ test("dropping to 0 HP knocks a surviving combatant unconscious and prone until 
   assert.equal(has(actor(), "prone"), true);
 });
 
+test("dropping to 0 HP respects prone and unconscious immunities", (t) => {
+  for (const immunity of ["prone", "unconscious"]) {
+    const { ada, rule, actor } = game(t);
+    ada({ hp: 5, conditionImmunities: [immunity] });
+    rule("damage", { targetId: "ada", damage: [{ type: "bludgeoning", amount: 5 }] });
+    assert.equal(actor().hp, 0);
+    assert.equal(has(actor(), "unconscious"), immunity !== "unconscious");
+    assert.equal(has(actor(), "prone"), false);
+    rule("heal", { targetId: "ada", amount: 1 });
+    assert.equal(has(actor(), "prone"), false);
+  }
+});
+
 test("5e short and long rests manage hit dice, slots and recharge pools", (t) => {
   const { ada, rule, actor } = game(t);
   ada({ level: 4, hp: 5, hitDice: [{ sides: 8, max: 4, remaining: 3 }], spellSlots: { "2": { max: 2, remaining: 2 } },
