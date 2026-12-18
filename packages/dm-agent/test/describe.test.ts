@@ -63,7 +63,7 @@ function kit(): CampaignPackageV2 {
 const ana: CharacterSheet = {
   id: "ana", name: "Ana", job: "mago", gender: "femenino", weapon: "baston", armor: "ninguna",
   stats: { INT: 3, PER: 2, AGI: 1, VIT: 0, FUE: -1 }, trainedSkills: ["investigar"], jobSkills: [],
-  level: 1, xp: 0, hp: 4, maxHp: 10, mp: 10, maxMp: 10,
+  level: 1, xp: 0, hp: 3, maxHp: 10, mp: 10, maxMp: 10,
   inventory: { weapons: ["baston"], armors: [], coins: 5, consumables: { pocion_vida: 1, pocion_mana: 0 } },
   conditions: [], caido: false, zone: "cerca",
   deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
