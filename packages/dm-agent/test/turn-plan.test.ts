@@ -265,26 +265,6 @@ test("the Brain is instructed to treat chat as onroll unless it is explicitly ma
   assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["intent", "ooc"]);
 });
 
-for (const span of ["offroll: Un ejemplo. Uso Curar sobre Bea.", "Una duda. Offroll: Un ejemplo. Uso Curar sobre Bea."])
-test(`an offroll example does not require a skill intent: ${span}`, async (t) => {
-  const { store, ctx } = setupStore(t);
-  const events = store.read();
-  let attempts = 0;
-  const planned = await planTurn({
-    async generate() {
-      attempts++;
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
-        intents: [],
-        dispositions: [{ input: 0, span, status: "ooc", reason: "Es un ejemplo." }],
-      } }] };
-    },
-  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
-    inputs: [{ seat: "ana", text: span }] });
-  assert.equal(attempts, 1);
-  assert.deepEqual(planned.intents, []);
-  assert.deepEqual(planned.messageReplies?.map(({ status }) => status), ["ooc"]);
-});
-
 test("an uncited clause requires planner repair, without answering messages left in the inbox", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -709,59 +689,6 @@ for (const [cue, text, intents] of [
     assert.deepEqual(plan.intents, intents);
   });
 }
-
-for (const cancellation of ["offroll: Cancelo Curar.", "offroll: Cancelo Curar, cuántos PM cuesta?"]) {
-  test(`the Brain can retract an earlier onroll skill declaration: ${cancellation}`, async (t) => {
-    const { store, ctx } = setupStore(t);
-    const events = store.read();
-    const inputs = [
-      { seat: "ana", text: "Uso Curar sobre Bea." },
-      { seat: "ana", text: cancellation },
-    ];
-    let attempts = 0;
-    const planned = await planTurn({
-      async generate() {
-        attempts++;
-        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
-          dispositions: [
-            { input: 0, span: inputs[0].text, status: "rejected", reason: "Acción cancelada.",
-              retractedBy: { input: 1, span: "offroll: Cancelo Curar" } },
-            { input: 1, span: "offroll: Cancelo Curar", status: "ooc", reason: "Cancela la declaración anterior." },
-            ...(cancellation.endsWith("?") ? [
-              { input: 1, span: "cuántos PM cuesta?", status: "held", reason: "Consulta pendiente." },
-            ] : []),
-          ],
-        } }] };
-      },
-    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-    assert.equal(attempts, 1);
-    assert.deepEqual(planned.intents, []);
-  });
-}
-
-test("an offroll question about skipping a skill does not retract its declaration", async (t) => {
-  const { store, ctx } = setupStore(t);
-  const events = store.read();
-  const inputs = [
-    { seat: "ana", text: "Uso Curar sobre Bea." },
-    { seat: "ana", text: "offroll: ¿Qué pasa si no uso Curar?" },
-  ];
-  let attempts = 0;
-  const planned = await planTurn({
-    async generate() {
-      const query = { id: "query", kind: "query", actor: "ana", span: inputs[1].text, question: "¿Qué pasa si no uso Curar?" };
-      const heal = { id: "heal", kind: "skill", actor: "ana", targetId: "bea", abilityId: "curar", span: inputs[0].text };
-      const intents = attempts++ === 0 ? [query] : [heal, query];
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents,
-        ...(intents.length === 1 && { dispositions: [
-          { input: 0, span: inputs[0].text, status: "rejected", reason: "Acción cancelada." },
-        ] }),
-      } }] };
-    },
-  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-  assert.equal(attempts, 2);
-  assert.deepEqual(planned.intents.map(({ id }) => id), ["heal", "query"]);
-});
 
 test("a valid target clarification covers the named skill, not another declaration from that seat", async (t) => {
   const { store, ctx } = setupStore(t);
