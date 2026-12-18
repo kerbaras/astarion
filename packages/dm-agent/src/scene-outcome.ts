@@ -2695,7 +2695,7 @@ function namesHero(text: string, name: string, publicNames: readonly string[]): 
 
 function addressing(name: string, text: string, properNames: readonly string[]): string {
   const first = text.match(/^\p{L}+/u)?.[0] ?? "";
-  const namesOther = properNames.some((known) => known !== name && mentionsPhrase(text.split(/[,.;:]/u)[0], known));
+  const namesOther = properNames.some((known) => known !== name && text.startsWith(known) && !/\p{L}/u.test(text[known.length] ?? ""));
   if (!namesOther && /^\p{Lu}\p{L}{2,}$/u.test(first) && name.split(/\s+/u).includes(first)) return name + text.slice(first.length);
   const proper = properNames.some((known) => known.split(/\s+/u).includes(first));
   return `${name}, ${proper ? text : text[0].toLowerCase() + text.slice(1)}`;

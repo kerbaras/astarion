@@ -469,7 +469,8 @@ test("a callout keeps the player's delivery and a reply owed to a hero is not pu
   const execution = executeTurnPlan({
     ...plan(store, 2, intents),
     replyAnswers: [{ id: "m1:0:38", messageId: "m1", turn: 1, seat: "ana", span: asked, answer },
-      { id: "m1:39:52", messageId: "m1", turn: 1, seat: "ana", span: "¿Quién vino?", answer: "Ana Vidal llegó primero." }],
+      { id: "m1:39:52", messageId: "m1", turn: 1, seat: "ana", span: "¿Quién vino?", answer: "Ana Vidal llegó primero." },
+      { id: "m1:53:66", messageId: "m1", turn: 1, seat: "ana", span: "¿Y yo?", answer: "Ana llegó con Bea." }],
   }, store, ctx, { manualRolls: false });
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
@@ -483,6 +484,7 @@ test("a callout keeps the player's delivery and a reply owed to a hero is not pu
     shared.beats.map(({ fact }) => fact).join(" | "));
   assert.ok(shared.beats.some(({ fact }) => fact === "Ana Robles, Ana Vidal llegó primero."),
     shared.beats.map(({ fact }) => fact).join(" | "));
+  assert.ok(shared.beats.some(({ fact }) => fact === "Ana Robles llegó con Bea."), shared.beats.map(({ fact }) => fact).join(" | "));
   const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
   assert.ok(narration.text.includes(`Bea le dice a Ana Robles: «${teasing}»`), narration.text);
   assert.doesNotMatch(narration.text, /grit/u);
