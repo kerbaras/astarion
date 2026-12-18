@@ -290,7 +290,10 @@ export type NarratorCue = z.infer<typeof narratorCueSchema>;
 
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
-  dispositions: z.array(dispositionSchema.extend({ input: z.int().nonnegative() })).optional(),
+  dispositions: z.array(dispositionSchema.extend({
+    input: z.int().nonnegative(),
+    retractedBy: z.strictObject({ input: z.int().nonnegative(), span: dispositionSchema.shape.span }).optional(),
+  })).optional(),
   replyAnswers: z.array(replyAnswerSchema).max(24).optional(),
   declarations: z.array(z.union([z.strictObject({
     actor: idSchema,
@@ -460,6 +463,7 @@ Reglas estrictas:
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
+- Si un jugador cancela explícitamente una acción onroll en un fragmento offroll, usá una disposición "rejected" con el input y span exactos de la acción, y retractedBy con el índice y fragmento literal de la cancelación offroll del mismo jugador. Una pregunta hipotética o un ejemplo no cancela la acción.
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
 - owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. No uses esas citas como fuente de intents.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
@@ -1544,25 +1548,26 @@ function hasRetractionCue(text: string, scene: PlanContext["scene"]): boolean {
   return false;
 }
 
+const offrollMarker = /(?:^|(?<=[.!;…\n]))\s*offroll(?![\p{L}\p{M}\p{N}_])/iu;
+
 function declaredActionProblem(
   inputs: readonly TurnPlan["inputs"][number][],
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
   clarification: ClarificationDraft | undefined,
   selectedSpan: (intent: TurnPlanIntent) => string | undefined,
+  retractions: ReadonlyMap<TurnPlan["inputs"][number], readonly string[]>,
 ) {
-  const offrollMarker = /(?:^|(?<=[.!;…\n]))\s*offroll(?![\p{L}\p{M}\p{N}_])/iu;
   const textBySeat = new Map<string, string[]>();
   const declarations = inputs.map((input) => {
     const { seat, text } = input;
-    const marker = offrollMarker.exec(text)?.index;
-    const onroll = text.slice(0, marker);
-    const offrollStatements = marker === undefined ? "" : text.slice(marker)
-      .replace(/¿[^?]*\?/gu, " ").replace(/[^.!;…\n]*\?/gu, " ");
+    const onroll = text.slice(0, offrollMarker.exec(text)?.index);
     const texts = textBySeat.get(seat) ?? [];
-    texts.push(onroll + offrollStatements);
+    texts.push(onroll);
     textBySeat.set(seat, texts);
-    return { ...input, actions: explicitDeclarations(onroll, scene) };
+    return { ...input, text: onroll, actions: explicitDeclarations(onroll, scene)
+      .filter(({ span }) => !retractions.get(input)?.some((cited) =>
+        cited.replace(/[.!;…]+$/u, "").trimEnd() === span.trim())) };
   });
   const retracting = new Set([...textBySeat].filter(([, texts]) => hasRetractionCue(texts.join("\n"), scene))
     .map(([seat]) => seat));
@@ -1730,7 +1735,7 @@ function inputCoverage(
       }
     }
     coveredWords += countCoveredWords();
-    coveredDispositions.push(...explicit.map(({ input: _input, ...entry }) => ({ seat, ...entry })));
+    coveredDispositions.push(...explicit.map(({ span, status, reason }) => ({ seat, span, status, reason })));
     const hasCoverage = covered.includes(1);
     for (let start = 0; start < text.length;) {
       const value = covered[start];
@@ -2296,12 +2301,29 @@ export async function planTurn(
         problem = "Cada disposición debe citar un fragmento literal de su propio mensaje consumido.";
       } else {
         const beatInputs = consumedInputIds?.length ? consumedInputs : params.inputs;
+        const retractions = new Map<TurnPlan["inputs"][number], string[]>();
+        for (const { input, span, status, retractedBy } of dispositions ?? []) {
+          if (!retractedBy) continue;
+          const source = params.inputs[input];
+          const correction = params.inputs[retractedBy.input];
+          const marker = correction && offrollMarker.exec(correction.text);
+          if (status !== "rejected" || !marker || correction.seat !== source.seat
+            || retractedBy.input < input || !consumedInputs.includes(correction)
+            || !correction.text.slice(marker.index).includes(retractedBy.span)
+            || (retractedBy.input === input && !source.text.slice(0, marker.index).includes(span))) {
+            problem = "retractedBy debe citar una cancelación offroll posterior del mismo jugador en un mensaje consumido.";
+            break;
+          }
+          const spans = retractions.get(source) ?? [];
+          spans.push(span);
+          retractions.set(source, spans);
+        }
         const hasLiteralSource: LiteralIntentSource = (intent, span = intent.span) =>
           beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(span))
           || selectedSpan(intent)?.includes(span) === true;
         const deferredCheer = intents.some(({ kind }) => kind === "travel") && consumedInputIds?.length
           && params.inputs.some(({ id, text }) => id !== undefined && isTravelCheer(text) && !consumedInputIds.includes(id));
-        problem = (clarification
+        problem ??= (clarification
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
           ?? (normalizedIntents.some((intent) => intent.kind === "pass_turn" && !hasLiteralSource(intent))
@@ -2319,7 +2341,7 @@ export async function planTurn(
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
-            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan));
+            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan, retractions));
       }
     }
     if (parsed.success && !problem) {

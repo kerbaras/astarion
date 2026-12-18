@@ -710,28 +710,34 @@ for (const [cue, text, intents] of [
   });
 }
 
-test("an offroll cancellation can retract an earlier onroll skill declaration", async (t) => {
-  const { store, ctx } = setupStore(t);
-  const events = store.read();
-  const inputs = [
-    { seat: "ana", text: "Uso Curar sobre Bea." },
-    { seat: "ana", text: "offroll: Cancelo Curar." },
-  ];
-  let attempts = 0;
-  const planned = await planTurn({
-    async generate() {
-      attempts++;
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
-        dispositions: [
-          { input: 0, span: inputs[0].text, status: "rejected", reason: "Acción cancelada." },
-          { input: 1, span: inputs[1].text, status: "ooc", reason: "Cancela la declaración anterior." },
-        ],
-      } }] };
-    },
-  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-  assert.equal(attempts, 1);
-  assert.deepEqual(planned.intents, []);
-});
+for (const cancellation of ["offroll: Cancelo Curar.", "offroll: Cancelo Curar, cuántos PM cuesta?"]) {
+  test(`the Brain can retract an earlier onroll skill declaration: ${cancellation}`, async (t) => {
+    const { store, ctx } = setupStore(t);
+    const events = store.read();
+    const inputs = [
+      { seat: "ana", text: "Uso Curar sobre Bea." },
+      { seat: "ana", text: cancellation },
+    ];
+    let attempts = 0;
+    const planned = await planTurn({
+      async generate() {
+        attempts++;
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
+          dispositions: [
+            { input: 0, span: inputs[0].text, status: "rejected", reason: "Acción cancelada.",
+              retractedBy: { input: 1, span: "offroll: Cancelo Curar" } },
+            { input: 1, span: "offroll: Cancelo Curar", status: "ooc", reason: "Cancela la declaración anterior." },
+            ...(cancellation.endsWith("?") ? [
+              { input: 1, span: "cuántos PM cuesta?", status: "held", reason: "Consulta pendiente." },
+            ] : []),
+          ],
+        } }] };
+      },
+    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+    assert.equal(attempts, 1);
+    assert.deepEqual(planned.intents, []);
+  });
+}
 
 test("an offroll question about skipping a skill does not retract its declaration", async (t) => {
   const { store, ctx } = setupStore(t);
