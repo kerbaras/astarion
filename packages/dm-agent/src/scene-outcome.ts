@@ -7,6 +7,7 @@ import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { IN_FICTION_CORRECTION, retractsOnAir } from "./guard.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
 import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
@@ -2611,6 +2612,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push("Evitá la voz de sistema: contá lo que ven, oyen o dicen en la escena.");
     }
     if (/(?:^|\n)\s*(?:[-*•]\s|\d+[.)]\s)/u.test(text)) problems.push("No presentes respuestas en una lista.");
+    if (retractsOnAir(text)) problems.push(IN_FICTION_CORRECTION);
     if (/\bno te puedo confirmar\b/iu.test(text)) problems.push("Nombrá en voz del PNJ qué dice la fuente y qué dato concreto no aclara.");
     if (/\bya est[aá] acordado\b/iu.test(text)) problems.push("Evitá la muletilla «Ya está acordado»");
     if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");
