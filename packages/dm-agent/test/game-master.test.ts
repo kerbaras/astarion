@@ -8,10 +8,11 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { createGameMasterContextSystem, tableKnowledge } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTranscript, NarratorContextRequest, StorytellerState } from "../src/context-system.js";
 import type { DmModel, Tool } from "../src/model.js";
-import { DmTracer } from "../src/observability.js";
+import { DmTracer, observeGeneration } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
+import { narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { PlanContext, TurnPlan } from "../src/turn-plan.js";
 
@@ -95,6 +96,73 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   const leaked = await system.buildNarratorContext(narratorRequest(4));
   assert.ok(!JSON.stringify(leaked).includes(hidden), "hidden canon never reaches the narrator");
   assert.ok(!JSON.stringify(leaked.messages ?? []).includes("gameMasterCue"));
+});
+
+test("the Narrator voices a Game Master beat from public direction and scene context, and traces a repair", async (t) => {
+  const { state, events, hidden } = setup(t);
+  const storyteller: StorytellerState = {
+    version: 1, lastUpdatedSeq: state.seq,
+    gmBrief: { activeGoals: [], openThreads: [], worldMotion: ["El reloj secreto del Director."], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "Sostené el silencio después de la pregunta.", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [{ id: "private", trigger: "Apertura", secret: hidden }] },
+  };
+  const transcript: ContextTranscript = {
+    enteredAt: 2,
+    narration: [
+      { cursor: 1, seq: 1, text: "El camino se perdió entre los árboles." },
+      { cursor: 2, seq: 2, text: "La lluvia repica sobre la piedra." },
+      { cursor: 3, seq: 2, text: "Mensaje privado.", recipients: ["ana"] },
+    ],
+    players: [{ afterNarration: 2, afterRoll: 2, playerId: "ana", text: "¿Hay alguien ahí?" }],
+    rolls: [{ seq: 2, text: "Ana sacó 14 en Percepción." }],
+    names: new Map([["ana", "Ana"]]),
+    publishedSummary: "Ana buscó refugio y decidió seguir el camino.",
+  };
+  const prompts: { system: string; lines: string[] }[] = [];
+  const model: DmModel = {
+    async generate() { assert.fail("narration must use the dedicated model"); },
+    narrator: { generate: observeGeneration("fake", "voice", {}, async (system, messages) => {
+      const lines = messages.flatMap((message) => message.role === "user" ? [message.text] : []);
+      prompts.push({ system, lines });
+      if (prompts.length === 1) return { text: "No es un borrador JSON." };
+      return { text: JSON.stringify({ ambience: null, segments: [], callback: null, invitation: "Ana, ¿qué hacés ahora?" }) };
+    }) },
+  };
+  const contextSystem = createGameMasterContextSystem({ sessionId, model, savedState: storyteller });
+  const turnPlan = { ...plan(2, { focus: "Dejá espacio para Ana.", spotlight: ["ana"], pacing: "linger" }), sequence: state.seq };
+  contextSystem.onPlan?.(turnPlan);
+  const traces: TurnTrace[] = [];
+  const text = await new DmTracer((trace) => { traces.push(trace); }).turn(sessionId, "turn-2", async () => {
+    const narration = await narrateTurnOutcome(model, {
+      sessionId, state, events, transcript, contextSystem,
+      execution: { plan: turnPlan, results: [], committedSeqs: [] },
+    });
+    assert.equal(narration.fallback, false);
+    return narration.text;
+  });
+
+  assert.equal(text, "Ana, ¿qué hacés ahora?");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0].system, /no la nombres, digas ni parafrasees como nota de dirección/u);
+  const [facts, scene, story, cue] = prompts[0].lines.map((line) => JSON.parse(line));
+  assert.ok(facts.invitation, "the agent receives the sealed outcome");
+  assert.deepEqual(scene, {
+    previousScenesSummary: transcript.publishedSummary,
+    currentSceneMessages: [
+      { speaker: "DM", text: "La lluvia repica sobre la piedra." },
+      { speaker: "Ana", text: "¿Hay alguien ahí?" },
+    ],
+    currentSceneRolls: ["Ana sacó 14 en Percepción."],
+  });
+  assert.equal(story.storytellerDirection.storyBeat, storyteller.narratorBrief.storyBeat);
+  assert.deepEqual(cue.gameMasterCue, { focus: "Dejá espacio para Ana.", spotlight: ["Ana"], pacing: "linger" });
+  const input = JSON.stringify(prompts);
+  for (const secret of [hidden, "El reloj secreto del Director.", "Mensaje privado."]) assert.ok(!input.includes(secret));
+  assert.deepEqual(prompts[1].lines.slice(0, 4), prompts[0].lines, "repair uses the same public evidence");
+  const observations = traces[0].observations;
+  assert.deepEqual(observations.filter(({ name }) => name === "narrator.draft")
+    .map(({ input, failed }) => [input, failed]), [[{ attempt: 1 }, true], [{ attempt: 2 }, false]]);
+  assert.deepEqual(observations.filter(({ kind }) => kind === "generation").map(({ name }) => name), ["narrator", "narrator"]);
 });
 
 test("chime-ins hear the Game Master's public ambience first, and the cue survives a save", (t) => {

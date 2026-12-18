@@ -1,5 +1,6 @@
-import { locationExits, routeBlocker } from "@astarion/engine";
+import { locationExits, navigationExitOpen, projectScene, routeBlocker } from "@astarion/engine";
 import type { CanonEvent, EntityState, Projection } from "@astarion/engine";
+import { idSchema } from "@astarion/package-schema";
 import type { KitConnection, SceneCondition } from "@astarion/package-schema";
 import { z } from "zod";
 import type {
@@ -62,18 +63,22 @@ export function partyLocationId(state: Projection, sessionId: string): string | 
   return sceneId ? atlasOf(state)?.sceneLocation.get(sceneId) : undefined;
 }
 
-function legsFrom(state: Projection, locationId: string): MapLeg[] {
-  return locationExits(state, locationId).map(({ connection, toLocationId, open }) => ({
-    connectionId: connection.id, kind: connection.kind, fromLocationId: locationId, toLocationId,
-    hours: connection.travelHours ?? DEFAULT_LEG_HOURS, open,
-    ...(connection.hidden && { hidden: true as const }),
-    ...(connection.requires?.length && { requires: connection.requires }),
-  }));
+function legsFrom(state: Projection, locationId: string, sessionId?: string): MapLeg[] {
+  return locationExits(state, locationId).map((exit) => {
+    const { connection, toLocationId, open } = exit;
+    return {
+      connectionId: connection.id, kind: connection.kind, fromLocationId: locationId, toLocationId,
+      hours: connection.travelHours ?? DEFAULT_LEG_HOURS,
+      open: sessionId === undefined ? open : navigationExitOpen(state, sessionId, exit),
+      ...(connection.hidden && { hidden: true as const }),
+      ...(connection.requires?.length && { requires: connection.requires }),
+    };
+  });
 }
 
 /** Fastest route by travel hours (fewest legs on ties); `openOnly` skips connections whose requirements fail. */
 export function findRoute(
-  state: Projection, fromLocationId: string, toLocationId: string, { openOnly }: { openOnly: boolean },
+  state: Projection, fromLocationId: string, toLocationId: string, { openOnly, sessionId }: { openOnly: boolean; sessionId?: string },
 ): MapRoute | undefined {
   const atlas = atlasOf(state);
   if (!atlas?.locations.has(fromLocationId) || !atlas.locations.has(toLocationId)) return undefined;
@@ -92,7 +97,7 @@ export function findRoute(
       return { locationIds: [fromLocationId, ...legs.map(({ toLocationId: id }) => id)], legs, hours };
     }
     done.add(current);
-    for (const leg of legsFrom(state, current)) {
+    for (const leg of legsFrom(state, current, sessionId)) {
       if ((openOnly && !leg.open) || done.has(leg.toLocationId)) continue;
       const known = best.get(leg.toLocationId);
       const next = { hours: hours + leg.hours, legs: [...legs, leg] };
@@ -263,6 +268,39 @@ const routeArgs = z.strictObject({
   toLocationId: z.string().min(1).optional().describe("Locación de destino."),
   routeId: z.string().min(1).optional().describe("O una salida de reachableExits que el grupo quiere tomar."),
 }).refine(({ toLocationId, routeId }) => Boolean(toLocationId) !== Boolean(routeId), "Indicá toLocationId o routeId, no ambos.");
+const navigateArgs = z.strictObject({
+  toLocationId: idSchema.optional().describe("Locación de destino."),
+  routeId: idSchema.optional().describe("Salida de reachableExits elegida por el grupo, en vez de toLocationId."),
+  entityId: idSchema.optional().describe("Entidad errante que se mueve. Omitilo para el grupo."),
+}).refine(({ toLocationId, routeId, entityId }) => Boolean(toLocationId) !== Boolean(routeId) && !(routeId && entityId),
+  "Indicá toLocationId o, solo para el grupo, routeId.");
+
+function proposeNavigation(state: Projection, sessionId: string, args: z.infer<typeof navigateArgs>) {
+  const { entityId, routeId } = args;
+  const world = state.sceneWorld;
+  if (!world) return { error: "Locación de destino desconocida." };
+  const exits = entityId ? [] : projectScene(state, sessionId)?.reachableExits.filter((route) => !routeBlocker(world, sessionId, route)) ?? [];
+  const chosen = routeId ? exits.find(({ id }) => id === routeId) : undefined;
+  if (routeId && !chosen) return { error: "No hay una salida de escena habilitada con ese id." };
+  const toLocationId = chosen ? world.atlas.sceneLocation.get(chosen.to) : args.toLocationId;
+  if (!toLocationId || !world.atlas.locations.has(toLocationId)) return { error: "Locación de destino desconocida." };
+  const fromLocationId = entityId ? world.atlas.entities.get(entityId)?.locationId : partyLocationId(state, sessionId);
+  if (!fromLocationId) return { error: entityId ? "Entidad errante desconocida." : "El grupo todavía no está en el mapa." };
+  if (fromLocationId === toLocationId) return { error: "Ya está en esa locación." };
+  if (!entityId && state.sessions.get(sessionId)?.combat) return { error: "El grupo no puede viajar durante un combate." };
+  const path = findRoute(state, fromLocationId, toLocationId, { openOnly: true, sessionId });
+  if (!path) return { error: "No hay un camino abierto al destino." };
+  const navigation = { fromLocationId, connectionIds: path.legs.map(({ connectionId }) => connectionId) };
+  if (entityId) return { entityMove: { entityId, locationId: toLocationId, navigation } };
+
+  const candidates = chosen ? [chosen] : exits.filter((route) => world.atlas.sceneLocation.get(route.to) === toLocationId);
+  if (candidates.length > 1) {
+    return { error: "Hay más de una salida habilitada; indicá la routeId que eligió el grupo.", routeIds: candidates.map(({ id }) => id) };
+  }
+  if (!candidates.length) return { error: "No hay una salida de escena habilitada a ese destino." };
+  return { travel: { kind: "travel", routeId: candidates[0].id, navigation } };
+}
+
 const askArgs = z.strictObject({
   question: z.string().trim().min(1).max(300).describe("La pregunta sobre el mapa, en tus palabras."),
 });
@@ -287,6 +325,7 @@ export const CARTOGRAPHER_SYSTEM = `Sos el Cartographer de una mesa de rol: cono
 export const CARTOGRAPHER_ADDENDUM = `Cartographer: conoce el mapa completo, los pasajes ocultos y dónde está cada entidad errante; es solo para vos, nunca para la mesa.
 - map_overview: dónde está el grupo, las salidas desde acá (open, hidden, requires) y a cuántas horas está cada entidad.
 - map_route: antes de proponer un travel, consultá la ruta a una locación o por una routeId: si está abierta, qué tramo falta y qué entidades encontraría o pasaría cerca. Si cruza una entidad, decidí vos cómo reacciona el mundo.
+- navigate: propone mover al grupo o a una entidad errante por el mapa. Si el grupo eligió una salida, usá su routeId en vez de toLocationId. Copiá travel en el intent de viaje que corresponda a la declaración del jugador, o entityMove en entityMoves con un reason breve. No mueve nada por sí solo; el motor valida al confirmar el plan. No copies los datos del mapa al narrador.
 - ask_cartographer: preguntas libres sobre el mapa; responde con hechos, no narra.
 Un pasaje o una entidad hidden no se nombra ante la mesa hasta que la ficción lo revele.`;
 
@@ -311,6 +350,13 @@ export function cartographerTools(model: Pick<DmModel, "generate">, request: Pic
         if (!from) return { error: "El grupo todavía no está en el mapa." };
         if (!state.sceneWorld?.atlas.locations.has(toLocationId!)) return { error: `Locación desconocida: ${toLocationId}` };
         return planRoute(state, from, toLocationId!);
+      }),
+    },
+    {
+      tool: { name: "navigate", description: "Propone mover al grupo o a una entidad errante a una locación por un camino abierto. No cambia canon.", parameters: jsonSchema(navigateArgs) },
+      execute: (args) => traced("navigate", args, () => {
+        const parsed = navigateArgs.safeParse(args);
+        return parsed.success ? proposeNavigation(state, sessionId, parsed.data) : { error: z.prettifyError(parsed.error) };
       }),
     },
     {
