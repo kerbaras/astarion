@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TableSource } from "../sources/source";
 import type { FeedEntry } from "../state/table";
+import { narrationGain } from "./narrationLoudness";
 
 type AudioCue = NonNullable<Extract<FeedEntry, { kind: "narration" }>["audio"]>;
 const MIC_ECHO_TAIL_MS = 250;
@@ -32,6 +33,7 @@ function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
     const clip = context.createBufferSource();
+    const level = context.createGain();
     const abort = () => {
       clip.stop();
       finish();
@@ -39,13 +41,15 @@ function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
     const finish = () => {
       signal.removeEventListener("abort", abort);
       clip.disconnect();
+      level.disconnect();
       resolve();
     };
     clip.buffer = buffer;
-    clip.connect(context.destination);
+    level.gain.value = narrationGain(buffer);
+    clip.connect(level).connect(context.destination);
     clip.onended = finish;
     try { clip.start(); }
-    catch (error) { clip.disconnect(); reject(error); return; }
+    catch (error) { clip.disconnect(); level.disconnect(); reject(error); return; }
     signal.addEventListener("abort", abort, { once: true });
   });
 }
