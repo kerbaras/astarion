@@ -56,6 +56,7 @@ export const actions = {
   action_roll: z.strictObject({
     ...actor, ...tickable, action: actionName, position: z.enum(POSITIONS), effect: z.enum(EFFECTS),
     push: z.enum(["dice", "effect"]).optional(), devilsBargain: z.literal(true).optional(), assistId: idSchema.optional(),
+    harmApplies: z.boolean().default(true),
   }).refine(({ actorId, assistId }) => actorId !== assistId, "A scoundrel cannot assist their own roll")
     .refine(({ push, devilsBargain }) => !(push === "dice" && devilsBargain), "Push for a die or take the Devil's Bargain, not both"),
   resistance_roll: z.strictObject({ ...actor, attribute, harm: harmInput.optional() }),

@@ -67,7 +67,12 @@ test("action rolls count assists, pushes and harm, scale effect and tick clocks"
     push: "effect", clockId: "vault" }, [5]);
   assert.deepEqual([hurt.effect, (hurt.roll as { dice: number }).dice, hurt.ticks], ["standard", 1, 2]);
   assert.equal(state().clocks.vault.filled, 5);
+  const unrelated = rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
+    harmApplies: false }, [5, 1]);
+  assert.deepEqual([unrelated.effect, (unrelated.roll as { dice: number }).dice], ["standard", 2]);
   rule("harm", { actorId: "vex", level: 3, description: "Shattered leg" });
+  assert.equal((rule("action_roll", { actorId: "vex", action: "command", position: "risky", effect: "standard",
+    harmApplies: false }, [4]).roll as { dice: number }).dice, 1);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "prowl", position: "risky", effect: "standard" }),
     /needs help to act with severe harm/);
   const zero = rule("action_roll", { actorId: "nyx", action: "wreck", position: "controlled", effect: "limited" }, [6, 2], "nyx");

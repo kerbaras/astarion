@@ -96,15 +96,16 @@ const healed = ({ moderate, severe }: Scoundrel["harm"]): Scoundrel["harm"] => (
 function actionRoll(input: z.infer<typeof actions.action_roll>, state: BladesState, dice: Dice) {
   let actor = active(state, input.actorId);
   const helper = input.assistId === undefined ? undefined : active(state, input.assistId);
-  if (actor.harm.severe.length && !helper) throw new Error(`${actor.id} needs help to act with severe harm`);
+  const hurt = (row: keyof Scoundrel["harm"]) => input.harmApplies && actor.harm[row].length > 0;
+  if (hurt("severe") && !helper) throw new Error(`${actor.id} needs help to act with severe harm`);
   const scoundrels: Scoundrel[] = [];
   let trauma = false;
   if (input.push) ({ scoundrel: actor, trauma } = stress(actor, 2));
   if (helper) scoundrels.push(stress(helper, 1).scoundrel);
   const pool = (actor.actions[input.action] ?? 0) + Number(Boolean(helper)) + Number(input.push === "dice")
-    + Number(Boolean(input.devilsBargain)) - Number(actor.harm.moderate.length > 0);
+    + Number(Boolean(input.devilsBargain)) - Number(hurt("moderate"));
   const roll = rollPool(dice, actor.id, input.action, pool);
-  const level = EFFECTS.indexOf(input.effect) + Number(input.push === "effect") - Number(actor.harm.lesser.length > 0)
+  const level = EFFECTS.indexOf(input.effect) + Number(input.push === "effect") - Number(hurt("lesser"))
     + Number(roll.result === "critical");
   const effect = EFFECTS[Math.max(0, Math.min(EFFECTS.length - 1, level))];
   const attribute = ACTION_ATTRIBUTES[input.action];
