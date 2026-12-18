@@ -6,9 +6,10 @@ export const attributeSchema = z.enum(ATTRIBUTES);
 const rating = z.int().min(0).max(10);
 const hp = z.int().min(0).max(9999);
 const modifier = z.int().min(-20).max(20);
+const traitId = idSchema.max(64);
 const skill = z.strictObject({ attribute: attributeSchema, rank: rating });
 const attack = z.strictObject({
-  skillId: idSchema.optional(),
+  skillId: traitId.optional(),
   attribute: attributeSchema.default("reflex"),
   bonus: modifier.default(0),
   damage: z.strictObject({
@@ -22,12 +23,12 @@ export const characterSchema = z.strictObject({
   id: idSchema.max(64), name: z.string().trim().min(1),
   kind: z.enum(["character", "monster"]).default("character"),
   attributes: z.record(attributeSchema, z.int().min(1).max(10)),
-  skills: z.record(idSchema, skill).default({}),
+  skills: z.record(traitId, skill).default({}),
   defense: z.int().min(0).max(40),
   armor: z.int().min(0).max(20).default(0),
   maxHp: hp.min(1),
   hp: hp.optional(),
-  attacks: z.record(idSchema, attack).default({}),
+  attacks: z.record(traitId, attack).default({}),
 }).superRefine((value, context) => {
   if (value.hp !== undefined && value.hp > value.maxHp) context.addIssue({ code: "custom", path: ["hp"], message: "HP exceeds maximum HP" });
   for (const [id, { skillId }] of Object.entries(value.attacks)) {
