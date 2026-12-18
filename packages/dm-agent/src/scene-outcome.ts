@@ -1199,7 +1199,8 @@ export function buildSceneOutcome(params: {
 }): SceneOutcome {
   const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance, onRepetition } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
-  const before = tableKnowledge(stateAt(state, events, execution.plan.sequence), sessionId);
+  const planState = stateAt(state, events, execution.plan.sequence);
+  const before = tableKnowledge(planState, sessionId);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
   const truceEnded = execution.combatSeqs?.some((seq) => {
     const event = bySeq.get(seq);
@@ -1698,6 +1699,13 @@ export function buildSceneOutcome(params: {
           ...(questionSource && { questions: [questionSource] }) }) });
         continue;
       }
+      const featureAnswer = () => {
+        const live = sceneQuestionAnswer(questionState, sessionId, question, questionState === state
+          ? knowledge : tableKnowledge(questionState, sessionId), intent.targetId);
+        return confirmed && live === sceneQuestionAnswer(planState, sessionId, question, tableKnowledge(planState, sessionId),
+          intent.targetId)
+          ? undefined : live;
+      };
       const rule = availableCheck && check.skill ? SKILL_LABELS[check.skill] : check?.stat;
       const distinguishGlance = availableCheck && check.stat !== "PER" && /\bpercepci[oó]n\b/iu.test(question);
       const direct = reader && publicFinding(observed?.fact, knowledge)
@@ -1706,8 +1714,7 @@ export function buildSceneOutcome(params: {
           ? distinguishGlance
             ? `Una ojeada no alcanza para saber qué es; ${nameOf(result.actor)} ${firstCrossing ? "podía intentar identificarla antes de salir" : "puede intentar identificarla"} con ${rule}`
             : `${nameOf(result.actor)} ${firstCrossing ? "podía intentarlo antes de salir, con" : "puede intentarlo con"} una prueba de ${rule}`
-          : confirmed && result.questionSequence === execution.plan.sequence ? undefined : sceneQuestionAnswer(questionState, sessionId, question, questionState === state
-            ? knowledge : tableKnowledge(questionState, sessionId), intent.targetId);
+          : featureAnswer();
       if (direct || reason || confirmed) {
         sceneReply(direct);
         continue;
