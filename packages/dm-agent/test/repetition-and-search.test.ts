@@ -393,7 +393,7 @@ test("planTurn catches an empty standalone observe search with one nudge and let
   assert.match(narratorPrompt, /ninguna puerta secreta/iu, "live narrator payload must include the ruled-out search finding");
 });
 
-test("planTurn nudges once when an improvised information check has no finding to reveal on success", async (t) => {
+test("planTurn nudges once when an improvised information check, even one a question links to, has no finding", async (t) => {
   const { store, ctx } = setupTemple(t);
   const span = "Examino las paredes buscando marcas";
   const critiques: PlanCritique[] = [];
@@ -412,7 +412,8 @@ test("planTurn nudges once when an improvised information check has no finding t
             declarations: [],
             intents: [{ id: "search", kind: "improvise", actor: "ana", span, improvisation: attempt === 0
               ? improvisation
-              : { ...improvisation, finding: "Las paredes tienen marcas de hollín a la altura de una antorcha." } }],
+              : { ...improvisation, finding: "Las paredes tienen marcas de hollín a la altura de una antorcha." } },
+            { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué marcas hay?", findingFromIntentId: "search" }],
           },
         }],
       };
@@ -423,7 +424,7 @@ test("planTurn nudges once when an improvised information check has no finding t
     sessionId: ctx.sessionId,
     state: store.project(),
     events: store.read(),
-    inputs: [{ seat: "ana", text: `${span}.` }],
+    inputs: [{ seat: "ana", text: `${span}. ¿Qué marcas hay?` }],
     onCritique: (critique) => critiques.push(critique),
   });
 

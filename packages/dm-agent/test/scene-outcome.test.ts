@@ -7303,13 +7303,14 @@ for (const face of [2, 16]) {
 }
 
 for (const face of [2, 16]) {
-  test(`a passed improvised Perception check tells its concrete finding and keeps it known (d20=${face})`, (t) => {
+  test(`a passed improvised Perception check answers its linked question with the finding and keeps it known (d20=${face})`, (t) => {
     const { store, ctx } = setup(t);
     const fact = "Hay rasguños frescos de ganzúa alrededor del cerrojo";
     const proposal = plan(store, 1, [
       { id: "look", kind: "improvise", actor: "ana", span: "Miro con atención el cerrojo de la puerta",
         improvisation: { id: "mirar_cerrojo", name: "Examinar el cerrojo", target: "self", roll: "check", stat: "PER",
           skill: "percibir", difficulty: "media", finding: fact } },
+      { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué tiene el cerrojo?", findingFromIntentId: "look" },
     ]);
     const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
     assert.ok(pending.pendingRoll);
@@ -7319,7 +7320,7 @@ for (const face of [2, 16]) {
     const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
     const known = buildPlanContext(replay(events, d20Ruleset), events, ctx.sessionId, []).scene?.knownFindings;
     if (face === 16) {
-      assert.match(renderSceneOutcome(outcome), /rasguños frescos de ganzúa/iu);
+      assert.equal(renderSceneOutcome(outcome).match(/rasguños frescos de ganzúa/giu)?.length, 1);
       assert.deepEqual(known?.map(({ fact: knownFact }) => knownFact), [fact]);
     } else {
       assert.doesNotMatch(renderSceneOutcome(outcome), /rasguños/iu);
