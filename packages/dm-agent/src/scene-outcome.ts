@@ -9,12 +9,12 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
-import { deliveryCues } from "./narration-audio.js";
+import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
-import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -523,7 +523,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
       const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
       const invented = entry.kind === "invention" && event.type === "table_result_revealed"
-        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
+        ? [...world!.tables.effects.values()].find((effect) => "rollSeq" in effect && effect.rollSeq === rollSeq)?.effect.text : undefined;
       const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
         : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
       return told ? beat(told, { confirmedResult: told }) : undefined;
@@ -532,9 +532,18 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "effect_ended": {
       const effect = event.type === "effect_applied" ? world?.tables.effects.get(`effect-${event.seq}`)
         : world?.tables.effects.get(event.payload.effectId);
-      const roll = effect && world?.tables.rolls.get(effect.rollSeq);
-      if (!effect || !roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      if (!effect) return undefined;
       const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
+      if ("source" in effect) {
+        if (mode === "recall") return undefined;
+        const applied = stateAt(state, events, effect.appliedSeq);
+        const atEvent = stateAt(state, events, event.seq);
+        if (!agentEffectTargetIsPublic(applied, sessionId, effect) || !agentEffectTargetIsPublic(atEvent, sessionId, effect)
+          || !tableKnowledge(atEvent, sessionId).isPublicTranscriptText(fact)) return undefined;
+      } else {
+        const roll = world?.tables.rolls.get(effect.rollSeq);
+        if (!roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      }
       return beat(fact, { confirmedResult: fact });
     }
     case "location_scene_changed": {
@@ -2257,6 +2266,48 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
   ].filter(Boolean).join(" ");
 }
 
+/** Deterministic speech segments for fallback narration, keeping narrator and NPC voices distinct. */
+export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[] {
+  const speech: SpokenSegment[] = [];
+  const narrate = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const last = speech.at(-1);
+    if (last && !last.npcId && last.text.length + 1 + trimmed.length <= 1_500) last.text += ` ${trimmed}`;
+    else speech.push({ text: trimmed });
+  };
+  const motif = outcome.motifs[0];
+  if (motif) narrate(sentence(motif.text));
+  for (const beat of outcome.beats) {
+    if (beat.quote && beat.npcId) {
+      const quoted = `«${beat.quote}»`;
+      const quoteStart = beat.fact.indexOf(quoted);
+      const quoteEnd = quoteStart >= 0 ? quoteStart + quoted.length : -1;
+      const factLead = quoteStart > 0 ? beat.fact.slice(0, quoteStart).trim() : "";
+      if (factLead) narrate(factLead);
+      else if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
+      else if (replySpeaker(beat)) narrate(`${replySpeaker(beat)}:`);
+      const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(beat.quote)
+        ? beat.quote + beat.crossingQuote.trailingPunctuation : beat.quote;
+      speech.push({ text: spokenQuote, npcId: beat.npcId });
+      const trailing = quoteEnd >= 0 ? beat.fact.slice(quoteEnd).trim() : "";
+      if (trailing) narrate(trailing);
+      else if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
+    } else if (beat.fact) {
+      narrate(beat.fact);
+    }
+    for (const cost of beat.clueAtCost?.cost ?? []) narrate(cost);
+    if (beat.frame) narrate(beat.frame);
+    if (beat.alternatives?.length) narrate(`Alternativas: ${beat.alternatives.join("; ")}.`);
+  }
+  const invitation = outcome.invitation;
+  if (invitation) {
+    const prompt = invitationPrompt(invitation);
+    narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
+  }
+  return splitSpokenSegments(speech);
+}
+
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.stayPromptKeys ?? [])];
 }
@@ -2618,7 +2669,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: prose.join(" "), speech };
+  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
 }
 
 function mentionsPhrase(text: string, phrase: string): boolean {
