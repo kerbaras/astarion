@@ -2234,15 +2234,12 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
     const question = pending.length > 1 ? "¿Se quedan o van con el grupo?" : "¿Te quedás o vas con el grupo?";
     return { invitation: { question, addressedTo, choices: [] }, stayPromptKeys: pending.map(({ key }) => key) };
   }
-  const split = execution.results.filter(({ rejection }) => rejection?.code === "party_split");
-  const destinations = new Set(split.map(({ intentId }) => {
-    const travel = execution.plan.intents.find(({ id }) => id === intentId);
-    return travel && travelDestination(state, travel);
-  }));
-  const [held] = split;
-  const [destination] = destinations;
+  const held = execution.results.find(({ rejection }) => rejection?.code === "party_split");
+  const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
+  const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
-  const name = destinations.size === 1 && knowledge.sceneName(destination);
+  const sameDestination = (held.rejection.destinationIds ?? []).every((id) => id === destination);
+  const name = sameDestination && knowledge.sceneName(destination);
   const question = name ? `¿Por dónde van hacia ${name}?` : "¿Por dónde siguen?";
   return { invitation: { question, choices: [...held.rejection.alternatives.map(knowledge.routeText), "Quedarse y seguir acá"] } };
 }

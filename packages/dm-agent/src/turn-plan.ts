@@ -396,6 +396,8 @@ export type IntentRejection = {
   obstacle?: string;
   routeId?: string;
   vetoIds?: string[];
+  /** Scene each alternative leads to, in the order of `alternatives`. */
+  destinationIds?: string[];
 };
 
 export type IntentResult = {

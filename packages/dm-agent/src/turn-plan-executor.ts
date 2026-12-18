@@ -1165,6 +1165,7 @@ function partyDeparture(
       message: `rumbo a ${sceneName(destination)}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
       alternatives: [`Ir con ${leader} hacia ${sceneName(destination)}`,
         ...[...conflicts].map(([actor, to]) => `Ir con ${sheets.get(actor)!.name} hacia ${sceneName(to)}`)],
+      destinationIds: [destination, ...conflicts.values()],
     },
     spentAction: false,
   };
