@@ -349,6 +349,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
               auditRequest = false;
               return;
             }
+            // A poll released by shutdown closes its connection, or the client's next poll would keep the host open.
+            if (stopping.signal.aborted) response.shouldKeepAlive = false;
           }
           return send(response, 200, state);
         }

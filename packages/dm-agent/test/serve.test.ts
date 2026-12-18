@@ -581,8 +581,10 @@ test("hosted state polls with a version are held until the seat's view changes",
   await delay(200);
   const closing = Date.now();
   const stopped = stop();
-  assert.equal((await pending).status, 200);
+  const released = await pending;
+  assert.equal(released.status, 200);
   assert.ok(Date.now() - closing < 500, "closing the host releases held polls");
+  assert.equal(released.headers.get("connection"), "close", "a released poll does not keep its connection open");
   await stopped;
 });
 
