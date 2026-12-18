@@ -10,7 +10,9 @@ export type GameMasterMemory = {
   close(): Promise<void>;
 };
 
-export function createLongQdrantGameMasterContextSystem(options: QdrantOptions): DmContextSystemFactory {
+export type LongQdrantOptions = QdrantOptions & { contextWindowTokens?: number };
+
+export function createLongQdrantGameMasterContextSystem(options: LongQdrantOptions): DmContextSystemFactory {
   const createMemory = createQdrantMemory(options);
   return (init) => {
     const memory = createMemory();
@@ -18,7 +20,7 @@ export function createLongQdrantGameMasterContextSystem(options: QdrantOptions):
       async context(role, transcript, knowledge, query, isPublicText) {
         const visible = publicHistoryFilter(knowledge, isPublicText);
         const history = publicHistory(transcript, visible);
-        const full = longContext(history);
+        const full = longContext(history, options.contextWindowTokens);
         const search = query?.filter((text): text is string => text !== undefined && visible(text)).join("\n");
         const relevant = await memory.retrieve(role, history, search);
         return {

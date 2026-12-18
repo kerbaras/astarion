@@ -45,6 +45,41 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
   });
 });
 
+test("session breaks restart the hosted table from SQLite and keep the same seats and transcript", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-sessions-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const contexts: string[] = [];
+  const main = resolveEvalArm("main");
+  const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+    path: join(dir, "game.sqlite"), seed: 43, turns: 2, personas: ["cautious", "social", "beginner"], timeoutMs: 10_000,
+    http: true, topologyId: "compuerta_seca", sessionBreaks: [1],
+    scripted: [["Bajo al umbral.", "Voy con el grupo.", "Acompaño al grupo."], ["Miro la entrada.", "Escucho.", "Espero."]],
+    contextSystem(init) {
+      contexts.push(init.sessionId);
+      return main(init);
+    },
+  });
+  assert.deepEqual(table.issues, []);
+  assert.equal(table.sessions, 2);
+  assert.equal(table.timings.length, 2);
+  assert.equal(contexts.length, 2);
+  assert.equal(new Set(contexts).size, 1);
+  assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 6);
+  const recap = table.transcript.findIndex(({ text }) => text.startsWith("Hasta acá:"));
+  assert.ok(recap > 0);
+  assert.ok(table.transcript.slice(recap).filter(({ kind }) => kind === "player").length === 3);
+});
+
+test("session breaks need the hosted table", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-sessions-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+    path: join(dir, "game.sqlite"), seed: 43, turns: 2, personas: ["cautious", "social"], timeoutMs: 10_000, sessionBreaks: [1],
+  });
+  assert.equal(table.outcome, "interrupted");
+  assert.match(table.issues[0].message, /Session breaks require the hosted HTTP table/u);
+});
+
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
   assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
 });

@@ -16,6 +16,8 @@ type EvalHost = {
   state(after: number, afterRoll: number, afterAction: number, host: null): Promise<State>;
   playerState(after: number, afterRoll: number, afterAction: number, token: string): Promise<SeatState>;
   submit(token: string, turn: number, text: string): Promise<unknown>;
+  /** Stops the server and restores the game from SQLite in a fresh one, as a host restart between sessions does. */
+  restart(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -25,14 +27,22 @@ export async function startEvalHost(model: DmModel, audit: Audit, options: {
 }): Promise<EvalHost> {
   const dataDir = dirname(options.path);
   const hostToken = randomBytes(32).toString("hex");
-  const host = createGameServer(model, { ...options, dataDir, hostToken, audit, manualRolls: false, defaultRuntime: 2 });
+  const listen = async () => {
+    const host = createGameServer(model, { ...options, dataDir, hostToken, audit, manualRolls: false, defaultRuntime: 2 });
+    try {
+      const listening = once(host.server, "listening");
+      host.server.listen(0, "127.0.0.1");
+      await listening;
+      const address = host.server.address();
+      if (!address || typeof address === "string") throw new Error("Missing local eval server address");
+      return { host, base: `http://127.0.0.1:${address.port}` };
+    } catch (error) {
+      await host.close();
+      throw error;
+    }
+  };
+  let { host, base } = await listen();
   try {
-    const listening = once(host.server, "listening");
-    host.server.listen(0, "127.0.0.1");
-    await listening;
-    const address = host.server.address();
-    if (!address || typeof address === "string") throw new Error("Missing local eval server address");
-    const base = `http://127.0.0.1:${address.port}`;
     async function request<T>(route: string, token?: string, body?: unknown): Promise<T> {
       const response = await fetch(base + route, {
         method: body === undefined ? "GET" : "POST",
@@ -62,7 +72,11 @@ export async function startEvalHost(model: DmModel, audit: Audit, options: {
         request<SeatState>(poll(after, afterRoll, afterAction), token),
       submit: (token: string, turn: number, text: string) =>
         request<unknown>(`${game}/actions`, token, { turn, text }),
-      close: host.close,
+      async restart() {
+        await host.close();
+        ({ host, base } = await listen());
+      },
+      close: () => host.close(),
     };
   } catch (error) {
     await host.close();

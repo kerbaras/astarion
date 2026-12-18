@@ -22,6 +22,7 @@ async function main() {
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
     runtime: { type: "string", default: "2" }, kit: { type: "string" },
     quality: { type: "boolean" }, "long-horizon": { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
+    sessions: { type: "boolean" }, "long-context-tokens": { type: "string" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
@@ -35,14 +36,16 @@ async function main() {
       || values.runtime !== "2" || values.turns !== undefined
       || values.personas !== undefined || values.seed !== undefined
       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
-      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--arm main] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
     }
     await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
-      judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs });
+      judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs, sessions: values.sessions,
+      longContextTokens: values["long-context-tokens"] === undefined ? undefined : Number(values["long-context-tokens"]) });
     return;
   }
-  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]) {
-    throw new Error("--arm, --play-repeats, --judge-repeats and --long-horizon require --quality");
+  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]
+    || values.sessions || values["long-context-tokens"] !== undefined) {
+    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions and --long-context-tokens require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30

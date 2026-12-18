@@ -105,6 +105,26 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   assert.ok(!JSON.stringify(leaked.messages ?? []).includes("gameMasterCue"));
 });
 
+test("long Qdrant memory keeps only the newest public history that fits the configured window", async (t) => {
+  const { brainRequest } = setup(t);
+  const model: DmModel = { async generate() { return { text: "{}" }; } };
+  const factory = createLongQdrantGameMasterContextSystem({
+    url: undefined, contextWindowTokens: 1_000, async embed(texts) { return texts.map(() => [1, 0]); },
+  });
+  const system = factory({ sessionId, model });
+  t.after(() => system.close?.());
+  const brain = brainRequest(5);
+  const lines = [1, 2, 3, 4].map((n) => `Línea ${n}: ${"marea ".repeat(50)}`);
+  const transcript: ContextTranscript = {
+    enteredAt: 1, names: brain.transcript!.names, players: [], rolls: [],
+    narration: lines.map((text, i) => ({ cursor: i + 1, seq: i + 1, text })),
+  };
+  const context = await system.buildBrainContext({ ...brain, transcript });
+  const history = context.messages?.flatMap((message) => message.role === "user" ? [JSON.parse(message.text)] : [])
+    .find((payload) => payload.publicTableHistory)?.publicTableHistory;
+  assert.deepEqual(history, lines.slice(-2).map((text) => ({ speaker: "DM", text })));
+});
+
 test("long Qdrant memory augments the Game Master, narrator and Storyteller without indexing private text", async (t) => {
   const { brainRequest, narratorRequest, hidden } = setup(t);
   const collections = new Map<string, number[]>();
