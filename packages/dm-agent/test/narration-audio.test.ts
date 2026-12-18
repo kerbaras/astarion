@@ -118,7 +118,7 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
       {
         ref: "b2",
         kind: "utterance",
-        fact: "Mireya, la Vigía dice: «Esa bajada va al calabozo.»",
+        fact: "Mireya, la Vigía le dice a Ana: «Esa bajada va al calabozo.»",
         numbers: [],
         npcId: "vigia",
         npc: { name: "Mireya, la Vigía", archetype: "Centinela", voice: "Seca" },
@@ -130,7 +130,7 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
   const speech = renderSceneOutcomeSpeech(outcome);
   assert.equal(speech.length, 3);
   assert.equal(speech[0].npcId, undefined);
-  assert.match(speech[0].text, /Mireya, la Vigía:/u);
+  assert.match(speech[0].text, /Mireya, la Vigía le dice a Ana:/u);
   assert.deepEqual(speech[1], { text: "Esa bajada va al calabozo.", npcId: "vigia" });
   assert.equal(speech[2].npcId, undefined);
   assert.match(speech[2].text, /¿Qué hacen ahora\?/u);
