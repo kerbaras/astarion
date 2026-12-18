@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { replay } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { propose, replay } from "@astarion/engine";
+import type { CanonEvent, Command } from "@astarion/engine";
+import { ARMORS, builtinPreset, CONSUMABLES, d20Ruleset, JOB_SKILLS, MONSTER_RANKS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { openEncounter } from "../src/combat-driver.js";
 import { createDefaultContextSystem, tableKnowledge, withRulekeeper } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTool } from "../src/context-system.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { DmTracer, observeGeneration } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import { commitTurnPlan, previewIntents, RULEKEEPER_SYSTEM } from "../src/rulekeeper.js";
-import { engineRuleEntries, loadRulesManual, searchRules } from "../src/rules-manual.js";
+import { citesPublicRules, engineRuleEntries, loadRulesManual, ruleEntries, searchRules } from "../src/rules-manual.js";
+import type { RuleEntry } from "../src/rules-manual.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { planTurn } from "../src/turn-plan.js";
@@ -36,7 +39,7 @@ function setupSceneGame(t: TestContext) {
     deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
   };
   store.record({ type: "set_sheet", playerId: "ana", sheet: ana }, init);
-  return { store, context: { sessionId, actor: "dm" } };
+  return { store, ana, context: { sessionId, actor: "dm" } };
 }
 
 function brainRequest(store: SqliteCanonLog): BrainContextRequest {
@@ -70,6 +73,33 @@ test("rules manual cites docs/v2/rules.md and the engine's job skills, items and
   assert.ok(!entries.some(({ source }) => source.endsWith("#balance-targets-for-phase-2-simulated-sweeps")));
 });
 
+test("exact compendium lookup returns every engine definition, while broad searches return summaries", () => {
+  const entries = engineRuleEntries();
+  for (const skill of Object.values(JOB_SKILLS)) {
+    const preset = builtinPreset(skill.id);
+    assert.ok(preset, skill.id);
+    assert.deepEqual(searchRules(entries, `spell.${skill.id}`)[0].data, { ...skill, preset });
+  }
+  for (const item of [...Object.values(WEAPONS), ...Object.values(ARMORS)]) {
+    assert.deepEqual(searchRules(entries, `item.${item.id}`)[0].data, item);
+  }
+  for (const item of Object.values(CONSUMABLES)) {
+    assert.deepEqual(searchRules(entries, `item.${item.id}`)[0].data, { ...item, preset: builtinPreset(item.id) });
+  }
+  for (const rank of Object.values(MONSTER_RANKS)) {
+    assert.deepEqual(searchRules(entries, `creature.rank_${rank.rank}`)[0].data, rank);
+  }
+  assert.deepEqual(searchRules(entries, "Pocion de mana")[0].data, {
+    ...CONSUMABLES.pocion_mana, preset: builtinPreset("pocion_mana"),
+  });
+  const summaries = searchRules(entries, "monstruos de rango", { kinds: ["creature"], limit: 2 });
+  assert.equal(summaries.length, 2);
+  assert.ok(summaries.every((entry) => !("data" in entry) && !("aliases" in entry)));
+  assert.deepEqual(searchRules(entries, "spell.proyectil_arcano", { kinds: ["item"] }), []);
+  const manualEntry = loadRulesManual().find(({ source }) => source.endsWith("#combat"))!;
+  assert.deepEqual(searchRules(loadRulesManual(), manualEntry.id), [manualEntry]);
+});
+
 test("withRulekeeper adds Brain tools over kit creatures and the active scene's checks, keeping the base system", async (t) => {
   const { store } = setupSceneGame(t);
   const { system, bundle, tool } = await brainTools(rulingModel({}), store);
@@ -84,6 +114,69 @@ test("withRulekeeper adds Brain tools over kit creatures and the active scene's 
   const creatures = await tool("rules_lookup").execute({ query: "jefe", kinds: ["creature"] }) as { matches: { source: string; text: string }[] };
   assert.ok(creatures.matches.some(({ source, text }) => source.startsWith("kit:") && /PV, DEF \d+/.test(text)));
   assert.deepEqual(await tool("rules_lookup").execute({}), { error: "✖ Invalid input: expected string, received undefined\n  → at query" });
+});
+
+test("the lookup tool finds the active kit's NPC blocks, alternate boss variants and props privately", async (t) => {
+  const { store } = setupSceneGame(t);
+  const { tool } = await brainTools(rulingModel({}), store);
+  const lookup = async (query: string) => (await tool("rules_lookup").execute({ query }) as { matches: RuleEntry[] }).matches;
+  const events = store.read();
+  const { state } = brainRequest(store);
+  const [vigia] = await lookup("vigia");
+  assert.equal(vigia.id, "creature.npc.vigia");
+  assert.match(vigia.text, /12 PV, DEF 11/);
+  assert.deepEqual(vigia.data, {
+    id: "vigia", name: "Mireya, la Vigía", rank: "E", isBoss: false, maxHp: 12, hp: 12, def: 11, attackBonus: 4,
+    damageDice: { count: 1, sides: 6 }, damageBonus: 2, actionsPerRound: 1, xp: 25, traits: [],
+    telegraphedSpecial: null, conditions: [], zone: "cuerpo_a_cuerpo", agi: 1,
+  });
+  const [queen] = await lookup("queen");
+  assert.equal(queen.id, `creature.kit.${state.generatedWorld?.bossId}`);
+  assert.deepEqual((await lookup("Reina Druida")).map(({ id }) => id), [queen.id]);
+  for (const id of ["reina_guardiana", "reina_desconfiada"]) {
+    const [variant] = await lookup(`creature.kit.${id}`);
+    assert.equal(variant.id, `creature.kit.${id}`);
+    assert.ok(variant.data && "tactics" in variant.data);
+  }
+  const [prop] = await lookup("carta_de_contencion");
+  assert.equal(prop.id, "item.kit.carta_de_contencion");
+  assert.ok(prop.data && "holderNpcId" in prop.data && !("releases" in prop.data) && !("fact" in prop.data));
+  for (const entry of [vigia, queen, prop]) assert.equal(citesPublicRules([entry.id]), false);
+  assert.deepEqual(store.read(), events);
+});
+
+test("a replayed runtime-2 save looks up the same first boss variant that combat opens with", (t) => {
+  const { store, ana, context } = setupSceneGame(t);
+  const [run] = store.read();
+  assert.equal(run.type, "run_started");
+  assert.ok(run.payload.runtimeVersion === 3 && run.payload.topologyId);
+  const { checkOptions: _checkOptions, topologyId, ...payload } = run.payload;
+  const events: CanonEvent[] = [{ ...run, payload: { ...payload, runtimeVersion: 2, topologyId } }];
+  const read = () => replay(events, d20Ruleset);
+  const record = (command: Command) => {
+    const event = propose(events, command, context, d20Ruleset);
+    events.push(event);
+    return event;
+  };
+  const cause = { sourceId: "setup" };
+  record({ type: "enter_scene", sceneId: "crossroads", cause });
+  record({ type: "enter_scene", sceneId: "boveda_de_raices", routeId: "bajar_al_umbral", cause });
+  record({ type: "enter_scene", sceneId: "camara_del_portal", routeId: "irrupcion_forzada", cause });
+  record({ type: "set_sheet", playerId: ana.id, sheet: ana });
+  const state = read();
+  assert.equal(state.run.runtimeVersion, 2);
+  assert.equal(state.generatedWorld, undefined);
+  const entries = ruleEntries(state, sessionId);
+  const byId = searchRules(entries, "queen");
+  const byName = searchRules(entries, "Reina Druida");
+  assert.deepEqual(byId.map(({ id }) => id), ["creature.kit.reina_guardiana"]);
+  assert.deepEqual(byName, byId);
+  assert.equal(searchRules(entries, "reina_desconfiada")[0].title, "Reina Druida (reina_desconfiada)");
+  const [initiative] = openEncounter(read, sessionId, ["queen"], record);
+  assert.equal(initiative.type, "rule_resolved");
+  const { combatants } = initiative.payload.args as { combatants: { id: string; monster?: object }[] };
+  const { tactics: _tactics, ...monster } = byId[0].data as { tactics: unknown };
+  assert.deepEqual(combatants.find(({ id }) => id === "queen")?.monster, monster);
 });
 
 test("rules_ruling is traced under the rulekeeper role and keeps an authored check's stat and DC", async (t) => {
