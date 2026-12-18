@@ -1898,6 +1898,29 @@ test("a trip that never leaves passes no game time; a trip taken passes the time
   assert.ok(types.indexOf("time_passed") < types.indexOf("scene_traveled"), "the trip's time passes as the party sets out");
 });
 
+test("trip time carried from an earlier turn passes only if the party sets out, even when someone rests", (t) => {
+  const { store, ctx } = setupStore(t, 2);
+  const minute = () => replay(store.read(), d20Ruleset).sceneWorld!.tables.minute;
+  const carriedTripTime = { minutes: 12, reason: "El viaje" };
+  const plan = (turn: number, routeId: string): TurnPlan => ({
+    runId: "run_1",
+    turn,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Vamos por el atajo." }, { seat: "bea", text: "Me siento a descansar." }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Vamos por el atajo", routeId },
+      { id: "r1", kind: "rest", actor: "bea", span: "Me siento a descansar", restKind: "corto" },
+    ],
+  });
+
+  const refused = executeTurnPlan(plan(1, "shortcut"), store, ctx, { manualRolls: false, carriedTripTime });
+  assert.deepEqual(Object.fromEntries(refused.results.map(({ intentId, status }) => [intentId, status])), { t1: "rejected", r1: "applied" });
+  assert.equal(minute(), 0);
+
+  executeTurnPlan(plan(2, "enter_travel"), store, ctx, { manualRolls: false, carriedTripTime });
+  assert.equal(minute(), 12);
+});
+
 test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {
   const { store, ctx } = setupStore(t, 2);
   const plan = (turn: number, id: string, inspiration?: true): TurnPlan => ({

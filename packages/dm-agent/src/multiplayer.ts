@@ -1918,15 +1918,14 @@ export class MultiplayerGame {
         const state = replay(events);
         const pendingDepartures = this.#pendingDeparturePlans(events, state);
         const standing = this.#readyConditionalDeparture(events, state, false, undefined, pendingDepartures);
+        let carriedTripTime;
         if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
           const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
           if (carry.length) {
             const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
               ? [{ seat: actor, text: span, carriedOver: true }] : []);
-            const tripTime = plan.tableActions?.passTime ? undefined
-              : [...pendingDepartures].reverse().map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
-            plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry],
-              ...(tripTime && { tableActions: { ...plan.tableActions, passTime: tripTime } }) };
+            carriedTripTime = [...pendingDepartures].reverse().map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
+            plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
           }
         }
         execution = commitTurnPlan(plan, { read: () => this.#store.read(), record,
@@ -1939,6 +1938,7 @@ export class MultiplayerGame {
           waitForHeldConfirmation: true,
           confirmHeld: this.#heldConfirmation(journal, plan.inputs),
           pendingDepartures,
+          ...(carriedTripTime && { carriedTripTime }),
           ...(resumedRoll && { resumedRoll }),
         });
         if (this.host.terminalReward) {

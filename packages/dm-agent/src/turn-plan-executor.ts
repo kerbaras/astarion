@@ -69,6 +69,8 @@ type ExecutionOptions = {
   waitForHeldConfirmation?: boolean;
   confirmHeld?: string;
   pendingDepartures?: readonly DeparturePlan[];
+  /** Trip time an earlier plan held back for a departure carried into this one; passed only if the party sets out. */
+  carriedTripTime?: NonNullable<TurnPlan["tableActions"]>["passTime"];
 };
 
 const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos"> = {
@@ -722,11 +724,12 @@ export function executeTurnPlan(
   // A plan with a trip passes its time as the party sets out: a party that never leaves spends no time travelling.
   const trips = plan.intents.some(({ kind }) => kind === "travel");
   if (passTime && !trips) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  const tripTime = passTime ?? options.carriedTripTime;
   let tripTimePassed = false;
   const recordTrip: IntentRecorder = Object.assign((command: Command, intentId: string, subKey: string, actorOverride?: string) => {
-    if (command.type === "travel" && passTime && !tripTimePassed) {
+    if (command.type === "travel" && tripTime && !tripTimePassed) {
       tripTimePassed = true;
-      tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+      tableAction("passTime", { type: "pass_time", ...tripTime }, "time");
     }
     return recordIdempotent(command, intentId, subKey, actorOverride);
   }, { previous: recordIdempotent.previous });
