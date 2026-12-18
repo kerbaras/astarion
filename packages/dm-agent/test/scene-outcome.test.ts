@@ -6179,6 +6179,7 @@ for (const [shape, crossing] of [
   ["dash attribution", "La guardiana levanta el rastrillo. —Dice ella—: «Pisen las tablas secas.»"],
   ["dash dialogue", "—Pisen las tablas secas —dice la guardiana. El grupo cruza por el puente."],
   ["repeated words", "La guardiana señala las tablas secas: «Las tablas secas». El grupo cruza por el puente."],
+  ["bracketed route text", "La guardiana señala el cartel [Paso libre]: «Pisen las tablas secas». El grupo cruza por el puente."],
 ]) {
   test(`an exact authored crossing with ${shape} passes without allowing new dialogue`, async (t) => {
     const campaign = kit();

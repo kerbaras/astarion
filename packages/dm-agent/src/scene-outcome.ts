@@ -2465,7 +2465,8 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const allTexts = [draft.ambience?.text, ...draftTexts.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
-  if ([draft.ambience?.text, ...draft.segments.map((part) => part.kind === "narration" ? part.text : part.lead),
+  if ([draft.ambience?.text, ...draft.segments.map((part, index) =>
+    part.kind === "reply" ? part.lead : outcome.beats[index]?.kind === "crossing" ? undefined : part.text),
     callback?.settled ? undefined : draft.callback?.text, draft.invitation].some((text) => text && /\[[^\]\r\n]+\]/u.test(text))) {
     problems.push("No escribas marcas entre corchetes en el texto; usá solo el campo delivery para la voz.");
   }
