@@ -1,4 +1,5 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { ACT_ADDENDUM, actTool } from "./act.js";
 import { cartographerAlerts, alertText, CARTOGRAPHER_ADDENDUM, cartographerTools } from "./cartographer.js";
 import type { CartographerAlert } from "./cartographer.js";
 import type {
@@ -14,14 +15,14 @@ import type {
 } from "./context-system.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
+import { RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
 
 const GAME_MASTER_ADDENDUM = `## Game Master
 Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento está listo para avanzar o si conviene dejarla correr, y delegás solo cuando lo necesitás. Cada consulta demora a la mesa: la mayoría de los momentos no necesitan ninguna.
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
-- Rulekeeper: rules_lookup o rules_ruling solo ante una regla dudosa o una acción cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
+- Rulekeeper: rules_lookup solo ante una regla dudosa; act ante una acción libre cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
 - Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
@@ -105,7 +106,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     .addNode("storyteller", node("storyteller", "game-master.storyteller", async ({ request }: BrainState) =>
       ({ story: await storyteller.buildBrainContext(request) })))
     .addNode("rulekeeper", node("rulekeeper", "game-master.rulekeeper", ({ request }: BrainState) =>
-      ({ rules: rulekeeperTools(init.model, request).filter(({ tool }) => tool.name !== "rules_preview") })))
+      ({ rules: [...rulekeeperTools(init.model, request).filter(({ tool }) => tool.name === "rules_lookup"), actTool(init.model, request)] })))
     .addNode("cartographer", node("cartographer", "game-master.cartographer", ({ request }: BrainState) => {
       if (!request.state.sceneWorld?.atlas) return { map: undefined };
       const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
@@ -121,7 +122,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
         : "";
       return { bundle: {
         ...story,
-        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, RULEKEEPER_CONSULT_ADDENDUM,
+        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}\n${ACT_ADDENDUM}`,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,

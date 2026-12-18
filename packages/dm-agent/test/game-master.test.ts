@@ -62,11 +62,12 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
     return "done";
   });
   const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
-  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "rules_ruling", "map_overview"]) {
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
   assert.equal(bundle.narratorCue, true);
   assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_preview"), "the commit gate already adjudicates every intent");
+  assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_ruling"), "act rules and validates free-form actions in one call");
   assert.equal(bundle.maxToolRounds, 2);
   assert.match(bundle.systemAddendum ?? "", /^## Game Master/u);
   assert.match(bundle.systemAddendum ?? "", /Rulekeeper:.*\n[\s\S]*Cartographer:/u);
