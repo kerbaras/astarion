@@ -5472,6 +5472,27 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
 });
 
+test("a deal that waits on a refused question is told in the scene, not as an engine step", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const intents: TurnPlanIntent[] = [
+    { id: "near", kind: "move_local", actor: "ana", span: "Me acerco al mensajero.", targetId: "mensajero", moveAction: "step" },
+    { id: "way", kind: "talk", actor: "ana", span: "Le pregunto por dónde nos puede guiar.", dependsOn: ["near"],
+      npcId: "mensajero", dialogueKind: "local_guidance", routeId: "escoltar_mensajero", questionOutcome: { status: "answered" } },
+    { id: "deal", kind: "talk", actor: "ana", span: "Le prometo que lo cubriremos hasta la Bóveda.", dependsOn: ["way"],
+      npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+  ];
+  const execution = executeTurnPlan({ ...plan(store, 1, intents), dispositions: [] }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results.find(({ intentId }) => intentId === "way")?.status, "rejected");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "deal")?.rejection?.code, "dependency_not_met");
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  const deal = outcome.beats.find(({ ref }) => ref === "r:deal");
+  assert.ok(deal, "the deal clause keeps its beat");
+  assert.doesNotMatch(deal.fact, /paso (?:anterior|previo)|sin resolver/iu);
+  assert.match(deal.fact, /Ana.*mensajero/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+});
+
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const { execution, outcome } = play(store, ctx, 1, [
