@@ -159,6 +159,8 @@
 /* Dock */
 .dock {
   flex: none;
+  /* The hidden label copies may be wider than the screen; they must not widen the page. */
+  overflow-x: clip;
 }
 
 .a-dock__side,
