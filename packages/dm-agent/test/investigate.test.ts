@@ -9,6 +9,7 @@ import type { CampaignPackageV2, StakesCheckDefinition } from "@astarion/package
 import { tableKnowledge } from "../src/context-system.js";
 import type { BrainContextRequest } from "../src/context-system.js";
 import { investigateInContext } from "../src/index.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
 import { buildPlanContext, turnPlanIntentSchema } from "../src/turn-plan.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 
@@ -76,11 +77,12 @@ const campaign: CampaignPackageV2 = {
   },
 };
 
-function setup(t: TestContext, sheet = hero) {
+function setup(t: TestContext, sheet = hero, kit = campaign) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
-  store.initialize(campaign, 7, ctx);
-  store.record({ type: "enter_scene", sceneId: "hall", cause: { sourceId: "setup" } }, ctx);
+  const topology = kit.kit.topologies[0];
+  store.initialize(kit, 7, ctx, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, ctx);
   store.record({ type: "set_sheet", playerId: "ana", sheet }, ctx);
   const request = (): BrainContextRequest => {
     const events = store.read();
@@ -116,6 +118,19 @@ test("inspecting a gate does not propose its force check", (t) => {
   const { request } = setup(t);
   const result = investigate(request(), inspect("Reviso la reja de hierro"));
   assert.deepEqual(result.matches.map(({ intent }) => intent), [{ kind: "observe", actor: "ana", featureId: "gate" }]);
+});
+
+test("the service gate search matches the check that reveals its clue", (t) => {
+  const { request } = setup(t, hero, loadDemoKitCampaign());
+  const initial = request();
+  for (const target of ["Compuerta de Servicio", "compuerta_lateral", "bronce"]) {
+    const result = investigate(initial, inspect(target));
+    assert.deepEqual(result.matches.map(({ intent }) => intent), [
+      { kind: "check", actor: "ana", checkId: "inspeccionar_compuerta" },
+    ]);
+    assert.equal(result.matches[0].hiddenFromNarrator, true);
+    assert.doesNotMatch(JSON.stringify(result), /pasador de bronce/u);
+  }
 });
 
 test("investigate proposes a roll without touching canon; only the engine resolves the check", (t) => {

@@ -125,33 +125,45 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
         : { intent: { kind: "check", actor, checkId: id } satisfies IntentProposal }) };
   };
   const hiddenClue = (id: string) => !world.clues.get(id)?.discoveries.some(({ sessionId: owner }) => owner === sessionId);
+  const checksByFeature = new Map<string, Match[]>();
   for (const check of checks) {
     let score = match(check.id, check.reason);
     let hidden = false;
+    const features = new Set<string>();
     for (const ref of [check.target, ...successEdges(check)]) {
       if (ref.type === "feature") {
-        const feature = scene.features.get(ref.featureId);
-        score = Math.max(score, match(ref.featureId, feature?.name, feature?.approach));
-        hidden ||= Boolean(feature && hiddenFeature(feature));
+        features.add(ref.featureId);
       } else if (ref.type === "clue") {
         const clue = world.clues.get(ref.clueId)?.definition;
-        score = Math.max(score, match(ref.clueId, clue?.prop?.name));
+        score = Math.max(score, match(ref.clueId, clue?.prop?.name, clue?.fact));
         hidden ||= hiddenClue(ref.clueId);
+        if ("sourceId" in ref && ref.method !== "ask" && scene.features.has(ref.sourceId)) features.add(ref.sourceId);
       }
     }
-    if (score) add(score, { kind: "check", id: check.id, ...checkResult(check), ...(hidden && { hiddenFromNarrator: true }) });
+    for (const id of features) {
+      const feature = scene.features.get(id);
+      score = Math.max(score, match(id, feature?.name, feature?.approach));
+      hidden ||= Boolean(feature && hiddenFeature(feature));
+    }
+    if (!score) continue;
+    const result: Match = { kind: "check", id: check.id, ...checkResult(check), ...(hidden && { hiddenFromNarrator: true }) };
+    add(score, result);
+    for (const id of features) {
+      const related = checksByFeature.get(id);
+      if (related) related.push(result);
+      else checksByFeature.set(id, [result]);
+    }
   }
   for (const feature of scene.features.values()) {
     const score = match(feature.id, feature.name, feature.approach);
     if (!score) continue;
     const inReach = !feature.zone || hasFeatureReach(state, sessionId, actor, feature.id, feature.zone);
-    const related = ranked.filter(({ result }) => result.kind === "check" && checks.some((check) =>
-      check.id === result.id && [check.target, ...successEdges(check)].some((ref) => ref.type === "feature" && ref.featureId === feature.id)));
-    for (const { result } of related) result.inReach ??= inReach;
+    const related = checksByFeature.get(feature.id) ?? [];
+    for (const result of related) result.inReach ??= inReach;
     if (hiddenFeature(feature)) {
       if (!related.length) add(score, { kind: "feature", id: feature.id, name: feature.name, inReach,
         hiddenFromNarrator: true, ...improvise("PER", "percibir", "media") });
-    } else if (!related.some(({ result }) => !result.alreadyResolved)) {
+    } else if (!related.some(({ alreadyResolved }) => !alreadyResolved)) {
       add(score, { kind: "feature", id: feature.id, name: feature.name, inReach, needsRoll: false,
         intent: { kind: "observe", actor, featureId: feature.id } });
     }
