@@ -121,6 +121,8 @@ type Journal = {
   timedOut?: boolean;
   readyAt?: number;
   held?: true;
+  /** Times a message arriving while the Brain planned reopened this beat. */
+  replans?: number;
   holdReasons?: Pick<TurnPlan, "decision" | "consumedInputIds">[];
   eligible: string[];
   /** The hero whose combat turn this journal collects. */
@@ -192,6 +194,8 @@ export class MultiplayerGame {
   #idleCombatTurns = 0;
   #retryFromCanon = false;
   #journal?: Journal;
+  /** Abandons the plan in flight so a message that arrived while the Brain planned joins this beat. */
+  #replan?: () => void;
 
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
@@ -964,6 +968,7 @@ export class MultiplayerGame {
       throw error;
     }
     this.audit({ event: "action", gameId: this.id, turn: this.#turn, playerId, text });
+    this.#replan?.();
     if (collectingDeadline !== null) {
       if (collectingDeadline <= Date.now()) this.#resolve("play", true);
       else this.#arm(collectingDeadline, journal.readyAt);
@@ -1279,6 +1284,17 @@ export class MultiplayerGame {
         this.#chimeIn();
         return;
       }
+      if (outcome === "reopened") {
+        this.#phase = "waiting";
+        journal.stage = "collected";
+        journal.inboxInputs = undefined;
+        journal.replans = (journal.replans ?? 0) + 1;
+        journal.readyAt = this.#burstCloseAt(journal.eligible, Date.now());
+        this.#save();
+        this.audit({ event: "turn_reopened", gameId: this.id, turn: journal.turn });
+        this.#arm(journal.deadline ?? undefined, journal.readyAt);
+        return;
+      }
       if (outcome === "awaiting_roll") {
         journal.passed = [...new Set([...journal.passed ?? [], ...this.#passed])];
         this.#pending.clear();
@@ -1405,12 +1421,10 @@ export class MultiplayerGame {
       const kept = new Set(this.#inbox.map(({ id }) => id));
       const disposed = new Set(journal.replyLedger?.map(({ messageId }) => messageId));
       this.#recordUnplannedReplies(journal, priorInbox.filter(({ id }) => !kept.has(id) && !disposed.has(id)));
-      const names = (keep: boolean) => view.party.filter(({ id }) => late.some((message) =>
-        message.playerId === id && kept.has(message.id) === keep))
+      const dropped = view.party.filter(({ id }) => late.some((message) => message.playerId === id && !kept.has(message.id)))
         .map(({ name }) => name).join(", ");
-      if (!ending && names(true)) this.#say("table", `Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
-      if (!ending && names(false)) {
-        this.#say("table", `Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${names(false)}.`);
+      if (!ending && dropped) {
+        this.#say("table", `Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${dropped}.`);
       }
     }
     if (ending) {
@@ -1633,6 +1647,11 @@ export class MultiplayerGame {
     }
   }
 
+  #queuedSeats(journal: Journal) {
+    const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
+    return [...new Set(this.#inbox.filter(({ id }) => !seen.has(id)).map(({ playerId }) => playerId))];
+  }
+
   async #narrateOutcome(execution: PlanExecutionResult) {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
@@ -1650,6 +1669,7 @@ export class MultiplayerGame {
       onRepetition: (repetition) => this.audit({ event: "repetition_guarded", gameId: this.id, turn: this.#turn, ...repetition }),
       transcript: this.#contextTranscript(events, state, table),
       contextSystem: this.#contextSystem,
+      queuedSeats: this.#queuedSeats(journal),
     });
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
@@ -1721,7 +1741,7 @@ export class MultiplayerGame {
     this.#save();
   }
 
-  async #playRuntime2(journal: Journal): Promise<"done" | "awaiting_roll" | "held"> {
+  async #playRuntime2(journal: Journal): Promise<"done" | "awaiting_roll" | "held" | "reopened"> {
     if (journal.narrationPending) {
       await this.#narrateOutcome(journal.narrationPending);
       this.#publishRecaps(journal);
@@ -1820,11 +1840,12 @@ export class MultiplayerGame {
       const departure = this.#departureContext(state, previous);
       const emptyPlan = { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [], ...departure };
       const confirmation = this.#heldConfirmation(journal, inputs);
+      const replans = journal.replans ?? 0;
       try {
-        plan = !inputs.length || confirmation
+        const planned = !inputs.length || confirmation
           ? { ...emptyPlan, ...(confirmation && { messageReplies: inputs.map((input, i) =>
             messageReply(this.#turn, i, input, input.text, "intent")) }) }
-          : await planTurn(this.#model, {
+          : await this.#reopenable(journal, view, planTurn(this.#model, {
           runId: this.id,
           turn: this.#turn,
           sessionId: this.id,
@@ -1834,13 +1855,17 @@ export class MultiplayerGame {
           mustAdvance,
           canShowAssets: this.host.canShowAssets,
           owedReplies: this.#owedReplies(),
-          onCritique: (critique) => this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique }),
+          onCritique: (critique) => {
+            if ((journal.replans ?? 0) === replans) this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique });
+          },
           ...departure,
           clarification: previous?.outcomeNarrated && previous.plan
             ? pendingClarification(previous.plan, previous.clarificationReadings) : undefined,
           contextSystem: this.#contextSystem,
           transcript: this.#contextTranscript(events, state, view),
-        });
+        }));
+        if (!planned) return "reopened";
+        plan = planned;
       } catch (error) {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
         this.#auditTurnError(error, true);
@@ -2016,6 +2041,20 @@ export class MultiplayerGame {
     if (!waiting || !roll) return execution;
     const { rollId, playerId, label, roll: notation, instructions } = roll;
     return { ...execution, pendingRoll: { rollId, playerId, label, roll: notation, instructions, intentId: waiting.intentId } };
+  }
+
+  /**
+   * Outside combat nothing is committed while the Brain plans, so a message arriving meanwhile reopens the burst
+   * (resolving to `undefined`) instead of missing the beat, at most `tablePacing.maxReplans` times per beat.
+   */
+  #reopenable(journal: Journal, view: TableView, planning: Promise<TurnPlan>): Promise<TurnPlan | undefined> {
+    if (view.combat.active || !journal.inboxInputs?.length || journal.inputs.length || journal.suspendedRollId
+      || (journal.replans ?? 0) >= tablePacing.maxReplans) return planning;
+    const until = Date.now() + tablePacing.replanWindowMs;
+    return new Promise<TurnPlan | undefined>((resolve, reject) => {
+      this.#replan = () => { if (Date.now() < until) resolve(undefined); };
+      planning.then(resolve, reject);
+    }).finally(() => { this.#replan = undefined; });
   }
 
   #heldConfirmation(journal: Journal, inputs: TurnPlan["inputs"]) {
