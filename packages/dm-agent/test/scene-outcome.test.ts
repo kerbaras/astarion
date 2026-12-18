@@ -292,7 +292,7 @@ test("an NPC can direct players to a public local shop without promising its sto
     dialogueKind: "local_guidance", routeId: "shop_route",
     questionOutcome: { status: "partially_answered", unresolved: "No sé si les quedan vendas." },
   }], [], transcript);
-  assert.match(renderSceneOutcome(outcome), /Vayan a Almacén del puente: tomen el camino que sale de acá.*No sé si les quedan vendas/iu);
+  assert.match(renderSceneOutcome(outcome), /Vayan a Almacén del puente\..*No sé si les quedan vendas/iu);
   const { outcome: reachable } = play(store, ctx, 2, [{
     id: "directions", kind: "talk", actor: "ana", span: "¿Dónde compro vendas?", npcId: "guard",
     dialogueKind: "local_guidance", routeId: "shop_route",
@@ -317,12 +317,12 @@ test("an NPC can point the way to a known place outside the locality on an open 
   assert.deepEqual(execution.results.map(({ status, guidanceDestinationId }) => ({ status, guidanceDestinationId })),
     [{ status: "applied", guidanceDestinationId: "mill" }, { status: "applied", guidanceDestinationId: "mill" }]);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /«Vayan a Molino de la loma: tomen el camino que sale de acá\.»/u);
+  assert.match(text, /«Vayan a Molino de la loma\.»/u);
   assert.doesNotMatch(text, /Preguntá en|ruta abierta/u);
   assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["way", "way_too"]);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
   const { outcome: nearby } = play(store, ctx, 2, [{ ...way, id: "hall", span: "¿Cómo llego a la Sala de cadenas?", routeId: "walk" }]);
-  assert.match(renderSceneOutcome(nearby), /«Vayan a Sala de cadenas: tomen el camino que sale de acá\.»/u);
+  assert.match(renderSceneOutcome(nearby), /«Vayan a Sala de cadenas\.»/u);
   const { execution: closed } = play(store, ctx, 3, [{ ...way, id: "gate", routeId: "bargain" }]);
   assert.equal(closed.results[0].rejection?.code, "invalid_source");
 });

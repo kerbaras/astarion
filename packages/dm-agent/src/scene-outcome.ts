@@ -1506,7 +1506,7 @@ export function buildSceneOutcome(params: {
       const reason = plannedQuestion?.status === "partially_answered" && publicAnswer(plannedQuestion.unresolved);
       const opening = intent.dialogueKind === "lead" ? `Fíjense en ${place ?? "el lugar del que les hablé"}.`
         : !place ? "Preguntá en un comercio del pueblo."
-          : `Vayan a ${place}: tomen el camino que sale de acá.`;
+          : `Vayan a ${place}.`;
       const key = `${intent.npcId}:${destination ?? ""}`;
       const direction = directions.get(key) ?? { ref, index: beats.length, opening, reasons: [], askers: [], answeredIntentIds: [] };
       if (!reason) direction.answeredIntentIds.push(result.intentId);
