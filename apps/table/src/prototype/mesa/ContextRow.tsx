@@ -23,8 +23,9 @@ function NarrationActions() {
   if (!controls.length) return null;
   return (
     <span className="context-actions">
+      {/* Pausar and Seguir share a key so the toggle keeps focus when it flips. */}
       {controls.map((control) => (
-        <button key={control} type="button" className="tertiary" onClick={() => dispatch({ type: control })}>
+        <button key={control === "skip" ? "skip" : "toggle"} type="button" className="tertiary" onClick={() => dispatch({ type: control })}>
           {CONTROL_LABELS[control]}
         </button>
       ))}
