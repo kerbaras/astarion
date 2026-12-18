@@ -1413,7 +1413,8 @@ function adjudicateIntent(
           const engage = action === "engage";
           const disengage = action === "disengage";
           const resolvedTarget = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-          const retreatsFromDanger = disengage && !inCombat && intent.targetId !== undefined && !resolvedTarget;
+          const retreatsFromDanger = disengage && !inCombat && intent.targetId !== undefined && !resolvedTarget
+            && !scene.features.has(intent.targetId);
           const targetId = retreatsFromDanger ? undefined : intent.targetId;
           const target = targetId ? resolvedTarget : undefined;
           const approached = targetId && !target && action === "step"
@@ -1432,7 +1433,7 @@ function adjudicateIntent(
               },
             };
           }
-          const approachedFeature = !inCombat && targetId && !target && action === "step"
+          const approachedFeature = !inCombat && targetId && !target && (action === "step" || disengage)
             ? scene.features.get(targetId) : undefined;
           if (approachedFeature) {
             const heroName = hero?.name ?? intent.actor;

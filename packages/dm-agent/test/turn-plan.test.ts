@@ -4515,6 +4515,24 @@ test("outside combat, backing away from danger resolves as ordinary movement", (
   }
 });
 
+test("outside combat, backing away to a landmark heads for the landmark", (t) => {
+  for (const [zone, featureZone, expected, arrived] of [
+    ["cerca", "cerca", "cerca", true], ["cuerpo_a_cuerpo", "lejos", "cerca", false],
+  ] as const) {
+    const kit = sluiceKit();
+    kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!.zone = featureZone;
+    const { store, ctx, play, state, combat } = combatTable(t, 12, kit);
+    store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), zone } }, ctx);
+    const [result] = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "door" },
+      "Retrocedo hasta la puerta").results;
+    const scenario = JSON.stringify({ zone, featureZone, result });
+    assert.equal(result.status, "applied", scenario);
+    assert.deepEqual(result.approach, { targetId: "door", arrived }, scenario);
+    assert.equal(state().sceneWorld?.actions.get(ctx.sessionId)?.positions.get("ana") ?? zone, expected, scenario);
+    assert.equal(combat(), undefined);
+  }
+});
+
 test("a same-band combat move without a destination explains why it cannot resolve", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
   const execution = play("ana", { kind: "move_local", zone: "cerca" }, "Me arrimo por el costado");
