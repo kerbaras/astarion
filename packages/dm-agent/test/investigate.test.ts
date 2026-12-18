@@ -197,12 +197,16 @@ test("investigate matches hidden passages and features without presenting them a
   assert.equal(feature.intent?.improvisation?.skill, "percibir");
 });
 
-test("the flooded route proposes the authored check that unlocks it even if it is not a search check", (t) => {
+test("searching for the flooded route proposes observation instead of persuading the messenger", (t) => {
   const { request } = setup(t, hero, loadDemoKitCampaign(), "compuerta_inundada");
   const result = investigate(request(), inspect("Bóveda de Raíces"));
   assert.deepEqual(result.matches.map(({ id, intent }) => [id, intent]), [
-    ["seguir_carta", { kind: "check", actor: "ana", checkId: "calmar_mensajero" }],
+    ["seguir_carta", { kind: "observe", actor: "ana", observationResult: "La búsqueda no revela por dónde seguir." }],
   ]);
+  assert.ok(result.matches[0].blocked);
+  assert.equal(result.matches[0].needsRoll, false);
+  assert.equal(result.matches[0].hiddenFromNarrator, true);
+  assert.equal(result.fallback, undefined);
 });
 
 test("a hidden route with an unmet requirement and no unlocking check does not offer a roll", (t) => {
@@ -212,7 +216,7 @@ test("a hidden route with an unmet requirement and no unlocking check does not o
   assert.equal(route.id, "sealed_tunnel");
   assert.ok(route.blocked);
   assert.equal(route.needsRoll, false);
-  assert.equal(route.intent, undefined);
+  assert.equal(route.intent?.kind, "observe");
   assert.equal(result.fallback, undefined);
 });
 
