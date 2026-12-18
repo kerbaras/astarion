@@ -3,6 +3,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2, NpcLoot } from "@astarion/package-schema";
 import { applyLocalMove, authorizeFeatureStunt, clearEngagements, localActions } from "./action-legality.js";
 import type { ActionState } from "./action-legality.js";
+import type { ShownAsset } from "./assets.js";
 import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
@@ -53,6 +54,7 @@ export type SceneWorld = {
   clues: Map<string, { definition: Kit["clues"][number]; discoveries: Discovery[]; handoffs?: Handoff[] }>;
   complications: Map<string, Kit["complications"][number]>;
   visits: Map<string, Visit[]>;
+  assets: Map<string, Map<string, ShownAsset>>;
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
   actions: Map<string, ActionState>;
   director: Map<string, SessionDirector>;
@@ -94,6 +96,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
     complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
     visits: new Map(),
+    assets: new Map(),
     checkHelp: new Map(),
     actions: new Map(),
     director: new Map(),

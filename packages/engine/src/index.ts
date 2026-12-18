@@ -31,6 +31,8 @@ export type {
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
+export { availableAssets, shownAssets } from "./assets.js";
+export type { ShownAsset } from "./assets.js";
 export { FleeCarryOutOfRangeError } from "./flee.js";
 export type { FleeOutcome } from "./flee.js";
 export { DEFAULT_CHECK_OPTIONS, pinnedCheckOptions } from "./check-options.js";
@@ -207,6 +209,7 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
           { kind: "request", reason, ...(occasion && { occasion }) }, actorId);
       }
       case "reveal_table_result": return { ...envelope, type: "table_result_revealed", payload };
+      case "show_asset": return { ...envelope, type: "asset_shown", payload };
       case "apply_invented_effect": return {
         ...envelope, type: "effect_applied", payload: { rollSeq: command.rollSeq, source: "invention", effect: command.effect },
       };

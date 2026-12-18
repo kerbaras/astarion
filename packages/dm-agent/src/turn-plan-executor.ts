@@ -536,10 +536,6 @@ export function executeTurnPlan(
   const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
 
-  if (plan.clarification && plan.intents.length === 0) {
-    return { plan, results, committedSeqs };
-  }
-
   const commandId = (intentId: string, subKey: string) => JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]);
   const recordIdempotent: IntentRecorder = Object.assign((
     command: Command,
@@ -561,6 +557,12 @@ export function executeTurnPlan(
     }
     return event;
   }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
+
+  if (plan.showAssetId) recordIdempotent({ type: "show_asset", assetId: plan.showAssetId }, "show-asset", "commit");
+
+  if (plan.clarification && plan.intents.length === 0) {
+    return { plan, results, committedSeqs };
+  }
 
   const syncCombatSheets = (event: CanonEvent, intentId: string, prefix: string) => {
     if (event.type !== "rule_resolved") return;

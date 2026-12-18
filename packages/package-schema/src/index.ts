@@ -5,6 +5,8 @@ import { idSchema, text, packageRulesetSchema } from "./primitives.js";
 
 export { idSchema, rulesetRefSchema } from "./primitives.js";
 export { D20_SKILLS, D20_STATS } from "./d20-checks.js";
+export { kitAssetSchema } from "./assets.js";
+export type { KitAsset } from "./assets.js";
 export { campaignPackageV2Schema, kitTopologySchema, npcLootSchema } from "./kit.js";
 export type { CampaignPackageV2, NpcLoot, StakesCheckDefinition } from "./kit.js";
 export {

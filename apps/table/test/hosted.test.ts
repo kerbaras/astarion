@@ -26,6 +26,18 @@ const deadline = 1730000000000;
 afterEach(() => vi.useRealTimers());
 
 describe("Hosted Mesa", () => {
+  it("collects shown assets for reconnecting seats and spotlights a live reveal just once", () => {
+    const state = hostedState();
+    state.handouts = [{ id: "map", kind: "map", title: "El Bosque", src: "/handouts/map.svg", seq: 12, presented: true }];
+    const cursor = { cursor: 1, rollCursor: 0, actionCursor: 0 };
+    const snapshot = hostedEvents(state, cursor, seat.playerId).reduce(applyTableEvent, emptyTable);
+    expect(snapshot.handouts.map(({ title }) => title)).toEqual(["El Bosque"]);
+    expect(snapshot.presentedHandout).toBeUndefined();
+    const live = hostedEvents(state, cursor, seat.playerId, false).filter(({ kind }) => kind === "handout");
+    const presented = live.reduce(applyTableEvent, emptyTable);
+    expect(presented.presentedHandout?.id).toBe("map");
+    expect(live.reduce(applyTableEvent, presented)).toBe(presented);
+  });
   it("calls the default browser fetch with its global receiver when unlocking the lobby", async () => {
     vi.stubGlobal("fetch", async function (this: unknown, url: string) {
       if (this !== globalThis) throw new TypeError("Illegal invocation");

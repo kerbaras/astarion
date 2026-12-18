@@ -173,6 +173,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   narrationAudio?: ReturnType<typeof createNarrationAudio>;
 }) {
   const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
+  const canShowAssets = Boolean(mesa);
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
   const hostDigest = digest(options.hostToken);
   const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
@@ -195,7 +196,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       if (!file.isFile() || !match) continue;
       const [, gameId] = match;
       try {
-        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined, { ...options, seatRevocations });
+        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined,
+          { ...options, seatRevocations, canShowAssets });
         games.set(gameId, game);
       } catch {
         const game = games.get(gameId);
@@ -236,7 +238,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
       runtime, seatInvites, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
-    }, { ...options, seatRevocations });
+    }, { ...options, seatRevocations, canShowAssets });
     games.set(gameId, game);
     return { gameId, size, runtime };
   }

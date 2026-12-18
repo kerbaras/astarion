@@ -435,6 +435,63 @@ test("only a Brain bundle that reads it is offered narratorCue, and the plan car
   assert.deepEqual(gameMaster.narratorCue, cue);
 });
 
+test("the Game Master can request a local asset by ID, but cannot invent one", async (t) => {
+  const { store, state, events } = setup(t);
+  const picks = ["invented", "crossroads_chart"];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      const parsed = JSON.parse(first.text);
+      assert.deepEqual(parsed.availableAssets.map(({ id }: { id: string }) => id), ["crossroads_chart"]);
+      assert.equal(Object.hasOwn(parsed.availableAssets[0], "src"), false);
+      const showAssetId = picks.shift();
+      assert.ok(showAssetId, "the valid correction should be accepted");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], showAssetId } }] };
+    },
+  };
+  const contextSystem = createGameMasterContextSystem({ sessionId, model: idle });
+  const chosen = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [], contextSystem, canShowAssets: true });
+  assert.equal(chosen.showAssetId, "crossroads_chart");
+  assert.deepEqual(picks, []);
+  const ctx = { sessionId, actor: "dm" };
+  executeTurnPlan(chosen, store, ctx);
+  executeTurnPlan(chosen, store, ctx);
+  assert.equal(store.read().filter(({ type }) => type === "asset_shown").length, 1);
+});
+
+test("showing a handout does not require executing a player's unresolved intent", (t) => {
+  const { store, state } = setup(t);
+  const clarification = { seat: "ana", question: "¿Querés subir o esperar?", readings: ["Subir", "Esperar"] };
+  const result = executeTurnPlan({
+    runId: sessionId, turn: 1, sequence: state.seq, inputs: [], intents: [], clarification, showAssetId: "crossroads_chart",
+  }, store, { sessionId, actor: "dm" });
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(result.plan.clarification, clarification);
+  assert.equal(store.read().at(-1)?.type, "asset_shown");
+  assert.deepEqual(result.committedSeqs, [state.seq + 1]);
+});
+
+test("without a handout-capable client, the Game Master cannot spend a local asset", async (t) => {
+  const { state, events } = setup(t);
+  let calls = 0;
+  const model: DmModel = {
+    async generate(system, messages, tools) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      assert.equal(Object.hasOwn(JSON.parse(first.text), "availableAssets"), false);
+      assert.equal(Object.hasOwn((tools[0].parameters as { properties: object }).properties, "showAssetId"), false);
+      assert.doesNotMatch(system, /showAssetId/);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [], ...(calls++ === 0 && { showAssetId: "crossroads_chart" }),
+      } }] };
+    },
+  };
+  const plan = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [] });
+  assert.equal(calls, 2);
+  assert.equal(plan.showAssetId, undefined);
+});
+
 test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {
   const { brainRequest, hidden } = setup(t);
   const system = createGameMasterContextSystem({ sessionId, model: idle });

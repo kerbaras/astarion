@@ -170,6 +170,9 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string,
   });
   appendNarration(Infinity);
   appendRolls(Infinity);
+  for (const { seq: _seq, presented, caption, ...asset } of state.handouts ?? []) {
+    events.push({ kind: "handout", handout: { ...asset, caption: caption ?? "" }, present: presented && !snapshot });
+  }
 
   const ready = state.readiness.some((seat) => seat.playerId === playerId && seat.ready);
   events.push(

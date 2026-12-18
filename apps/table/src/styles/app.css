@@ -1021,5 +1021,4 @@ img { display: block; max-width: 100%; }
 
 @media (max-height: 500px) {
   .viewer-caption { padding: 24px 20px calc(var(--safe-bottom) + 12px); }
-  .viewer-caption p { display: none; }
 }
