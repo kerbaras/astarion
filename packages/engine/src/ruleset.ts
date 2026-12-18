@@ -27,6 +27,7 @@ export interface Ruleset<Proposal extends JsonValue = JsonValue, Outcome extends
   resolve(proposal: Proposal, dice: Dice, recordedRevision?: number, context?: SystemContext): Outcome;
   readonly system?: {
     readonly defaultChecks: CheckOptions;
+    spellCast?(event: Extract<SystemEvent, { type: "rule_resolved" }>): { casterId: string; level: number } | undefined;
     reduce(event: SystemEvent, context: SystemContext): JsonValue;
   };
 }

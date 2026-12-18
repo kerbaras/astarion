@@ -275,6 +275,11 @@ export const dnd5eRuleset = {
   resolve,
   system: {
     defaultChecks: { natural20Passes: false, inspirationCap: 0 },
+    spellCast({ payload }) {
+      if (payload.action !== "cast_spell") return;
+      const { actorId, level, slotLevel } = payload.outcome as { actorId: string; level: number; slotLevel?: number };
+      return { casterId: actorId, level: slotLevel ?? level };
+    },
     reduce(event, context) {
       const { actors, turns } = dnd5eState(context.state);
       const { sessionId } = context;

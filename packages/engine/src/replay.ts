@@ -35,7 +35,7 @@ function applyKitEvent(state: Projection, event: KitEvent, ruleset?: Ruleset) {
   guardOwedTableWork(state, event);
   const locationBefore = partyPlace(state, event.sessionId).locationId;
   applyKitEventOnly(state, event, ruleset);
-  oweTriggeredRolls(state, event, locationBefore);
+  oweTriggeredRolls(state, event, locationBefore, ruleset);
 }
 
 function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset) {

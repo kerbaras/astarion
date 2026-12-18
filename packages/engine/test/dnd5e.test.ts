@@ -8,10 +8,10 @@ import { abilityModifier, dnd5eState, proficiencyBonus } from "../src/rulesets/d
 import { has } from "../src/rulesets/dnd5e/mechanics.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
-function game(t: TestContext, checks?: Partial<CheckOptions>) {
+function game(t: TestContext, checks?: Partial<CheckOptions>, input: unknown = campaign) {
   const log = new SqliteCanonLog(":memory:");
   t.after(() => log.close());
-  log.initialize(campaign, 123, context, { checks });
+  log.initialize(input, 123, context, { checks });
   const rule = (action: string, args: RuleRequest["args"], faces?: number[]) => {
     let event = log.record({ type: "resolve_rule", action, args, ...(faces && { manual: ["ada"] }) }, context);
     if (faces) {
@@ -106,6 +106,27 @@ test("5e short and long rests manage hit dice, slots and recharge pools", (t) =>
     actor().pactSlots["1"]?.remaining, actor().resources.surge.pool.remaining], [11, 2, 1, 1, 1]);
   rule("rest", { actorId: "ada", kind: "long" });
   assert.deepEqual([actor().hp, actor().hitDice[0].remaining, actor().spellSlots["2"]?.remaining], [20, 4, 2]);
+});
+
+test("a 5e cast triggers the scoped spell table at the expended slot level", (t) => {
+  const [topology] = campaign.kit.topologies;
+  const { log, rule, ada } = game(t, undefined, { ...campaign, kit: { ...campaign.kit, topologies: [{
+    ...topology, tables: [{
+      id: "wild_magic", name: "Wild Magic", die: 4, scope: { kind: "scene", sceneId: "bridge" },
+      triggers: [{ on: "spell_cast", minLevel: 2 }], entries: [{ range: [1, 4], kind: "cue", cue: "The lantern sparks." }],
+    }],
+  }] } });
+  log.record({ type: "enter_scene", sceneId: "bridge", cause: { sourceId: "fixture" } }, context);
+  ada({ spellSlots: { "2": { max: 1, remaining: 1 } } });
+  rule("cast_spell", { actorId: "ada", spellId: "light", level: 0 });
+  assert.equal(log.read().some(({ type }) => type === "kit_table_rolled"), false);
+  rule("cast_spell", { actorId: "ada", spellId: "example_spell", level: 1, slotLevel: 2 });
+  const [cast, roll] = log.read().slice(-2);
+  assert.equal(cast.type, "rule_resolved");
+  assert.equal(roll.type, "kit_table_rolled");
+  assert.equal(roll.payload.actorId, "ada");
+  assert.deepEqual(roll.payload.cause, { kind: "trigger", on: "spell_cast", eventSeq: cast.seq });
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });
 
 test("a scripted 5e encounter records a player's crit and exactly replays a mixed dice source", (t) => {
