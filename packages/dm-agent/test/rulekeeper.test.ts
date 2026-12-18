@@ -11,7 +11,7 @@ import type { DmModel, Reply } from "../src/model.js";
 import { DmTracer, observeGeneration } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import { commitTurnPlan, previewIntents, RULEKEEPER_SYSTEM } from "../src/rulekeeper.js";
-import { citesPublicRules, engineRuleEntries, loadRulesManual, searchRules } from "../src/rules-manual.js";
+import { citesPublicRules, engineRuleEntries, loadRulesManual, ruleEntries, searchRules } from "../src/rules-manual.js";
 import type { RuleEntry } from "../src/rules-manual.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
@@ -130,6 +130,11 @@ test("the lookup tool finds the active kit's NPC blocks, alternate boss variants
   });
   const [queen] = await lookup("queen");
   assert.equal(queen.id, `creature.kit.${state.generatedWorld?.bossId}`);
+  assert.deepEqual((await lookup("Reina Druida")).map(({ id }) => id), [queen.id]);
+  const beforeWorld = { ...state, generatedWorld: undefined };
+  assert.deepEqual(searchRules(ruleEntries(beforeWorld, sessionId), "Reina Druida").map(({ title }) => title), [
+    "Reina Druida (reina_guardiana)", "Reina Druida (reina_desconfiada)",
+  ]);
   for (const id of ["reina_guardiana", "reina_desconfiada"]) {
     const [variant] = await lookup(`creature.kit.${id}`);
     assert.equal(variant.id, `creature.kit.${id}`);
