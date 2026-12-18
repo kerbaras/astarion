@@ -212,6 +212,8 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     } else {
       target = activeTarget(state, sessionId, targetId);
     }
+  } else if (improvised && action.target === "any" && action.effects.length === 0 && roll?.kind !== "attack") {
+    action = { ...action, target: "self" };
   }
   if (improvised && input.reachFeatureId) {
     const feature = projectScene(state, sessionId)?.features.get(input.reachFeatureId);

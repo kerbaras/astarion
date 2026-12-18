@@ -7329,6 +7329,28 @@ for (const face of [2, 16]) {
   });
 }
 
+for (const face of [2, 16]) {
+  test(`an untargeted Perception look around the scene resolves as the hero's own check (d20=${face})`, (t) => {
+    const { store, ctx } = setup(t);
+    const fact = "Hay huellas de botas embarradas que cruzan el patio hacia el portón";
+    const proposal = plan(store, 1, [
+      { id: "look", kind: "improvise", actor: "ana", span: "Miro alrededor por si hay algo raro",
+        improvisation: { id: "mirar_alrededor", name: "Mirar alrededor", target: "any", roll: "check", stat: "PER",
+          skill: "percibir", difficulty: "media", finding: fact } },
+    ]);
+    const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+    assert.equal(pending.results[0].rejection?.code, undefined);
+    assert.ok(pending.pendingRoll);
+    const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+      resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [face] } } });
+    assert.equal(execution.results[0].status, "applied");
+    const events = store.read();
+    const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+    if (face === 16) assert.equal(renderSceneOutcome(outcome).match(/huellas de botas embarradas/giu)?.length, 1);
+    else assert.doesNotMatch(renderSceneOutcome(outcome), /huellas/iu);
+  });
+}
+
 test("the table can ask about reading the failing rune without touching it, and a successful read identifies it", (t) => {
   const campaign = loadDemoKitCampaign();
   const dry = campaign.kit.topologies[0];
