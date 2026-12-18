@@ -1924,8 +1924,8 @@ export class MultiplayerGame {
           if (carry.length) {
             const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
               ? [{ seat: actor, text: span, carriedOver: true }] : []);
-            const held = (intent: TurnPlanIntent) => intent.kind === "travel"
-              && carry.some(({ actor, span }) => intent.actor === actor && intent.span === span);
+            const held = (intent: TurnPlanIntent) => intent.kind === "travel" && carry.some(({ actor, routeId, destinationId }) =>
+              intent.actor === actor && (intent.routeId ? intent.routeId === routeId : intent.destinationId === destinationId));
             carriedTripTime = [...pendingDepartures].reverse().filter(({ plan }) => plan.intents.some(held))
               .map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
             plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };

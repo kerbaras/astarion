@@ -5724,9 +5724,10 @@ test("a departure that waits for its handoff passes the trip's time when the par
   campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
     "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
   const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const rephrased = "Apenas tengamos la carta, cruzamos.";
   const detour = "Probemos el pasaje tapiado.";
   const table = hostedBeats(t, ({ inputs }) => ({
-    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure ? {
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure || text === rephrased ? {
       id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
     } : text === detour ? {
       id: "detour", kind: "travel", actor: seat, span: text, routeId: "walled_passage",
@@ -5742,9 +5743,12 @@ test("a departure that waits for its handoff passes the trip's time when the par
   table.submit(ana, departure, "departure");
   table.submit(bea, "¿Puede bajar con la carta?", "first");
   await table.until(({ turn }) => turn === 2);
+  table.submit(ana, rephrased, "rephrased");
+  table.ready(bea, "ready-rephrased");
+  await table.until(({ turn }) => turn === 3);
   table.submit(bea, detour, "detour");
   table.ready(ana, "ready-detour");
-  await table.until(({ turn }) => turn === 3);
+  await table.until(({ turn }) => turn === 4);
   assert.equal(table.state().sceneId, "yard");
   table.submit(bea, "¿Podés bajar ahora y darnos la carta?", "followup");
   table.ready(ana, "ready");
