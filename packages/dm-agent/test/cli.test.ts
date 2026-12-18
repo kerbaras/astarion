@@ -271,6 +271,9 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     mkdirSync(cleanHome);
     const compose = await start([], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
     assert.match(compose, /Director: openai\/gpt-6\.2-sol \(medium\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    assert.match(compose, /^OpenAI: modo Fast \(service_tier priority\) para responder antes\.$/m);
+    const standard = await start(["--service-tier", "default"], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
+    assert.doesNotMatch(standard, /modo Fast/);
     const envSwitch = await start([], { ASTARION_PROVIDER: "gemini" });
     assert.match(envSwitch, /Director: gemini\/gemini-3\.1-flash-lite; narrador: openai\/gpt-6\.1-terra \(medium\)/);
     const narratorSwitch = await start(["--narrator-provider", "gemini", "--narrator-model", "gemini-3.1-flash-lite"]);
@@ -324,7 +327,9 @@ test("host validates both capped models before creating a spend ledger", (t) => 
   for (const [args, error] of [
     [["--provider", "gemini"], /requiere modelos oficiales de OpenAI/],
     [["--narrator-provider", "gemini", "--narrator-model", "gemini-test"], /requiere modelos oficiales de OpenAI/],
-    [["--provider", "openai", "--model", "unpriced-model"], /No standard rate for unpriced-model/],
+    [["--provider", "openai", "--model", "unpriced-model"], /No priority rate for unpriced-model/],
+    [["--provider", "openai", "--model", "unpriced-model", "--service-tier", "default"], /No standard rate for unpriced-model/],
+    [["--service-tier", "ultrafast"], /^Uso: pnpm dm/m],
   ] as const) {
     const dataDir = join(dir, "games");
     const result = spawnSync(process.execPath, [

@@ -18,6 +18,7 @@ import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { tokenRates } from "./pricing.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses, openrouter } from "./providers.js";
+import type { ServiceTier } from "./providers.js";
 import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
 import { openaiTranscriber } from "./speech.js";
@@ -78,7 +79,7 @@ function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }
 }
 
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string,
-  capped = false) {
+  capped = false, requestedTier: ServiceTier = "default") {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
   }
@@ -93,12 +94,16 @@ function configuredModel(provider: string, name?: string, effort?: string, openr
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   if (capped && provider !== "openai") throw new Error("--cap-usd requiere modelos oficiales de OpenAI con tarifas conocidas.");
-  if (capped && !tokenRates("OpenAI", modelName)) throw new Error(`No standard rate for ${modelName}`);
+  const serviceTier = provider === "openai" ? requestedTier : "default";
+  if (capped && !tokenRates("OpenAI", modelName, serviceTier)) {
+    throw new Error(`No ${serviceTier === "priority" ? "priority" : "standard"} rate for ${modelName}`);
+  }
   return {
     name: modelName,
+    serviceTier,
     label: `${provider}/${modelName}${openrouterProvider ? ` [${openrouterProvider}]` : ""}${reasoning ? ` (${reasoning})` : ""}`,
     create: (intercept?: RequestInterceptor) => provider === "gemini" ? gemini(key, modelName)
-      : provider === "openai" ? openai(key, modelName, reasoning, intercept) : openrouter(key, modelName, reasoning, openrouterProvider),
+      : provider === "openai" ? openai(key, modelName, reasoning, intercept, serviceTier) : openrouter(key, modelName, reasoning, openrouterProvider),
   };
 }
 
@@ -122,7 +127,7 @@ async function main() {
       "data-dir": { type: "string" }, "public-url": { type: "string" }, bind: { type: "string" },
       runtime: { type: "string" }, kit: { type: "string" },
       seats: { type: "string" }, "resume-game": { type: "string" }, "cap-usd": { type: "string" },
-      "checkpoints-dir": { type: "string" }, context: { type: "string" },
+      "checkpoints-dir": { type: "string" }, context: { type: "string" }, "service-tier": { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -155,6 +160,7 @@ async function main() {
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || (values.kit !== undefined && !hosted)
     || (values["cap-usd"] !== undefined && !hosted)
+    || (values["service-tier"] !== undefined && (!hosted || !["default", "priority"].includes(values["service-tier"])))
     || (values["checkpoints-dir"] !== undefined && (!hosted || !values["checkpoints-dir"]))
     || ((values["public-url"] !== undefined || values.bind !== undefined || values.seats !== undefined
       || values["resume-game"] !== undefined) && action !== "host")
@@ -172,6 +178,7 @@ async function main() {
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único, --context gm-storyteller suma solo el Storyteller y --context gm-long-qdrant agrega historial público largo y memoria Qdrant.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
+      + "host pide a OpenAI el modo Fast (--service-tier priority, el doble por token); --service-tier default vuelve al nivel estándar, y serve lo usa por defecto.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
@@ -211,22 +218,25 @@ async function main() {
   const dataDir = hosted ? values["data-dir"] ?? `${hostedLog}.games` : undefined;
   const capUsd = values["cap-usd"] === undefined ? undefined : Number(values["cap-usd"]);
   const capped = dataDir !== undefined && (capUsd !== undefined || hasHostBudget(dataDir));
+  const serviceTier = (values["service-tier"] ?? (action === "host" ? "priority" : "default")) as ServiceTier;
   const brain = configuredModel(provider, brainSettings.name ?? (customBrain ? undefined : defaultBrain.name),
     brainSettings.effort ?? (customBrain ? undefined : defaultBrain.effort),
-    provider === "openrouter" ? openrouterProvider : undefined, capped);
+    provider === "openrouter" ? openrouterProvider : undefined, capped, serviceTier);
   const narrator = narratorName
     ? configuredModel(narratorProvider!, narratorName, narratorEffort,
-      narratorProvider === "openrouter" ? openrouterProvider : undefined, capped)
-    : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort, undefined, capped);
+      narratorProvider === "openrouter" ? openrouterProvider : undefined, capped, serviceTier)
+    : customBrain ? brain
+      : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort, undefined, capped, serviceTier);
   const spend = capped ? openHostBudget(dataDir, capUsd) : undefined;
   if (spend) process.once("exit", spend.close);
-  const model = brain.create(spend?.budget.intercept("brain", brain.name));
-  const narration = narrator === brain ? model : narrator.create(spend?.budget.intercept("narrator", narrator.name));
+  const model = brain.create(spend?.budget.intercept("brain", brain.name, brain.serviceTier));
+  const narration = narrator === brain ? model
+    : narrator.create(spend?.budget.intercept("narrator", narrator.name, narrator.serviceTier));
   model.narrator = { generate: narration.generate.bind(narration) };
   if (action === "host" && provider === "openai") {
     const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
-    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", "default",
-      spend?.budget.intercept("prose-gate", sol), 1024);
+    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", serviceTier,
+      spend?.budget.intercept("prose-gate", sol, serviceTier), 1024);
   }
   const draftLog = action === "host" ? process.env.ASTARION_PRIVATE_TERRA_TRACE : undefined;
   if (draftLog) {
@@ -269,6 +279,9 @@ async function main() {
       throw new Error("--public-url debe ser un origen HTTPS sin ruta ni credenciales.");
     }
     console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
+    if (brain.serviceTier === "priority" || narrator.serviceTier === "priority") {
+      console.log("OpenAI: modo Fast (service_tier priority) para responder antes.");
+    }
     if (host) {
       console.log(`Configuración de modelos: ${host.path ?? "entorno y valores predeterminados"} (los flags tienen prioridad).`);
       console.log(`Langfuse: ${model.observability ? new URL(langfuseEnv.LANGFUSE_HOST!).origin : "desactivado"}`);

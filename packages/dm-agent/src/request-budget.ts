@@ -1,5 +1,5 @@
 import { tokenCost, tokenRates } from "./pricing.js";
-import type { RequestInterceptor } from "./providers.js";
+import type { RequestInterceptor, ServiceTier } from "./providers.js";
 
 type ModelRole = "brain" | "narrator" | "player" | "judge" | "prose-gate" | "transcription";
 type Usage = { input: number; cached: number; output: number };
@@ -52,14 +52,14 @@ export class EvalBudget {
     throw this.#stop;
   }
 
-  intercept(role: ModelRole, model: string): RequestInterceptor {
-    const rates = tokenRates("OpenAI", model);
-    if (!rates) throw new Error(`No standard rate for ${model}`);
+  intercept(role: ModelRole, model: string, serviceTier: ServiceTier = "default"): RequestInterceptor {
+    const rates = tokenRates("OpenAI", model, serviceTier);
+    if (!rates) throw new Error(`No ${serviceTier === "priority" ? "priority" : "standard"} rate for ${model}`);
     return async (body, send) => {
       this.check();
       const payload = JSON.parse(body);
       const maxOutput = payload.max_output_tokens ?? payload.max_completion_tokens;
-      if (!tokens(maxOutput) || maxOutput === 0 || payload.model !== model || (payload.service_tier ?? "default") !== "default") {
+      if (!tokens(maxOutput) || maxOutput === 0 || payload.model !== model || (payload.service_tier ?? "default") !== serviceTier) {
         this.#halt("exception", "Unexpected OpenAI request configuration");
       }
       // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
