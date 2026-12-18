@@ -1706,7 +1706,7 @@ export function buildSceneOutcome(params: {
           ? distinguishGlance
             ? `Una ojeada no alcanza para saber qué es; ${nameOf(result.actor)} ${firstCrossing ? "podía intentar identificarla antes de salir" : "puede intentar identificarla"} con ${rule}`
             : `${nameOf(result.actor)} ${firstCrossing ? "podía intentarlo antes de salir, con" : "puede intentarlo con"} una prueba de ${rule}`
-          : confirmed ? undefined : sceneQuestionAnswer(questionState, sessionId, question, questionState === state
+          : confirmed && result.questionSequence === execution.plan.sequence ? undefined : sceneQuestionAnswer(questionState, sessionId, question, questionState === state
             ? knowledge : tableKnowledge(questionState, sessionId), intent.targetId);
       if (direct || reason || confirmed) {
         sceneReply(direct);

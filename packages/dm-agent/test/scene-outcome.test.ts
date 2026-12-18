@@ -7458,6 +7458,17 @@ test("scene_question disambiguates head nouns and answers with visible state onl
   const confirmedText = renderSceneOutcome(confirmedQuestion.outcome);
   assert.match(confirmedText, /ya se cumplió y se pagó/u);
   assert.doesNotMatch(confirmedText, /Compuerta de Servicio/u);
+
+  const stale = play(notice.store, notice.ctx, 2, [
+    { id: "loosen", kind: "interact", actor: "ana", span: "Aflojo el pasador", featureId: "compuerta_lateral",
+      transitionId: "aflojar_pasador" },
+    { id: "q4", kind: "scene_question", actor: "bea", span: "¿Cómo quedó la compuerta?",
+      questionOutcome: { status: "partially_answered", confirmed: "La compuerta sigue igual que antes.",
+        unresolved: "No se sabe si cede." } },
+  ]);
+  const staleText = renderSceneOutcome(stale.outcome);
+  assert.match(staleText, /Compuerta de Servicio/u);
+  assert.doesNotMatch(staleText, /sigue igual/u);
 });
 
 test("partial travel and return to an unconscious ally never credit unmoved heroes with arriving", (t) => {
