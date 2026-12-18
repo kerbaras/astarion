@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { actorName } from "../data/party";
 import { useTable } from "../state/context";
-import { currentActor, isMyTurn, nextActor, voiceLive } from "../state/table";
+import { currentActor, isMyTurn, type NarrationControl, narrationControls, nextActor } from "../state/table";
 
 const clock = (seconds: number) => `0:${String(seconds).padStart(2, "0")}`;
 
@@ -10,6 +10,23 @@ function LevelBars() {
     <span className="level-bars" aria-hidden>
       {[0, 1, 2, 3, 4].map((bar) => (
         <span key={bar} />
+      ))}
+    </span>
+  );
+}
+
+const CONTROL_LABELS: Record<NarrationControl, string> = { pause: "Pausar", resume: "Seguir", skip: "Saltar al texto" };
+
+function NarrationActions() {
+  const { state, dispatch } = useTable();
+  const controls = narrationControls(state);
+  if (!controls.length) return null;
+  return (
+    <span className="context-actions">
+      {controls.map((control) => (
+        <button key={control} type="button" className="tertiary" onClick={() => dispatch({ type: control })}>
+          {CONTROL_LABELS[control]}
+        </button>
       ))}
     </span>
   );
@@ -29,10 +46,21 @@ export function ContextRow({ elapsed }: { elapsed: number }) {
     if (state.undo) return <span className="context-text">Enviado. Ciro lo toma en un momento.</span>;
     if (state.request) return <span className="context-text">Ciro te pide {state.request.label} · CD {state.request.dc}</span>;
     if (state.mic === "llamada" && state.narration !== "paused") {
-      if (state.muted) return <span className="context-text">Silenciado</span>;
-      if (state.callSpeaking) return <span className="context-text is-live">Hablás vos</span>;
-      if (ciroHasFloor) return <span className="context-text">Ciro tiene la palabra: tu micrófono espera</span>;
-      return <span className="context-text">Mesa abierta · te escuchamos</span>;
+      const status = state.muted ? (
+        <span className="context-text">Silenciado</span>
+      ) : state.callSpeaking ? (
+        <span className="context-text is-live">Hablás vos</span>
+      ) : ciroHasFloor ? (
+        <span className="context-text">Ciro tiene la palabra: tu micrófono espera</span>
+      ) : (
+        <span className="context-text">Mesa abierta · te escuchamos</span>
+      );
+      return (
+        <>
+          {status}
+          <NarrationActions />
+        </>
+      );
     }
     if (state.voice && state.voiceError) return <span className="context-text">Sin voz por ahora: seguí leyendo</span>;
     if (state.narration === "thinking") return <span className="context-text is-ciro">Ciro está pensando…</span>;
@@ -42,16 +70,7 @@ export function ContextRow({ elapsed }: { elapsed: number }) {
         <>
           {paused ? null : <LevelBars />}
           <span className="context-text is-ciro">{paused ? "En pausa" : "Ciro está narrando"}</span>
-          <span className="context-actions">
-            <button type="button" className="tertiary" onClick={() => dispatch({ type: paused ? "resume" : "pause" })}>
-              {paused ? "Seguir" : "Pausar"}
-            </button>
-            {voiceLive(state) ? (
-              <button type="button" className="tertiary" onClick={() => dispatch({ type: "skip" })}>
-                Saltar al texto
-              </button>
-            ) : null}
-          </span>
+          <NarrationActions />
         </>
       );
     }

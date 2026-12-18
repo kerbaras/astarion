@@ -87,6 +87,15 @@ export const isMyTurn = (state: TableState) => state.mode === "combate" && curre
 export const nextActor = (state: TableState) => INITIATIVE[(state.turn + 1) % INITIATIVE.length];
 export const voiceLive = (state: TableState) => state.voice && !state.voiceError;
 
+export type NarrationControl = "pause" | "resume" | "skip";
+
+/** Controls over Ciro's voice while he narrates or waits paused, the same in push-to-talk and call mode. */
+export function narrationControls(state: TableState): NarrationControl[] {
+  if (state.narration !== "speaking" && state.narration !== "paused") return [];
+  const toggle = state.narration === "paused" ? "resume" : "pause";
+  return voiceLive(state) ? [toggle, "skip"] : [toggle];
+}
+
 /** Paragraphs of an entry the reader should show right now. */
 export function visibleParagraphs(state: TableState, entry: Entry & { kind: "narration" }) {
   return state.speaking?.entryId === entry.id ? entry.paragraphs.slice(0, state.speaking.paragraph + 1) : entry.paragraphs;
