@@ -203,9 +203,14 @@ export const d10Ruleset = {
       die: 10,
       instructions: 'Para una prueba, usá systemAction:{action:"check",args:{attribute:"mind",difficulty:12}}; para un ataque elegí attackId.',
       actions: { check: actions.check, opposed_check: actions.opposed_check, attack: actions.attack },
+      offensiveActions: ["attack"],
       starter(id, name) {
         return { character: { id, name, attributes: { body: 6, reflex: 6, mind: 6, will: 5, presence: 5 }, defense: 12, maxHp: 10,
           attacks: { strike: { damage: { count: 1, sides: 6 } } } } };
+      },
+      creature(id, name) {
+        return { character: { id, name, kind: "monster", attributes: { body: 5, reflex: 5, mind: 4, will: 4, presence: 4 },
+          defense: 10, maxHp: 8, attacks: { strike: { damage: { count: 1, sides: 6 } } } } };
       },
       sheets(state) {
         return Object.values(d10State(state.systemState ?? null).actors).map((actor) => ({

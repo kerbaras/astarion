@@ -12,13 +12,14 @@ export function openSystemEncounter(read: () => Projection, sessionId: string, t
   const kit = state.run.campaignPackage as CampaignPackageV2 | undefined;
   const monsterId = kit?.kit.npcs.find(({ id }) => id === targetId)?.monsterId;
   const table = systemTable(state.run.ruleset)!;
-  const block = npc && monsterId && table.creature?.(npc.id, npc.name, monsterId);
-  if (!npc || npc.disposition === "defeated" || !block || !table.turn) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
+  if (!npc || npc.disposition === "defeated" || !table.turn) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
   const sheets = table.sheets(state);
   const heroes = presentHeroes(state, sessionId).filter((id) => sheets.some((sheet) => sheet.id === id && sheet.hp > 0));
   if (!heroes.length) throw new Error("El combate requiere un héroe en pie.");
   const events: CanonEvent[] = [];
   if (!sheets.some(({ id }) => id === targetId)) {
+    const block = table.creature?.(npc.id, npc.name, monsterId ?? npc.id);
+    if (!block) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
     events.push(record({ type: "resolve_rule", action: "create_character",
       args: block }, "create"));
   }
