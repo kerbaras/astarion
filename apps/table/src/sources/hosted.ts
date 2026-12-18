@@ -1,5 +1,5 @@
 import type { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
-import { tableSheet } from "../protocol/engine-sheet";
+import { tableSheet, tableSheet5e } from "../protocol/engine-sheet";
 import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
 import type { SeatActivity, SourceListener, TableSource } from "./source";
 
@@ -177,7 +177,10 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string,
   const ready = state.readiness.some((seat) => seat.playerId === playerId && seat.ready);
   events.push(
     { kind: "seats", seats: state.party.map((seat) => ({ ...seat, job: seat.id === playerId ? panels.sheet.job : "" })) },
-    { kind: "sheet", sheet: { ...tableSheet(panels.character), inspiration: panels.sheet.inspiration } },
+    { kind: "sheet", sheet: {
+      ...("death" in panels.character ? tableSheet5e(panels.character, panels.sheet.job) : tableSheet(panels.character)),
+      inspiration: panels.sheet.inspiration,
+    } },
     ...(panels.scene ? [{ kind: "scene" as const, ...panels.scene,
       ...(from.cursor === 0 && { snapshot: true as const }) }] : []),
     {

@@ -7,6 +7,8 @@ import {
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
+import { actors5e, advance5e, casting5e, encounter5e, uses5e } from "./dnd5e-runtime.js";
+import { dnd5eRuleset } from "@astarion/engine/rulesets/dnd5e";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { createDefaultContextSystem } from "./context-system.js";
@@ -219,6 +221,14 @@ function combatHelpRejection(intent: TurnPlanIntent, state: Projection, sessionI
 }
 
 function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
+  if (event.type === "rule_resolved" && state && uses5e(state.run.ruleset)) {
+    const outcome = event.payload.outcome as { roll?: { total: number }; success?: boolean; hit?: boolean; total?: number };
+    const { action, args } = event.payload;
+    if (action === "check" || action === "saving_throw") return `${outcome.success ? "Éxito" : "Fallo"} (${outcome.roll?.total ?? "—"} vs CD ${args.dc}).`;
+    if (action === "attack") return outcome.hit ? `Impacto: ${outcome.total} puntos de daño.` : "El ataque falla.";
+    if (action === "cast_spell") return `Conjuro lanzado: ${args.spellId}.${outcome.hit === true ? ` ${outcome.total} puntos de daño.`
+      : outcome.hit === false ? " Sin daño." : " Efecto no automatizado."}`;
+  }
   if ((event.type === "combat_fled" || event.type === "rule_resolved") && event.payload.action === "flee") {
     const sheets = state ? projectCharacterSheets(state) : undefined;
     return describeFlee(event.payload.outcome as FleeOutcome,
@@ -547,6 +557,9 @@ export function executeTurnPlan(
   context: EventContext,
   options: ExecutionOptions = {},
 ): PlanExecutionResult {
+  const header = store.read()[0];
+  const five = header?.type === "run_started" && uses5e(header.payload.ruleset);
+  const ruleset = five ? dnd5eRuleset : d20Ruleset;
   const stepId = options.stepId ?? "plan";
   const results: IntentResult[] = [...(options.existingResults ?? [])];
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
@@ -570,7 +583,7 @@ export function executeTurnPlan(
       step: { turn: plan.turn, id: stepId },
     };
     const ctx: EventContext = actorOverride ? { ...context, actor: actorOverride } : context;
-    const event = store.record(command, ctx, d20Ruleset, identity);
+    const event = store.record(command, ctx, ruleset, identity);
     for (const { seq } of [event, ...engineFollowUps(store.read(), event.seq)]) {
       if (!committedSeqs.includes(seq)) committedSeqs.push(seq);
     }
@@ -611,7 +624,7 @@ export function executeTurnPlan(
   const pendingRollInfo = (event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string) => ({
     rollId: event.payload.rollId,
     playerId: event.payload.request.roller,
-    label: tableKnowledge(replay(store.read(), d20Ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
+    label: tableKnowledge(replay(store.read(), ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
     roll: formatRoll(event.payload.request),
     instructions: rollInstructions(event.payload.request),
     intentId,
@@ -622,7 +635,7 @@ export function executeTurnPlan(
     const { rollId, answer } = options.resumedRoll;
     const waiting = results.find((r) => r.status === "awaiting_roll" && r.rollId === rollId);
     const events = store.read();
-    const existingRoll = replay(events, d20Ruleset).rolls.get(rollId);
+    const existingRoll = replay(events, ruleset).rolls.get(rollId);
     if (waiting && existingRoll?.status === "cancelled") {
       const cancellation = events.find((event) => event.type === "roll_cancelled" && event.payload.rollId === rollId);
       if (cancellation) waiting.eventSeqs.push(cancellation.seq);
@@ -642,7 +655,7 @@ export function executeTurnPlan(
         );
         waiting.eventSeqs.push(answerEvent.seq);
       }
-      const stateAfterAnswer = replay(store.read(), d20Ruleset);
+      const stateAfterAnswer = replay(store.read(), ruleset);
       const resumeCmd = resumeRule(stateAfterAnswer, rollId);
       const resumedEvent = recordIdempotent(resumeCmd, waiting.intentId, `resume-${rollId}`);
       waiting.eventSeqs.push(resumedEvent.seq);
@@ -657,7 +670,7 @@ export function executeTurnPlan(
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
-        () => replay(store.read(), d20Ruleset), context.sessionId);
+        () => replay(store.read(), ruleset), context.sessionId);
       waiting.eventSeqs.push(...regrouped.map(({ seq }) => seq));
       waiting.status = "applied";
       waiting.rollId = undefined;
@@ -667,11 +680,11 @@ export function executeTurnPlan(
     }
   }
 
-  const read = () => replay(store.read(), d20Ruleset);
+  const read = () => replay(store.read(), ruleset);
   const combatSeqs: number[] = [];
 
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
-  const initialState = replay(store.read(), d20Ruleset);
+  const initialState = read();
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
@@ -770,7 +783,7 @@ export function executeTurnPlan(
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
-    const state = replay(events, d20Ruleset);
+    const state = replay(events, ruleset);
 
     // Seat authorization: a plan cannot spend actions or resources for a seat that did not submit input this turn.
     if ((submittingSeats.size > 0 || plan.consumedInputIds !== undefined) && !submittingSeats.has(intent.actor)) {
@@ -1002,8 +1015,9 @@ export function executeTurnPlan(
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
   let continuing = Boolean(options.confirmHeld && options.confirmHeld === turnActor && handOff);
   for (;;) {
-    const turns = continuing ? [] : advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key),
-      { handOff, allowSpecial: !openingInPlan(store.read()) })
+    const combatRecord: CombatRecorder = (command, key) => recordIdempotent(command, "combat", key);
+    const turns = (continuing ? [] : five ? advance5e(read, context.sessionId, combatRecord, handOff)
+      : advanceCombat(read, context.sessionId, combatRecord, { handOff, allowSpecial: !openingInPlan(store.read()) }))
       .map(({ seq }) => seq);
     if (!continuing) handOff = undefined;
     const state = read();
@@ -1231,6 +1245,52 @@ function adjudicateIntent(
   const npcName = (id: string, name: string) => (knowledge ??= tableKnowledge(state, sessionId)).npcNameForText(id, name);
 
   try {
+    if (uses5e(state.run.ruleset) && ["check", "attack", "skill", "pass_turn", "rest"].includes(intent.kind)) {
+      const actor = actors5e(state)[intent.actor];
+      if (!actor || !state.party.has(actor.id) || actor.hp === 0) throw new Error("El personaje no puede actuar.");
+      if (combat && combat.actor !== actor.id) throw new Error("Todavía no es tu turno.");
+      const spec = intent.dnd5e;
+      const applied = (events: CanonEvent[], summary: string, spentAction = true): IntentResult => ({
+        intentId: intent.id, kind: intent.kind, actor: actor.id, status: "applied", eventSeqs: events.map(({ seq }) => seq), summary, spentAction,
+      });
+      if (intent.kind === "pass_turn") {
+        if (!combat) throw new Error("Solo se cede el turno en combate.");
+        return { result: applied([], `${actor.name} cede el turno.`, false) };
+      }
+      if (intent.kind === "attack" && !combat && intent.targetId) {
+        const opened = encounter5e(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        return { result: applied(opened, "Se tira iniciativa; el ataque aún no se ejecuta.", false) };
+      }
+      const actorId = actor.id;
+      let request: Extract<Command, { type: "resolve_rule" }>;
+      if (intent.kind === "check" && spec?.dc !== undefined && (spec.ability || spec.skill)) {
+        request = { type: "resolve_rule", action: spec.save ? "saving_throw" : "check",
+          args: { actorId, dc: spec.dc, ...(spec.ability && { ability: spec.ability }), ...(!spec.save && spec.skill && { skill: spec.skill }) } };
+      } else if (intent.kind === "attack" && intent.targetId && spec?.attackId && spec.distance !== undefined) {
+        request = { type: "resolve_rule", action: "attack",
+          args: { actorId, targetId: intent.targetId, attackId: spec.attackId, distance: spec.distance } };
+      } else if (intent.kind === "skill" && spec?.spellId) {
+        const casting = casting5e(state, actorId);
+        const spell = casting?.spells.find(({ id }) => id === spec.spellId);
+        if (!casting || !spell) throw new Error("El personaje no tiene ese conjuro preparado.");
+        if ((spell.resolution === "damage" || spell.id === "magic-missile") && (!intent.targetId || spec.distance === undefined || !combat)) {
+          throw new Error("El conjuro ofensivo requiere combate, un objetivo y distancia.");
+        }
+        request = { type: "resolve_rule", action: "cast_spell",
+          args: { actorId, spellId: spell.id, level: spell.level, ability: casting.ability, ...(spec.slotLevel && { slotLevel: spec.slotLevel }),
+            ...(intent.targetId && { targetId: intent.targetId }), ...(spec.distance !== undefined && { distance: spec.distance }) } };
+      } else if (intent.kind === "rest" && intent.restKind) {
+        request = { type: "resolve_rule", action: "rest", args: { actorId, kind: intent.restKind === "corto" ? "short" : "long" } };
+      } else throw new Error("Faltan datos para resolver esta acción con D&D 5e.");
+      if (manualRolls) request.manual = [actorId];
+      const event = recordIdempotent(request, intent.id, "5e-action");
+      if (event.type === "roll_requested") return {
+        result: { ...applied([event], `Esperando tirada ${formatRoll(event.payload.request)}.`),
+          status: "awaiting_roll", rollId: event.payload.rollId },
+        pendingRollEvent: event,
+      };
+      return { result: applied([event], summarizeRuleOutcome(event, state)) };
+    }
     if (intent.kind === "support") {
       const actor = sheets.get(intent.actor);
       const support = intent.supportAction;

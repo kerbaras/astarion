@@ -47,6 +47,11 @@ export type Sheet = {
   inventory: { weapons: Item[]; armor: Item[]; consumables: (Item & { count: number })[]; coins: number };
   conditions: string[];
   down: boolean;
+  dnd5e?: {
+    abilities: Record<string, number>;
+    slots: { level: string; remaining: number; max: number; pact?: true }[];
+    death: { successes: number; failures: number; stable: boolean; dead: boolean };
+  };
 };
 
 export type Seat = { id: string; name: string; job: string };

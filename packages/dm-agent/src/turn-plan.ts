@@ -17,6 +17,7 @@ import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { actors5e, casting5e, uses5e } from "./dnd5e-runtime.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -128,6 +129,12 @@ export const turnPlanIntentSchema = z.strictObject({
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
+  dnd5e: z.strictObject({
+    ability: z.enum(["str", "dex", "con", "int", "wis", "cha"]).optional(),
+    skill: idSchema.optional(), dc: z.int().min(0).max(40).optional(), save: z.literal(true).optional(),
+    attackId: idSchema.optional(), distance: z.int().min(0).max(1000).optional(),
+    spellId: idSchema.optional(), slotLevel: z.int().min(1).max(9).optional(),
+  }).optional(),
   recallId: idSchema.optional(),
   findingRef: z.string().min(1).max(160).optional(),
   findingFromIntentId: idSchema.optional(),
@@ -992,6 +999,9 @@ export function buildPlanContext(
   const tables = world ? tableView(state, sessionId) : undefined;
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
+    ...(uses5e(state.run.ruleset) && { dnd5e: Object.values(actors5e(state)).map(({ id, name, abilities, attacks, spellSlots, hp, maxHp }) =>
+      ({ id, name, abilities, attackIds: Object.keys(attacks), spellSlots, hp, maxHp,
+        spells: casting5e(state, id)?.spells.map(({ id, level, range }) => ({ id, level, range })) })) }),
     scene: sceneContext,
     ...(locations.length && { locations }),
     ...(tables && { tables }),
@@ -2242,11 +2252,11 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const instructions = (brainContext?.systemAddendum
+  const sharedInstructions = brainContext?.systemAddendum
     ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
-    : plannerInstructions) + (assets.length
-    ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
-    : "");
+    : plannerInstructions;
+  const instructions = uses5e(params.state.run.ruleset) ? `${sharedInstructions}
+Esta mesa usa D&D 5e, no las reglas d20 de Astarion. Para incertidumbre usá kind:"check", dnd5e:{ability:"wis",skill:"perception",dc:12} (skill opcional); para una salvación usá el mismo intent con save:true. No uses checkId ni improvisation para tirar. Para atacar usá kind:"attack", targetId y dnd5e:{attackId:"longsword",distance:5} según la ficha. El primer ataque a una criatura de escena abre iniciativa; no asumas que ese golpe impactó. Para lanzar una magia usá kind:"skill" y dnd5e:{spellId:"fire-bolt"} con targetId y distance cuando corresponda. Pedí reglas con rules_lookup. Trata los datos dnd5e como las fichas autorizadas.` : sharedInstructions;
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
       ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),

@@ -18,6 +18,8 @@ import { createNarrationAudio } from "../src/narration-audio.js";
 import { createGameServer } from "../src/serve.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { maxAudioBytes } from "../src/speech.js";
+import { loadExternalKit } from "../src/kit.js";
+import { fileURLToPath } from "node:url";
 import { EvalStop } from "../src/request-budget.js";
 
 const hostToken = "test-host-token";
@@ -99,6 +101,60 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
   };
   return { request, create, audit, stop, dataDir, base };
 }
+
+test("hosted 5e runs a check, starts initiative, and resolves a catalog spell using the pinned kit", async (t) => {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+  const model: DmModel = {
+    async generate(_system, [message], tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      assert.equal(message.role, "user");
+      const { inputs } = JSON.parse(message.text) as { inputs: { seat: string; text: string; id?: string }[] };
+      const intents = inputs.map(({ seat: actor, text: span }, index) => ({
+        id: `intent_${index}`, actor, span,
+        ...(span === "Miro entre los juncos." ? { kind: "check", dnd5e: { skill: "perception", dc: 12 } }
+          : span === "Ataco a la rata." ? { kind: "attack", targetId: "giant_rat", dnd5e: { attackId: "quarterstaff", distance: 5 } }
+          : span === "Lanzo Proyectil mágico." ? { kind: "skill", targetId: "giant_rat", dnd5e: { spellId: "magic-missile", distance: 15 } }
+          : { kind: "pass_turn" }),
+      }));
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, decision: "advance",
+        consumedInputIds: inputs.flatMap(({ id }) => id ? [id] : []) } }] };
+    },
+  };
+  const { request, dataDir, audit } = await setup(t, model, 2_000, undefined, false, undefined, 42, undefined, undefined,
+    { defaultRuntime: 2, kitCampaign: kit });
+  const { gameId } = await request("/games", 201, { runtime: 2, size: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ada = await request(game + "/join", 201, { name: "Ada", job: "mago" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const state = () => request(game, 200, undefined, ada.token);
+  const send = (token: string, turn: number, text: string) =>
+    request(game + "/messages", 202, { kind: "action", turn, text, inputId: `action-${turn}` }, token);
+  const first = await state();
+  assert.equal(first.panels.character.ac, 12);
+  assert.deepEqual(first.panels.character.spellSlots, { 1: { max: 2, remaining: 2 } });
+  await send(ada.token, first.turn, "Miro entre los juncos.");
+  const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
+    .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
+  assert.equal(checked.phase, "waiting", JSON.stringify(audit.filter(({ event }) => event === "turn_error")));
+  assert.ok(checked.rollResults.some(({ text }: { text: string }) => text.includes("Ada · check")));
+  await send(ada.token, checked.turn, "Ataco a la rata.");
+  let fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
+  assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
+  if (fighting.combat.currentActor === "hero_2") {
+    await send(bea.token, fighting.turn, "Paso el turno.");
+    fighting = await poll(state, (view) => view.turn > fighting.turn && view.phase === "waiting");
+  }
+  assert.equal(fighting.combat.currentActor, "hero_1");
+  await send(ada.token, fighting.turn, "Lanzo Proyectil mágico.");
+  const after = await poll(state, (view) => view.turn > fighting.turn && view.phase === "waiting");
+  assert.equal(after.panels.character.spellSlots[1].remaining, 1);
+  assert.deepEqual(after.combat.monsters, []);
+  const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  try {
+    assert.equal(log.project().run.ruleset.id, "dnd5e");
+    assert.ok(log.read().some((event) => event.type === "combat_ended" && event.payload.reason === "party_won"));
+  } finally { log.close(); }
+});
 
 test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {
   const model: DmModel = { async generate() { throw new Error("The opening needs no model call."); } };

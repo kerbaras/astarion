@@ -4,6 +4,8 @@ import {
   ARMORS, builtinPreset, CONSUMABLES, DIFFICULTIES, JOB_SKILLS, MONSTER_RANKS, SKILL_LABELS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
 import type { DiceSpec } from "@astarion/engine/rulesets/d20";
+import { dnd5eCatalog } from "@astarion/engine/rulesets/dnd5e";
+import { uses5e } from "./dnd5e-runtime.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { kitBossForNpc, kitMonster } from "./combat-driver.js";
@@ -187,6 +189,14 @@ export function loadRulesManual(): readonly RuleEntry[] {
 
 /** Every entry the Rulekeeper may cite in this session: the manual, the engine's tables, the kit and the active scene. */
 export function ruleEntries(state: Projection, sessionId: string): RuleEntry[] {
+  if (uses5e(state.run.ruleset)) return [
+    { id: "5e-check", kind: "rule", title: "Ability checks and saving throws", source: "SRD 5.1",
+      text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." },
+    ...dnd5eCatalog.spells.map((spell): RuleEntry => ({ id: spell.id, kind: "spell", title: spell.name,
+      text: spell.description.join("\n"), source: "SRD 5.1", data: spell })),
+    ...dnd5eCatalog.monsters.map((monster): RuleEntry => ({ id: monster.id, kind: "creature", title: monster.name,
+      text: [...monster.traits, ...monster.actions].join("\n"), source: "SRD 5.1", data: monster })),
+  ];
   return [...loadRulesManual(), ...engineRuleEntries(), ...kitRuleEntries(state), ...sceneRuleEntries(state, sessionId)];
 }
 

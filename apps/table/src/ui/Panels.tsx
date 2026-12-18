@@ -26,6 +26,32 @@ function Label({ children, info, onInfo }: { children: ReactNode; info?: Entry; 
 }
 
 export function SheetPanel({ sheet, party, seats, onInfo, onRoll }: { sheet: Sheet; party: Sheet[]; seats: Seat[] } & Actions) {
+  if (sheet.dnd5e) {
+    const { abilities, slots, death } = sheet.dnd5e;
+    return (
+      <div className="panel-body">
+        <section>
+          <Label onInfo={onInfo}>Atributos · D&D 5e</Label>
+          <div className="stats">{Object.entries(abilities).map(([id, score]) => (
+            <div className="stat" key={id}><span className="stat-value">{score}</span>
+              <span className="stat-id">{id.toUpperCase()}</span><span className="stat-name">{signed(Math.floor((score - 10) / 2))}</span>
+            </div>
+          ))}</div>
+        </section>
+        <section className="facts">
+          <div><span>Clase de armadura</span><strong>{sheet.defense}</strong></div>
+          <div><span>Puntos de vida</span><strong>{sheet.hp}/{sheet.maxHp}</strong></div>
+          <div><span>Salvaciones de muerte</span><strong>{death.dead ? "Muerto" : death.stable ? "Estable" : `${death.successes} éxitos / ${death.failures} fallos`}</strong></div>
+        </section>
+        <section>
+          <Label onInfo={onInfo}>Espacios de conjuro</Label>
+          {slots.length ? <ul className="chips">{slots.map(({ level, remaining, max, pact }) =>
+            <li key={`${level}-${pact ?? false}`}>{pact ? "Pacto · " : ""}Nivel {level}: {remaining}/{max}</li>)}</ul> : <p>Ninguno</p>}
+          <ConditionChips sheet={sheet} onInfo={onInfo} />
+        </section>
+      </div>
+    );
+  }
   const statInfo = (stat: StatId): Info => ({
     eyebrow: `Atributo · ${stat}`,
     title: STAT_INFO[stat].title,

@@ -2,11 +2,26 @@
 // protocol. It reads rule tables; it never resolves rules.
 import { ARMORS, CONSUMABLES, calcDefense, JOBS, JOB_SKILLS, rangoForLevel, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import type { Character } from "@astarion/engine/rulesets/dnd5e";
 import type { Sheet } from "./table.ts";
 
 const dice = ({ count, sides }: { count: number; sides: number }) => `${count}d${sides}`;
 
-export function tableSheet(hero: CharacterSheet): Sheet {
+export function tableSheet5e(hero: Character, job: string): Sheet {
+  return {
+    id: hero.id, name: hero.name, job, level: hero.level, xp: 0, hp: hero.hp, maxHp: hero.maxHp, mp: 0, maxMp: 0,
+    defense: hero.ac, stats: { FUE: 0, AGI: 0, PER: 0, VIT: 0, INT: 0 },
+    skills: Object.keys(hero.skills).map((id) => ({ id, label: id.replaceAll("_", " ") })),
+    abilities: [], inventory: { weapons: [], armor: [], consumables: [], coins: 0 },
+    conditions: hero.conditions, down: hero.hp === 0,
+    dnd5e: { abilities: hero.abilities, death: hero.death, slots: [
+      ...Object.entries(hero.spellSlots).map(([level, pool]) => ({ level, ...pool })),
+      ...Object.entries(hero.pactSlots).map(([level, pool]) => ({ level, ...pool, pact: true as const })),
+    ] },
+  };
+}
+
+export function tableSheet(hero: Omit<CharacterSheet, "abilities">): Sheet {
   const job = JOBS[hero.job];
   const tierSkills = Object.values(job.tierSkills).flat();
   const abilityIds = [...new Set([job.signatureSkill, ...hero.jobSkills, ...tierSkills])];
