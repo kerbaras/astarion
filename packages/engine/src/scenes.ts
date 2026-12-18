@@ -217,6 +217,13 @@ export function defeatedNpcInScene(world: SceneWorld, sessionId: string, sceneId
     && npc.changedBy.sceneId === sceneId ? npc : undefined;
 }
 
+/** The authored loot a living NPC present in this scene still carries; empty once anyone in the session has taken it. */
+export function npcPurse(world: SceneWorld, sessionId: string, sceneId: string, npcId: string): NpcLoot | [] {
+  const npc = npcInScene(world, sessionId, sceneId, npcId);
+  return npc?.loot && npc.disposition !== DEFEATED_DISPOSITION && !npc.lootedBy?.some((entry) => entry.sessionId === sessionId)
+    ? npc.loot : [];
+}
+
 /** The authored loot still on a body defeated in this scene; empty once anyone in the session has taken it. */
 export function bodyLoot(world: SceneWorld, sessionId: string, sceneId: string, npcId: string): NpcLoot | [] {
   const npc = defeatedNpcInScene(world, sessionId, sceneId, npcId);
@@ -554,12 +561,14 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, fromId, toId, ...(open && { open }) });
       break;
     }
-    case "body_looted": {
+    case "body_looted":
+    case "npc_robbed": {
       const { npcId, playerId, loot } = event.payload;
       const player = state.party.get(playerId);
+      const carried = event.type === "body_looted" ? bodyLoot(world, sessionId, sceneId, npcId) : npcPurse(world, sessionId, sceneId, npcId);
       if (!player || session.combat || session.escapePositions?.has(playerId) || session.leftBehind?.has(playerId)
-        || !isDeepStrictEqual(loot, bodyLoot(world, sessionId, sceneId, npcId))) {
-        throw new Error(`Invalid loot of body ${npcId}`);
+        || !isDeepStrictEqual(loot, carried)) {
+        throw new Error(`Invalid ${event.type === "body_looted" ? "loot of body" : "theft from"} ${npcId}`);
       }
       (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId });
       for (const entry of loot) {
@@ -567,6 +576,22 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         player.inventory.set(itemId, (player.inventory.get(itemId) ?? 0) + quantity);
       }
       scene.progressSeq = seq;
+      break;
+    }
+    case "ware_bought": {
+      const { npcId, playerId, wareId, quantity, price } = event.payload;
+      const player = state.party.get(playerId);
+      const seller = npcInScene(world, sessionId, sceneId, npcId);
+      const ware = seller?.disposition === DEFEATED_DISPOSITION ? undefined : seller?.wares?.find(({ id }) => id === wareId);
+      const coins = player?.inventory.get("coins") ?? 0;
+      if (!player || !ware || ware.price !== price || session.combat
+        || session.escapePositions?.has(playerId) || session.leftBehind?.has(playerId)) {
+        throw new Error(`Invalid purchase of ${wareId} from ${npcId}`);
+      }
+      if (coins < price * quantity) throw new Error(`Not enough coins to buy ${wareId}`);
+      if (coins === price * quantity) player.inventory.delete("coins");
+      else player.inventory.set("coins", coins - price * quantity);
+      player.inventory.set(wareId, (player.inventory.get(wareId) ?? 0) + quantity);
       break;
     }
     case "npc_disposition_changed":

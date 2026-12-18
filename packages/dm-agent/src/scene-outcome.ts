@@ -355,6 +355,19 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const confirmedResult = sentence(`${nameOf(playerId)} toma del cuerpo de ${nameOf(npcId)}: ${listed(loot.map(lootLabel))}`);
       return beat(confirmedResult, { confirmedResult });
     }
+    case "npc_robbed": {
+      const { npcId, playerId, loot } = event.payload;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} le quitó a ${nameOf(npcId)} lo que llevaba`);
+      const confirmedResult = sentence(`${nameOf(playerId)} le quita a ${nameOf(npcId)} lo que lleva encima: ${listed(loot.map(lootLabel))}`);
+      return beat(confirmedResult, { confirmedResult });
+    }
+    case "ware_bought": {
+      const { npcId, playerId, wareId, quantity, price } = event.payload;
+      const name = world?.npcs.get(npcId)?.wares?.find(({ id }) => id === wareId)?.name ?? wareId;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} le compró ${name} a ${nameOf(npcId)}`);
+      const confirmedResult = sentence(`${nameOf(playerId)} le compra ${quantity > 1 ? `${name} × ${quantity}` : name} a ${nameOf(npcId)} y paga ${price * quantity} po`);
+      return beat(confirmedResult, { confirmedResult });
+    }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
       return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId),
@@ -1287,7 +1300,7 @@ export function buildSceneOutcome(params: {
         const route = state.sceneWorld.topology.routes.find(({ id }) => id === event.payload.routeId);
         if (route?.method === "social") substantiveNpcs.add(route.npcId);
       }
-      if (event?.type === "body_looted") {
+      if (event?.type === "body_looted" || event?.type === "npc_robbed" || event?.type === "ware_bought") {
         substantiveNpcs.add(event.payload.npcId);
         continue;
       }
@@ -1912,6 +1925,10 @@ export function buildSceneOutcome(params: {
         }
       }
       told.add(seq);
+    }
+    if (result.stoleNothingFrom) {
+      const confirmedResult = sentence(`${nameOf(result.actor)} no encuentra monedas ni nada de valor encima de ${nameOf(result.stoleNothingFrom)}`);
+      beats.push({ ref: `${ref}:theft`, ...eventBeat(confirmedResult, { confirmedResult }) });
     }
     if (result.deferredAttack) {
       const actor = nameOf(result.actor);
