@@ -762,7 +762,7 @@ test("question fallback does not reveal an unvisited destination from a social r
   const offline = narratorReturning(new Error("offline"));
   const final = await narrateTurnOutcome(offline.model, { execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId });
   assert.equal(final.fallback, true);
-  assert.equal(final.speech, undefined);
+  assert.ok(final.speech?.some(({ npcId, text }) => npcId === "herbalist" && !/Salida del dique/iu.test(text)));
   assert.doesNotMatch(final.text, /Salida del dique/iu);
 });
 

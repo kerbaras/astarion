@@ -165,7 +165,7 @@ function lockDataDir(dataDir: string) {
 }
 
 type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
-  terminalReward?: TerminalReward; transcribe?: Transcriber; contextSystem?: DmContextSystemOption };
+  terminalReward?: TerminalReward; transcribe?: Transcriber; contextSystem?: DmContextSystemOption; narratorVoiceId?: string };
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
@@ -434,9 +434,10 @@ export async function serve(
   }
   const mesaDir = process.env.ASTARION_MESA_DIR;
   const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
-    mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...runOptions,
+    mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
     narrationAudio: password && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
