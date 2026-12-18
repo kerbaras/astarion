@@ -101,4 +101,14 @@ describe("prototype open call eligibility", () => {
     if (!turnAwaitsYou(ready)) return expect.fail("expected Brenna's clock to run on her idle turn");
     expect(turnAwaitsYou(reducer(ready, speak))).toBe(false);
   });
+
+  it("ignores a pass while you speak in the call", () => {
+    const combat = call({ type: "mode", mode: "combate" });
+    const speaking = reducer({ ...combat, turn: INITIATIVE.indexOf("brenna"), narration: "idle", queue: [] }, speak);
+    expect(speaking.callSpeaking).toBe(true);
+    const passed = reducer(speaking, { type: "passTurn" });
+    expect(passed.queue).toEqual(speaking.queue);
+    expect(passed.turn).toBe(speaking.turn);
+    expect(reducer({ ...speaking, callSpeaking: false }, { type: "passTurn" }).queue).toHaveLength(1);
+  });
 });

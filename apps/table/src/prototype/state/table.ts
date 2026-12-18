@@ -254,7 +254,7 @@ export function reducer(state: TableState, action: Action): TableState {
       );
     }
     case "passTurn":
-      return isMyTurn(state) ? enqueue({ ...state, request: undefined }, { paragraphs: [{ text: `${actorName(state.seatId)} se guarda el movimiento y espera.` }], then: "nextTurn" }) : state;
+      return turnAwaitsYou(state) ? enqueue(state, { paragraphs: [{ text: `${actorName(state.seatId)} se guarda el movimiento y espera.` }], then: "nextTurn" }) : state;
     case "actorBeat": {
       const actor = currentActor(state);
       const beat = COMBAT_BEATS[actor] ?? { text: `${actorName(actor)} se mueve entre los pilotes.` };
