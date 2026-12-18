@@ -15,7 +15,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { advanceCombat, openEncounter } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
-import { heldItems } from "../src/loot.js";
+import { heldItems, lootNamed } from "../src/loot.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { createGameServer } from "../src/serve.js";
 import { tableRollResults } from "../src/table-display.js";
@@ -5278,6 +5278,9 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   assert.match(search.summary!, /encuentra: el papel del pestillo, 12 monedas, Llave de la compuerta/u);
   assert.deepEqual(search.eventSeqs, []);
 
+  const scabbard = [{ kind: "item" as const, id: "funda", name: "Funda de espada", quantity: 1 }];
+  assert.equal(lootNamed(scabbard, "la espada"), false);
+  assert.equal(lootNamed(scabbard, "la funda"), true);
   const span = "Me llevo la llave";
   const named = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave" }, span);
   assert.equal(named.results[0].status, "applied", JSON.stringify(named.results[0].rejection));

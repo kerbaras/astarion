@@ -1431,7 +1431,7 @@ function droppedIndependentInspection(
   return undefined;
 }
 
-function declarationWords(text: string): string {
+export function declarationWords(text: string): string {
   return text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
