@@ -3729,6 +3729,32 @@ test("an owed partial NPC answer remembers the clue the NPC already said", async
   assert.ok(owed.heard?.includes(unresolved));
 });
 
+test("an owed reply the NPC answered by pointing back to an earlier line is not paid by retelling it", async (t) => {
+  const line = "Vi una costra amarilla en el piso. Cuando volví con una lámpara, ya no estaba.";
+  const unresolved = "No sé si la costra tiene que ver con los rastros.";
+  const campaign = kit();
+  campaign.kit.npcs[0].answers = [{ id: "crust", topic: "costra", line }];
+  const ask = (id: string, actor: string, span: string, questionOutcome: object) =>
+    ({ id, kind: "talk", actor, span, npcId: "guard", dialogueKind: "known", answerId: "crust", questionOutcome });
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs.some(({ text }) => text.startsWith("¿Viste"))
+    ? { intents: [ask("first", "hero_1", inputs[0].text, { status: "answered" }),
+      ask("second", "hero_2", inputs[1].text, { status: "partially_answered", unresolved })] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer: line })) }, 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, "¿Viste algo en el piso?", "first");
+  table.submit(bea, "¿Viste algo raro?", "second");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo.", "next-ana");
+  table.submit(bea, "Sigo.", "next-bea");
+  await table.until(({ turn }) => turn === 3);
+  const [owed] = table.seen[1].owedReplies ?? [];
+  assert.equal(owed?.span, "¿Viste algo raro?");
+  assert.ok(owed.heard?.includes(line), JSON.stringify(owed.heard));
+  const told = table.state().narration.filter(({ text }) => text.includes("ya no estaba"));
+  assert.deepEqual(told.map(({ turn }) => turn), [1], "the table heard the crust once, on the turn the NPC said it");
+});
+
 test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
   const publicQuestion = "¿Qué dice el cartel?";
   const privateQuestion = "¿Qué explica la carta?";
