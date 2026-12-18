@@ -444,6 +444,7 @@ export class MultiplayerGame {
       eligible, deadline: this.#deadline,
       ...(previousAttempt?.holdReasons && { holdReasons: previousAttempt.holdReasons }),
       ...(previousAttempt?.replyLedger && { replyLedger: previousAttempt.replyLedger }),
+      ...(previousAttempt?.replans && { replans: previousAttempt.replans }),
       ...(combat.active && combat.currentActor && { combatActor: combat.currentActor }),
       startSeq: this.#store.read().at(-1)?.seq ?? 0,
       pendingRollIds: pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
