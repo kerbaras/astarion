@@ -96,14 +96,17 @@ type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
 }[]; reasoning_details?: { type: string; summary?: string }[] };
 
 type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type ServiceTier = "default" | "priority";
 
 export function openai(
   key: string, model = defaultOpenAiModel, reasoningEffort?: ReasoningEffort, intercept?: RequestInterceptor,
+  serviceTier: ServiceTier = "default",
 ): DmModel {
-  if (/^gpt-6\.\d+-sol(?:-|$)/u.test(model)) return openaiResponses(key, model, reasoningEffort, "default", intercept);
-  const chat = chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort, undefined, intercept);
+  if (/^gpt-6\.\d+-sol(?:-|$)/u.test(model)) return openaiResponses(key, model, reasoningEffort, serviceTier, intercept);
+  const chat = chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort,
+    undefined, intercept, serviceTier);
   if (!reasoningEffort) return chat;
-  const responses = openaiResponses(key, model, reasoningEffort, "default", intercept);
+  const responses = openaiResponses(key, model, reasoningEffort, serviceTier, intercept);
   return withActionIntentCheck({
     generate(system, messages, tools) {
       const needsResponses = tools.length > 0
@@ -121,7 +124,7 @@ type ResponsesItem = { id?: string } & (
 );
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
-  serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096,
+  serviceTier: ServiceTier = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096,
   format?: { name: string; schema: object }, timeoutMs?: number): DmModel {
   const parameters = { service_tier: serviceTier, max_output_tokens: maxOutputTokens };
   return withActionIntentCheck({
@@ -196,10 +199,12 @@ function chatCompletions(
   reasoningEffort?: ReasoningEffort,
   routeProvider?: string,
   intercept?: RequestInterceptor,
+  serviceTier?: ServiceTier,
 ): DmModel {
   const parameters = {
     max_completion_tokens: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    ...(serviceTier && { service_tier: serviceTier }),
   };
   const route = routeProvider ? { only: [routeProvider], allow_fallbacks: false } : undefined;
   const traceParameters = { ...parameters, ...(route && { provider: JSON.stringify(route) }) };

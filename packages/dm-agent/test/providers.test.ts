@@ -58,6 +58,20 @@ test("OpenAI Sol sends stateless Responses tool history and reasoning", async (t
   });
 });
 
+test("OpenAI requests Fast mode on both Chat Completions and Responses when asked", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url: unknown) => Response.json(String(url).endsWith("/responses")
+    ? { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] }
+    : { choices: [{ message: { content: "ok" } }] }));
+  const tools = [{ name: "inspect", description: "Inspect", parameters: { type: "object" } }];
+  await openai("test", "gpt-6.1-terra", "medium", undefined, "priority").generate("N", [{ role: "user", text: "x" }], []);
+  await openai("test", "gpt-6.1-terra", "medium", undefined, "priority").generate("N", [{ role: "user", text: "x" }], tools);
+  await openai("test", "gpt-6.2-sol", "medium", undefined, "priority").generate("B", [{ role: "user", text: "x" }], []);
+  await openai("test", "gpt-6.1-terra", "medium").generate("N", [{ role: "user", text: "x" }], []);
+  const sent = fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
+    [String(url).split("/").at(-1), JSON.parse(String((init as RequestInit).body)).service_tier]);
+  assert.deepEqual(sent, [["completions", "priority"], ["responses", "priority"], ["responses", "priority"], ["completions", "default"]]);
+});
+
 test("OpenAI Sol rejects refusals and incomplete reasoning rather than treating them as answers", async (t) => {
   const responses = [
     { status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "No" }] }] },

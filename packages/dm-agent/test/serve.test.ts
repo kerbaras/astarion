@@ -105,7 +105,7 @@ test("hosted audio requires a valid seat and only synthesizes published segments
   const calls: string[] = [];
   for (const enabled of [false, true]) {
     const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined,
-      { narrationAudio: enabled ? async (_id, _voice, text) => {
+      { narrationAudio: enabled ? async (_voice, text) => {
         calls.push(text);
         return Buffer.from("audio");
       } : undefined });
@@ -164,7 +164,7 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   const synthesized: { voice: string; text: string }[] = [];
   const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
     narratorVoiceId: "host_narrator_voice",
-    narrationAudio: async (_id, voice, text) => {
+    narrationAudio: async (voice, text) => {
       synthesized.push({ voice, text });
       return Buffer.from(`audio:${voice}`);
     },
@@ -217,7 +217,7 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   const kitVoices: string[] = [];
   const kitHost = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
     kitCampaign: customKit,
-    narrationAudio: async (_id, voice) => {
+    narrationAudio: async (voice) => {
       kitVoices.push(voice);
       return Buffer.from(`audio:${voice}`);
     },
@@ -263,35 +263,41 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
       }) };
     } },
   };
-  const bodies: unknown[] = [];
-  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
-    bodies.push(JSON.parse(String(options?.body)));
-    return new Response("audio");
-  });
-  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
-    { defaultRuntime: 2, narrationAudio, strictNarration: true });
-  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
-  const game = `/games/${gameId}`;
-  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
-  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
-  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
-  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
-  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
-  const entry = state.narration.at(-1);
-  assert.equal(entry.text, `${text} ${followup} ${invitation}`);
-  assert.equal(entry.speech, undefined);
-  assert.equal(entry.audioSegments, 2);
-  for (let segment = 0; segment < entry.audioSegments; segment++) {
-    const response = await fetch(base + game + `/narration-audio?cursor=${entry.cursor}&segment=${segment}`, {
+  for (const listening of [false, true]) {
+    const bodies: unknown[] = [];
+    const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+      bodies.push(JSON.parse(String(options?.body)));
+      return new Response("audio");
+    });
+    const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+      { defaultRuntime: 2, narrationAudio, strictNarration: true });
+    const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+    const game = `/games/${gameId}`;
+    const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+    const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+    const clip = (cursor: number, segment: number) => fetch(base + game + `/narration-audio?cursor=${cursor}&segment=${segment}`, {
       headers: { authorization: `Bearer ${ana.token}` },
     });
-    assert.equal(response.status, 200);
-    assert.equal(await response.text(), "audio");
+    if (listening) assert.equal((await clip(1, 0)).status, 200);
+    const opening = bodies.splice(0);
+    await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+    await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+    const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+    const first = { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" };
+    // A listening table gets the first clip while the prose gate reviews the draft; a muted one spends nothing ahead.
+    assert.deepEqual(bodies, listening ? [first] : []);
+    const entry = state.narration.at(-1);
+    assert.equal(entry.text, `${text} ${followup} ${invitation}`);
+    assert.equal(entry.speech, undefined);
+    assert.equal(entry.audioSegments, 2);
+    for (let segment = 0; segment < entry.audioSegments; segment++) {
+      const response = await clip(entry.cursor, segment);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "audio");
+    }
+    assert.equal(opening.length, listening ? 1 : 0);
+    assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" }]);
   }
-  assert.deepEqual(bodies, [
-    { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" },
-    { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" },
-  ]);
 });
 
 test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {

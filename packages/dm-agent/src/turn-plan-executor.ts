@@ -1,3 +1,4 @@
+import type { SpokenSegment } from "./narration-audio.js";
 import { isDeepStrictEqual } from "node:util";
 import { bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
@@ -2535,6 +2536,8 @@ export async function narrateTurnOutcome(
     contextSystem?: DmContextSystem;
     onRepetition?: (event: RepetitionAudit) => void;
     queuedSeats?: readonly string[];
+    /** Sees each narrator draft's speech before the prose gate rules on it; nothing it does reaches the table. */
+    onDraftSpeech?: (speech: readonly SpokenSegment[]) => void;
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
@@ -2644,6 +2647,7 @@ export async function narrateTurnOutcome(
       knowledge.isPublicTranscriptText,
       { gameId: sessionId, turn: execution.plan.turn },
       narratorContext,
+      params.onDraftSpeech,
     );
   }
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();

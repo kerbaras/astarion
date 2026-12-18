@@ -7,6 +7,12 @@ const standardRates = new Map<string, readonly [number, number, number]>([
   ["OpenAI/gpt-4.1-mini", [0.4, 0.1, 1.6]],
   ["Gemini/gemini-3.1-flash-lite", [0.25, 0.025, 1.5]],
 ]);
+// OpenAI Fast mode (`service_tier: "priority"`, formerly Priority processing): OpenAI API pricing page.
+const priorityRates = new Map<string, readonly [number, number, number]>([
+  ["OpenAI/gpt-6.2-sol", [4, 0.2, 20]],
+  ["OpenAI/gpt-6.1-sol", [4, 0.2, 20]],
+  ["OpenAI/gpt-6.1-terra", [2, 0.1, 10]],
+]);
 
 // USD per million audio input, text (prompt) input, and output tokens: OpenAI speech-to-text pricing.
 const transcriptionRates = new Map<string, readonly [number, number, number]>([
@@ -22,8 +28,7 @@ export function transcriptionCost(model: string, audioTokens: number, textTokens
 
 export function tokenRates(provider: string, model: string, serviceTier?: string | number) {
   const alias = model.replace(/-\d{4}-\d{2}-\d{2}$/u, "");
-  const rates = standardRates.get(`${provider}/${alias}`);
-  return rates && serviceTier === "priority" && /-sol$/u.test(alias) ? [4, 0.2, 20] as const : rates;
+  return (serviceTier === "priority" ? priorityRates : standardRates).get(`${provider}/${alias}`);
 }
 
 export function tokenCost(

@@ -89,6 +89,35 @@ test("prose gate charges are attributed separately inside the same persisted hos
   }
 });
 
+test("Fast mode requests must match the configured tier and are charged at Fast rates", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-fast-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model = "gpt-6.1-terra";
+  const fast = JSON.stringify({ model, max_completion_tokens: 4096, service_tier: "priority" });
+  const usage = async () => ({ usage: { prompt_tokens: 100, completion_tokens: 10 } });
+  const host = openHostBudget(dir, 1)!;
+  await host.budget.intercept("narrator", model, "priority")(fast, usage);
+  host.close();
+  const db = new DatabaseSync(join(dir, ".model-spend.sqlite"), { readOnly: true });
+  try {
+    assert.ok(Math.abs(Number(db.prepare("SELECT committed_usd FROM spend").get()?.committed_usd) - 0.0003) < 1e-9);
+  } finally {
+    db.close();
+  }
+  for (const [tier, request] of [
+    ["default", fast],
+    ["priority", JSON.stringify({ model, max_completion_tokens: 4096 })],
+  ] as const) {
+    const reopened = openHostBudget(dir)!;
+    try {
+      await assert.rejects(reopened.budget.intercept("narrator", model, tier)(request, async () => assert.fail("unexpected request")),
+        { kind: "exception", message: "Unexpected OpenAI request configuration" });
+    } finally {
+      reopened.close();
+    }
+  }
+});
+
 test("voice transcription is charged to the host cap by its reported usage", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-speech-budget-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

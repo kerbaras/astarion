@@ -83,12 +83,12 @@ test("plain synthesis uses v2, coalesces requests, evicts oldest clips on byte l
     assert.deepEqual(body, { text: calls === 1 ? "Pasá." : "Che", model_id: "eleven_multilingual_v2" });
     return calls === 1 ? new Response("sample") : new Response(null, { status: 503 });
   }, 8);
-  const first = audio("game:1:0", "voice", "Pasá.");
-  assert.equal(first, audio("game:1:0", "voice", "Pasá."));
+  const first = audio("voice", "Pasá.");
+  assert.equal(first, audio("voice", "Pasá."));
   assert.deepEqual(await first, Buffer.from("sample"));
-  assert.equal(await audio("game:1:1", "voice", "Che"), null);
-  assert.equal(await audio("game:1:1", "voice", "Che"), null);
-  assert.equal(await audio("game:1:2", "voice", "Otro texto."), null);
+  assert.equal(await audio("voice", "Che"), null);
+  assert.equal(await audio("voice", "Che"), null);
+  assert.equal(await audio("voice", "Otro texto."), null);
   assert.equal(calls, 2);
 
   let evictCalls = 0;
@@ -96,14 +96,23 @@ test("plain synthesis uses v2, coalesces requests, evicts oldest clips on byte l
     evictCalls++;
     return new Response("123456");
   }, 1_000, 10);
-  assert.deepEqual(await bounded("g:1:0", "voice", "Uno."), Buffer.from("123456"));
-  assert.deepEqual(await bounded("g:2:0", "voice", "Dos."), Buffer.from("123456"));
+  assert.deepEqual(await bounded("voice", "Uno."), Buffer.from("123456"));
+  assert.deepEqual(await bounded("voice", "Dos."), Buffer.from("123456"));
   assert.equal(evictCalls, 2);
-  assert.deepEqual(await bounded("g:1:0", "voice", "Uno."), Buffer.from("123456"));
+  assert.deepEqual(await bounded("voice", "Uno."), Buffer.from("123456"));
   assert.equal(evictCalls, 3);
 
+  const shared = createNarrationAudio("test-key", async () => { sharedCalls++; return new Response("clip"); });
+  let sharedCalls = 0;
+  const early = shared("voice", "La compuerta cede.", { expressive: false });
+  assert.equal(shared("voice", "La compuerta cede."), early);
+  assert.notEqual(shared("other", "La compuerta cede."), early);
+  assert.notEqual(shared("voice", "La compuerta cede.", { expressive: true }), early);
+  await early;
+  assert.equal(sharedCalls, 3);
+
   const offline = createNarrationAudio("test-key", async () => { throw new Error("provider timeout"); });
-  assert.equal(await offline("game:1:0", "voice", "Pasá."), null);
+  assert.equal(await offline("voice", "Pasá."), null);
 });
 test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallback narration", () => {
   const outcome: SceneOutcome = {
@@ -142,9 +151,9 @@ test("expressive synthesis sends only allowlisted tags and keeps uncued clips in
     requests.push(JSON.parse(String(options?.body)));
     return new Response("sample");
   }, 42);
-  assert.ok(await audio("game:1:0", "voice", "Pasá.", { expressive: true }));
-  assert.ok(await audio("game:1:1", "voice", "[otra marca] No hagas ruido.", { delivery: "whispers" }));
-  assert.equal(await audio("game:1:2", "voice", "Sí.", { delivery: "sighs" }), null);
+  assert.ok(await audio("voice", "Pasá.", { expressive: true }));
+  assert.ok(await audio("voice", "[otra marca] No hagas ruido.", { delivery: "whispers" }));
+  assert.equal(await audio("voice", "Sí.", { delivery: "sighs" }), null);
   assert.deepEqual(requests, [
     { text: "Pasá.", model_id: "eleven_v3", language_code: "es" },
     { text: "[whispers] otra marca No hagas ruido.", model_id: "eleven_v3", language_code: "es" },
