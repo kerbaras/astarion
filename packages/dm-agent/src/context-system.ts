@@ -11,6 +11,7 @@ export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 export { createGameMasterContextSystem } from "./game-master.js";
+export { createLongQdrantGameMasterContextSystem } from "./gm-long-qdrant.js";
 export { withCartographer } from "./cartographer.js";
 export type { CartographerAlert, EntitySighting, MapLeg, MapRoute, RoutePlan } from "./cartographer.js";
 export { withRulekeeper } from "./rulekeeper.js";
@@ -32,6 +33,7 @@ export type ContextNarrationEntry = {
   compactionSeq?: number;
   turn?: number;
   kind?: "dm" | "table";
+  clarification?: true;
   text: string;
   recipients?: readonly string[];
 };

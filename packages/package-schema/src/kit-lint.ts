@@ -109,6 +109,16 @@ export function lintAdventureKit(kit: Kit): string[] {
   const npcs = index(kit.npcs, "NPC");
   const offers = new Map(kit.npcs.map((npc) => [npc.id, index(npc.offers, `offer in NPC ${npc.id}`)]));
   for (const npc of kit.npcs) index(npc.answers ?? [], `answer in NPC ${npc.id}`);
+  const lootNames = new Map<string, string>();
+  for (const npc of kit.npcs) {
+    const loot = npc.loot ?? [];
+    if (loot.filter(({ kind }) => kind === "coins").length > 1) issues.push(`NPC ${npc.id} loot lists coins more than once`);
+    for (const item of index(loot.filter((entry) => entry.kind === "item"), `loot item in NPC ${npc.id}`).values()) {
+      const name = lootNames.get(item.id) ?? item.name;
+      if (name !== item.name) issues.push(`Loot item ${item.id} in NPC ${npc.id} is named ${item.name}, elsewhere ${name}`);
+      lootNames.set(item.id, name);
+    }
+  }
   const clues = index(kit.clues, "clue");
   const topologies = index(kit.topologies, "topology");
   const scenesByTopology = new Map(kit.topologies.map((topology) => [topology.id, index(topology.scenes,

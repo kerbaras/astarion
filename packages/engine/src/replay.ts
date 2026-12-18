@@ -50,6 +50,7 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
     case "feature_transitioned":
     case "clue_revealed":
     case "clue_handed_off":
+    case "body_looted":
     case "npc_disposition_changed":
     case "npc_utterance":
     case "clock_advanced":

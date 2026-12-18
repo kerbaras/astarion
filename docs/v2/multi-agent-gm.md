@@ -3,6 +3,17 @@
 **Status:** Built. The Game Master runtime (`packages/dm-agent/src/game-master.ts`) is the default for hosted games; `--context default` keeps the single Brain.  
 **Scope:** Runner orchestration in `packages/dm-agent` and `packages/engine` (TypeScript, Node 22, SQLite event log, Langfuse tracing).
 
+### Optional long context and Qdrant
+
+`pnpm dm host --context gm-long-qdrant` (also supported by `serve`) keeps the Game Master graphs, subagents and owed-reply ledger. It adds the chronological shared table transcript up to a conservative context-window budget, plus relevant older quotes, to the Brain, turn narrator and Storyteller. The transcript and retrieved quotes are historical evidence, not engine authority. Private narration, hidden facts and operational messages are excluded. Indexing sends only filtered public text to OpenAI for embeddings; Qdrant stores vectors, not the transcript, in a per-game collection removed on normal shutdown. A resumed game rebuilds the index from its saved transcript.
+
+Run a local Qdrant with its HTTP API bound to loopback and set `OPENAI_API_KEY` for embeddings. `ASTARION_QDRANT_URL` defaults to `http://127.0.0.1:6333` and accepts only a loopback HTTP(S) origin. Embedding calls count toward the host and eval spend caps. The normal `game-master` context needs no Qdrant.
+
+```sh
+pnpm sim:eval --quality --live --long-horizon --arm gm-long-qdrant \
+  --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/astarion-gm-memory-eval"
+```
+
 ## 1. Why TypeScript and Framework Pick
 
 Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser table (`apps/table`), shared protocol (`packages/package-schema`), deterministic engine (`packages/engine`), DM runtime (`packages/dm-agent`), and sim/eval harness (`sim/`) already share ~3 MB of typed code and 1,265+ passing tests. The motivation for moving to Python was better agentic structure and iteration visibility — both of which we can achieve directly in TypeScript without pausing DM quality work or duplicating schemas.
@@ -119,7 +130,7 @@ Kerb's conceptual tool set maps cleanly onto read-only context tools vs engine-v
 | `describe` | Narrator | Read-only | `describe(target)` in `describe.ts`: the scene, a visible feature, someone present, a hero, a sighted entity or a known place, in canon's public words (description, mood, the arrival frame until something there changes, state, approach). Hidden features, unnamed NPCs' names, hidden entities, unvisited places and GM notes come back as `found: false`. |
 | `remember` | Storyteller / Narrator / Brain | Read-only | `remember_story` searches public transcript, previous scene summaries, and entity history (builds on PR #187's winning story-tools pattern). |
 | `investigate` / `detect` | Brain + Rulekeeper | Write (check + reveal) | Maps to `observe` / `check` intents against `gatedCues` or scene features; Rulekeeper rolls and reveals hidden clues/passages only on legal success. |
-| `act` | Brain + Rulekeeper | Write (`TurnPlan` intent) | Maps to `attack`, `skill`, `item`, `stunt`, `talk`, `interact`, `flee`, `help`, `defend`, `rest`; validated and committed solely by Rulekeeper. |
+| `act` | Brain + Rulekeeper | Write (`TurnPlan` intent) | Implemented. The Brain passes the hero, the player's words, a short name, an optional target and any damage, healing, condition or spent consumables. The Rulekeeper rules the roll and the tool returns an authored `check`, a recall, an `attack` or an `improvise` intent, checked on scratch canon without rolling. A refusal comes back as the engine's verdict, not an intent. Canonical moves (`skill`, `item`, `talk`, `flee`, ...) keep their own intents; committed solely by Rulekeeper. |
 
 ---
 
@@ -163,7 +174,7 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
 ### Game Master runtime (as built)
 
 `createGameMasterContextSystem` (`--context game-master`, the hosted default; eval arm `game-master`) runs two LangGraph.js `StateGraph`s per beat, with no checkpointer: the SQLite canon log and the hosted checkpoint stay the only state.
-- **Brain graph:** `storyteller`, `rulekeeper` and `cartographer` fan out in parallel from `START` and join in `brief`. Channels `story`, `rules` and `map` are GM-only. The Brain gets the Storyteller brief and cue sheet, Cartographer alerts, and the delegation tools (`consult_storyteller`, `remember_story`, `lookup_gm_notes`, `rules_lookup`, `rules_ruling`, `map_*`), with up to two tool rounds. It is told most beats need none. `rules_preview` stays off the Game Master's hot path. Its schema alone added about 2.4k input tokens to every Brain call, and the commit gate already rules on every intent.
+- **Brain graph:** `storyteller`, `rulekeeper` and `cartographer` fan out in parallel from `START` and join in `brief`. Channels `story`, `rules` and `map` are GM-only. The Brain gets the Storyteller brief and cue sheet, Cartographer alerts, and the delegation tools (`consult_storyteller`, `remember_story`, `lookup_gm_notes`, `rules_lookup`, `act`, `apply`, `navigate`, `map_*`), with up to two tool rounds. It is told most beats need none. `rules_preview` stays off the Game Master's hot path. Its schema alone added about 2.4k input tokens to every Brain call, and the commit gate already rules on every intent.
 - **Narrator loop:** the Brain writes `narratorCue` in the same `submit_turn_plan` call, so it adds no model hop: `focus`, `spotlight` seats, `pacing`, and up to three public `ambience` lines. `DmContextSystem.onPlan` hands the plan back to the Game Master. The narrator graph joins the Storyteller's public direction with this turn's cue. Text that fails `isPublicText` never enters it, and `sanitizeNarratorBundle` and the prose gate still apply after. Held bursts feed `ambience` to the chime-in ahead of the Storyteller's free cues. The narrator gets one context-tool round instead of two.
 - **Narrator agent:** after the engine commits a beat, `narrator.ts` voices the sealed `SceneOutcome` using that direction, the current visit's public transcript and rolls, and a summary of the party's prior actions and intent. The direction shapes emphasis and pacing; it is never quoted or treated as a source of facts. Each draft or repair is traced as a `narrator.draft` span alongside the narrator model generation.
 - **Engine authority:** plans still reach the engine only through `commitTurnPlan` (Rulekeeper gate).
