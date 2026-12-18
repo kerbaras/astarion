@@ -42,6 +42,7 @@ function targetMatcher(target: string) {
 }
 
 const successEdges = (check: StakesCheckDefinition) => [...check.success, ...check.natural20];
+const nonSearchSkills = new Set<SkillId>(["atletismo", "acrobacia", "sigilo", "persuadir", "enganar", "intimidar"]);
 
 function cueRoll(requiredCheck = ""): [StatId, SkillId | undefined, DifficultyId] {
   const text = normalize(requiredCheck);
@@ -98,7 +99,19 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
   const match = targetMatcher(target);
   const ranked: { score: number; result: Match }[] = [];
   const add = (score: number, result: Match) => ranked.push({ score, result });
-  const checks = scene.definition.checks ?? [];
+  const checks = (scene.definition.checks ?? []).filter((check) => {
+    const { stat, skill, observation } = check;
+    if (stat === "FUE" || (skill && nonSearchSkills.has(skill))) return false;
+    if (observation || stat === "INT" || stat === "PER" || skill === "investigar" || skill === "percibir"
+      || skill?.startsWith("saber_")) return true;
+    return successEdges(check).some((edge) => {
+      if (edge.type === "clue") return edge.method !== "ask";
+      if (edge.type !== "feature") return false;
+      const feature = scene.features.get(edge.featureId);
+      return feature && hiddenFeature(feature) && feature.transitions?.some(({ id, from, to }) =>
+        id === edge.transitionId && from === feature.state && !hiddenFeature({ state: to }));
+    });
+  });
   const sceneChecks = new Map(planContext.scene?.id === scene.definition.id ? planContext.scene.checks.map((check) => [check.id, check]) : []);
   const checkResult = ({ id, stat, skill, dc }: StakesCheckDefinition) => {
     const check = sceneChecks.get(id);

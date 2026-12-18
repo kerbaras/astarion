@@ -22,6 +22,7 @@ const hero: CharacterSheet = {
   deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
 };
 const panel = { type: "feature", featureId: "panel" } as const;
+const gate = { type: "feature", featureId: "gate" } as const;
 const failure = [{ type: "clock", clockId: "alarm", amount: 1 }] satisfies StakesCheckDefinition["failure"];
 const campaign: CampaignPackageV2 = {
   schemaVersion: 2, id: "search_kit", title: "Sala de mapas", language: "es", toneNotes: [], contentToAvoid: [],
@@ -46,9 +47,15 @@ const campaign: CampaignPackageV2 = {
           { id: "panel", name: "Panel", initialState: "hidden", states: ["hidden", "open"], zone: "cerca",
             transitions: [{ id: "lift", from: "hidden", to: "open", action: "Levantar el panel" }] },
           { id: "drawer", name: "Cajón", initialState: "oculto", states: ["oculto"] },
+          { id: "gate", name: "Reja de hierro", initialState: "closed", states: ["closed", "forced"],
+            transitions: [{ id: "force", from: "closed", to: "forced", action: "Forzar la reja de hierro" }] },
         ],
-        checks: [{ id: "read_panel", target: panel, stat: "INT", skill: "investigar", dc: 13, reason: "Leer las marcas del panel",
-          requiresReach: true, success: [{ ...panel, transitionId: "lift" }], failure, natural20: [], natural1: failure }],
+        checks: [
+          { id: "read_panel", target: panel, stat: "INT", skill: "investigar", dc: 13, reason: "Leer las marcas del panel",
+            requiresReach: true, success: [{ ...panel, transitionId: "lift" }], failure, natural20: [], natural1: failure },
+          { id: "force_gate", target: gate, stat: "FUE", skill: "atletismo", dc: 14, reason: "Forzar la reja de hierro",
+            success: [{ ...gate, transitionId: "force" }], failure, natural20: [], natural1: failure },
+        ],
         clocks: [{ id: "alarm", name: "Alarma", segments: 3, signal: "Suenan pasos.", onFillComplicationId: "bell" }],
       }, {
         id: "crypt", locationId: "crypt", name: "Cripta", regionId: "vale", x: 1, y: 0, question: "¿Qué revisan?",
@@ -103,6 +110,12 @@ test("investigate matches visible features with player phrasing, reports reach a
   const [result] = investigate(request(), { ...inspect("Reviso el anfora"), method: "desde acá" }).matches;
   assert.deepEqual(result, { kind: "feature", id: "urn", name: "Ánfora", inReach: false, needsRoll: false,
     intent: { kind: "observe", actor: "ana", featureId: "urn" } });
+});
+
+test("inspecting a gate does not propose its force check", (t) => {
+  const { request } = setup(t);
+  const result = investigate(request(), inspect("Reviso la reja de hierro"));
+  assert.deepEqual(result.matches.map(({ intent }) => intent), [{ kind: "observe", actor: "ana", featureId: "gate" }]);
 });
 
 test("investigate proposes a roll without touching canon; only the engine resolves the check", (t) => {
