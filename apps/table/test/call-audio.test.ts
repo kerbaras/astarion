@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { encodeCallClip, SpeechSegmenter, transcribeCallClip } from "../src/hooks/callAudio";
+import { callWindowCurrent, encodeCallClip, SpeechSegmenter, transcribeCallClip } from "../src/hooks/callAudio";
 
 const sampleRate = 1000;
 const speech = new Float32Array(20).fill(0.1);
@@ -95,11 +95,36 @@ describe("call audio", () => {
     },
   );
 
-  it("does not spend on a queued clip from a previous turn", async () => {
+  it("does not spend on a queued clip from a previous timed turn", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
     const transcribe = vi.fn(async () => "Ataco.");
     const send = vi.fn(async () => {});
-    await transcribeCallClip({ audio: new Blob(), turn: 8, deadline: null }, transcribe, () => 9, send);
+    await transcribeCallClip({ audio: new Blob(), turn: 8, deadline: 2_000 }, transcribe, () => 9, send);
     expect(transcribe).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the opening words and delivers the full free-flow utterance across turn advances", async () => {
+    const segmenter = new SpeechSegmenter(sampleRate);
+    const opening = new Float32Array(20).fill(0.2);
+    const window = { turn: 8, deadline: null };
+    feed(segmenter, opening, 10);
+    let turn = 9;
+    if (!callWindowCurrent(window, turn)) segmenter.reset();
+    feed(segmenter, speech, 10);
+    const [clip] = feed(segmenter, quiet, 33);
+    expect(clip.slice(0, 20)).toEqual([...Array(10).fill(opening), ...Array(10).fill(speech)]);
+
+    const audio = encodeCallClip(clip, sampleRate);
+    let finish!: (text: string) => void;
+    const transcribe = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+    const submit = vi.fn(async (_text: string, _turn: number) => {});
+    const pending = transcribeCallClip({ audio, turn, deadline: null }, transcribe, () => turn, (text) => submit(text, turn));
+    expect(transcribe).toHaveBeenCalledWith(audio);
+    turn = 10;
+    finish("Me acerco y saludo.");
+    await pending;
+    expect(submit).toHaveBeenCalledExactlyOnceWith("Me acerco y saludo.", 10);
   });
 });

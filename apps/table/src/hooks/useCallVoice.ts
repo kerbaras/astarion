@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { callWindowOpen, encodeCallClip, SpeechSegmenter, transcribeCallClip } from "./callAudio";
+import { callWindowCurrent, callWindowOpen, encodeCallClip, SpeechSegmenter, transcribeCallClip } from "./callAudio";
 import type { CallClip, CallWindow } from "./callAudio";
 import workletUrl from "./callMic.worklet.js?url&no-inline";
 import { micProblem } from "./useVoice";
@@ -52,11 +52,12 @@ export function useCallVoice(options: Options) {
   }, [close]);
 
   useLayoutEffect(() => {
-    const turnChanged = options.turnWindow.turn !== latest.current.turnWindow.turn;
+    const turn = options.allowed ? options.turnWindow.turn : undefined;
+    const keepRecording = callWindowCurrent(latest.current.turnWindow, turn);
     latest.current = options;
     const capture = active.current;
-    if (capture && (turnChanged || !options.allowed)) {
-      capture.queue.length = 0;
+    if (capture && !keepRecording) {
+      capture.queue = capture.queue.filter((clip) => callWindowCurrent(clip, turn));
       capture.segmenter.reset();
       if (capture.hearing) {
         capture.hearing = false;
@@ -90,7 +91,7 @@ export function useCallVoice(options: Options) {
         const { transcribe, allowed } = latest.current;
         if (!clip || !allowed || !transcribe) break;
         await transcribeCallClip(clip, transcribe,
-          () => active.current === capture ? latest.current.turnWindow.turn : undefined,
+          () => active.current === capture && callWindowOpen(latest.current.turnWindow) ? latest.current.turnWindow.turn : undefined,
           async (text) => {
             if (!latest.current.allowed) throw new Error("La mesa ya no puede recibir este mensaje de voz.");
             await latest.current.send(text);

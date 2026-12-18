@@ -12,13 +12,17 @@ export function callWindowOpen({ deadline }: CallWindow) {
   return deadline === null || Date.now() < deadline;
 }
 
+export function callWindowCurrent(window: CallWindow, turn: number | undefined) {
+  return turn !== undefined && (window.deadline === null || (turn === window.turn && callWindowOpen(window)));
+}
+
 export async function transcribeCallClip(
   clip: CallClip,
   transcribe: (audio: Blob) => Promise<string>,
   currentTurn: () => number | undefined,
   send: (text: string) => Promise<void>,
 ) {
-  const current = () => clip.turn === currentTurn() && callWindowOpen(clip);
+  const current = () => callWindowCurrent(clip, currentTurn());
   if (!current()) return;
   const text = (await transcribe(clip.audio)).trim();
   if (text && current()) await send(text);
