@@ -21,7 +21,7 @@ import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
-import { HostedPauseBanner, HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedOfflineBanner, HostedPauseBanner, HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
 import { GrimoirePanel, MapsPanel, PackPanel, SheetPanel } from "./Panels";
 import { Vitals } from "./Vitals";
 
@@ -264,7 +264,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       </header>
       {narrationAudio.unavailable && <p className="table-note" role="status">No se pudo reproducir toda la narración en voz alta. Podés leerla en la mesa.</p>}
 
-      {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} />}
+      {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} offline={status === "reconnecting"} />}
       {sheet ? (
         <Vitals sheet={sheet} speaking={voice.talking || call.hearing} onInfo={setInfo} />
       ) : (
@@ -312,7 +312,9 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
         </div>
       )}
-      {hosted?.paused && status === "live" && tab === "mesa" && <HostedPauseBanner state={hosted} />}
+      {hosted && tab === "mesa" && (status === "reconnecting"
+        ? <HostedOfflineBanner state={hosted} />
+        : hosted.paused && status === "live" && <HostedPauseBanner state={hosted} />)}
       {hosted && tab === "mesa" && status === "live" && (
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending || voice.talking || voice.transcribing} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>

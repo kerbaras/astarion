@@ -16,7 +16,7 @@ import { reducerFor, replay } from "./replay.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
-import { resolveNpcDialogue } from "./scenes.js";
+import { bodyLoot, resolveNpcDialogue } from "./scenes.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { rulesetFor } from "./system-registry.js";
 import { nextTurn } from "./turns.js";
@@ -58,7 +58,7 @@ export {
   MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
 } from "./tables.js";
 export type { ActiveEffect, EffectTargetRef, OwedTableWork, TableBook, TableRoll } from "./tables.js";
-export { DEFEATED_DISPOSITION, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
+export { DEFEATED_DISPOSITION, bodyLoot, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
 
@@ -235,6 +235,11 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "travel": return { ...envelope, type: "scene_traveled", payload };
       case "reveal_clue": return { ...envelope, type: "clue_revealed", payload };
       case "handoff_clue": return { ...envelope, type: "clue_handed_off", payload };
+      case "loot_body": {
+        const loot = state.sceneWorld ? bodyLoot(state.sceneWorld, context.sessionId, command.sceneId, command.npcId) : [];
+        if (!loot.length) throw new Error(`Body ${command.npcId} has no loot to take`);
+        return { ...envelope, type: "body_looted", payload: { ...payload, loot } };
+      }
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
       case "npc_dialogue": {

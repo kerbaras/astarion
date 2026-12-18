@@ -10,7 +10,7 @@ pnpm dm host --runtime 2 --seats 4 --dados auto --cap-usd 100 \
   --checkpoints-dir "$RUN/checkpoints"
 ```
 
-`--seats 2|3|4` sets the number of seats (default: two). Share the one printed room link with everyone and send the password separately. Each player creates a character once; Mesa remembers that seat in their browser. Old dedicated links still work for their original seats unless the seat was claimed through the shared link. Treat those old links and the password together as private seat access. A loopback bind stays private; use a private proxy when hosting across machines.
+`--seats 2|3|4` sets the number of seats (default: two). Share the one printed room link with everyone and send the password separately. Each player creates a character once; Mesa remembers that seat and the table password in their browser, so a reload goes straight back to the table. Old dedicated links still work for their original seats unless the seat was claimed through the shared link. Treat those old links and the password together as private seat access. A loopback bind stays private; use a private proxy when hosting across machines.
 
 The spend cap uses estimated standard-rate OpenAI token prices and reserves for each request before sending it, including concurrent requests. It accounts for both the director and narrator and keeps reservations for calls with unknown usage. Only official OpenAI models with known prices are supported with the cap. `.model-spend.sqlite` in `--data-dir` stores the cap and spend, so a process restart or restoring an earlier game does not reset the tally. Keep this file in place; an existing ledger does not accept a different cap. Review the table notice and audit if the cap is reached.
 
