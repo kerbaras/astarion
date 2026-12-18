@@ -311,8 +311,9 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
 
 for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
   test(`${id} conditional departure requires a successful system action`, async (t) => {
-    for (const succeeds of [false, true]) {
-      await t.test(succeeds ? "successful check opens departure" : "failed check does not open departure", () => {
+    for (const result of id === "blades-in-the-dark" ? ["failure", "success", "zero effect"] : ["failure", "success"]) {
+      await t.test(result, () => {
+        const succeeds = result === "success";
         const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
         const ruleset = { id, version: "1.0.0" };
         kit.kit.topologies[0].routes = [{ id: "alley_route", method: "travel", from: "printworks", to: "alley", requires: [] }];
@@ -321,13 +322,13 @@ for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
         const ctx = { sessionId: "table", actor: "dm" };
         const actor = "hero_1";
         try {
-          store.initialize({ ...kit, ruleset }, succeeds ? 2 : 5, ctx);
+          store.initialize({ ...kit, ruleset }, result === "failure" ? 5 : 2, ctx);
           store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
             args: table.starter(actor, "Ada", "asesino") }, ctx);
           store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
           store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
           const systemAction: { action: string; args: Record<string, JsonValue> } = id === "blades-in-the-dark"
-            ? { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } }
+            ? { action: "action_roll", args: { action: "prowl", position: "risky", effect: result === "zero effect" ? "zero" : "standard" } }
             : id === "dnd5e" ? { action: "check", args: { skill: "perception", dc: succeeds ? 1 : 30 } }
               : { action: "check", args: { attribute: "mind", difficulty: succeeds ? 0 : 60 } };
           const check = "Cruzo la pasarela.";
@@ -344,8 +345,11 @@ for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
           assert.equal(execution.results.find(({ intentId }) => intentId === "cross")?.status, "applied");
           const event = store.read().find((event) => event.type === "rule_resolved" && event.payload.action === systemAction.action);
           assert.equal(event?.type, "rule_resolved");
-          const outcome = event.payload.outcome as { success?: boolean; roll?: { result: string } };
-          if (id === "blades-in-the-dark") assert.equal(outcome.roll?.result, succeeds ? "partial" : "failure");
+          const outcome = event.payload.outcome as { success?: boolean; effect?: string; roll?: { result: string } };
+          if (id === "blades-in-the-dark") {
+            assert.equal(outcome.roll?.result, result === "failure" ? "failure" : "partial");
+            assert.equal(outcome.effect, result === "zero effect" ? "zero" : "standard");
+          }
           else assert.equal(outcome.success, succeeds);
           const departure = execution.results.find(({ intentId }) => intentId === "escape");
           if (succeeds) assert.equal(departure?.status, "applied");

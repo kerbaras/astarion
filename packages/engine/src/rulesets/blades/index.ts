@@ -255,8 +255,8 @@ export const bladesRuleset = {
       },
       actionSucceeded(action, outcome) {
         if (action !== "action_roll") return;
-        const roll = (outcome as { roll?: PoolRoll }).roll;
-        return roll && roll.result !== "failure";
+        const { roll, effect } = outcome as { roll?: PoolRoll; effect?: Effect };
+        return roll && roll.result !== "failure" && effect !== "zero";
       },
       describeOutcome(action, outcome, actorName) {
         if (action !== "action_roll") return;
