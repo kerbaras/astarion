@@ -17,7 +17,13 @@
           "question": "¿Cómo sacan el cuaderno de cuentas sin alertar al sereno?",
           "sensoryFrame": "El cuaderno de cuentas descansa sobre un atril junto a la ventana abierta. Una pasarela de hierro cruza por encima del canal hasta la ventana. Las chapas flojas tintinean al viento y un sereno recorre el muelle con un farol.",
           "regionId": "dyers_quay", "x": 0, "y": 0, "npcIds": ["watchman"],
-          "features": [{ "id": "catwalk", "name": "Pasarela de hierro", "initialState": "loose", "states": ["loose"] }]
+          "features": [
+            { "id": "catwalk", "name": "Pasarela de hierro", "initialState": "loose", "states": ["loose"] },
+            {
+              "id": "ledger", "name": "Cuaderno de cuentas", "initialState": "on_stand", "states": ["on_stand", "taken"],
+              "transitions": [{ "id": "take_ledger", "from": "on_stand", "to": "taken", "action": "Sacar el cuaderno de cuentas del atril" }]
+            }
+          ]
         },
         {
           "id": "alley", "name": "Callejón de los secaderos",
@@ -26,7 +32,7 @@
           "regionId": "dyers_quay", "x": 1, "y": 0, "terminal": true, "npcIds": [], "features": []
         }
       ],
-      "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "travel", "requires": [] }]
+      "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "stealth", "featureId": "ledger", "requires": [] }]
     }],
     "objectives": [{
       "id": "ledger", "topologyId": "score", "goal": "Robar el cuaderno de cuentas y escapar por el callejón",
