@@ -55,6 +55,14 @@ test("SRD monster usage retains the Boar and Giant Spider recharges", () => {
     [{ name: "Web", recharge: { kind: "roll", sides: 6, minimum: 5 } }]);
 });
 
+test("SRD monks pick one artisan's tool or musical instrument, not a disguise or forgery kit", () => {
+  const tools = dnd5eCatalog.classes.find(({ id }) => id === "monk")!.proficiencyChoices.find(({ count }) => count === 1)!;
+  assert.equal(tools.options.length, 27);
+  assert.ok(tools.options.includes("Carpenter's Tools"));
+  assert.ok(tools.options.includes("Flute"));
+  assert.ok(!tools.options.includes("Disguise Kit") && !tools.options.includes("Forgery Kit"));
+});
+
 test("a catalog fighter and giant rat complete a pinned, replayable 5e fight", (t) => {
   const { log, rule, actor } = game(t);
   const fighter = dnd5eCatalog.classes.find(({ id }) => id === "fighter")!;
