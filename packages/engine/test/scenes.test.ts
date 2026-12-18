@@ -526,6 +526,21 @@ test("scene-world improvisation uses canonical sheets, range, costs and the comb
   } finally { log.close(); }
 });
 
+test("an untargeted narrative improvisation is the actor's own check, while one with effects still needs a target", () => {
+  const { log, record } = legalityFixture();
+  try {
+    const look = { id: "mirar_alrededor", name: "Mirar alrededor", target: "any",
+      roll: { kind: "check", stat: "PER", skill: "percibir", difficulty: "media" }, effects: [] };
+    const request = (improvisation: object) => record({ type: "resolve_rule", action: "improvise", args: { actorId: "ana", improvisation } });
+    const resolved = request(look);
+    assert.ok(resolved.type === "rule_resolved");
+    const outcome = resolved.payload.outcome as { target: { sheet: { id: string } }; check: unknown };
+    assert.equal(outcome.target.sheet.id, "ana");
+    assert.ok(outcome.check);
+    assert.throws(() => request({ ...look, effects: [{ kind: "condition", condition: "derribado" }] }), /requires a target/);
+  } finally { log.close(); }
+});
+
 test("retry reuses canonical movement without sealing the submission or spending its attack", () => {
   const { log, record } = legalityFixture();
   try {
