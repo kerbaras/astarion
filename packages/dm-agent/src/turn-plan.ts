@@ -81,6 +81,24 @@ const questionOutcomeSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("visible"), description: z.string().trim().min(1).max(240) }),
 ]);
 
+type QuestionStatus = z.infer<typeof questionOutcomeSchema>["status"];
+const talkQuestionStatuses: Partial<Record<z.infer<typeof dialogueKindSchema>, readonly QuestionStatus[]>> = {
+  known: ["answered", "partially_answered"], answer: ["answered", "partially_answered"],
+  identity: ["answered", "partially_answered"], local_guidance: ["answered", "partially_answered"],
+  refusal_unknown: ["unknown"], refusal_gated: ["unknown"], agenda: ["unknown"], fear: ["unknown"], banter: ["social"],
+};
+
+function questionOutcomeMismatch(kind: string, dialogueKind: z.infer<typeof dialogueKindSchema> | undefined, status: QuestionStatus) {
+  if (kind === "scene_question") {
+    return status === "social" ? 'status:"social" solo va en kind:"talk" con dialogueKind:"banter".' : undefined;
+  }
+  if (kind !== "talk") return 'solo kind:"talk" o kind:"scene_question" llevan questionOutcome.';
+  const accepted = dialogueKind && talkQuestionStatuses[dialogueKind];
+  if (!accepted) return `dialogueKind:${JSON.stringify(dialogueKind ?? null)} no lleva questionOutcome.`;
+  return accepted.includes(status) ? undefined
+    : `con dialogueKind:"${dialogueKind}" usá ${accepted.map((entry) => `status:"${entry}"`).join(" o ")}.`;
+}
+
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
   id: idSchema,
@@ -201,12 +219,10 @@ export const turnPlanIntentSchema = z.strictObject({
   if (questionOutcome?.status === "visible" && (kind !== "scene_question" || !targetId || findingRef)) {
     ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "Describí un objetivo visible de la escena, no una pista." });
   }
-  if (questionOutcome && (kind !== "talk" && kind !== "scene_question"
-    || questionOutcome.status === "social" && (kind !== "talk" || dialogueKind !== "banter")
-    || kind === "talk" && questionOutcome.status !== "social"
-      && (questionOutcome.status === "unknown" ? !["refusal_unknown", "refusal_gated", "agenda", "fear"].includes(dialogueKind ?? "")
-        : !["known", "answer", "identity", "local_guidance"].includes(dialogueKind ?? "")))) {
-    ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "El resultado debe corresponder a la pregunta y al tipo de respuesta canónica." });
+  const outcomeMismatch = questionOutcome && questionOutcomeMismatch(kind, dialogueKind, questionOutcome.status);
+  if (outcomeMismatch) {
+    ctx.addIssue({ code: "custom", path: ["questionOutcome"],
+      message: `El resultado debe corresponder a la pregunta y al tipo de respuesta canónica: ${outcomeMismatch}` });
   }
 });
 
@@ -518,7 +534,7 @@ Reglas estrictas:
   - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
-  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda. "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
+  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda; con "agenda" y "fear" el PNJ se guarda la respuesta, así que su questionOutcome es "unknown". "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
   - Un pedido de abrir, leer o mostrar qué dice un objeto de scene.props no implica una entrega. Si un PNJ tiene una entrada en askClues con el clueId del objeto, usá talk "answer" (o "refusal_gated" si su gate está cerrado) para que dé su respuesta canónica, incluso si el objeto no es openable o transferable. En exploración esa respuesta no requiere una tirada ni consume la acción primaria. No omitas ese pedido aunque llegue junto con una prueba, una negociación u otra acción independiente.
   - Entregas: una respuesta no cambia la custodia. Para una entrega pedida y consentida de scene.props usá kind:"handoff" con clueId, fromId igual a holderId y targetId igual a quien lo recibe (el héroe que lo pidió si dice «pasámelo»). El objeto debe tener transferable:true; un héroe solo puede entregar lo que él tiene. Agregá openProp:true si tiene openable:true, open:false y pidieron que el portador lo abra antes de entregarlo. Si además quieren saber qué prueba o dice, agregá talk con la respuesta canónica; no lo uses en lugar de la entrega. Ordená la entrega antes del trato que la exige, con dependsOn en el trato.
   - Negociación: "proposed" significa que el trato aún no se selló. Leé todos los inputs juntos: una persona puede aceptar o jurar y otra mostrar la prueba en el mismo turno. Una pista verificable puede venir de otra escena (knownClues); explicar concretamente qué encontraron o cómo lo usaron cuenta como mostrarla, sin exigir otro turno ni una tirada. Ante aceptación explícita y la entrega o prueba inmediata cumplida en la ficción, emití un solo "deal" con offerId, no "offer", aunque varios héroes hayan hablado. No confundas «te la vamos a mostrar» sin presentarla con mostrarla ahora. Cumplir un compromiso futuro todavía no es necesario: alcanza con comprometerse. "offer" solo para una propuesta pertinente o si falta una condición inmediata; si offers[].status es "struck", respondé "acknowledge" cuando reconfirman o preguntan si sigue vigente. Para pedir instrucciones prácticas de cómo cumplirlo, usá la respuesta "known" pertinente, no repitas el trato.
