@@ -7448,6 +7448,16 @@ test("scene_question disambiguates head nouns and answers with visible state onl
   const crossedText = renderSceneOutcome(crossed.outcome);
   assert.match(crossedText, /Compuerta de Servicio ya está abierta/u);
   assert.doesNotMatch(crossedText, /no hay indicios/u);
+
+  const notice = setup(t, crossingCampaign, dry);
+  const confirmedQuestion = play(notice.store, notice.ctx, 1, [
+    { id: "q3", kind: "scene_question", actor: "bea", span: "¿Qué dice el aviso de la compuerta?",
+      questionOutcome: { status: "partially_answered", confirmed: "El aviso dice que ese encargo ya se cumplió y se pagó.",
+        unresolved: "No dice quién lo escribió." } },
+  ]);
+  const confirmedText = renderSceneOutcome(confirmedQuestion.outcome);
+  assert.match(confirmedText, /ya se cumplió y se pagó/u);
+  assert.doesNotMatch(confirmedText, /Compuerta de Servicio/u);
 });
 
 test("partial travel and return to an unconscious ally never credit unmoved heroes with arriving", (t) => {
