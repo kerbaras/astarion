@@ -31,9 +31,12 @@ const itemCount = (state: TableState) =>
 /** The story feed: follows Ciro while you are at the bottom, never moves while you reread. */
 export function Reader({ currentScene }: { currentScene?: string }) {
   const { state } = useTable();
+  const frameRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
   const floatRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
+  const followingRef = useRef(following);
+  followingRef.current = following;
   const count = itemCount(state);
   const [seenAt, setSeenAt] = useState<number | null>(null);
 
@@ -53,17 +56,30 @@ export function Reader({ currentScene }: { currentScene?: string }) {
 
   useLayoutEffect(() => jump(false), []);
 
-  // While following, stay pinned when the feed, its window or the floating clearance changes size.
+  // While following, stay pinned when the feed or its window changes size (text size, art loading, rotation).
+  // The window is watched by its border box: the float clearance below rewrites its padding.
   useEffect(() => {
     const el = ref.current;
     const content = el?.firstElementChild;
-    if (!following || !el || !content || !floatRef.current) return;
+    if (!following || !el || !content) return;
     const observer = new ResizeObserver(() => jump(false));
-    observer.observe(el);
+    observer.observe(el, { box: "border-box" });
     observer.observe(content);
-    observer.observe(floatRef.current);
     return () => observer.disconnect();
   }, [following, state.empty]);
+
+  // The feed's bottom clearance is the floating toast and catch-up's real height, so they never cover the newest line.
+  useEffect(() => {
+    const frame = frameRef.current;
+    const float = floatRef.current;
+    if (!frame || !float) return;
+    const observer = new ResizeObserver(([entry]) => {
+      frame.style.setProperty("--float-height", `${entry.borderBoxSize[0].blockSize}px`);
+      if (followingRef.current) jump(false);
+    });
+    observer.observe(float, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [state.empty]);
 
   const tick = `${count}:${state.sending ?? ""}:${state.other ?? ""}`;
   useEffect(() => {
@@ -80,18 +96,20 @@ export function Reader({ currentScene }: { currentScene?: string }) {
 
   if (state.empty) {
     return (
-      <div className="reader-frame">
+      <div ref={frameRef} className="reader-frame">
         <div className="a-feed reader is-empty">
           <h2 className="a-title">La mesa se está armando</h2>
           <p className="t-body t-muted">Cuando Ciro empiece a narrar, la historia aparece acá. Mientras, podés revisar tu personaje.</p>
         </div>
-        <div className="reader-float">{toast}</div>
+        <div ref={floatRef} className="reader-float">
+          {toast}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="reader-frame">
+    <div ref={frameRef} className="reader-frame">
       <div ref={ref} className="a-feed reader" onScroll={onScroll} aria-live="polite" aria-relevant="additions" tabIndex={0} aria-label="Historia">
         <div className="reader-measure">
           <Recap />

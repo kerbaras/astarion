@@ -45,6 +45,7 @@
 
 /* Feed */
 .reader-frame {
+  --float-inset: var(--space-3);
   position: relative;
   flex: 1;
   min-height: 8em;
@@ -54,7 +55,8 @@
 .reader {
   height: 100%;
   overflow-y: auto;
-  padding-bottom: var(--space-16);
+  /* Clears the floating toast and catch-up at their measured height (set by Reader), never less than the resting gap. */
+  padding-bottom: max(var(--space-16), calc(var(--float-height, 0px) + var(--float-inset) + var(--space-4)));
 }
 
 .reader:focus-visible {
@@ -113,7 +115,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: var(--space-3);
+  bottom: var(--float-inset);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -253,9 +255,14 @@
     grid-column: 1;
     grid-row: 2;
     min-height: min(8em, 50dvh);
+    --float-inset: var(--space-1);
   }
 
-  /* Clearance for the catch-up button and toast only while one is showing. */
+  /* On a short screen, clear only what is actually floating; a toast may then take most of the story's slice. */
+  .reader {
+    padding-bottom: calc(var(--float-height, 0px) + var(--float-inset) + var(--space-2));
+  }
+
   .reader-frame:has(.reader-float:empty) .reader {
     padding-bottom: var(--space-4);
   }
