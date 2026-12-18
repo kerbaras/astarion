@@ -11,8 +11,8 @@ export {
 export type { Dnd5eClass, Dnd5eMonster, Dnd5eSpell } from "./dnd5e-catalog.js";
 export { kitAssetSchema } from "./assets.js";
 export type { KitAsset } from "./assets.js";
-export { campaignPackageV2Schema, kitTopologySchema, npcLootSchema } from "./kit.js";
-export type { CampaignPackageV2, NpcLoot, StakesCheckDefinition } from "./kit.js";
+export { campaignPackageV2Schema, kitTopologySchema, npcLootSchema, npcWaresSchema } from "./kit.js";
+export type { CampaignPackageV2, NpcLoot, NpcWares, StakesCheckDefinition } from "./kit.js";
 export {
   CONNECTION_KINDS, MEDIA_AUDIENCES, kitConnectionSchema, kitEntitySchema, kitLocationSchema, locationGraph, placeImageSchema,
   sceneConditionSchema, sceneTriggerSchema,

@@ -1,5 +1,5 @@
 import type { Projection } from "@astarion/engine";
-import type { NpcLoot } from "@astarion/package-schema";
+import type { NpcLoot, NpcWares } from "@astarion/package-schema";
 import { declarationContains, declarationWords } from "./turn-plan.js";
 
 type LootEntry = NpcLoot[number];
@@ -28,9 +28,11 @@ export function lootNamed(loot: readonly LootEntry[], itemSpan: string): boolean
 }
 
 /** Display names for the kit items NPCs carry, by item id. */
-export function lootItemNames(npcs: Iterable<{ loot?: NpcLoot }>): Map<string, string> {
-  return new Map([...npcs].flatMap(({ loot }) => (loot ?? []).flatMap((entry) =>
-    entry.kind === "item" ? [[entry.id, entry.name] as const] : [])));
+export function lootItemNames(npcs: Iterable<{ loot?: NpcLoot; wares?: NpcWares }>): Map<string, string> {
+  return new Map([...npcs].flatMap(({ loot, wares }) => [
+    ...(loot ?? []).flatMap((entry) => entry.kind === "item" ? [[entry.id, entry.name] as const] : []),
+    ...(wares ?? []).map(({ id, name }) => [id, name] as const),
+  ]));
 }
 
 /** The kit items a hero carries beyond the ruleset sheet, as "name × quantity" lines. */
