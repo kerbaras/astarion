@@ -2534,6 +2534,7 @@ export async function narrateTurnOutcome(
     transcript?: ContextTranscript;
     contextSystem?: DmContextSystem;
     onRepetition?: (event: RepetitionAudit) => void;
+    queuedSeats?: readonly string[];
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;

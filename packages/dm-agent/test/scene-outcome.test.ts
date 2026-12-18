@@ -1063,6 +1063,26 @@ test("asking what to do outside combat gets an open question, never a menu of op
   assert.ok(!inspected.beats.some(({ fact }) => /Ahora pueden|Para seguir, primero hay que/u.test(fact)));
 });
 
+test("the Director's spotlight does not ask a seat whose message already waits for the next beat", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [{ id: "look", kind: "scene_question", actor: "ana", span: "¿Qué puedo hacer?" }]);
+  const event = store.record({
+    type: "complete_exploration_turn", sceneId: "yard", turn: 1, seatIds: ["ana", "bea", "cai"],
+    actedIds: ["ana"], passedIds: [],
+  }, ctx);
+  assert.equal(event.type, "exploration_turn_completed");
+  assert.equal(event.payload.invitedId, "bea");
+  const events = store.read();
+  const outcome = (queuedSeats?: string[]) => buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [event.seq] }, delivered: [], queuedSeats,
+  });
+  assert.equal(outcome().invitation?.addressedTo, "Bea");
+  assert.ok(outcome(["bea"]).invitation);
+  assert.equal(outcome(["bea"]).invitation?.addressedTo, undefined);
+  assert.doesNotMatch(renderSceneOutcome(outcome(["bea"])), /Bea, ¿Qué hacés ahora\?/u);
+});
+
 test("an already narrated choice list does not silence a new Director spotlight", (t) => {
   const { store, ctx } = setup(t);
   const watch = [{ id: "watch", kind: "scene_question", actor: "ana", span: "¿Qué puedo hacer?" }] as const;
@@ -3561,30 +3581,32 @@ test("a structured partial answer leaves the original clause owed", async (t) =>
 
 test("a late message the beat is already planning stays settled when its sender writes again mid-plan", async (t) => {
   const late = "Miro la olla de cerca. ¿Tiene alguna trampa?";
-  const gates = [0, 1].map(() => {
-    let resolve = () => {};
-    const promise = new Promise<void>((done) => { resolve = done; });
-    return { promise, resolve };
-  });
+  let narrations = 0;
+  let releaseNarration = () => {};
+  const narrating = new Promise<void>((done) => { releaseNarration = done; });
+  let releasePlan = () => {};
+  const planning = new Promise<void>((done) => { releasePlan = done; });
   const table = hostedBeats(t, async ({ inputs }) => {
-    await gates[table.seen.length - 1]?.promise;
+    if (table.seen.length === 2) await planning;
     return {
       intents: [],
       dispositions: inputs.flatMap(({ text }, input) => text.split(/(?<=[.?]) /u).map((span) => ({
         input, span, status: "acknowledged", reason: "Entendido.",
       }))),
     };
-  }, 1, 300);
+  }, 1, 300, async () => { if (++narrations === 1) await narrating; });
   const ana = table.join("Ana");
-  const whilePlanning = async (beat: number, inputId: string, text: string) => {
-    for (let i = 0; i < 200 && table.seen.length < beat; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    table.action(ana, inputId, text);
-    gates[beat - 1].resolve();
+  const reached = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   };
   table.submit(ana, "Entro al patio.", "first");
-  await whilePlanning(1, "late", late);
+  await reached(() => narrations === 1);
+  table.action(ana, "late", late);
+  releaseNarration();
   await table.until(({ turn }) => turn === 2);
-  await whilePlanning(2, "mid-plan", "Atento a cualquier ruido.");
+  await reached(() => table.seen.length === 2);
+  table.action(ana, "mid-plan", "Atento a cualquier ruido.");
+  releasePlan();
   assert.ok(table.seen[1].inputs.some(({ text }) => text === late), JSON.stringify({ seen: table.seen.map(({ inputs }) => inputs), narration: table.state().narration.map(({ turn, text }) => [turn, text]) }));
   await table.until(({ turn }) => turn === 3);
   table.submit(ana, "Sigo.", "third");
@@ -3886,13 +3908,12 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const table = hostedBeats(t, async ({ inputs }) => {
     if (inputs[0].id === "m1") {
-      await gate;
       return { decision: "advance", consumedInputIds: ["m1", "m2"], intents: [
         { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
       ] };
     }
     return { decision: "advance", intents: [] };
-  }, 2);
+  }, 2, undefined, () => gate);
   const ana = table.join("Ana");
   const bea = table.join("Bea");
   try {
@@ -3913,8 +3934,8 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
   }
   await table.until(({ turn }) => turn === 2);
   assert.equal(table.state().actions.length, 4);
-  assert.ok(table.state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "table"
-    && text === "Mensajes llegados después del cierre; quedan para esta ronda: Ana."));
+  assert.ok(!table.state().narration.some(({ kind, text }) => kind === "table" && /después del cierre/u.test(text)),
+    "outside combat a follow-up is simply answered next, without announcing a cutoff");
   assert.deepEqual(new Set(table.state().submitted), new Set(["hero_1", "hero_2"]));
   await table.restart();
   assert.equal(table.seen.length, 1);
@@ -3927,13 +3948,8 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
 test("a newer declaration already in the inbox supersedes a skipped declaration at the beat boundary", async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const table = hostedBeats(t, async ({ inputs }) => {
-    if (inputs[0].id === "m1") {
-      await gate;
-      return { consumedInputIds: ["m2"], intents: [] };
-    }
-    return { intents: [] };
-  }, 2);
+  const table = hostedBeats(t, async ({ inputs }) =>
+    inputs[0].id === "m1" ? { consumedInputIds: ["m2"], intents: [] } : { intents: [] }, 2, undefined, () => gate);
   const noa = table.join("Noa");
   const ivo = table.join("Ivo");
   try {
@@ -3955,10 +3971,8 @@ test("a newer declaration already in the inbox supersedes a skipped declaration 
 test("a late declaration can carry over after the first plan that sees it defers it", async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const table = hostedBeats(t, async ({ inputs }) => {
-    if (inputs[0].id === "m1") await gate;
-    return { consumedInputIds: [inputs.at(-1)!.id], intents: [] };
-  }, 2);
+  const table = hostedBeats(t, async ({ inputs }) => ({ consumedInputIds: [inputs.at(-1)!.id], intents: [] }),
+    2, undefined, () => gate);
   const ana = table.join("Ana");
   const bea = table.join("Bea");
   try {
@@ -4501,11 +4515,10 @@ test("runtime 2 tells the table when a seat named silent by the exploration time
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let calls = 0;
-  const table = hostedBeats(t, async () => {
-    if (++calls === 1) await gate;
-    return { intents: [] };
-  }, 2, 150);
+  let narrations = 0;
+  const table = hostedBeats(t, () => ({ intents: [] }), 2, 150, async () => {
+    if (++narrations === 1) await gate;
+  });
   const ana = table.join("Ana");
   const bea = table.join("Bea");
   const late = "Reina, ¿la runa partida es una de las exteriores?";
@@ -4520,7 +4533,6 @@ test("runtime 2 tells the table when a seat named silent by the exploration time
   const notes = table.state().narration.filter(({ kind }) => kind === "table").map(({ text }) => text);
   assert.deepEqual(notes, [
     "Se agotó el tiempo de exploración. Sin respuesta: Bea.",
-    "Mensajes llegados después del cierre; quedan para esta ronda: Bea.",
   ]);
   await table.until(({ turn }) => turn > 2);
   assert.ok(table.seen[1].inputs.some(({ text }) => text === late));
@@ -4660,14 +4672,15 @@ test("the collection deadline forces a held beat to advance even if the Brain as
 
 test("a planner failure retries the same beat without losing messages that arrived during resolution", async (t) => {
   let release!: () => void;
-  const fail = new Promise<void>((resolve) => { release = resolve; });
-  let first = true;
+  const abandoned = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
   const table = hostedBeats(t, async () => {
-    if (first) {
-      first = false;
-      await fail;
-      throw new Error("Brain unavailable");
+    calls++;
+    if (calls === 1) {
+      await abandoned;
+      throw new Error("The abandoned plan's failure is not the beat's.");
     }
+    if (calls === 2) throw new Error("Brain unavailable");
     return { intents: [] };
   }, 1, 150);
   const ana = table.join("Ana");
@@ -4675,16 +4688,65 @@ test("a planner failure retries the same beat without losing messages that arriv
     table.action(ana, "first", "Tomo el farol");
     await table.until(({ phase }) => phase === "resolving");
     table.action(ana, "late", "Miro la reja");
+    await table.until(({ phase }) => phase === "retryable");
   } finally {
     release();
   }
-  await table.until(({ phase }) => phase === "retryable");
   table.retry(ana);
   await table.until(({ turn }) => turn === 2);
-  assert.deepEqual(table.seen[0].inputs, table.seen[1].inputs);
-  assert.deepEqual(table.state().submitted, ["hero_1"]);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m1", "m2"]);
+  assert.deepEqual(table.seen[2].inputs, table.seen[1].inputs);
+  assert.equal(calls, 3);
+  assert.deepEqual(table.state().submitted, []);
+});
+
+test("runtime 2 outside combat: a message sent while the Brain plans joins that beat instead of landing late", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs.length === 2) await gate;
+    return { intents: [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  try {
+    table.action(ana, "look", "Miro la reja.");
+    table.action(bea, "listen", "Escucho detrás de la puerta.");
+    await table.until(({ phase }) => phase === "resolving");
+    table.action(ana, "touch", "Toco el candado.");
+    await table.until(() => table.seen.length === 2);
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.seen.map(({ inputs }) => inputs.map(({ id }) => id)), [["m1", "m2"], ["m1", "m2", "m3"]]);
+  assert.deepEqual(table.state().narration.filter(({ kind }) => kind === "table"), []);
+  assert.deepEqual(table.state().submitted, []);
+  assert.equal(table.state().narration.filter(({ kind }) => kind === "dm").length, 2, "the opening and one reply");
+});
+
+test("runtime 2 reopens a planning beat at most maxReplans times, then later messages carry over", async (t) => {
+  const gates: (() => void)[] = [];
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs[0].id === "m1") await new Promise<void>((resolve) => gates.push(resolve));
+    return { intents: [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "a1", "Miro la reja.");
+  table.action(bea, "b1", "Escucho.");
+  for (let reply = 0; reply <= tablePacing.maxReplans; reply++) {
+    await table.until(({ phase }) => phase === "resolving" && gates.length === reply + 1);
+    table.action(reply % 2 ? bea : ana, `more-${reply}`, `Sigo mirando (${reply}).`);
+  }
+  for (const open of gates) open();
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.seen.length, tablePacing.maxReplans + 1);
+  assert.deepEqual(table.seen.at(-1)!.inputs.map(({ id }) => id), ["m1", "m2", "m3", "m4"]);
+  assert.deepEqual(table.state().narration.filter(({ kind }) => kind === "table"), []);
+  table.action(bea, "b2", "Espero.");
   await table.until(({ turn }) => turn === 3);
-  assert.deepEqual(table.seen[2].inputs.map(({ id, carriedOver }) => [id, carriedOver]), [["m2", undefined]]);
+  assert.deepEqual(table.seen.at(-1)!.inputs.map(({ id }) => id), ["m5", "m6"]);
 });
 
 test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {

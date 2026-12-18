@@ -1170,6 +1170,8 @@ export function buildSceneOutcome(params: {
   combatGuidance?: NonNullable<Narration["combatGuidance"]>;
   transcript?: { narration: readonly HeardLine[] };
   onRepetition?: (event: RepetitionAudit) => void;
+  /** Seats whose message already waits for the next beat: inviting them by name would ask for what they already said. */
+  queuedSeats?: readonly string[];
 }): SceneOutcome {
   const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance, onRepetition } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
@@ -1946,7 +1948,8 @@ export function buildSceneOutcome(params: {
   const departure = departureInvitation(execution, state, nameOf, sceneVisit, deliveredKeys, knowledge);
   const baseInvitation = ending || execution.pendingRoll ? null : victory && sameScene ? { question: openQuestion, choices: [] } : departure?.invitation
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId));
-  const addressedTo = victory && sameScene ? undefined : departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
+  const addressedTo = victory && sameScene ? undefined : departure ? departure.invitation.addressedTo
+    : (invitedId && !params.queuedSeats?.includes(invitedId) && nameOf(invitedId)) || undefined;
   const invitation = baseInvitation && { ...baseInvitation, ...(addressedTo && {
     addressedTo, ...(!departure && { question: "¿Qué hacés ahora?" }),
   }) };

@@ -4,8 +4,8 @@ export type Composing = { playerId: string; kind: Exclude<SeatActivity, "idle"> 
 
 export const tablePacing = {
   /** Quiet before the table's own rhythm is known (fewer than `minSamples` pauses). */
-  defaultQuietMs: 4_000,
-  minQuietMs: 2_500,
+  defaultQuietMs: 2_000,
+  minQuietMs: 1_500,
   maxQuietMs: 8_000,
   /** A burst ends after this many of the table's usual pauses. */
   pauseFactor: 1.5,
@@ -20,6 +20,10 @@ export const tablePacing = {
   talkingTtlMs: 20_000,
   /** No burst stays open longer than this, whoever is still composing. */
   hardCapMs: 20_000,
+  /** A message arriving while the Brain plans reopens the burst at most this many times per beat. */
+  maxReplans: 2,
+  /** Only this early in planning: later, restarting the Brain costs the beat more than the late message saves. */
+  replanWindowMs: 5_000,
 } as const;
 
 type Burst = { startedAt: number; lastAt: number; seats: Set<string> };
