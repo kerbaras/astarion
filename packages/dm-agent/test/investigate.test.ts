@@ -127,7 +127,7 @@ test("inspecting a gate does not propose its force check", (t) => {
 test("the service gate search matches the check that reveals its clue", (t) => {
   const { request } = setup(t, hero, loadDemoKitCampaign());
   const initial = request();
-  for (const target of ["Compuerta de Servicio", "compuerta_lateral", "bronce"]) {
+  for (const target of ["Compuerta de Servicio", "compuerta_lateral", "paso_de_la_compuerta"]) {
     const result = investigate(initial, inspect(target));
     assert.deepEqual(result.matches.map(({ intent }) => intent), [
       { kind: "check", actor: "ana", checkId: "inspeccionar_compuerta" },
@@ -135,6 +135,13 @@ test("the service gate search matches the check that reveals its clue", (t) => {
     assert.equal(result.matches[0].hiddenFromNarrator, true);
     assert.doesNotMatch(JSON.stringify(result), /pasador de bronce/u);
   }
+});
+
+test("a clue mentioning the guarded threshold does not redirect its search to the service gate", (t) => {
+  const { request } = setup(t, hero, loadDemoKitCampaign());
+  const result = investigate(request(), inspect("umbral vigilado"));
+  assert.deepEqual(result.matches, []);
+  assert.equal(result.fallback?.intent.kind, "improvise");
 });
 
 test("investigate proposes a roll without touching canon; only the engine resolves the check", (t) => {

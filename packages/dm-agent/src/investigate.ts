@@ -136,8 +136,7 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
       if (ref.type === "feature") {
         features.add(ref.featureId);
       } else if (ref.type === "clue") {
-        const clue = world.clues.get(ref.clueId)?.definition;
-        score = Math.max(score, match(ref.clueId, clue?.prop?.name, clue?.fact));
+        score = Math.max(score, match(ref.clueId));
         hidden ||= hiddenClue(ref.clueId);
       }
     }
