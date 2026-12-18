@@ -9,6 +9,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openEncounter } from "../src/combat-driver.js";
 import { createDefaultContextSystem, tableKnowledge, withRulekeeper } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTool } from "../src/context-system.js";
+import { actTool } from "../src/act.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { DmTracer, observeGeneration } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
@@ -358,4 +359,87 @@ test("a rules question the sheet cannot answer reaches the player only when it c
     assert.equal(refused.queryAnswer, undefined);
     assert.equal(refused.unansweredQuery, true);
   }
+});
+
+const act = (ruling: object, store: SqliteCanonLog) => actTool(rulingModel(ruling), brainRequest(store));
+
+test("act turns a free-form action into an engine-checked improvised Prueba the commit gate then adjudicates", async (t) => {
+  const { store, context } = setupSceneGame(t);
+  const before = store.read();
+  const traces: TurnTrace[] = [];
+  const tool = act({
+    roll: "check", stat: "INT", skill: "saber_arcano", difficulty: "dificil", reason: "Descifrar runas antiguas es incierto.", citations: [],
+  }, store);
+  let result: unknown;
+  await new DmTracer((trace) => { traces.push(trace); }).turn(sessionId, {}, async () => {
+    result = await tool.execute({
+      actor: "ana", action: "Descifro las runas de la compuerta.", name: "Descifrar las runas", targetId: "compuerta_lateral",
+    });
+    return "";
+  });
+  const { intent, verdict } = result as { intent: TurnPlan["intents"][number]; verdict: object };
+  assert.deepEqual(intent, {
+    id: "act_1", actor: "ana", span: "Descifro las runas de la compuerta.", kind: "improvise", targetId: "compuerta_lateral",
+    improvisation: {
+      id: "descifrar_las_runas", name: "Descifrar las runas", target: "any", roll: "check", stat: "INT", difficulty: "dificil", skill: "saber_arcano",
+    },
+  });
+  assert.deepEqual(verdict, { intentId: "act_1", verdict: "needs_roll",
+    roll: { playerId: "ana", label: "prueba de Saber arcano", roll: "1d20 + 3 (INT) + 1 (rango)" } });
+  assert.deepEqual(store.read(), before, "act writes no canon");
+  assert.ok(traces[0].observations.some((entry) => entry.kind === "tool" && entry.name === "rulekeeper.act"));
+
+  const plan: TurnPlan = { runId: sessionId, turn: 1, sequence: before.length, inputs: [], intents: [intent] };
+  assert.equal(commitTurnPlan(plan, store, context, { manualRolls: true }).results[0].status, "awaiting_roll");
+  assert.equal(store.read().at(-1)!.type, "roll_requested");
+});
+
+test("act keeps authored checks and rollless moves canonical, and returns the engine's refusal instead of an intent", async (t) => {
+  const { store } = setupSceneGame(t);
+  const authored = await act({ roll: "authored_check", checkId: "inspeccionar_compuerta", reason: "Prueba autorizada.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Reviso la compuerta.", name: "Revisar la compuerta" }) as Record<string, any>;
+  assert.deepEqual(authored.intent, { id: "act_1", actor: "ana", span: "Reviso la compuerta.", kind: "check", checkId: "inspeccionar_compuerta" });
+  assert.equal(authored.verdict.verdict, "needs_roll");
+
+  const narrative = await act({ roll: "none", reason: "Nada en juego.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Me siento junto al hito a descansar los pies.", name: "Sentarse junto al hito" }) as Record<string, any>;
+  assert.deepEqual(narrative.intent.improvisation,
+    { id: "sentarse_junto_al_hito", name: "Sentarse junto al hito", target: "any", roll: "none" });
+  assert.equal(narrative.verdict.verdict, "legal");
+
+  const spent = await act({ roll: "none", reason: "Beber no exige tirada.", citations: [] }, store).execute({
+    actor: "ana", action: "Me tomo la poción de maná.", name: "Beber poción de maná", effect: { consumedItemIds: ["pocion_mana"] },
+  }) as Record<string, any>;
+  assert.equal(spent.intent, undefined, "a refused action yields no intent to submit");
+  assert.equal(spent.verdict.verdict, "rejected");
+
+  assert.deepEqual(await act({ roll: "attack", reason: "Un golpe.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Golpeo.", name: "Golpear" }),
+  { ruling: { roll: "attack", reason: "Un golpe.", citations: [] }, error: "Un ataque necesita targetId." });
+  assert.deepEqual(await act({}, store).execute({ actor: "zoe", action: "Salto.", name: "Saltar" }), { error: "Héroe desconocido: zoe" });
+  assert.deepEqual(await act({ roll: "impossible", reason: "Nadie salta hasta la luna.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Salto hasta la luna.", name: "Saltar a la luna" }),
+  { ruling: { roll: "impossible", reason: "Nadie salta hasta la luna.", citations: [] }, error: "El Rulekeeper lo juzga imposible." });
+  assert.deepEqual(await act({ roll: "authored_check", checkId: "inspeccionar_compuerta", reason: "Prueba autorizada.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Reviso la compuerta con la poción en la mano.", name: "Revisar la compuerta",
+      effect: { consumedItemIds: ["pocion_vida"] } }) as Record<string, unknown>,
+  { ruling: { roll: "authored_check", reason: "Prueba autorizada.", citations: [], checkId: "inspeccionar_compuerta",
+    stat: "INT", skill: "investigar", dc: 12, trained: true, bonus: 4 },
+  error: "Una prueba o un recuerdo de la escena no lleva effect: declaralo en un intent propio." });
+});
+
+test("act aims a hostile maneuver at an NPC as an enemy, so the engine opens combat at commit", async (t) => {
+  const { store } = setupSceneGame(t);
+  const before = store.read();
+  const trip = await act({ roll: "check", stat: "AGI", difficulty: "media", reason: "Ella se resiste.", citations: [] }, store).execute({
+    actor: "ana", action: "Le barro las piernas a la vigía con el bastón.", name: "Barrer las piernas", targetId: "vigia", hostile: true,
+    effect: { condition: "derribado" },
+  }) as Record<string, any>;
+  assert.equal(trip.intent.improvisation.target, "enemy");
+  assert.deepEqual(await act({ roll: "check", stat: "AGI", difficulty: "media", reason: "Ella se resiste.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Barro las piernas.", name: "Barrer las piernas", hostile: true, effect: { condition: "derribado" } }),
+  { ruling: { roll: "check", reason: "Ella se resiste.", citations: [], difficulty: "media", stat: "AGI", dc: 12, trained: false, bonus: 1 },
+    error: "Una maniobra hostil necesita targetId." });
+  assert.deepEqual(trip.verdict, { intentId: "act_1", verdict: "rolls_at_commit" });
+  assert.deepEqual(store.read(), before);
 });
