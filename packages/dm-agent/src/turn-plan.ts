@@ -483,6 +483,7 @@ const cuedAssetPlanTools: readonly Tool[] = [buildPlanTool(true, true)];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
+- Todo texto que la mesa va a escuchar (réplicas y reply de PNJ, reason y unresolved de un questionOutcome) va en español rioplatense con voseo («vos tenés», «mirá»), nunca con tú ni vosotros.
 - Todo mensaje de chat es onroll por defecto. Tratá un mensaje como charla de mesa o fuera de personaje solo si el jugador lo marca explícitamente con el marcador literal «offroll». Usar el nombre de otro jugador no marca offroll: si le habla a ese jugador en un mensaje onroll, habla con su héroe.
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
