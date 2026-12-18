@@ -28,6 +28,25 @@ By default, a natural 20 is not an automatic success on a 5e ability check, and 
 
 This is a rules-engine integration: the scripted encounter runs without the Game Master or table UI. It does not automate the SRD's class/ancestry, monster or spell catalogs, spell effects, all combat action types, condition durations or positioning. Supply authored profiles and effects; the table adjudicates those choices, sources of advantage, rest eligibility and other situational rules. The existing kit-authored d20 stakes checks are specific to Astarion d20, not convertible by changing the ruleset reference alone.
 
+## Using Blades in the Dark
+
+Select `{ "ruleset": { "id": "blades-in-the-dark", "version": "1.0.0" } }` and try a scripted score:
+
+```sh
+pnpm build && node packages/engine/dist/example/blades-score.js
+```
+
+Create each PC with `create_scoundrel`: a `scoundrel` with action ratings (0–4 in the twelve actions), and optional playbook, stress track (default 9), trauma, armor and starting harm. Create progress clocks of 4, 6, 8 or 12 segments with `create_clock`. The engine stores both in `bladesState(projection.systemState)`, and later commands reference them by ID.
+
+- `action_roll`: actor, action, position (`controlled`, `risky`, `desperate`) and effect (`zero` to `extreme`). The pool is the action rating, plus one for `assistId` (1 stress to the helper), `push: "dice"` (2 stress) or `devilsBargain`, minus one for moderate harm. `push: "effect"` raises the effect a level for 2 stress; lesser harm lowers it and a critical raises it. Severe harm requires an assist. The highest die decides: 6 is a success, two 6s a critical, 4–5 a partial and 1–3 a failure. A zero pool rolls 2d6 and keeps the lower die, and cannot crit. A desperate roll marks XP in the action's attribute. A non-failing roll with `clockId` ticks it by the effect: 0, 1, 2, 3 or 5 segments.
+- `resistance_roll`: rolls the attribute rating (actions rated at least 1) and costs 6 minus the highest die in stress; a critical clears 1. Pass the consequence as `harm` to mark it one level lower. `use_armor` marks an armor box instead; `end_score` clears used armor.
+- `fortune_roll`: a pool chosen by the GM; with `clockId` it ticks 1, 2, 3 or 5 segments for a failure, partial, success or critical.
+- `stress`, `harm` and `tick_clock` apply adjudicated changes. Stress past the track marks trauma and clears stress; a fourth trauma retires the scoundrel. Harm moves up a level when its row is full; harm beyond severe is fatal.
+- `indulge_vice`: rolls the lowest attribute rating and clears stress equal to the highest die, flagging overindulgence when it exceeds the stress marked. `recover`: rolls the healer's Tinker (`healerId`) or a GM pool (`dice`) and ticks a 4-segment healing clock; each time it fills, harm drops a level.
+- Set `manual: [rollerId]` to roll physical dice; each Blades pool must be reported die by die.
+
+The table adjudicates consequences, position and effect, Devil's Bargains, entanglements, heat, coin and crew advancement. Trauma conditions, special abilities, playbook XP triggers and the crew sheet are not modeled.
+
 ## Adding a system
 
 1. Add a versioned `Ruleset` under `packages/engine/src/rulesets/` and register the `id@version` in `system-registry.ts`. Keep released versions replayable. Validate each action's JSON arguments inside the plugin.
@@ -37,5 +56,7 @@ This is a rules-engine integration: the scripted encounter runs without the Game
 The interface doesn't require a d20, a DC, a fixed character schema or a boolean success result. Blades in the Dark can roll an Nd6 pool, use the individual faces, accept position and effect in the action arguments, and project stress, harm and clocks. A d10 system can evaluate a single face against a threshold in either direction. The engine's initiative/turn events are optional; a system need not start combat to resolve actions.
 
 ## Attribution
+
+Blades in the Dark mechanics are adapted from [Blades in the Dark](https://bladesinthedark.com/) by John Harper, published by One Seven Design under the [Creative Commons Attribution 3.0 Unported License](https://creativecommons.org/licenses/by/3.0/). This work is not affiliated with One Seven Design. The example score is original.
 
 This work includes material taken from the **Systems Reference Document 5.1** (“SRD 5.1”) by Wizards of the Coast LLC, available at [dnd.wizards.com/resources/systems-reference-document](https://dnd.wizards.com/resources/systems-reference-document). The SRD 5.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode). The mechanics were adapted into TypeScript and the example encounter is original.
