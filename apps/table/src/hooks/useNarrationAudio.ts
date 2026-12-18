@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TableSource } from "../sources/source";
 import type { FeedEntry } from "../state/table";
 
 type AudioCue = NonNullable<Extract<FeedEntry, { kind: "narration" }>["audio"]>;
+const MIC_ECHO_TAIL_MS = 250;
 
 export class NarrationQueue {
   #cursor?: number;
@@ -53,6 +54,8 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
   const context = useRef<AudioContext | null>(null);
   const session = useRef<AbortController | null>(null);
   const queue = useRef(new NarrationQueue());
+  const blockMicUntil = useRef(0);
+  const blocksMic = useCallback(() => performance.now() < blockMicUntil.current, []);
   const [enabled, setEnabled] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -67,6 +70,7 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     context.current = null;
     session.current = null;
     queue.current = new NarrationQueue();
+    blockMicUntil.current = 0;
   }, [source]);
 
   useEffect(() => {
@@ -88,6 +92,7 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
           if (!bytes) { failed = true; continue; }
           const buffer = await audio.decodeAudioData(bytes);
           if (signal.aborted) break;
+          blockMicUntil.current = Infinity;
           setSpeaking(true);
           await play(audio, buffer, signal);
         } catch {
@@ -96,6 +101,7 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
         } finally {
           if (!signal.aborted) {
             queue.current.complete(next, index);
+            if (blockMicUntil.current === Infinity) blockMicUntil.current = performance.now() + MIC_ECHO_TAIL_MS;
             setSpeaking(false);
           }
         }
@@ -111,6 +117,7 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     if (session.current) {
       session.current.abort();
       session.current = null;
+      if (blockMicUntil.current === Infinity) blockMicUntil.current = performance.now() + MIC_ECHO_TAIL_MS;
       setEnabled(false);
       setSpeaking(false);
       setUnavailable(false);
@@ -134,5 +141,5 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     }
   };
 
-  return { available: Boolean(source.narrationAudio && latest), enabled, speaking, unavailable, toggle };
+  return { available: Boolean(source.narrationAudio && latest), enabled, speaking, unavailable, toggle, blocksMic };
 }
