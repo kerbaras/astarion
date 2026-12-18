@@ -25,7 +25,7 @@ import { generateWorld } from "./world-generation.js";
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
@@ -49,8 +49,9 @@ export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION,
 export { reducerRegistry, replay } from "./replay.js";
 export {
   applyEntityMove, applyLocationSceneChange, arrivalSceneId, conditionHolds, createAtlas, dueSceneTriggers, locationExits, sceneLocation,
-  sessionsAtLocation,
+  navigationExitOpen, navigationPathOpen, sessionsAtLocation,
 } from "./locations.js";
+export { navigationSchema } from "./events.js";
 export type { Atlas, EntityState, LocationExit, LocationState } from "./locations.js";
 export {
   MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
@@ -190,7 +191,9 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       };
       case "move_entity": return {
         ...envelope, type: "entity_moved",
-        payload: entityMove(state, command.entityId, command.locationId, { kind: "proposal", reason: command.reason }),
+        payload: entityMove(state, command.entityId, command.locationId, {
+          kind: "proposal", reason: command.reason, ...(command.navigation && { navigation: command.navigation }),
+        }),
       };
       case "roll_kit_table": {
         const { tableId, occasion, actorId, reason } = command;
