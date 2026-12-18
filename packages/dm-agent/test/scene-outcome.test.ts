@@ -3642,16 +3642,15 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   }
 });
 
-async function plannerFailureReply(t: TestContext, held: (input: string) => string) {
+async function plannerFailureReply(t: TestContext, held: (messages: Parameters<DmModel["generate"]>[1]) => string) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-plan-held-"));
   const path = join(dir, "game.sqlite");
   const heldInputs: string[] = [];
   const model: DmModel = {
     async generate(system, messages, tools) {
       if (!tools.length && system.includes("no llegaste a resolver")) {
-        const input = (messages[0] as { text: string }).text;
-        heldInputs.push(input);
-        return { text: held(input) };
+        heldInputs.push((messages[0] as { text: string }).text);
+        return { text: held(messages) };
       }
       if (!tools.length) throw new Error("Narrator offline");
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
@@ -3694,6 +3693,38 @@ test("a planner failure restates each seat's ask in the DM's words with one ques
   assert.equal(heldInputs.length, 1);
   assert.doesNotMatch(heldInputs[0], /Sala de cadenas|puerta secreta|nadie/);
   assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés que el guardia te diga quién abrió el túnel\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
+});
+
+test("a planner failure ends an over-long restatement at a clause break and keeps the other seats", async (t) => {
+  const { text, heldInputs } = await plannerFailureReply(t, () => JSON.stringify({
+    lines: [
+      { seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
+      { seat: "hero_2", text: "Bea, querés saber quién abrió el túnel y qué hay abajo, y ofrecés ir primero ante una amenaza mientras Ana cuida la reja desde atrás" },
+      { seat: "hero_3", text: "Cata, buscás rastros frescos por donde siguió alguien" },
+    ],
+    question: "¿Me lo cuentan de otra forma?",
+  }));
+  assert.equal(heldInputs.length, 1);
+  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés saber quién abrió el túnel y qué hay abajo\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
+});
+
+test("a planner failure asks once more for a restatement that has no clean place to end", async (t) => {
+  const long = "Cata, buscás rastros frescos de botas pesadas en el barro blando que lleva hasta la reja oxidada del dique viejo del sur del valle hundido";
+  let retry = "";
+  const { text, heldInputs } = await plannerFailureReply(t, (messages) => {
+    retry = messages.length > 1 ? (messages.at(-1) as { text: string }).text : "";
+    return JSON.stringify({
+      lines: [
+        { seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
+        { seat: "hero_2", text: "Bea, querés que el guardia te diga quién abrió el túnel" },
+        { seat: "hero_3", text: messages.length > 1 ? "Cata, buscás rastros frescos hacia la reja" : long },
+      ],
+      question: "¿Me lo cuentan de otra forma?",
+    });
+  });
+  assert.equal(heldInputs.length, 2);
+  assert.match(retry, /Acortá .* las líneas de Cata, sin cambiar las demás/);
+  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, .+\. Cata, buscás rastros frescos hacia la reja\. ¿Me lo cuentan de otra forma\?$/);
 });
 
 test("a planner failure falls back to naming the seats when the restatement leaks or quotes", async (t) => {
