@@ -2035,7 +2035,6 @@ function advanceProjectedFeatures(
     const current = positions.get(intent.actor);
     if (!current) return;
     const action = intent.moveAction ?? "step";
-    if (action === "disengage" && !inCombat) return;
     const approachedFeature = !inCombat && intent.targetId && action === "step"
       ? scene.features.get(intent.targetId)
       : undefined;

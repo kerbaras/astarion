@@ -1412,12 +1412,12 @@ function adjudicateIntent(
           }
           const engage = action === "engage";
           const disengage = action === "disengage";
-          if (disengage && !inCombat) {
-            return { result: reject(intent, "combat_restriction", "Solo podés destrabarte durante un combate.", state, sessionId) };
-          }
-          const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-          const approached = intent.targetId && !target && action === "step"
-            ? scene.npcs.get(intent.targetId) : undefined;
+          const resolvedTarget = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
+          const retreatsFromDanger = disengage && !inCombat && intent.targetId !== undefined && !resolvedTarget;
+          const targetId = retreatsFromDanger ? undefined : intent.targetId;
+          const target = targetId ? resolvedTarget : undefined;
+          const approached = targetId && !target && action === "step"
+            ? scene.npcs.get(targetId) : undefined;
           if (approached && approached.disposition !== DEFEATED) {
             return {
               result: {
@@ -1432,8 +1432,8 @@ function adjudicateIntent(
               },
             };
           }
-          const approachedFeature = !inCombat && intent.targetId && !target && action === "step"
-            ? scene.features.get(intent.targetId) : undefined;
+          const approachedFeature = !inCombat && targetId && !target && action === "step"
+            ? scene.features.get(targetId) : undefined;
           if (approachedFeature) {
             const heroName = hero?.name ?? intent.actor;
             const zone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
@@ -1465,9 +1465,9 @@ function adjudicateIntent(
               },
             };
           }
-          if ((intent.targetId && !target) || (engage && !target) || target?.sheet.id === actor.sheet.id
+          if ((targetId && !target) || (engage && !target) || target?.sheet.id === actor.sheet.id
             || (target && combat && !combat.order.some(({ id, active }) => id === target.sheet.id && active))) {
-            const obstacle = !inCombat && intent.targetId && !target
+            const obstacle = !inCombat && targetId && !target
               ? "desde acá no hay un punto identificado al que acercarse; pueden precisar qué quieren mirar o pedir una referencia"
               : undefined;
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId, obstacle) };
@@ -1504,7 +1504,7 @@ function adjudicateIntent(
             const obstacle = "ya está a esa misma distancia y no indicó un destino concreto al que moverse";
             return { result: reject(intent, "rule_rejected", "Ya estás a esa misma distancia. Indicá un destino concreto para moverte.", state, sessionId, obstacle) };
           }
-          if ((sameBandStep && !inCombat) || holdingAtRange) {
+          if (((sameBandStep || sameBandRetreat) && !inCombat) || holdingAtRange) {
             return {
               result: {
                 intentId: intent.id,
