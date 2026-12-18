@@ -538,6 +538,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!effect) return undefined;
       const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
       if ("source" in effect) {
+        if (mode === "recall") return undefined;
         const applied = stateAt(state, events, effect.appliedSeq);
         const atEvent = stateAt(state, events, event.seq);
         if (!agentEffectTargetIsPublic(applied, sessionId, effect) || !agentEffectTargetIsPublic(atEvent, sessionId, effect)

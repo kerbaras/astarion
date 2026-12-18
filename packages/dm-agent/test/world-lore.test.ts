@@ -8,6 +8,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { createDefaultContextSystem } from "../src/context-system.js";
 import type { BrainContextRequest } from "../src/context-system.js";
 import type { DmModel } from "../src/model.js";
+import { buildSceneOutcome } from "../src/scene-outcome.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { buildPlanContext, turnPlanSchema } from "../src/turn-plan.js";
@@ -98,6 +99,21 @@ test("the prose gate refuses GM-only text and unvisited location names", (t) => 
   assert.ok(knowledge.withheldSceneNames.includes("Hollow Temple"));
   assert.ok(!knowledge.withheldSceneNames.includes("Town"));
   assert.equal(knowledge.routeText("The road to Hollow Temple"), "The road to ese lugar");
+});
+
+test("visiting an affected location does not turn hidden effect events into callbacks", (t) => {
+  const { store, context } = table(t);
+  const applied = store.record({ type: "apply_effect", target: { kind: "location", id: "temple" },
+    name: "Silent mark", text: "An invisible mark burns on the altar.", durationMinutes: 1 }, context);
+  const ended = store.record({ type: "end_effect", effectId: `effect-${applied.seq}`, reason: "Dispelled" }, context);
+  const entered = store.record({ type: "enter_scene", sceneId: "nave", routeId: "search", cause: { sourceId: "setup" } }, context);
+  const events = store.read();
+  const state = store.project();
+  const plan = turnPlanSchema.parse({ runId: context.sessionId, turn: 2, sequence: entered.seq, inputs: [], intents: [] });
+  const execution = executeTurnPlan(plan, store, context);
+  const outcome = buildSceneOutcome({ events, state, sessionId: context.sessionId, execution, delivered: [] });
+  assert.equal(outcome.scene?.name, "Nave", "the formerly unvisited location is now visible");
+  assert.ok(!outcome.callbacks.some(({ ref }) => ref === `callback:e${applied.seq}` || ref === `callback:e${ended.seq}`));
 });
 
 test("a Brain-proposed off-screen scene change commits through the engine; an on-screen one is refused", (t) => {
