@@ -912,6 +912,25 @@ function narratorReturning(...drafts: (object | Error)[]) {
   return { model, seen };
 }
 
+test("delivery cues affect speech alone and don't bleed into adjacent speech or sealed quotes", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, firstTurn);
+  const plain = goodDraft(outcome);
+  const draft = { ...plain, segments: plain.segments.map((part, index) => index === 0
+    ? { ...part, delivery: "sighs" } : index === 1 ? { ...part, delivery: "whispers" } : part) };
+  const [first, reply, ...rest] = draft.segments;
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, delivery: "custom" }, reply, ...rest] }).join(), /delivery/u);
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, text: `[whispers] ${first.text}` }, reply, ...rest] }).join(), /corchetes/u);
+  const original = await narrateSceneOutcome(narratorReturning(plain).model, outcome, []);
+  const cued = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(cued.fallback, false);
+  assert.equal(cued.text, original.text);
+  assert.deepEqual(cued.speech?.filter(({ delivery }) => delivery), [
+    { text: first.text, delivery: "sighs" },
+    { text: outcome.beats[1].quote, npcId: outcome.beats[1].npcId, delivery: "whispers" },
+  ]);
+});
+
 test("SceneOutcome holds committed gameplay and canonical dialogue in order, with voices and no hidden canon", (t) => {
   const { store, ctx } = setup(t);
   const { execution, outcome } = play(store, ctx, 1, firstTurn);

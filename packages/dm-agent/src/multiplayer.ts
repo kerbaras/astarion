@@ -740,11 +740,11 @@ export class MultiplayerGame {
   narrationAudio(token: string | undefined, cursor: number, index: number) {
     this.#seat(token, this.#view(this.#events()).party);
     const entry = this.#entries[cursor - 1];
-    if (!entry || entry.recipients) return;
-    const part = entry.speech?.[index];
+    if (!entry?.speech || entry.recipients) return;
+    const part = entry.speech[index];
     if (!part) return;
     const voice = castNarration(this.#entries)(part.npcId);
-    if (voice) return { voice, text: part.text };
+    if (voice) return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
   }
 
   #events() {
