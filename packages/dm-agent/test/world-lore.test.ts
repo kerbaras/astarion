@@ -123,6 +123,28 @@ test("NPC directions to an unvisited location remain public transcript text", (t
   assert.equal(knowledge.isPublicTranscriptText("Follow the eastern road to Hollow Temple."), true);
 });
 
+test("private off-screen effects do not hide a known NPC's name", (t) => {
+  const { store, context } = table(t);
+  const cause = { sourceId: "setup" };
+  store.record({ type: "record_npc_utterance", sceneId: "square", npcId: "warden", cause,
+    gist: "I am the Warden.", disclosures: [], recipients: ["ana"] }, context);
+  store.record({ type: "enter_scene", sceneId: "nave", routeId: "search", cause }, context);
+  const effect = { name: "Silent mark", text: "A secret mark burns.", endsWhen: "The bell tolls twice" };
+  const applied = store.record({ type: "apply_effect", target: { kind: "npc", id: "warden" },
+    durationMinutes: 1, ...effect }, context);
+  const check = () => {
+    const state = store.project();
+    const knowledge = tableKnowledge(state, context.sessionId, ["ana"]);
+    assert.equal(state.sessions.get(context.sessionId)?.sceneId, "nave");
+    assert.equal(knowledge.knowsName("warden"), true);
+    assert.equal(knowledge.isPublicTranscriptText("The Warden can help."), true);
+    for (const term of Object.values(effect)) assert.equal(knowledge.isPublicTranscriptText(term), false, term);
+  };
+  check();
+  store.record({ type: "end_effect", effectId: `effect-${applied.seq}`, reason: "Dispelled" }, context);
+  check();
+});
+
 test("a wait expires a timed effect applied in the same plan", (t) => {
   const { store, context } = table(t);
   const plan = turnPlanSchema.parse({

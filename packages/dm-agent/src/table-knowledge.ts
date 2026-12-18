@@ -173,13 +173,9 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const referencesUnseenTarget = (text: string) => unseenNames.some((term) => mentionsTableTerm(text, term));
   const privateEffectTerms = [...world?.tables.effects.values() ?? []].flatMap((effect) => {
     if (!("source" in effect)) return [];
-    const { name, text, endsWhen, target } = effect.effect;
+    const { name, text, endsWhen } = effect.effect;
     const terms = [name, text, ...endsWhen ? [endsWhen] : []];
-    if (agentEffectTargetIsPublic(state, sessionId, effect)) return terms.filter(referencesUnseenTarget);
-    const targetName = target.kind === "entity" ? world?.atlas.entities.get(target.id)?.definition.name
-      : target.kind === "location" ? world?.atlas.locations.get(target.id)?.definition.name
-      : target.kind === "npc" ? world?.npcs.get(target.id)?.name : undefined;
-    return [...terms, ...target.kind === "party" ? [] : [target.id], ...targetName ? [targetName] : []];
+    return agentEffectTargetIsPublic(state, sessionId, effect) ? terms.filter(referencesUnseenTarget) : terms;
   });
   const privateEffectRelatedTerms = [...new Set(privateEffectTerms)];
   const scenePattern = tableTermPattern(withheldSceneNames);
