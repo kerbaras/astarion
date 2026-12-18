@@ -39,7 +39,8 @@ function active(actor: Character) {
 
 function canUseAction(actor: Character, context: SystemContext, turn?: Turn) {
   active(actor);
-  if (context.combat && (context.combat.actor !== actor.id || turn?.actor !== actor.id || turn.spentAction)) {
+  if (context.combat && (context.combat.actor !== actor.id || turn?.actor !== actor.id || turn.spentAction
+    || !context.combat.order.some((entry) => entry.id === actor.id && entry.active))) {
     throw new Error(`${actor.id} has no action available on this turn`);
   }
 }

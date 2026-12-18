@@ -129,6 +129,18 @@ test("a 5e cast triggers the scoped spell table at the expended slot level", (t)
   assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });
 
+test("the current 5e actor cannot act after leaving combat", (t) => {
+  const { log, rule, ada } = game(t);
+  ada();
+  rule("roll_initiative", { actors: ["ada"] });
+  const { initiative: order } = dnd5eState(log.project().systemState!).turns.bridge;
+  log.record({ type: "start_combat", order }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "leave_combat", id: "ada", reason: "fled" }, context);
+  assert.equal(log.project().sessions.get(context.sessionId)?.combat?.actor, "ada");
+  assert.throws(() => rule("cast_spell", { actorId: "ada", spellId: "light", level: 0 }), /no action available/);
+});
+
 test("a scripted 5e encounter records a player's crit and exactly replays a mixed dice source", (t) => {
   const log = new SqliteCanonLog(":memory:");
   t.after(() => log.close());
