@@ -1886,23 +1886,28 @@ function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], inte
 /** An improvisation may only rely on people present in the scene and on objects its actor carries. */
 function improvisedPremiseProblem(intents: readonly TurnPlanIntent[], { scene, party, combat }: Pick<PlanContext, "scene" | "party" | "combat">) {
   const unknown = 'Si el jugador igual lo intenta, usá scene_question con ese span y questionOutcome:{status:"unknown",reason:"…"} contando dentro de la ficción que no aparece.';
-  for (const intent of intents) {
+  for (const [index, intent] of intents.entries()) {
     if (intent.kind !== "improvise" || intent.recallId || intent.quickLook) continue;
+    const pickedUp = new Set(intents.slice(0, index).flatMap((earlier) => earlier.clueId
+      && ((earlier.kind === "handoff" && earlier.targetId === intent.actor)
+        || (earlier.bodyAction === "take" && earlier.actor === intent.actor)) ? [earlier.clueId] : []));
+    const fallback = intents.find(({ fallbackFor }) => fallbackFor?.intentId === intent.id);
     if (!intent.involves) {
       return `Para el improvise «${intent.span}», listá en involves cada persona y cada objeto propio que involucra, con su id canónico ([] si no involucra ninguno).`;
     }
     const hero = party.find(({ id }) => id === intent.actor);
     const actor = hero?.name ?? intent.actor;
+    const instead = fallback ? ` ${actor} no puede intentarlo, así que «${fallback.span}» va como acción independiente, sin fallbackFor.` : "";
     for (const { kind, name, id } of intent.involves) {
       if (kind === "person" && !(id !== undefined && (party.some((member) => member.id === id)
         || scene?.npcs.some((npc) => npc.id === id) || scene?.bodies.some((body) => body.id === id)
         || ("monsters" in combat && combat.monsters?.some((monster) => monster.id === id))))) {
-        return `«${name}» no está en la escena: ${actor} no puede buscarlo, llamarlo ni afectarlo con una improvisación, y el éxito de una prueba no lo hace aparecer. ${unknown}`;
+        return `«${name}» no está en la escena: ${actor} no puede buscarlo, llamarlo ni afectarlo con una improvisación, y el éxito de una prueba no lo hace aparecer. ${unknown}${instead}`;
       }
       if (kind === "carried_item" && !(id !== undefined && hero && (hero.weapons.some((weapon) => weapon.id === id)
         || hero.consumables.some((item) => item.id === id)
-        || scene?.props.some(({ clueId, holderId }) => clueId === id && holderId === intent.actor)))) {
-        return `${actor} no tiene «${name}» entre sus cosas: no lo uses ni lo hagas aparecer con una improvisación. ${unknown}`;
+        || pickedUp.has(id) || scene?.props.some(({ clueId, holderId }) => clueId === id && holderId === intent.actor)))) {
+        return `${actor} no tiene «${name}» entre sus cosas: no lo uses ni lo hagas aparecer con una improvisación. ${unknown}${instead}`;
       }
     }
   }

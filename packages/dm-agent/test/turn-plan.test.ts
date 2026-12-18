@@ -1284,6 +1284,26 @@ test("improvised item use is checked against the actor's inventory", async (t) =
   ] as const) {
     await assert.rejects(draft(item), new RegExp(`Ana no tiene «${item.name}» entre sus cosas`, "u"), item.name);
   }
+  const plan2 = (intents: unknown[], span = text) => planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text: span }] });
+  const showLatch = { id: "show", kind: "improvise", actor: "ana", span: "se lo muestro al sereno", targetId: "guard",
+    involves: [{ kind: "person", name: "sereno", id: "guard" }, { kind: "carried_item", name: "el papel del pestillo", id: "latch" }],
+    improvisation: { id: "mostrar", name: "Mostrar el papel del pestillo", target: "any", roll: "none" } };
+  const pickup = "Ilse, pasame el papel del pestillo y se lo muestro al sereno";
+  await assert.rejects(plan2([showLatch], pickup), /Ana no tiene «el papel del pestillo» entre sus cosas/u);
+  const handed = await plan2([{ id: "hand", kind: "handoff", actor: "ana", span: "Ilse, pasame el papel del pestillo",
+    clueId: "latch", fromId: "herbalist", targetId: "ana" }, showLatch], pickup);
+  assert.deepEqual(handed.intents.map(({ kind }) => kind), ["handoff", "improvise"]);
+  const whistle = "Toco el silbato; si no puedo, me escondo";
+  await assert.rejects(plan2([
+    { id: "call", kind: "improvise", actor: "ana", span: "Toco el silbato", involves: [{ kind: "carried_item", name: "el silbato" }],
+      improvisation: { id: "silbar", name: "Tocar el silbato", target: "self", roll: "none" } },
+    { id: "hide", kind: "improvise", actor: "ana", span: "me escondo", involves: [], fallbackFor: { intentId: "call" },
+      improvisation: { id: "esconderse", name: "Esconderse", target: "self", roll: "check", stat: "AGI", difficulty: "media" } },
+  ], whistle), /«me escondo» va como acción independiente, sin fallbackFor/u);
 });
 
 test("a mistaken fact is corrected in the fiction, never retracted on air", async (t) => {
