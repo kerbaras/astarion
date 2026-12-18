@@ -6736,6 +6736,45 @@ test("a job return pays once, keeps town open for questions, and lets the party 
   assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [8, 9, 8]);
 });
 
+test("jobs finished through their deals pay when the party reaches the payer by a plain road", (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  topology.routes.push({ id: "back", from: "inside", to: "yard", method: "travel", requires: [] },
+    { id: "trade", from: "yard", to: "inside", method: "social", npcId: "herbalist", offerId: "moss", requires: [] });
+  topology.scenes.find(({ id }) => id === "inside")!.npcIds.push("queen");
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.offers.push({ id: "moss", terms: "Juntar musgo del dique", cost: "Una hora" });
+  for (const route of topology.routes.filter(({ id }) => ["fight", "bargain", "search", "trade"].includes(id))) {
+    route.crossing = "Vuelven con el plano del dique.";
+  }
+  Object.assign(topology, { openEnded: true, jobRewards: [
+    { id: "survey", routeIds: ["fight", "bargain", "search"], npcId: "queen", amount: 25, proof: "el plano del dique" },
+    { id: "moss", routeIds: ["trade"], npcId: "queen", amount: 10, proof: "el musgo" },
+  ] });
+  const { store, ctx } = setup(t, campaign);
+  const paid = () => store.read().filter((event) => event.type === "quest_set" && event.payload.questId.startsWith("job_reward_"));
+  const travel = (turn: number, routeId: string) =>
+    play(store, ctx, turn, [{ id: "go", kind: "travel", actor: "bea", routeId, span: "Vamos." }]);
+  travel(1, "walk");
+  assert.equal(paid().length, 0, "walking in without finishing the job pays nothing");
+  travel(2, "back");
+  play(store, ctx, 3, [
+    { id: "d1", kind: "talk", actor: "ana", span: "Acepto el trato", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+  ]);
+  play(store, ctx, 4, [
+    { id: "d2", kind: "talk", actor: "cai", span: "Trato hecho", npcId: "herbalist", dialogueKind: "deal", offerId: "moss" },
+  ]);
+  const { outcome } = travel(5, "walk");
+  assert.deepEqual(paid().map((event) => event.type === "quest_set" && event.payload.questId), ["job_reward_survey", "job_reward_moss"]);
+  assert.match(renderSceneOutcome(outcome), /el plano del dique.*25 po/u);
+  assert.match(renderSceneOutcome(outcome), /el musgo.*10 po/u);
+  assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [11, 13, 11]);
+  travel(6, "back");
+  travel(7, "walk");
+  assert.equal(paid().length, 2, "each job pays once");
+});
+
 test("a crossing narrates its committed action and host-inserted dialogue without allowing invented lines", async (t) => {
   const campaign = kit();
   const action = "La guardiana levanta el rastrillo:";
