@@ -436,6 +436,10 @@ test("act aims a hostile maneuver at an NPC as an enemy, so the engine opens com
     effect: { condition: "derribado" },
   }) as Record<string, any>;
   assert.equal(trip.intent.improvisation.target, "enemy");
+  assert.deepEqual(await act({ roll: "check", stat: "AGI", difficulty: "media", reason: "Ella se resiste.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Barro las piernas.", name: "Barrer las piernas", hostile: true, effect: { condition: "derribado" } }),
+  { ruling: { roll: "check", reason: "Ella se resiste.", citations: [], difficulty: "media", stat: "AGI", dc: 12, trained: false, bonus: 1 },
+    error: "Una maniobra hostil necesita targetId." });
   assert.deepEqual(trip.verdict, { intentId: "act_1", verdict: "rolls_at_commit" });
   assert.deepEqual(store.read(), before);
 });

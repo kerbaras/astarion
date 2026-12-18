@@ -46,6 +46,7 @@ function intentFor(args: ActArgs, id: string, ruled: Record<string, unknown> | n
   const base = { id, actor: args.actor, span: args.action };
   const target = args.targetId && args.targetId !== args.actor ? { targetId: args.targetId } : {};
   const maneuver = { id: maneuverId(args.name), name: args.name, ...args.effect };
+  if (args.hostile && !target.targetId) return { error: "Una maniobra hostil necesita targetId." };
   if (ruled?.kind === "attack") {
     if (!target.targetId) return { error: "Un ataque necesita targetId." };
     return args.effect
