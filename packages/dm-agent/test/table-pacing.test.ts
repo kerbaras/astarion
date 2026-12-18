@@ -97,6 +97,27 @@ test("a narration restarts the quiet of messages waiting on it and holds for eve
   assert.equal(reader.closeAt(seats, 9_000), 9_000 + tablePacing.defaultQuietMs, "a table reading the text still gets the quiet");
 });
 
+test("a seat that stopped answering narrations, or left the table, is not waited on", () => {
+  const pacer = new TablePacer();
+  pacer.listening("bea", "heard", 0);
+  pacer.message("ana", 1_000);
+  pacer.narrated(9_000);
+  assert.equal(pacer.closeAt(["ana", "cai"], 9_000), 9_000 + tablePacing.defaultQuietMs, "a seat that left holds nothing");
+  pacer.close();
+  pacer.message("ana", 30_000);
+  pacer.narrated(40_000);
+  assert.equal(pacer.closeAt(seats, 40_000), 40_000 + tablePacing.defaultQuietMs, "bea never reported the last narration");
+});
+
+test("seats that all spoke before hearing the narration still get a moment to answer it", () => {
+  const pacer = new TablePacer();
+  pacer.message("ana", 1_000);
+  pacer.message("bea", 1_500);
+  pacer.listening("bea", "playing", 2_000);
+  pacer.listening("bea", "heard", 5_000);
+  assert.equal(pacer.closeAt(seats, 5_000), 5_000 + tablePacing.heardQuietMs);
+});
+
 test("listening never holds past its cap, and composing keeps its own cap after it", () => {
   const pacer = new TablePacer();
   pacer.message("ana", 0);
