@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import type { ReactNode } from "react";
 import { actorName } from "../data/party";
 import { useTable } from "../state/context";
 import { currentActor, isMyTurn, type NarrationControl, narrationControls, nextActor } from "../state/table";
@@ -33,6 +34,17 @@ function NarrationActions() {
   );
 }
 
+/** Status beside Ciro's controls. Call and narration lines both render this, so a flip between them keeps the focused button. */
+function NarrationLine({ bars = false, children }: { bars?: boolean; children: ReactNode }) {
+  return (
+    <>
+      {bars ? <LevelBars /> : null}
+      {children}
+      <NarrationActions />
+    </>
+  );
+}
+
 /** One status line above the dock: the single most relevant thing, never a stack of bands. */
 export function ContextRow({ elapsed }: { elapsed: number }) {
   const { state, dispatch } = useTable();
@@ -56,23 +68,16 @@ export function ContextRow({ elapsed }: { elapsed: number }) {
       ) : (
         <span className="context-text">Mesa abierta · te escuchamos</span>
       );
-      return (
-        <>
-          {status}
-          <NarrationActions />
-        </>
-      );
+      return <NarrationLine>{status}</NarrationLine>;
     }
     if (state.voice && state.voiceError) return <span className="context-text">Sin voz por ahora: seguí leyendo</span>;
     if (state.narration === "thinking") return <span className="context-text is-ciro">Ciro está pensando…</span>;
     if (state.narration === "speaking" || state.narration === "paused") {
       const paused = state.narration === "paused";
       return (
-        <>
-          {paused ? null : <LevelBars />}
+        <NarrationLine bars={!paused}>
           <span className="context-text is-ciro">{paused ? "En pausa" : "Ciro está narrando"}</span>
-          <NarrationActions />
-        </>
+        </NarrationLine>
       );
     }
     if (state.draft)
