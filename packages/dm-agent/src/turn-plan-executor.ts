@@ -2472,17 +2472,18 @@ const heldInstructions = "Sos el DM de una mesa de rol en español rioplatense y
   + "lugares, personas ni objetos que ese héroe no nombró. La question es una sola pregunta breve y coloquial, "
   + "como la diría el DM en voz alta a sus amigos, para que lo cuenten de otra forma, por ejemplo «¿Me lo cuentan de otra forma?».";
 
-const HELD_CLAUSE_BREAKS = [/[,;:](?=\s)/gu, /\s(?=(?:y|o|pero|mientras|aunque)\s)/gu];
+const HELD_CLAUSE_BREAK = /[,;]?\s(?=(?:y|e|o|u|pero|mientras|aunque)\s)|;(?=\s)/gu;
+const HELD_LEADING_CLAUSE = /^(?:si|cuando|aunque|mientras|porque|como|para|antes|después|en caso)\s/iu;
 
-/** Fits an over-long line by ending it at its last clause break that keeps more than the hero's name. */
+/** Fits an over-long line by dropping what follows its last coordinated clause, unless the line opens with a subordinate clause. */
 function fitHeldLine(line: string, name: string): string | undefined {
   if (line.length <= MAX_HELD_LINE) return line;
-  const head = line.slice(0, MAX_HELD_LINE - 1);
-  for (const breaks of HELD_CLAUSE_BREAKS) {
-    const cut = [...head.matchAll(breaks)].map(({ index }) => index).filter((index) => index > name.length + 12).at(-1);
-    if (cut !== undefined) return `${line.slice(0, cut).trimEnd()}.`;
-  }
-  return undefined;
+  if (HELD_LEADING_CLAUSE.test(line.slice(name.length + 2))) return undefined;
+  const cut = [...line.slice(0, MAX_HELD_LINE - 1).matchAll(HELD_CLAUSE_BREAK)]
+    .map(({ index }) => index)
+    .filter((index) => index > name.length + 12)
+    .at(-1);
+  return cut === undefined ? undefined : `${line.slice(0, cut).trimEnd()}.`;
 }
 
 type HeldHero = { seat: string; name: string; said: string };

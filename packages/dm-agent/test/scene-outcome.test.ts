@@ -3792,11 +3792,11 @@ test("a planner failure ends an over-long restatement at a clause break and keep
     question: "¿Me lo cuentan de otra forma?",
   }));
   assert.equal(heldInputs.length, 1);
-  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés saber quién abrió el túnel y qué hay abajo\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
+  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés saber quién abrió el túnel y qué hay abajo, y ofrecés ir primero ante una amenaza\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
 });
 
-test("a planner failure asks once more for a restatement that has no clean place to end", async (t) => {
-  const long = "Cata, buscás rastros frescos de botas pesadas en el barro blando que lleva hasta la reja oxidada del dique viejo del sur del valle hundido";
+test("a planner failure asks once more for a restatement it cannot end cleanly", async (t) => {
+  const long = "Cata, si el barro sigue blando, buscás rastros frescos de botas pesadas que lleven hasta la reja oxidada del dique viejo del sur del valle";
   let retry = "";
   const { text, heldInputs } = await plannerFailureReply(t, (messages) => {
     retry = messages.length > 1 ? (messages.at(-1) as { text: string }).text : "";
