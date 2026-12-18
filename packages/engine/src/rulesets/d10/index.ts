@@ -69,7 +69,7 @@ function traitTerms(actor: Character, { skillId, attribute, modifier = 0 }: Trai
  * (roll another d10 and subtract it). Advantage rolls 2d10 and keeps the higher before either applies.
  */
 export function rollD10(dice: Dice, roller: string, label: string, terms: Term[], advantage?: boolean, disadvantage?: boolean) {
-  const keep = advantage === disadvantage ? undefined : advantage ? "highest" : "lowest";
+  const keep = !advantage === !disadvantage ? undefined : advantage ? "highest" : "lowest";
   const { faces, total } = dice.roll({ roller, label, count: keep ? 2 : 1, sides: 10, ...(keep && { keep }), terms });
   if (keep && !faces) throw new Error("Advantage or disadvantage requires individual dice");
   const face = keep === "highest" ? Math.max(...faces!) : keep === "lowest" ? Math.min(...faces!) : total;
@@ -181,9 +181,10 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
       const rolls = actors.map((id) => {
         const actor = combatant(state, id);
         if (actor.dead) throw new Error(`${id} is dead`);
-        const { total } = dice.roll({ roller: id, label: "initiative", count: 1, sides: 10,
-          terms: [{ label: "reflex", value: actor.attributes.reflex }] });
-        return { id, initiative: total + actor.attributes.reflex };
+        const terms = [{ label: "reflex", value: actor.attributes.reflex }, { label: "wounded", value: wounded(actor) ? WOUNDED_PENALTY : 0 }]
+          .filter(({ value }) => value !== 0);
+        const { total } = dice.roll({ roller: id, label: "initiative", count: 1, sides: 10, terms });
+        return { id, initiative: terms.reduce((sum, { value }) => sum + value, total) };
       });
       return { kind: action, initiative: [...rolls].sort((a, b) => b.initiative - a.initiative), rolls };
     }
