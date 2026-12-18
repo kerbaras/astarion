@@ -1290,9 +1290,9 @@ export class MultiplayerGame {
         journal.inboxInputs = undefined;
         journal.replans = (journal.replans ?? 0) + 1;
         journal.readyAt = this.#burstCloseAt(journal.eligible, Date.now());
+        this.#arm(journal.deadline ?? undefined, journal.readyAt);
         this.#save();
         this.audit({ event: "turn_reopened", gameId: this.id, turn: journal.turn });
-        this.#arm(journal.deadline ?? undefined, journal.readyAt);
         return;
       }
       if (outcome === "awaiting_roll") {
