@@ -3,10 +3,10 @@ import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@a
 import { CONSUMABLES, DEATH_SAVE_DC, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome, CheckOutcome, D20Outcome, D20RollResult, DiceRollResult } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
-import { dnd5eRuleset } from "@astarion/engine/rulesets/dnd5e";
+import { systemTable } from "./system-table.js";
 
 type Table = {
-  party: ({ id: string; name: string } & ({ deathSaves: { dead: boolean } } | { death: { dead: boolean } }))[];
+  party: ({ id: string; name: string } & ({ deathSaves: { dead: boolean } } | { dead: boolean }))[];
   combat: Pick<ReturnType<typeof d20Canon>["combat"], "active" | "initiative" | "currentActor"> & {
     monsters: { id: string; name: string; defeated: boolean }[];
   };
@@ -30,7 +30,7 @@ export function tableTurnOrder({ combat, party }: Table, state: Projection, sess
   monsterLabel: (name: string) => string = (name) => name) {
   if (!combat.active) return null;
   const actors = new Map([
-    ...party.map((hero) => [hero.id, { id: hero.id, name: hero.name, alive: !("death" in hero ? hero.death : hero.deathSaves).dead }] as const),
+    ...party.map((hero) => [hero.id, { id: hero.id, name: hero.name, alive: !("dead" in hero ? hero.dead : hero.deathSaves.dead) }] as const),
     ...combat.monsters.map(({ id, name, defeated }) => [id, { id, name: monsterLabel(name), alive: !defeated }] as const),
   ]);
   const turns = state.sessions.get(sessionId)?.combat ?? {
@@ -198,7 +198,7 @@ export function tableRollResults(events: readonly CanonEvent[], after: number, s
   const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
   const attacks = new Map<string, number>();
   const header = events[0];
-  const five = header?.type === "run_started" && header.payload.ruleset.id === dnd5eRuleset.id;
+  const system = header?.type === "run_started" && systemTable(header.payload.ruleset);
   return events.flatMap((event) => {
     if (event.sessionId !== sessionId) return [];
     if (event.type === "turn_started") attacks.clear();
@@ -207,18 +207,18 @@ export function tableRollResults(events: readonly CanonEvent[], after: number, s
       return name ? [{ seq: event.seq, text: `${name} · Asustado por el rugido (sin tirada de salvación).` }] : [];
     }
     if (event.type !== "rule_resolved" && event.type !== "combat_fled") return [];
-    if (event.type === "rule_resolved" && five) {
+    if (event.type === "rule_resolved" && system) {
       if (event.seq <= after) return [];
       const { action, args } = event.payload;
-      const outcome = event.payload.outcome as { roll?: { faces: number[]; face: number; total: number }; success?: boolean; hit?: boolean; total?: number };
+      const outcome = event.payload.outcome as { roll?: { faces: number[]; face: number; total: number }; success?: boolean; hit?: boolean; total?: number; amount?: number };
       if (!outcome.roll) return [];
       const { face, total } = outcome.roll;
       const faces = outcome.roll.faces ?? [face];
       const actor = typeof args.actorId === "string" ? names.get(args.actorId) ?? args.actorId : "";
-      const result = action === "attack" ? (outcome.hit ? `impacto, ${outcome.total} daño` : "fallo")
+      const result = action === "attack" ? (outcome.hit ? `impacto, ${outcome.total ?? outcome.amount ?? "—"} daño` : "fallo")
         : outcome.success === undefined ? "" : outcome.success ? "éxito" : "fallo";
       return [{ seq: event.seq, ...line(`${actor} · ${action}: ${total}${result && ` → ${result}`}`,
-        { count: faces.length, sides: 20, faces, total: face }) }];
+        ...(system.die ? [{ count: faces.length, sides: system.die, faces, total: face }] : [])) }];
     }
     const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome | FleeOutcome;
     if (outcome.kind === "initiative_rolled") {

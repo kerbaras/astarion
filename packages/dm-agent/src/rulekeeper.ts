@@ -1,7 +1,7 @@
 import { agentEffectSchema, commit, propose } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection } from "@astarion/engine";
 import { d20Ruleset, DIFFICULTIES, difficultyIdSchema, rangoForLevel, skillIdSchema, statIdSchema } from "@astarion/engine/rulesets/d20";
-import { uses5e } from "./dnd5e-runtime.js";
+import { systemTable } from "./system-table.js";
 import type { CharacterSheet, SkillId, StatId } from "@astarion/engine/rulesets/d20";
 import { z } from "zod";
 import type {
@@ -210,7 +210,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       }),
     },
   ];
-  return uses5e(state.run.ruleset) ? tools.filter(({ tool }) => tool.name !== "rules_ruling") : tools;
+  return systemTable(state.run.ruleset) ? tools.filter(({ tool }) => tool.name !== "rules_ruling") : tools;
 }
 
 /** A copy of the log that takes proposals through the engine without touching the real store. */

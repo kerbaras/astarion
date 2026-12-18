@@ -51,8 +51,8 @@ export function Vitals({ sheet, speaking, onInfo }: Props) {
         <div className="vitals-name">
           <strong>{sheet.name}</strong>
           <span>{jobLabel(sheet.job, sheet.gender)} · Nivel {sheet.level}</span>
-          {sheet.dnd5e && <span className="def-chip">CA <b>{sheet.defense}</b></span>}
-          {!sheet.dnd5e && sheet.defense !== undefined && (
+          {sheet.system && <span className="def-chip">{sheet.system.defenseLabel} <b>{sheet.defense}</b></span>}
+          {!sheet.system && sheet.defense !== undefined && (
             <button type="button" className="def-chip" onClick={() => onInfo(TERMS.DEF)} aria-label={`Defensa ${sheet.defense}: qué es`}>
               DEF <b>{sheet.defense}</b>
             </button>
@@ -62,7 +62,7 @@ export function Vitals({ sheet, speaking, onInfo }: Props) {
           <button type="button" onClick={() => onInfo(TERMS.PV)} aria-label="Qué son los PV">
             <Meter kind="hp" value={sheet.hp} max={sheet.maxHp} />
           </button>
-          {!sheet.dnd5e && <button type="button" onClick={() => onInfo(TERMS.PM)} aria-label="Qué son los PM">
+          {!sheet.system && <button type="button" onClick={() => onInfo(TERMS.PM)} aria-label="Qué son los PM">
             <Meter kind="mp" value={sheet.mp} max={sheet.maxMp} />
           </button>}
         </div>

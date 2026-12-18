@@ -111,9 +111,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
       const { inputs } = JSON.parse(message.text) as { inputs: { seat: string; text: string; id?: string }[] };
       const intents = inputs.map(({ seat: actor, text: span }, index) => ({
         id: `intent_${index}`, actor, span,
-        ...(span === "Miro entre los juncos." ? { kind: "check", dnd5e: { skill: "perception", dc: 12 } }
-          : span === "Ataco a la rata." ? { kind: "attack", targetId: "giant_rat", dnd5e: { attackId: "quarterstaff", distance: 5 } }
-          : span === "Lanzo Proyectil mágico." ? { kind: "skill", targetId: "giant_rat", dnd5e: { spellId: "magic-missile", distance: 15 } }
+        ...(span === "Miro entre los juncos." ? { kind: "check", systemAction: { action: "check", args: { skill: "perception", dc: 12 } } }
+          : span === "Ataco a la rata." ? { kind: "attack", targetId: "giant_rat", systemAction: { action: "attack", args: { attackId: "quarterstaff", distance: 5 } } }
+          : span === "Lanzo Proyectil mágico." ? { kind: "skill", targetId: "giant_rat", systemAction: { action: "cast_spell", args: { spellId: "magic-missile", distance: 15 } } }
           : { kind: "pass_turn" }),
       }));
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, decision: "advance",
@@ -130,8 +130,8 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const send = (token: string, turn: number, text: string) =>
     request(game + "/messages", 202, { kind: "action", turn, text, inputId: `action-${turn}` }, token);
   const first = await state();
-  assert.equal(first.panels.character.ac, 12);
-  assert.deepEqual(first.panels.character.spellSlots, { 1: { max: 2, remaining: 2 } });
+  assert.equal(first.panels.character.defense, 12);
+  assert.deepEqual(first.panels.character.resources, [{ label: "Conjuro · Nivel 1", max: 2, remaining: 2 }]);
   await send(ada.token, first.turn, "Miro entre los juncos.");
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
@@ -147,13 +147,44 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   assert.equal(fighting.combat.currentActor, "hero_1");
   await send(ada.token, fighting.turn, "Lanzo Proyectil mágico.");
   const after = await poll(state, (view) => view.turn > fighting.turn && view.phase === "waiting");
-  assert.equal(after.panels.character.spellSlots[1].remaining, 1);
+  assert.equal(after.panels.character.resources[0].remaining, 1);
   assert.deepEqual(after.combat.monsters, []);
   const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
   try {
     assert.equal(log.project().run.ruleset.id, "dnd5e");
     assert.ok(log.read().some((event) => event.type === "combat_ended" && event.payload.reason === "party_won"));
   } finally { log.close(); }
+});
+
+test("hosted 1d10 uses the same system action and sheet path", async (t) => {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+  const model: DmModel = {
+    async generate(_system, [message], tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      assert.equal(message.role, "user");
+      const { inputs, system } = JSON.parse(message.text);
+      assert.equal(system.label, "Astarion 1d10");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        decision: "advance", consumedInputIds: inputs.map(({ id }: { id: string }) => id),
+        intents: [{ id: "check", kind: "check", actor: "hero_1", span: inputs[0].text,
+          systemAction: { action: "check", args: { attribute: "mind", difficulty: 12 } } }],
+      } }] };
+    },
+  };
+  const { request } = await setup(t, model, 2_000, undefined, false, undefined, 42, undefined, undefined,
+    { defaultRuntime: 2, kitCampaign: { ...kit, ruleset: { id: "astarion-d10", version: "1.0.0" } } });
+  const { gameId } = await request("/games", 201, { runtime: 2, size: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ada = await request(game + "/join", 201, { name: "Ada", job: "mago" });
+  await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const state = () => request(game, 200, undefined, ada.token);
+  const first = await state();
+  assert.equal(first.panels.character.systemLabel, "Astarion 1d10");
+  assert.deepEqual(first.panels.character.attributes.find(({ label }: { label: string }) => label === "mind"), { label: "mind", value: 6 });
+  await request(game + "/messages", 202, { kind: "action", turn: first.turn, text: "Examino los juncos.", inputId: "check" }, ada.token);
+  const checked = await poll(state, (view) => view.turn > first.turn && view.phase === "waiting");
+  assert.ok(checked.rollResults.some(({ text, dice }: { text: string; dice: { sides: number }[] }) =>
+    text.includes("Ada · check") && dice[0].sides === 10));
 });
 
 test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {

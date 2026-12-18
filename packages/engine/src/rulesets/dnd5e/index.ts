@@ -4,7 +4,7 @@ import type { Dice } from "../../dice.js";
 import type { JsonValue, Ruleset, SystemContext } from "../../ruleset.js";
 import { applyDamage, conditionImmune, d20, freshDeath, has, heal, incapacitated, maxHp, modifier, proficiency } from "./mechanics.js";
 import { actions, SKILL_ABILITIES } from "./schemas.js";
-import { dnd5eCatalog } from "./catalog.js";
+import { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
 import type { Character } from "./schemas.js";
 
 export { abilityModifier, proficiencyBonus } from "./mechanics.js";
@@ -320,12 +320,79 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
   }
 }
 
+const classes = { guerrero: "fighter", asesino: "rogue", mago: "wizard", sanador: "cleric" } as const;
+const classFor = (role: string) => dnd5eCatalog.classes.find(({ id }) => id === (classes[role as keyof typeof classes] ?? "fighter"))!;
+const roleOf = (sheet: unknown) => (sheet as { job?: string } | undefined)?.job ?? "guerrero";
+const prepared = (role: string) => role === "mago" ? ["fire-bolt", "magic-missile"]
+  : role === "sanador" ? ["sacred-flame", "inflict-wounds"] : [];
+
 export const dnd5eRuleset = {
   id: "dnd5e",
   version: "1.0.0",
   resolve,
   system: {
     defaultChecks: { natural20Passes: false, inspirationCap: 0 },
+    table: {
+      label: "D&D 5e",
+      die: 20,
+      instructions: 'Para Percepción usá kind:"check", systemAction:{action:"check",args:{skill:"perception",dc:12}}. Para una salvación usá saving_throw con ability y dc. Para un ataque elegí attackId y distance en pies. Para lanzar un conjuro preparado usá kind:"skill", action:"cast_spell", y spellId y distance en args.',
+      actions: { check: actions.check, saving_throw: actions.saving_throw, attack: actions.attack, cast_spell: actions.cast_spell, rest: actions.rest },
+      rules: [
+        { id: "5e-check", kind: "rule", title: "Ability checks and saving throws", source: "SRD 5.1",
+          text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." },
+        ...dnd5eCatalog.spells.map((data) => ({ id: data.id, kind: "spell" as const, title: data.name,
+          text: data.description.join("\n"), source: "SRD 5.1", data })),
+        ...dnd5eCatalog.monsters.map((data) => ({ id: data.id, kind: "creature" as const, title: data.name,
+          text: [...data.traits, ...data.actions].join("\n"), source: "SRD 5.1", data })),
+      ],
+      starter(id, name, role) {
+        const entry = classFor(role);
+        const caster = role === "mago" || role === "sanador";
+        const attackId = role === "asesino" ? "dagger" : caster ? "quarterstaff" : "longsword";
+        return { character: withDnd5eClass(entry, {
+          id, name, abilities: { str: role === "guerrero" ? 16 : 10, dex: role === "asesino" ? 16 : 14, con: 14,
+            int: role === "mago" ? 16 : 10, wis: role === "sanador" ? 16 : 12, cha: 8 },
+          ac: role === "guerrero" ? 16 : role === "sanador" || role === "asesino" ? 14 : 12,
+          maxHp: entry.hitDie + 2, attacks: { [attackId]: { ability: role === "asesino" ? "dex" : "str", kind: "melee", proficient: true,
+            damage: [{ type: caster ? "bludgeoning" : role === "asesino" ? "piercing" : "slashing",
+              dice: { count: 1, sides: caster ? 6 : role === "asesino" ? 4 : 8 }, addAbility: true }] } },
+        }) };
+      },
+      creature(id, name, catalogId) {
+        const entry = dnd5eCatalog.monsters.find((monster) => monster.id === catalogId);
+        return entry && { character: fromDnd5eMonster(entry, id, name) };
+      },
+      sheets(state) {
+        return Object.values(dnd5eState(state.systemState ?? null).actors).map((actor) => {
+          const role = roleOf(state.party.get(actor.id)?.sheet);
+          const death = actor.death;
+          return { id: actor.id, name: actor.name, kind: actor.kind, job: classFor(role).name, level: actor.level,
+            hp: actor.hp, maxHp: actor.maxHp, defense: actor.ac, defenseLabel: "CA", inspiration: actor.inspiration, dead: death.dead,
+            attributes: Object.entries(actor.abilities).map(([label, value]) => ({ label, value, detail: String(Math.floor((value - 10) / 2)) })),
+            facts: [{ label: "Salvaciones de muerte", value: death.dead ? "Muerto" : death.stable ? "Estable"
+              : `${death.successes} éxitos / ${death.failures} fallos` }],
+            resources: [...Object.entries(actor.spellSlots).map(([level, pool]) => ({ label: `Conjuro · Nivel ${level}`, ...pool })),
+              ...Object.entries(actor.pactSlots).map(([level, pool]) => ({ label: `Pacto · Nivel ${level}`, ...pool }))],
+            conditions: actor.conditions, actions: [...Object.keys(actor.attacks), ...prepared(role)] };
+        });
+      },
+      prepare(state, actorId, action, args) {
+        if (action !== "cast_spell") return args;
+        const role = roleOf(state.party.get(actorId)?.sheet);
+        const spell = dnd5eCatalog.spells.find(({ id }) => id === args.spellId && prepared(role).includes(id));
+        if (!spell) throw new Error("El personaje no tiene ese conjuro preparado.");
+        if (!args.targetId || args.distance === undefined) throw new Error("El conjuro ofensivo requiere objetivo y distancia.");
+        return { ...args, level: spell.level, ability: role === "mago" ? "int" : "wis" };
+      },
+      turn(state, sessionId) {
+        const turn = dnd5eState(state).turns[sessionId];
+        return turn && { ...turn, ...(turn.pendingDeathSave && { pendingAction: "death_save" }) };
+      },
+      enemyAction(actor, target) {
+        const attackId = actor.actions[0];
+        return attackId ? { action: "attack", args: { actorId: actor.id, targetId: target.id, attackId, distance: 5 } } : undefined;
+      },
+    },
     spellCast({ payload }) {
       if (payload.action !== "cast_spell") return;
       const { actorId, level, slotLevel } = payload.outcome as { actorId: string; level: number; slotLevel?: number };

@@ -198,6 +198,30 @@ export const d10Ruleset = {
   resolve,
   system: {
     defaultChecks: { natural20Passes: false, inspirationCap: 0 },
+    table: {
+      label: "Astarion 1d10",
+      die: 10,
+      instructions: 'Para una prueba, usá systemAction:{action:"check",args:{attribute:"mind",difficulty:12}}; para un ataque elegí attackId.',
+      actions: { check: actions.check, opposed_check: actions.opposed_check, attack: actions.attack },
+      starter(id, name) {
+        return { character: { id, name, attributes: { body: 6, reflex: 6, mind: 6, will: 5, presence: 5 }, defense: 12, maxHp: 10,
+          attacks: { strike: { damage: { count: 1, sides: 6 } } } } };
+      },
+      sheets(state) {
+        return Object.values(d10State(state.systemState ?? null).actors).map((actor) => ({
+          id: actor.id, name: actor.name, kind: actor.kind, job: "Aventurero", level: 1,
+          hp: actor.hp, maxHp: actor.maxHp, defense: actor.defense, defenseLabel: "DEF", inspiration: actor.inspiration, dead: actor.dead,
+          attributes: Object.entries(actor.attributes).map(([label, value]) => ({ label, value })),
+          facts: [{ label: "Armadura", value: String(actor.armor) }], resources: [],
+          conditions: actor.dead ? ["Muerto"] : wounded(actor) ? ["Herido"] : [], actions: Object.keys(actor.attacks),
+        }));
+      },
+      turn(state, sessionId) { return d10State(state).turns[sessionId]; },
+      enemyAction(actor, target) {
+        const attackId = actor.actions[0];
+        return attackId ? { action: "attack", args: { actorId: actor.id, targetId: target.id, attackId } } : undefined;
+      },
+    },
     reduce(event, context) {
       const { actors, turns } = d10State(context.state);
       const { sessionId } = context;

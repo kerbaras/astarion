@@ -3,10 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION, shownAssets } from "@astarion/engine";
-import type { CanonEvent, Command, Projection, RollAnswer, ShownAsset } from "@astarion/engine";
+import type { CanonEvent, Command, Projection, RollAnswer, ShownAsset, SystemSheet } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
-import { dnd5eRuleset } from "@astarion/engine/rulesets/dnd5e";
-import { actors5e, advance5e, className5e, starter5e, uses5e } from "./dnd5e-runtime.js";
+import { advanceSystemCombat, systemTable } from "./system-table.js";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -79,7 +78,7 @@ type TableView = {
   party: TableActor[];
   combat: Omit<ReturnType<typeof d20Canon>["combat"], "monsters"> & {
     monsters: (ReturnType<typeof d20Canon>["combat"]["monsters"][number]
-      | (ReturnType<typeof actors5e>[string] & { defeated: boolean; zone: "cuerpo_a_cuerpo" }))[];
+      | (SystemSheet & { defeated: boolean; zone: "cuerpo_a_cuerpo" }))[];
   };
 };
 type Recovery = { digest: string; expires: number; revision?: number };
@@ -121,7 +120,7 @@ type Checkpoint = {
 };
 type CanonRecord = SqliteCanonLog["record"];
 type TableActor = ReturnType<typeof d20Canon>["party"][number]
-  | (ReturnType<typeof actors5e>[string] & { caido: boolean; zone: "cuerpo_a_cuerpo" });
+  | (SystemSheet & { systemLabel: string; caido: boolean; zone: "cuerpo_a_cuerpo" });
 type OutstandingAction = { actionId: string; playerId: string; text: string };
 type Journal = {
   turn: number;
@@ -518,11 +517,11 @@ export class MultiplayerGame {
 
   #view(events = this.#store.read(), state = replay(events)) {
     const base = d20Canon(state, events, this.id, this.#dm?.campaign);
-    const five = uses5e(state.run.ruleset);
-    const actors = five ? Object.values(actors5e(state)) : [];
-    const party: TableActor[] = five ? actors.filter(({ id }) => state.party.has(id))
-      .map((actor) => ({ ...actor, caido: actor.hp === 0, zone: "cuerpo_a_cuerpo" })) : base.party;
-    const combat = five ? { ...base.combat, monsters: actors.filter(({ kind }) => kind === "monster")
+    const table = systemTable(state.run.ruleset);
+    const actors = table?.sheets(state) ?? [];
+    const party: TableActor[] = table ? actors.filter(({ id }) => state.party.has(id))
+      .map((actor) => ({ ...actor, systemLabel: table.label, caido: actor.hp === 0, zone: "cuerpo_a_cuerpo" })) : base.party;
+    const combat = table ? { ...base.combat, monsters: actors.filter(({ kind }) => kind === "monster")
       .map((actor) => ({ ...actor, defeated: actor.hp === 0, zone: "cuerpo_a_cuerpo" as const })) } : base.combat;
     const scene = this.#runtimeVersion === 2 ? projectScene(state, this.id) : undefined;
     const knowledge = scene && tableKnowledge(state, this.id);
@@ -595,9 +594,9 @@ export class MultiplayerGame {
       .find((id) => !party.some((hero) => hero.id === id));
     if (!playerId) throw new GameError(409, "La mesa ya no tiene asientos libres.");
     const setup = { sessionId: this.id, actor: !seatId && this.#settings.seatInvites ? "shared-seat" : "setup" };
-    if (uses5e(replay(this.#store.read()).run.ruleset)) {
-      const character = starter5e(playerId, displayName, job);
-      this.#store.record({ type: "resolve_rule", action: "create_character", args: { character } }, setup);
+    const table = systemTable(replay(this.#store.read()).run.ruleset);
+    if (table) {
+      this.#store.record({ type: "resolve_rule", action: "create_character", args: table.starter(playerId, displayName, job) }, setup);
       this.#store.record({ type: "set_sheet", playerId, sheet: { id: playerId, name: displayName, job } }, setup);
       this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job });
       this.#seen.set(playerId, Date.now());
@@ -746,15 +745,12 @@ export class MultiplayerGame {
     const state = replay(events);
     const view = this.#view(events, state);
     const player = this.#seat(token, view.party);
-    const panels = "death" in player ? (() => {
-      const job = (state.party.get(player.id)?.sheet as { job: JobId }).job;
-      return {
-        sheet: { name: player.name, job: className5e(job), inspiration: player.inspiration, hp: player.hp, maxHp: player.maxHp,
-          mp: 0, maxMp: 0, level: player.level, xp: 0, stats: Object.entries(player.abilities).map(([ability, score]) => `${ability} ${score}`),
-          skills: Object.keys(player.skills), inventory: Object.keys(player.attacks) },
+    const panels = "systemLabel" in player ? {
+        sheet: { name: player.name, job: player.job, inspiration: player.inspiration, hp: player.hp, maxHp: player.maxHp,
+          mp: 0, maxMp: 0, level: player.level, xp: 0, stats: player.attributes.map(({ label, value }) => `${label} ${value}`),
+          skills: [], inventory: player.actions },
         character: player,
-      };
-    })() : (() => {
+    } : (() => {
       const { abilities: _abilities, ...character } = player;
       return { sheet: playerSheet(player, inspirationBalance(state, player.id), heldItems(state, player.id)), character };
     })();
@@ -886,8 +882,8 @@ export class MultiplayerGame {
     const player = this.#seat(token, view.party);
     if (input.kind === "query") {
       const otherNames = view.party.filter(({ id }) => id !== player.id).map(({ name }) => name);
-      return { kind: "query", turn: this.#turn, answer: "death" in player
-        ? `${player.name}: ${player.hp}/${player.maxHp} PV · CA ${player.ac}.`
+      return { kind: "query", turn: this.#turn, answer: "systemLabel" in player
+        ? `${player.name}: ${player.hp}/${player.maxHp} PV · ${player.defenseLabel} ${player.defense}.`
         : answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }
     const { kind, turn, inputId } = input;
@@ -1835,8 +1831,8 @@ export class MultiplayerGame {
         if (this.#idleCombatTurns >= this.#settings.size) return "done";
         const open = openRoll(state, id);
         if (open) this.#store.record({ type: "cancel_roll", rollId: open[0] }, this.#context);
-        const five = uses5e(state.run.ruleset);
-        const record: CombatRecorder = (command, key) => this.#store.record(command, this.#context, five ? dnd5eRuleset : d20Ruleset, {
+        const table = systemTable(state.run.ruleset);
+        const record: CombatRecorder = (command, key) => this.#store.record(command, this.#context, undefined, {
           id: JSON.stringify(["turn", this.#turn, "combat", key]),
           expectedSeq: this.#store.read().at(-1)?.seq ?? 0,
           step: { turn: this.#turn, id: "combat" },
@@ -1852,7 +1848,7 @@ export class MultiplayerGame {
           await this.#narrateOutcome(execution);
           return "done";
         }
-        const combatSeqs = (five ? advance5e(read, this.id, record) : advanceCombat(read, this.id, record)).map(({ seq }) => seq);
+        const combatSeqs = (table ? advanceSystemCombat(read, this.id, record) : advanceCombat(read, this.id, record)).map(({ seq }) => seq);
         if (combatSeqs.length) {
           await this.#narrateOutcome({
             plan: { runId: this.id, turn: this.#turn, sequence: read().seq, inputs: [], intents: [] },

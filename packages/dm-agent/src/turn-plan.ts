@@ -17,7 +17,7 @@ import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
-import { actors5e, casting5e, uses5e } from "./dnd5e-runtime.js";
+import { systemTable } from "./system-table.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -129,12 +129,7 @@ export const turnPlanIntentSchema = z.strictObject({
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
-  dnd5e: z.strictObject({
-    ability: z.enum(["str", "dex", "con", "int", "wis", "cha"]).optional(),
-    skill: idSchema.optional(), dc: z.int().min(0).max(40).optional(), save: z.literal(true).optional(),
-    attackId: idSchema.optional(), distance: z.int().min(0).max(1000).optional(),
-    spellId: idSchema.optional(), slotLevel: z.int().min(1).max(9).optional(),
-  }).optional(),
+  systemAction: z.strictObject({ action: idSchema, args: z.record(z.string(), z.json()) }).optional(),
   recallId: idSchema.optional(),
   findingRef: z.string().min(1).max(160).optional(),
   findingFromIntentId: idSchema.optional(),
@@ -997,11 +992,13 @@ export function buildPlanContext(
 
   const locations = world?.atlas.authored ? offscreenLocations(state, sessionId) : [];
   const tables = world ? tableView(state, sessionId) : undefined;
+  const system = systemTable(state.run.ruleset);
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
-    ...(uses5e(state.run.ruleset) && { dnd5e: Object.values(actors5e(state)).map(({ id, name, abilities, attacks, spellSlots, hp, maxHp }) =>
-      ({ id, name, abilities, attackIds: Object.keys(attacks), spellSlots, hp, maxHp,
-        spells: casting5e(state, id)?.spells.map(({ id, level, range }) => ({ id, level, range })) })) }),
+    ...(system && { system: { label: system.label, sheets: system.sheets(state),
+      actions: Object.entries(system.actions).map(([action, schema]) => ({
+        action, schema: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+      })) } }),
     scene: sceneContext,
     ...(locations.length && { locations }),
     ...(tables && { tables }),
@@ -1859,7 +1856,8 @@ function structuredDeclarationProblem(
     const valid = (intent: TurnPlanIntent) => declaration.kind === "skill"
       ? intent.kind === "skill" && intent.abilityId === declaration.abilityId
       : kind === "guard" ? isGuard(intent) : kind === "stay" || kind === "attack" ? intent.kind === kind
-      : intent.kind === "observe" || (intent.kind === "check" && scene?.checks.some(({ id, observation }) => id === intent.checkId && observation));
+      : intent.kind === "observe" || (intent.kind === "check" && (intent.systemAction
+        || scene?.checks.some(({ id, observation }) => id === intent.checkId && observation)));
     if (!mapped.length || mapped.some((intent) => !valid(intent)) || (kind === "observe" && planned.some((intent) =>
       intent.actor === actor && intent.kind === "support"
       && (intent.span.includes(span) || span.includes(intent.span))))) {
@@ -2252,12 +2250,15 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const rulesInstructions = uses5e(params.state.run.ruleset)
+  const system = systemTable(params.state.run.ruleset);
+  const rulesInstructions = system
     ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
-      `- Esta mesa usa D&D 5e. Si la declaración requiere una prueba (incluso Percepción al observar), usá kind:"check", dnd5e:{ability:"wis",skill:"perception",dc:12} (skill opcional). Para una salvación usá el mismo intent con save:true. No uses checkId ni improvisation para tirar.
-- Para atacar usá kind:"attack", targetId y dnd5e:{attackId:"longsword",distance:5} según la ficha. El primer ataque a una criatura de escena abre iniciativa; no asumas que ese golpe impactó. Para lanzar un conjuro preparado usá kind:"skill", targetId y dnd5e:{spellId:"fire-bolt",distance:30}. Consultá rules_lookup. Las fichas autorizadas están en dnd5e.\n`)
+      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId. El primer ataque a una criatura de escena abre el combate; no asumas que impactó.
+- ${system.instructions}\n`)
     : plannerInstructions;
-  const instructions = brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions;
+  const instructions = (brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions) + (assets.length
+    ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
+    : "");
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
       ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
