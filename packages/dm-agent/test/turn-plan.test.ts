@@ -1582,6 +1582,60 @@ test("heroes who all say they go travel once together, after the in-place action
   ]);
 });
 
+test("a hero who steps up beside an ally and then leads the way travels in the same turn", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Me pongo junto a Bea. ¡Entremos a la sala!" }],
+    intents: [
+      { id: "m1", kind: "move_local", actor: "ana", span: "Me pongo junto a Bea", targetId: "bea", moveAction: "step" },
+      { id: "t1", kind: "travel", actor: "ana", span: "¡Entremos a la sala!", routeId: "enter_travel", dependsOn: ["m1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status, eventSeqs }) => [intentId, status, eventSeqs.length > 0]),
+    [["m1", "applied", false], ["t1", "applied", true]]);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
+
+test("a shared departure waiting on a help that records no event leaves once the help is given", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Cubro a Bea y cuando termine volvemos juntas a la sala" }],
+    intents: [
+      { id: "help", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
+      { id: "t1", kind: "travel", actor: "ana", span: "volvemos juntas a la sala", routeId: "enter_travel", sharedDeparture: true,
+        dependsOn: ["help"], departureCondition: [{ kind: "act_completed", intentId: "help" }] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status, eventSeqs }) => [intentId, status, eventSeqs.length > 0]),
+    [["help", "applied", false], ["t1", "applied", true]]);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
+
+test("a party held back by an unmet prior step is not told it waits for an agreement", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Le pido al Sereno que abra la brecha y entramos" }],
+    intents: [
+      { id: "ask", kind: "talk", actor: "ana", span: "Le pido al Sereno que abra la brecha", npcId: "guard",
+        dialogueKind: "refusal_boundary" },
+      { id: "t1", kind: "travel", actor: "ana", span: "entramos", routeId: "enter_travel", dependsOn: ["ask"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  const travel = execution.results.find(({ intentId }) => intentId === "t1");
+  assert.equal(travel?.rejection?.code, "dependency_not_met");
+  assert.doesNotMatch(travel?.rejection?.obstacle ?? "", /acordad/u);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
+});
+
 test("a companion whose own first step fails does not count as going, and a hero's fallback for a closed route keeps its place", (t) => {
   const { store, ctx } = setupStore(t);
   const state = () => replay(store.read(), d20Ruleset);
