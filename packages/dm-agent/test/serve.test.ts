@@ -27,6 +27,7 @@ import { describeTool } from "../src/describe.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { rulekeeperTools } from "../src/rulekeeper.js";
 import { adventureEnding } from "../src/scene-outcome.js";
+import { planTurn } from "../src/turn-plan.js";
 import type { PlanContext } from "../src/turn-plan.js";
 import { systemTable } from "../src/system-table.js";
 
@@ -311,7 +312,7 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
 });
 
 for (const roll of ["success", "failure", "manual success"] as const) {
-  test(`Ink and Iron records the ledger theft after a ${roll} roll only if effective`, (t) => {
+  test(`Ink and Iron records the ledger theft after a ${roll} roll only if effective`, async (t) => {
     const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
     const store = new SqliteCanonLog(":memory:");
     t.after(() => store.close());
@@ -324,16 +325,19 @@ for (const roll of ["success", "failure", "manual success"] as const) {
     store.record({ type: "resolve_rule", action: table.starterAction!, args: table.starter(actor, "Ada", "asesino") }, ctx);
     store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
     store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
-    const plan: Parameters<typeof executeTurnPlan>[0] = {
-      runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
-      inputs: [{ seat: actor, text: "Saco el cuaderno del atril y, si lo consigo, escapo al callejón." }],
-      intents: [
-        { id: "steal", kind: "check", actor, span: "Saco el cuaderno del atril", featureId: "window", transitionId: "take_ledger",
-          systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } } },
-        { id: "escape", kind: "travel", actor, span: "si lo consigo, escapo al callejón", routeId: "alley_route",
-          departureCondition: [{ kind: "act_completed", intentId: "steal" }] },
-      ],
-    };
+    const theft = "Saco el cuaderno de cuentas del atril";
+    const escape = "Si lo consigo, escapo al callejón";
+    const intents = [
+      { id: "steal", kind: "check", actor, span: theft, featureId: "window", transitionId: "take_ledger",
+        systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } } },
+      { id: "escape", kind: "travel", actor, span: escape, routeId: "alley_route",
+        departureCondition: [{ kind: "act_completed", intentId: "steal" }] },
+    ];
+    const plan = await planTurn({ async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    } }, { runId: ctx.sessionId, sessionId: ctx.sessionId, turn: 1, state: store.project(), events: store.read(),
+      inputs: [{ seat: actor, text: `${theft}. ${escape}.` }] });
+    assert.deepEqual(plan.intents.map(({ kind }) => kind), ["check", "travel"]);
     const first = executeTurnPlan(plan, store, ctx, { manualRolls });
     if (manualRolls) {
       assert.ok(first.pendingRoll);
