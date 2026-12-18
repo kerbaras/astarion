@@ -41,7 +41,7 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema, special: z.boolean().optional() });
 const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
-  quickLook: z.literal(true).optional() });
+  quickLook: z.literal(true).optional(), finding: z.string().trim().min(1).max(240).optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -212,6 +212,8 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     } else {
       target = activeTarget(state, sessionId, targetId);
     }
+  } else if (improvised && action.target === "any" && action.effects.length === 0 && roll?.kind !== "attack") {
+    action = { ...action, target: "self" };
   }
   if (improvised && input.reachFeatureId) {
     const feature = projectScene(state, sessionId)?.features.get(input.reachFeatureId);

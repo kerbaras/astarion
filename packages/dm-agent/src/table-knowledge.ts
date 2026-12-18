@@ -1,5 +1,6 @@
 import { partyPlace, presentHeroes, projectScene } from "@astarion/engine";
 import type { ActiveEffect, Projection } from "@astarion/engine";
+import { identifiedNpc } from "./findings.js";
 import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 
@@ -89,8 +90,16 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
       }
     }
   }
+  const identified = new Map<string, string[]>();
+  for (const { result } of state.ruleResults) {
+    const found = identifiedNpc(result);
+    if (found && !mentionsPrivateNpcTerm(found.finding)) {
+      identified.set(found.npcId, [...identified.get(found.npcId) ?? [], found.finding]);
+    }
+  }
   for (const [id, npc] of npcs) {
-    if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
+    const names = (fact: string) => nameForms(npc.name).some((name) => phrase(name).test(fact));
+    if (publicFacts.some(names) || identified.get(id)?.some(names)) known.add(id);
   }
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
   const npcRole = ({ name, archetype }: Npc) => {

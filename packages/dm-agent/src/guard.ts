@@ -44,6 +44,15 @@ const normalizeProse = (text: string) =>
 const proseSentences = (text: string) => text.split(/(?<=[.!?…])\s+/u)
   .map((sentence) => normalizeProse(sentence).replace(/[¡!]/gu, "").replace(/[\s.…]+$/u, "")).filter(Boolean);
 
+const onAirRetraction = /\b(?:fue|era) (?:un error|una equivocaci[oó]n)\b|\b(?:me|nos) equivoqu[eé](?!\p{L})|\bnos equivocamos\b|\bla narraci[oó]n\b|\b(?:pido|mis) disculpas\b|\bperd[oó]n(?:en)? (?:por|la confusi[oó]n)\b|\b(?:corrijo|retiro) lo (?:que dije|anterior)\b/iu;
+
+/** Whether table-facing text retracts or apologizes for earlier narration instead of staying in the fiction. */
+export function retractsOnAir(text: string): boolean {
+  return onAirRetraction.test(text);
+}
+
+export const IN_FICTION_CORRECTION = "No te retractes ni pidas disculpas ante la mesa ni hables de la narración o de errores: decí dentro de la ficción solo lo que sí es cierto ahora (por ejemplo, que no hay nadie así a la vista o que no lo encuentra entre sus cosas).";
+
 /** Whether every sentence of an answer is one the table already heard, word for word. */
 export function retellsHeard(answer: string, heard: readonly string[] = []): boolean {
   const told = new Set(heard.flatMap(proseSentences));

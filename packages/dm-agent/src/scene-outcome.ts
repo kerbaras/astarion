@@ -6,7 +6,8 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
-import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { checkFinding, committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { IN_FICTION_CORRECTION, retractsOnAir } from "./guard.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
 import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
@@ -19,7 +20,7 @@ import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 
@@ -354,6 +355,19 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const confirmedResult = sentence(`${nameOf(playerId)} toma del cuerpo de ${nameOf(npcId)}: ${listed(loot.map(lootLabel))}`);
       return beat(confirmedResult, { confirmedResult });
     }
+    case "npc_robbed": {
+      const { npcId, playerId, loot } = event.payload;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} le quitó a ${nameOf(npcId)} lo que llevaba`);
+      const confirmedResult = sentence(`${nameOf(playerId)} le quita a ${nameOf(npcId)} lo que lleva encima: ${listed(loot.map(lootLabel))}`);
+      return beat(confirmedResult, { confirmedResult });
+    }
+    case "ware_bought": {
+      const { npcId, playerId, wareId, quantity, price } = event.payload;
+      const name = world?.npcs.get(npcId)?.wares?.find(({ id }) => id === wareId)?.name ?? wareId;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} le compró ${name} a ${nameOf(npcId)}`);
+      const confirmedResult = sentence(`${nameOf(playerId)} le compra ${quantity > 1 ? `${name} × ${quantity}` : name} a ${nameOf(npcId)} y paga ${price * quantity} po`);
+      return beat(confirmedResult, { confirmedResult });
+    }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
       return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId),
@@ -545,7 +559,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event), knowledge ??= tableKnowledge(state, sessionId));
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event.payload), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
@@ -1286,7 +1300,7 @@ export function buildSceneOutcome(params: {
         const route = state.sceneWorld.topology.routes.find(({ id }) => id === event.payload.routeId);
         if (route?.method === "social") substantiveNpcs.add(route.npcId);
       }
-      if (event?.type === "body_looted") {
+      if (event?.type === "body_looted" || event?.type === "npc_robbed" || event?.type === "ware_bought") {
         substantiveNpcs.add(event.payload.npcId);
         continue;
       }
@@ -1912,6 +1926,10 @@ export function buildSceneOutcome(params: {
       }
       told.add(seq);
     }
+    if (result.stoleNothingFrom) {
+      const confirmedResult = sentence(`${nameOf(result.actor)} no encuentra monedas ni nada de valor encima de ${nameOf(result.stoleNothingFrom)}`);
+      beats.push({ ref: `${ref}:theft`, ...eventBeat(confirmedResult, { confirmedResult }) });
+    }
     if (result.deferredAttack) {
       const actor = nameOf(result.actor);
       const declaration = intent && publicQuestionText(intent.span);
@@ -1978,6 +1996,9 @@ export function buildSceneOutcome(params: {
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: need ?? obstacle }) });
+  }
+  for (const seat of refusedSeats(execution.plan)) {
+    beats.push(clauseBeat(`refused:${execution.plan.turn}:${seat}`, seat, "Eso no llega a pasar así. ¿Qué hacés en cambio?"));
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
@@ -2228,7 +2249,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     beats: outcome.beats.map((beat) => {
-      const event = events.get(Number(/^e(\d+)(?:\.\d+)?$/u.exec(beat.ref)?.[1]));
+      const event = events.get(Number(/^e(\d+)(?:\.\d+)?(?::finding)?$/u.exec(beat.ref)?.[1]));
       const quote = beat.quote;
       const introduces = quote && event?.type === "npc_utterance"
         ? [...unrevealed].filter((name) => mentionsTableTerm(quote, name) && mentionsTableTerm(event.payload.gist, name))
@@ -2611,6 +2632,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push("Evitá la voz de sistema: contá lo que ven, oyen o dicen en la escena.");
     }
     if (/(?:^|\n)\s*(?:[-*•]\s|\d+[.)]\s)/u.test(text)) problems.push("No presentes respuestas en una lista.");
+    if (retractsOnAir(text)) problems.push(IN_FICTION_CORRECTION);
     if (/\bno te puedo confirmar\b/iu.test(text)) problems.push("Nombrá en voz del PNJ qué dice la fuente y qué dato concreto no aclara.");
     if (/\bya est[aá] acordado\b/iu.test(text)) problems.push("Evitá la muletilla «Ya está acordado»");
     if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");

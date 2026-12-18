@@ -89,6 +89,10 @@ export const npcLootSchema = z.array(z.discriminatedUnion("kind", [
     quantity: z.int().positive(),
   }),
 ])).min(1);
+/** What an NPC sells: each ware's unit price in gold pieces (po), paid from the buyer's coins. */
+export const npcWaresSchema = z.array(z.strictObject({
+  ...identified, name: text, price: z.int().positive(),
+}).refine(({ id }) => id !== "coins", "A ware cannot be coins")).min(1);
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
   voiceId: text.optional(),
@@ -100,6 +104,7 @@ const npcSchema = z.strictObject({
   })).optional(),
   offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),
   loot: npcLootSchema.optional(),
+  wares: npcWaresSchema.optional(),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };
 const clueSchema = z.strictObject({
@@ -173,3 +178,4 @@ export const campaignPackageV2Schema = z.strictObject({
 
 export type CampaignPackageV2 = z.infer<typeof campaignPackageV2Schema>;
 export type NpcLoot = z.infer<typeof npcLootSchema>;
+export type NpcWares = z.infer<typeof npcWaresSchema>;
