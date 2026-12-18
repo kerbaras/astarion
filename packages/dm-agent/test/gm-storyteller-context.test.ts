@@ -168,7 +168,7 @@ test("gm-storyteller onTurnEnd updates state asynchronously, traces under storyt
   assert.deepEqual(restored.exportState?.(), persisted);
 });
 
-test("gm-storyteller keeps updates with overlong brief items or a stray closing brace", async (t) => {
+test("gm-storyteller keeps updates with overlong brief items or a stray closing brace, dropping only those items", async (t) => {
   const { store, ctx } = setupSceneGame(t);
   const events = store.read();
   const state = replay(events, d20Ruleset);
@@ -183,7 +183,13 @@ test("gm-storyteller keeps updates with overlong brief items or a stray closing 
       frustration: "none",
     },
     narratorBrief: { storyBeat: "La plaza guarda silencio.", callbacks: [], avoidRepeating: [], pacingNote: "" },
-    cueSheet: { freeCues: [], gatedCues: [] },
+    cueSheet: {
+      freeCues: [],
+      gatedCues: [
+        { id: "g1", trigger: "pozo", requiredCheck: `Revisar ${"el brocal y las piedras ".repeat(6)}PER CD 15`, secret: "Hay marcas" },
+        { id: "g2", trigger: "barro", requiredCheck: "PER CD 12", secret: "Huellas frescas" },
+      ],
+    },
   };
   const transcript: ContextTranscript = {
     enteredAt: 1,
@@ -206,9 +212,8 @@ test("gm-storyteller keeps updates with overlong brief items or a stray closing 
 
     assert.deepEqual(audits.filter(({ event }) => event === "storyteller_update_skipped"), []);
     assert.equal(saved.length, 1);
-    const [first, ...rest] = saved[0].gmBrief.openThreads;
-    assert.ok(first.length <= 180 && first.endsWith("…") && longThread.startsWith(first.slice(0, -1)), first);
-    assert.deepEqual(rest, ["Hilo pendiente 1", "Hilo pendiente 2", "Hilo pendiente 3", "Hilo pendiente 4", "Hilo pendiente 5"]);
+    assert.deepEqual(saved[0].gmBrief.openThreads, Array.from({ length: 6 }, (_, index) => `Hilo pendiente ${index + 1}`));
+    assert.deepEqual(saved[0].cueSheet.gatedCues.map(({ id }) => id), ["g2"]);
   }
 });
 

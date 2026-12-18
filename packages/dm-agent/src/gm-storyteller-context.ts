@@ -73,23 +73,16 @@ export type StorytellerState = {
 
 const STORYTELLER_REFRESH_CADENCE = 4;
 
-function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max - 1);
-  const wordEnd = cut.lastIndexOf(" ");
-  return `${(wordEnd > max / 2 ? cut.slice(0, wordEnd) : cut).trimEnd()}…`;
-}
-
-const briefText = (max: number) => z.string().trim().transform((text) => clip(text, max));
+const briefText = (max: number) => z.string().trim().transform((text) => text.length <= max ? text : "");
 
 const briefList = (maxItems: number, maxChars: number) => z.array(z.string()).default([])
-  .transform((items) => items.map((item) => item.trim()).filter(Boolean).slice(0, maxItems).map((item) => clip(item, maxChars)));
+  .transform((items) => items.map((item) => item.trim()).filter((item) => item && item.length <= maxChars).slice(0, maxItems));
 
 const gatedCueSchema = z.object({
   id: z.string().trim().min(1).max(80),
-  trigger: briefText(160).pipe(z.string().min(1)),
-  requiredCheck: briefText(120).pipe(z.string().min(1)).optional(),
-  secret: briefText(240).pipe(z.string().min(1)),
+  trigger: z.string().trim().min(1).max(160),
+  requiredCheck: z.string().trim().min(1).max(120).optional(),
+  secret: z.string().trim().min(1).max(240),
 });
 
 const storytellerUpdateSchema = z.object({
@@ -108,7 +101,8 @@ const storytellerUpdateSchema = z.object({
   }),
   cueSheet: z.object({
     freeCues: briefList(4, 180),
-    gatedCues: z.array(gatedCueSchema).default([]).transform((cues) => cues.slice(0, 4)),
+    gatedCues: z.array(z.unknown()).default([])
+      .transform((cues) => cues.flatMap((cue) => gatedCueSchema.safeParse(cue).data ?? []).slice(0, 4)),
   }),
 });
 
