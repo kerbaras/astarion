@@ -462,6 +462,13 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   return evidence;
 }
 
+/** The trip time a plan held back because nobody set out (nor rested), owed when the party does leave. */
+export function withheldTripTime({ intents, tableActions }: TurnPlan, results: readonly IntentResult[]) {
+  const passTime = tableActions?.passTime;
+  if (!passTime || !intents.some(({ kind }) => kind === "travel")) return undefined;
+  return results.some(({ kind, status }) => (kind === "travel" || kind === "rest") && status === "applied") ? undefined : passTime;
+}
+
 export function completedConditionalDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
   plans: readonly DeparturePlan[], since?: { seq: number; turn: number }): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
@@ -712,9 +719,17 @@ export function executeTurnPlan(
   for (const [index, effect] of applyEffects.entries()) {
     tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
-  // A plan with a trip passes its time once the trip is decided: a party that never leaves spends no time travelling.
-  const trips = plan.intents.filter(({ kind }) => kind === "travel");
-  if (passTime && !trips.length) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  // A plan with a trip passes its time as the party sets out: a party that never leaves spends no time travelling.
+  const trips = plan.intents.some(({ kind }) => kind === "travel");
+  if (passTime && !trips) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  let tripTimePassed = false;
+  const recordTrip: IntentRecorder = Object.assign((command: Command, intentId: string, subKey: string, actorOverride?: string) => {
+    if (command.type === "travel" && passTime && !tripTimePassed) {
+      tripTimePassed = true;
+      tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+    }
+    return recordIdempotent(command, intentId, subKey, actorOverride);
+  }, { previous: recordIdempotent.previous });
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
       ...(rumors && { occasion: "gather_rumors" }), ...(actorId && { actorId }) }, `roll:${index}`);
@@ -753,7 +768,7 @@ export function executeTurnPlan(
     if (receipt?.type === "scene_traveled") {
       const events = recordTravel({
         type: "travel", ...receipt.payload, routeId: intent.routeId!, navigation: intent.navigation, cause: { sourceId: intent.actor },
-      }, "travel", read, (command, key) => recordIdempotent(command, intent.id, key));
+      }, "travel", read, (command, key) => recordTrip(command, intent.id, key));
       const result = traveledIntent(intent, events);
       results.push(result);
       resultsById.set(intent.id, result);
@@ -913,7 +928,7 @@ export function executeTurnPlan(
       state,
       context.sessionId,
       Boolean(options.manualRolls),
-      recordIdempotent,
+      intent.kind === "travel" ? recordTrip : recordIdempotent,
       syncCombatSheets,
       helpSeqByTarget,
       combatHelperByTarget,
@@ -940,10 +955,8 @@ export function executeTurnPlan(
       };
     }
   }
-  if (passTime && trips.length) {
-    const stayed = trips.every(({ id }) => resultsById.get(id)?.status === "rejected")
-      && !results.some(({ kind, status }) => kind === "rest" && status === "applied");
-    if (stayed) tableRejections.push({ action: "passTime", reason: "The party did not travel, so no travel time passes" });
+  if (passTime && trips && !tripTimePassed) {
+    if (withheldTripTime(plan, results)) tableRejections.push({ action: "passTime", reason: "The party did not travel, so no travel time passes" });
     else tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   }
 

@@ -1874,13 +1874,18 @@ test("a trip that never leaves passes no game time; a trip taken passes the time
     runId: "run_1",
     turn,
     sequence: store.read().at(-1)!.seq,
-    inputs: [{ seat: "ana", text: "Vamos por el atajo." }],
-    intents: [{ id: "t1", kind: "travel", actor: "ana", span: "Vamos por el atajo", routeId }],
+    inputs: [{ seat: "ana", text: "Vamos por el atajo; si hay pelea, entramos." }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Vamos por el atajo", routeId },
+      { id: "t2", kind: "travel", actor: "ana", span: "si hay pelea, entramos", routeId: "enter_travel",
+        fallbackFor: { intentId: "t1", onRejection: ["combat_restriction"] } },
+    ],
     tableActions: { passTime: { minutes: 12, reason: "El viaje" } },
   });
 
   const refused = executeTurnPlan(trip(1, "shortcut"), store, ctx, { manualRolls: false });
-  assert.equal(refused.results[0].rejection?.code, "route_unavailable");
+  assert.deepEqual(refused.results.map(({ status, rejection }) => [status, rejection?.code]),
+    [["rejected", "route_unavailable"], ["not_chosen", undefined]]);
   assert.equal(store.read().some(({ type }) => type === "time_passed"), false);
   assert.equal(minute(), 0);
   assert.deepEqual(refused.tableRejections?.map(({ action }) => action), ["passTime"]);
@@ -1889,6 +1894,8 @@ test("a trip that never leaves passes no game time; a trip taken passes the time
   assert.equal(taken.results[0].status, "applied");
   assert.equal(minute(), 12);
   assert.equal(taken.tableRejections, undefined);
+  const types = store.read().filter(({ seq }) => taken.committedSeqs.includes(seq)).map(({ type }) => type);
+  assert.ok(types.indexOf("time_passed") < types.indexOf("scene_traveled"), "the trip's time passes as the party sets out");
 });
 
 test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {
