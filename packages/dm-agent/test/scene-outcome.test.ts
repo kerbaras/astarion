@@ -3550,30 +3550,32 @@ test("a structured partial answer leaves the original clause owed", async (t) =>
 
 test("a late message the beat is already planning stays settled when its sender writes again mid-plan", async (t) => {
   const late = "Miro la olla de cerca. ¿Tiene alguna trampa?";
-  const gates = [0, 1].map(() => {
-    let resolve = () => {};
-    const promise = new Promise<void>((done) => { resolve = done; });
-    return { promise, resolve };
-  });
+  let narrations = 0;
+  let releaseNarration = () => {};
+  const narrating = new Promise<void>((done) => { releaseNarration = done; });
+  let releasePlan = () => {};
+  const planning = new Promise<void>((done) => { releasePlan = done; });
   const table = hostedBeats(t, async ({ inputs }) => {
-    await gates[table.seen.length - 1]?.promise;
+    if (table.seen.length === 2) await planning;
     return {
       intents: [],
       dispositions: inputs.flatMap(({ text }, input) => text.split(/(?<=[.?]) /u).map((span) => ({
         input, span, status: "acknowledged", reason: "Entendido.",
       }))),
     };
-  }, 1, 300);
+  }, 1, 300, async () => { if (++narrations === 1) await narrating; });
   const ana = table.join("Ana");
-  const whilePlanning = async (beat: number, inputId: string, text: string) => {
-    for (let i = 0; i < 200 && table.seen.length < beat; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    table.action(ana, inputId, text);
-    gates[beat - 1].resolve();
+  const reached = async (ready: () => boolean) => {
+    for (let i = 0; i < 200 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   };
   table.submit(ana, "Entro al patio.", "first");
-  await whilePlanning(1, "late", late);
+  await reached(() => narrations === 1);
+  table.action(ana, "late", late);
+  releaseNarration();
   await table.until(({ turn }) => turn === 2);
-  await whilePlanning(2, "mid-plan", "Atento a cualquier ruido.");
+  await reached(() => table.seen.length === 2);
+  table.action(ana, "mid-plan", "Atento a cualquier ruido.");
+  releasePlan();
   assert.ok(table.seen[1].inputs.some(({ text }) => text === late), JSON.stringify({ seen: table.seen.map(({ inputs }) => inputs), narration: table.state().narration.map(({ turn, text }) => [turn, text]) }));
   await table.until(({ turn }) => turn === 3);
   table.submit(ana, "Sigo.", "third");
