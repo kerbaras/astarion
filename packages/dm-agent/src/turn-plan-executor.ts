@@ -1720,8 +1720,8 @@ function adjudicateIntent(
         const mode = intent.dialogueKind;
         if (mode === "local_guidance") {
           const route = intent.routeId && openTravelRoute(state, sessionId, intent);
-          if (!route || state.sceneWorld?.scenes.get(route.to)?.definition.regionId !== scene.regionId) {
-            return { result: reject(intent, "invalid_source", "No hay una ruta abierta hacia ese lugar de la localidad.", state, sessionId) };
+          if (!route) {
+            return { result: reject(intent, "invalid_source", "No hay una ruta abierta hacia ese lugar.", state, sessionId) };
           }
           return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
             spentAction: inCombat, guidanceDestinationId: route.to } };

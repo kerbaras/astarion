@@ -876,6 +876,14 @@ function pinnedKit(state: Projection) {
   return campaign?.schemaVersion === 2 ? campaign.kit : undefined;
 }
 
+/** Whether a route leads out of the region it starts in, as a road to a distant place does. */
+function leavesRegion(state: Projection, routeId: string | undefined) {
+  const world = state.sceneWorld;
+  const route = world?.topology.routes.find(({ id }) => id === routeId);
+  const region = (sceneId: string) => world?.scenes.get(sceneId)?.definition.regionId;
+  return !!route && region(route.from) !== region(route.to);
+}
+
 function palettes(state: Projection, regionId: string | undefined) {
   const kit = pinnedKit(state);
   if (!kit) return { local: [], all: new Map<string, string>() };
@@ -1505,7 +1513,8 @@ export function buildSceneOutcome(params: {
       const asker = nameOf(result.actor);
       const reason = plannedQuestion?.status === "partially_answered" && publicAnswer(plannedQuestion.unresolved);
       const opening = intent.dialogueKind === "lead" ? `Fíjense en ${place ?? "el lugar del que les hablé"}.`
-        : place ? `Preguntá en ${place}.` : "Preguntá en un comercio del pueblo.";
+        : !place ? "Preguntá en un comercio del pueblo."
+          : leavesRegion(state, intent.routeId) ? `Para ir a ${place}, tomen el camino que sale de acá.` : `Preguntá en ${place}.`;
       const key = `${intent.npcId}:${destination ?? ""}`;
       const direction = directions.get(key) ?? { ref, index: beats.length, opening, reasons: [], askers: [], answeredIntentIds: [] };
       if (!reason) direction.answeredIntentIds.push(result.intentId);

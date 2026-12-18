@@ -300,6 +300,31 @@ test("an NPC can direct players to a public local shop without promising its sto
   assert.match(renderSceneOutcome(reachable), /Preguntá en Almacén del puente/iu);
 });
 
+test("an NPC can point the way to a known place outside the locality on an open route", (t) => {
+  const campaign = kit();
+  campaign.kit.regions.push({ id: "hills", name: "Colinas" });
+  campaign.kit.topologies[0].scenes.push({
+    id: "mill", name: "Molino de la loma", regionId: "hills", x: 2, y: 0,
+    sensoryFrame: "Aspas quietas sobre la loma.", question: "¿Qué hacen?", npcIds: [], features: [], terminal: true,
+  });
+  campaign.kit.topologies[0].routes.push({ id: "mill_road", from: "yard", to: "mill", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign);
+  const way: TurnPlanIntent = {
+    id: "way", kind: "talk", actor: "ana", span: "¿Cómo llegamos al molino de la loma?", npcId: "guard",
+    dialogueKind: "local_guidance", routeId: "mill_road", questionOutcome: { status: "answered" },
+  };
+  const { execution, outcome } = play(store, ctx, 1, [way, { ...way, id: "way_too", actor: "bea" }]);
+  assert.deepEqual(execution.results.map(({ status, guidanceDestinationId }) => ({ status, guidanceDestinationId })),
+    [{ status: "applied", guidanceDestinationId: "mill" }, { status: "applied", guidanceDestinationId: "mill" }]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Molino de la loma/u);
+  assert.doesNotMatch(text, /Preguntá en|ruta abierta/u);
+  assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["way", "way_too"]);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+  const { execution: closed } = play(store, ctx, 2, [{ ...way, id: "gate", routeId: "bargain" }]);
+  assert.equal(closed.results[0].rejection?.code, "invalid_source");
+});
+
 test("an NPC who raised a lead points the party to where it can follow it without revealing the clue", (t) => {
   const campaign = kit();
   const inside = campaign.kit.topologies[0].scenes.find(({ id }) => id === "inside")!;
