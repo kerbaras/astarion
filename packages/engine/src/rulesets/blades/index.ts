@@ -247,6 +247,12 @@ export const bladesRuleset = {
       prepare(_state, _actorId, _action, { targetId: _targetId, ...args }) {
         return args;
       },
+      describeRoll(action, outcome) {
+        const roll = (outcome as { roll?: PoolRoll }).roll;
+        if (!roll) return;
+        const results = { critical: "crítico", success: "éxito", partial: "éxito con complicación", failure: "fallo" };
+        return { label: action, faces: roll.faces, kept: roll.highest, result: results[roll.result] };
+      },
       describeOutcome(action, outcome, actorName) {
         if (action !== "action_roll") return;
         switch ((outcome as { roll?: PoolRoll }).roll?.result) {

@@ -288,8 +288,9 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
   assert.equal(after.phase, "waiting");
   assert.deepEqual(after.panels.character.resources[0], { label: "Estrés", remaining: 2, max: 9 });
-  assert.ok(after.rollResults.some(({ dice }: { dice?: { sides: number; count: number }[] }) =>
-    dice?.some(({ sides, count }) => sides === 6 && count === 3)));
+  assert.ok(after.rollResults.some(({ text, dice }: { text: string; dice?: { sides: number; count: number; total: number }[] }) =>
+    /^Ada · action_roll: [1-6] → (crítico|éxito|éxito con complicación|fallo)$/.test(text)
+    && dice?.some(({ sides, count, total }) => sides === 6 && count === 3 && total >= 1 && total <= 6)));
   const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
   try {
     assert.deepEqual(log.project().run.ruleset, ruleset);

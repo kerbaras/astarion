@@ -59,7 +59,7 @@ Select `{ "ruleset": { "id": "blades-in-the-dark", "version": "1.0.0" } }` and t
 pnpm build && node packages/engine/dist/example/blades-score.js
 ```
 
-A hosted runtime 2 kit can select the same ruleset. Seats start with quick-start Cutter, Lurk, Whisper or Leech sheets, and the GM resolves risky actions as d6 pools without opening initiative. The table displays action ratings, stress, trauma and harm; it does not display HP or defense.
+A hosted runtime 2 kit can select the same ruleset. Try `campaigns/ink-and-iron/kit.json`: seats start with quick-start Cutter, Lurk, Whisper or Leech sheets, and the GM resolves risky actions as d6 pools without opening initiative. The table displays action ratings, stress, trauma and harm; it does not display HP or defense. An objective can opt into `"routePolicy": "any"` to require one playable route instead of the default combat, social, and investigation-or-stealth alternatives.
 
 Create each PC with `create_scoundrel`: a `scoundrel` with action ratings (0–4 in the twelve actions), and optional playbook, stress track (default 9), trauma, armor and starting harm. Create progress clocks of 4, 6, 8 or 12 segments with `create_clock`. The engine stores both in `bladesState(projection.systemState)`, and later commands reference them by ID.
 

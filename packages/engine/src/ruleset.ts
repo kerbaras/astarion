@@ -29,6 +29,7 @@ export type SystemTable = {
   starter(id: string, name: string, role: string): Record<string, JsonValue>;
   starterAction?: string;
   describeOutcome?(action: string, outcome: JsonValue, actorName: string): string | undefined;
+  describeRoll?(action: string, outcome: JsonValue): { label: string; faces: number[]; kept: number; result: string } | undefined;
   creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
   prepare?(state: Projection, actorId: string, action: string, args: Record<string, JsonValue>): Record<string, JsonValue>;
   turn?(state: JsonValue, sessionId: string): { spentAction: boolean; pendingAction?: string; initiative: { id: string; initiative: number }[] } | undefined;

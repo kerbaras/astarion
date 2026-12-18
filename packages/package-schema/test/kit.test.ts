@@ -168,6 +168,17 @@ test("rejects missing or combat-gated alternative paths", () => {
   assert.throws(() => parseAdventurePackage(input), /Objective entry needs a playable social path/);
 });
 
+test("an objective may opt into one playable approach without a combat route", () => {
+  const input = kit();
+  const objective = input.kit.objectives[0];
+  objective.routePolicy = "any";
+  objective.routeIds = ["search"];
+  input.kit.topologies[0].routes = input.kit.topologies[0].routes.filter(({ method }) => method !== "combat");
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  objective.routeIds = [];
+  assert.throws(() => parseAdventurePackage(input), /Objective entry needs a playable path/);
+});
+
 test("does not combine prerequisites from mutually exclusive walks", () => {
   const input = kit();
   const layout = input.kit.topologies[0];

@@ -475,8 +475,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (table && typeof args.actorId === "string") {
         const actor = nameOf(args.actorId);
         const target = typeof args.targetId === "string" ? nameOf(args.targetId) : undefined;
-        let result = table.describeOutcome?.(action, event.payload.outcome, actor);
-        if (result) return beat(result, { confirmedResult: sentence(result) });
+        const description = table.describeOutcome?.(action, event.payload.outcome, actor);
+        if (description) return beat(description);
+        let result: string | undefined;
         if (action === "check" && typeof outcome.success === "boolean") {
           result = args.skill === "perception"
             ? outcome.success ? `${actor} distingue con claridad lo que tiene delante` : `${actor} no logra distinguir nada más`

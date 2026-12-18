@@ -29,7 +29,8 @@
       "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "travel", "requires": [] }]
     }],
     "objectives": [{
-      "id": "ledger", "topologyId": "score", "goal": "Robar el cuaderno de cuentas y escapar por el callejón", "routeIds": ["alley_route"]
+      "id": "ledger", "topologyId": "score", "goal": "Robar el cuaderno de cuentas y escapar por el callejón",
+      "routePolicy": "any", "routeIds": ["alley_route"]
     }],
     "npcs": [{
       "id": "watchman", "name": "Bruno", "archetype": "el sereno del muelle",
