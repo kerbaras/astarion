@@ -253,6 +253,11 @@ export const bladesRuleset = {
         const results = { critical: "crítico", success: "éxito", partial: "éxito con complicación", failure: "fallo" };
         return { label: action, faces: roll.faces, kept: roll.highest, result: results[roll.result] };
       },
+      actionSucceeded(action, outcome) {
+        if (action !== "action_roll") return;
+        const roll = (outcome as { roll?: PoolRoll }).roll;
+        return roll && roll.result !== "failure";
+      },
       describeOutcome(action, outcome, actorName) {
         if (action !== "action_roll") return;
         switch ((outcome as { roll?: PoolRoll }).roll?.result) {

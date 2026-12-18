@@ -309,6 +309,54 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
   } finally { log.close(); }
 });
 
+for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
+  test(`${id} conditional departure requires a successful system action`, async (t) => {
+    for (const succeeds of [false, true]) {
+      await t.test(succeeds ? "successful check opens departure" : "failed check does not open departure", () => {
+        const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+        const ruleset = { id, version: "1.0.0" };
+        kit.kit.topologies[0].routes = [{ id: "alley_route", method: "travel", from: "printworks", to: "alley", requires: [] }];
+        const table = systemTable(ruleset)!;
+        const store = new SqliteCanonLog(":memory:");
+        const ctx = { sessionId: "table", actor: "dm" };
+        const actor = "hero_1";
+        try {
+          store.initialize({ ...kit, ruleset }, succeeds ? 2 : 5, ctx);
+          store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
+            args: table.starter(actor, "Ada", "asesino") }, ctx);
+          store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
+          store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
+          const systemAction: { action: string; args: Record<string, JsonValue> } = id === "blades-in-the-dark"
+            ? { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } }
+            : id === "dnd5e" ? { action: "check", args: { skill: "perception", dc: succeeds ? 1 : 30 } }
+              : { action: "check", args: { attribute: "mind", difficulty: succeeds ? 0 : 60 } };
+          const check = "Cruzo la pasarela.";
+          const travel = "Si logro cruzar, voy al callejón.";
+          const execution = executeTurnPlan({
+            runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
+            inputs: [{ seat: actor, text: `${check} ${travel}` }],
+            intents: [
+              { id: "cross", kind: "check", actor, span: check, systemAction },
+              { id: "escape", kind: "travel", actor, span: travel, routeId: "alley_route",
+                departureCondition: [{ kind: "act_completed", intentId: "cross" }] },
+            ],
+          }, store, ctx);
+          assert.equal(execution.results.find(({ intentId }) => intentId === "cross")?.status, "applied");
+          const event = store.read().find((event) => event.type === "rule_resolved" && event.payload.action === systemAction.action);
+          assert.equal(event?.type, "rule_resolved");
+          const outcome = event.payload.outcome as { success?: boolean; roll?: { result: string } };
+          if (id === "blades-in-the-dark") assert.equal(outcome.roll?.result, succeeds ? "partial" : "failure");
+          else assert.equal(outcome.success, succeeds);
+          const departure = execution.results.find(({ intentId }) => intentId === "escape");
+          if (succeeds) assert.equal(departure?.status, "applied");
+          else assert.equal(departure?.rejection?.code, "dependency_not_met");
+          assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, succeeds ? "alley" : "printworks");
+        } finally { store.close(); }
+      });
+    }
+  });
+}
+
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {
   test(`${ruleset.id} seats travel and hear NPC replies together and appear in describe and Rulekeeper tools`, async (t) => {
     const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");

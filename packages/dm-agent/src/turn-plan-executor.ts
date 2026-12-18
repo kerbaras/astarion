@@ -303,7 +303,7 @@ function resolveCombatant(
 
 type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
 
-function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
+function recordsCompletedAct(event: CanonEvent, table: ReturnType<typeof systemTable>, explicitAct = true): boolean {
   switch (event.type) {
     case "roll_requested":
     case "roll_answered":
@@ -319,7 +319,8 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
     }
     case "rule_resolved": {
       const outcome = event.payload.outcome as { success?: boolean; hit?: boolean; attack?: { hit: boolean } | null };
-      return outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false;
+      return table?.actionSucceeded?.(event.payload.action, event.payload.outcome)
+        ?? (outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false);
     }
     default:
       return true;
@@ -336,7 +337,8 @@ function conditionEvidence(requirement: DepartureCondition, state: Projection, s
     if (!requirement.intentId) return;
     const { events, questions } = linked(requirement.intentId);
     const questionTurns = questions.filter(({ answered }) => answered).map(({ turn }) => turn);
-    const seqs = events.filter((event) => recordsCompletedAct(event)).map(({ seq }) => seq);
+    const table = systemTable(state.run.ruleset);
+    const seqs = events.filter((event) => recordsCompletedAct(event, table)).map(({ seq }) => seq);
     return seqs.length || questionTurns.length ? { seqs, questionTurns } : undefined;
   }
   const world = state.sceneWorld;
@@ -397,7 +399,8 @@ function crossingTravelers(intent: TurnPlanIntent, plans: readonly DeparturePlan
   return travelers.map((entries) => entries.filter(({ actor }) => actor === intent.actor || (shared && sharedActors.has(actor))));
 }
 
-function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string) {
+function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string,
+  table: ReturnType<typeof systemTable>) {
   const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
   const missing: LinkedEvidence = { events: [], questions: [] };
   const cacheByPlan = plans.map(() => new Map<string, LinkedEvidence>());
@@ -409,7 +412,7 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
       || action.dependsOn?.some((id) => !hasProof(linked(id, index)))) return missing;
     const events = [...new Set([...result.eventSeqs, result.repeatOf])].flatMap((seq) => {
       const event = seq === undefined ? undefined : canon.get(seq);
-      return event && recordsCompletedAct(event, false) ? [event] : [];
+      return event && recordsCompletedAct(event, table, false) ? [event] : [];
     });
     const questions = action.kind === "scene_question" && result.questionSequence !== undefined
       ? [{ turn: plan.turn, answered: action.questionOutcome?.status !== "unknown" }] : [];
@@ -438,7 +441,7 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
 function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
   sessionId: string, events: readonly CanonEvent[]): DepartureEvidence | undefined {
   const travelers = crossingTravelers(intent, plans, state, sessionId);
-  const linked = linkedDepartureEvidence(plans, events, sessionId);
+  const linked = linkedDepartureEvidence(plans, events, sessionId, systemTable(state.run.ruleset));
   const clarified = new Map<string, Set<number>>();
   const evidence: DepartureEvidence = { seqs: [], questionTurns: [] };
   for (let index = plans.length - 1; index >= 0; index--) {
