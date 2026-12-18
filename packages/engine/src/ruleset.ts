@@ -23,7 +23,7 @@ export type SystemTable = {
   actions: Readonly<Record<string, z.ZodType>>;
   offensiveActions?: readonly string[];
   die?: 4 | 6 | 8 | 10 | 12 | 20 | 100;
-  rules?: readonly { id: string; kind: "rule" | "spell" | "item" | "creature" | "check"; title: string; text: string; source: string; data?: object }[];
+  rules?: readonly { id: string; kind: "rule" | "spell" | "item" | "creature" | "check"; title: string; text: string; source: string; data?: object; aliases?: readonly string[] }[];
   sheets(state: Projection): SystemSheet[];
   starter(id: string, name: string, role: string): Record<string, JsonValue>;
   creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
