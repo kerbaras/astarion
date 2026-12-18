@@ -65,6 +65,15 @@ export type RollTerm = { label: string; value: number };
 /** Ventaja rolls 2d20 and keeps the higher; Desventaja keeps the lower. */
 export type RollMode = "normal" | "ventaja" | "desventaja";
 
+export type RollDiceGroup = {
+  count: number;
+  sides: number;
+  faces: number[] | null;
+  total: number;
+  mode?: RollMode;
+  natural?: 1 | 20;
+};
+
 export type RollRequest = {
   id: string;
   playerId: string;
@@ -140,9 +149,11 @@ export type TableEvent =
       total: number;
       dc?: number;
       success?: boolean;
+      snapshot?: true;
       /** Echoes the intent that produced this event, so its sender can recognise it. */
       inputId?: string;
     }
+  | { kind: "roll_result"; id: string; text: string; dice: RollDiceGroup[]; snapshot?: true }
   | { kind: "roll_request"; request: RollRequest }
   | { kind: "sheet"; sheet: Sheet }
   | { kind: "handout"; handout: Handout }
@@ -173,6 +184,10 @@ export function keptDie(rolls: number[], mode: RollMode = "normal") {
   if (mode === "ventaja") return Math.max(...rolls);
   if (mode === "desventaja") return Math.min(...rolls);
   return rolls.reduce((sum, value) => sum + value, 0);
+}
+
+export function asHistory(event: TableEvent): TableEvent {
+  return event.kind === "roll" || event.kind === "roll_result" ? { ...event, snapshot: true } : event;
 }
 
 /** Only this participant may publish table events; players publish intents. */

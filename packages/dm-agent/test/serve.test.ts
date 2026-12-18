@@ -14,7 +14,9 @@ import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
+import { createNarrationAudio } from "../src/narration-audio.js";
 import { createGameServer } from "../src/serve.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
 import { maxAudioBytes } from "../src/speech.js";
 import { EvalStop } from "../src/request-budget.js";
 
@@ -32,7 +34,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "strictNarration" | "defaultRuntime">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "narratorVoiceId" | "kitCampaign" | "strictNarration" | "defaultRuntime">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -132,6 +134,105 @@ test("hosted audio requires a valid seat and only synthesizes published segments
   }
 });
 
+test("hosted audio uses kit narrator and NPC voiceIds across opening and fallback narration, with host narrator override", async (t) => {
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const input = JSON.parse((messages[0] as { text: string }).text) as { inputs: { seat: string; text: string }[] };
+        const asker = input.inputs.find(({ text }) => text.includes("Mireya"))?.seat ?? input.inputs[0].seat;
+        return {
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              intents: [{
+                id: "ask_vigia",
+                actor: asker,
+                span: "Le pregunto a Mireya qué hay debajo del umbral",
+                kind: "talk",
+                npcId: "vigia",
+                dialogueKind: "known",
+                answerId: "debajo_del_umbral",
+              }],
+            },
+          }],
+        };
+      }
+      return { text: "" };
+    },
+  };
+  const synthesized: { voice: string; text: string }[] = [];
+  const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
+    narratorVoiceId: "host_narrator_voice",
+    narrationAudio: async (_id, voice, text) => {
+      synthesized.push({ voice, text });
+      return Buffer.from(`audio:${voice}`);
+    },
+  });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2, topologyId: "compuerta_seca" }, hostToken);
+  const game = `/games/${gameId}`;
+  const seat = await request(game + "/join", 201, { name: "Ana", job: "mago" });
+  const seat2 = await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const initial = await request(game, 200, undefined, seat.token);
+  assert.equal(initial.narration[0].audioSegments, 1);
+
+  const openingClip = await fetch(`${base}${game}/narration-audio?cursor=1&segment=0`, {
+    headers: { authorization: `Bearer ${seat.token}` },
+  });
+  assert.equal(openingClip.status, 200);
+  assert.equal(await openingClip.text(), "audio:host_narrator_voice");
+
+  await request(game + "/messages", 202, {
+    turn: 1,
+    kind: "action",
+    inputId: "ask-vigia",
+    text: "Le pregunto a Mireya qué hay debajo del umbral.",
+  }, seat.token);
+  await request(game + "/messages", 202, {
+    turn: 1,
+    kind: "action",
+    inputId: "pass-bea",
+    text: "Espero en silencio.",
+  }, seat2.token);
+  const after = await poll(() => request(game, 200, undefined, seat.token), ({ turn }) => turn === 2);
+  const reply = after.narration.find(({ cursor, kind }: { cursor: number; kind: string }) => cursor > 1 && kind === "dm");
+  assert.ok(reply);
+  assert.ok(reply.audioSegments >= 2);
+
+  const voices: string[] = [];
+  for (let segment = 0; segment < reply.audioSegments; segment++) {
+    const res = await fetch(`${base}${game}/narration-audio?cursor=${reply.cursor}&segment=${segment}`, {
+      headers: { authorization: `Bearer ${seat.token}` },
+    });
+    assert.equal(res.status, 200);
+    voices.push(await res.text());
+  }
+  assert.ok(voices.includes("audio:host_narrator_voice"));
+  assert.ok(voices.includes("audio:2KrcT8wE5IyKnWz2nknz"));
+  assert.ok(synthesized.some(({ voice, text }) => voice === "2KrcT8wE5IyKnWz2nknz" && text.includes("Cámara del Portal")));
+
+  // Without a host override, generated runtime-3 kit games use kit.audio.narratorVoiceId.
+  const customKit = structuredClone(loadDemoKitCampaign());
+  customKit.audio = { narratorVoiceId: "kit_narrator_voice" };
+  const kitVoices: string[] = [];
+  const kitHost = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
+    kitCampaign: customKit,
+    narrationAudio: async (_id, voice) => {
+      kitVoices.push(voice);
+      return Buffer.from(`audio:${voice}`);
+    },
+  });
+  const kitGame = await kitHost.request("/games", 201, { size: 2, runtime: 2, topologyId: "compuerta_seca" }, hostToken);
+  const kitSeat = await kitHost.request(`/games/${kitGame.gameId}/join`, 201, { name: "Ana", job: "mago" });
+  await kitHost.request(`/games/${kitGame.gameId}/join`, 201, { name: "Bea", job: "guerrero" });
+  const kitClip = await fetch(`${kitHost.base}/games/${kitGame.gameId}/narration-audio?cursor=1&segment=0`, {
+    headers: { authorization: `Bearer ${kitSeat.token}` },
+  });
+  assert.equal(kitClip.status, 200);
+  assert.equal(await kitClip.text(), "audio:kit_narrator_voice");
+  assert.deepEqual(kitVoices, ["kit_narrator_voice"]);
+});
+
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   const deadline = Date.now() + 3_000;
   do {
@@ -141,6 +242,57 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("hosted feed stays plain while a cue selects Spanish v3 for the whole narration", async (t) => {
+  const text = "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda.";
+  const followup = "El viento se lleva el eco de sus pasos.";
+  const invitation = "¿Qué hacen ahora?";
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+        { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+      ] } }] };
+    },
+    narrator: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { beats } = JSON.parse(message.text) as { beats: unknown[] };
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation,
+        segments: beats.map((_, index) => index === 0
+          ? { kind: "narration", text, delivery: "whispers" } : { kind: "narration", text: followup }),
+      }) };
+    } },
+  };
+  const bodies: unknown[] = [];
+  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    return new Response("audio");
+  });
+  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+    { defaultRuntime: 2, narrationAudio, strictNarration: true });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  const entry = state.narration.at(-1);
+  assert.equal(entry.text, `${text} ${followup} ${invitation}`);
+  assert.equal(entry.speech, undefined);
+  assert.equal(entry.audioSegments, 2);
+  for (let segment = 0; segment < entry.audioSegments; segment++) {
+    const response = await fetch(base + game + `/narration-audio?cursor=${entry.cursor}&segment=${segment}`, {
+      headers: { authorization: `Bearer ${ana.token}` },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "audio");
+  }
+  assert.deepEqual(bodies, [
+    { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" },
+    { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" },
+  ]);
+});
 
 test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {
   const plans: { inputs: { seat: string; text: string }[] }[] = [];
@@ -3395,6 +3547,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
+  assert.deepEqual(answered.rollResults[0].dice, [{ count: 1, sides: 20, faces: [12], total: 12, mode: "normal" }]);
   assert.ok(answered.rollResults[0].seq > asked.rollCursor);
   assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
