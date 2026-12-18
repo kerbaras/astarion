@@ -36,7 +36,7 @@
     }],
     "npcs": [
       {
-        "id": "giant_rat", "name": "Rata gigante", "archetype": "Rata gigante", "monsterId": "giant-rat",
+        "id": "giant_rat", "name": "Rata gigante", "archetype": "el roedor junto a la compuerta", "monsterId": "giant-rat",
         "want": "Proteger el nido", "fear": "El ruido", "boundary": "Defiende su nido", "voice": "Chillidos", "offers": []
       },
       {

@@ -131,12 +131,15 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
     request(game + "/messages", 202, { kind: "action", turn, text, inputId: `action-${turn}` }, token);
   const first = await state();
   assert.equal(first.panels.character.defense, 12);
+  assert.equal(first.panels.character.job, "Mago");
+  assert.deepEqual(first.panels.character.attributes.map(({ detail }: { detail: string }) => detail), ["+0", "+2", "+2", "+3", "+1", "−1"]);
   assert.deepEqual(first.panels.character.resources, [{ label: "Conjuro · Nivel 1", max: 2, remaining: 2 }]);
   await send(ada.token, first.turn, "Miro entre los juncos.");
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
   assert.equal(checked.phase, "waiting", JSON.stringify(audit.filter(({ event }) => event === "turn_error")));
   assert.ok(checked.rollResults.some(({ text }: { text: string }) => text.includes("Ada · check")));
+  assert.ok(checked.narration.some(({ text }: { text: string }) => text.includes("Ada distingue con claridad lo que tiene delante.")));
   await send(ada.token, checked.turn, "Ataco a la rata.");
   let fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
   assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
@@ -149,6 +152,7 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const after = await poll(state, (view) => view.turn > fighting.turn && view.phase === "waiting");
   assert.equal(after.panels.character.resources[0].remaining, 1);
   assert.deepEqual(after.combat.monsters, []);
+  assert.ok(after.narration.some(({ text }: { text: string }) => text.includes("La magia de Ada alcanza")));
   const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
   try {
     assert.equal(log.project().run.ruleset.id, "dnd5e");

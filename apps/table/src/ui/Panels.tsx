@@ -27,7 +27,7 @@ function Label({ children, info, onInfo }: { children: ReactNode; info?: Entry; 
 
 export function SheetPanel({ sheet, party, seats, onInfo, onRoll }: { sheet: Sheet; party: Sheet[]; seats: Seat[] } & Actions) {
   if (sheet.system) {
-    const { label, defenseLabel, attributes, facts, resources } = sheet.system;
+    const { label, attributes, facts, resources } = sheet.system;
     return (
       <div className="panel-body">
         <section>
@@ -39,7 +39,6 @@ export function SheetPanel({ sheet, party, seats, onInfo, onRoll }: { sheet: She
           ))}</div>
         </section>
         <section className="facts">
-          <div><span>{defenseLabel}</span><strong>{sheet.defense}</strong></div>
           <div><span>Puntos de vida</span><strong>{sheet.hp}/{sheet.maxHp}</strong></div>
           {facts.map(({ label, value }) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
         </section>

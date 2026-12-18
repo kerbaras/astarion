@@ -320,8 +320,13 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
   }
 }
 
-const classes = { guerrero: "fighter", asesino: "rogue", mago: "wizard", sanador: "cleric" } as const;
-const classFor = (role: string) => dnd5eCatalog.classes.find(({ id }) => id === (classes[role as keyof typeof classes] ?? "fighter"))!;
+const classes = {
+  guerrero: { id: "fighter", label: "Guerrero" },
+  asesino: { id: "rogue", label: "Pícaro" },
+  mago: { id: "wizard", label: "Mago" },
+  sanador: { id: "cleric", label: "Clérigo" },
+} as const;
+const classFor = (role: string) => get(classes, role) ?? classes.guerrero;
 const roleOf = (sheet: unknown) => (sheet as { job?: string } | undefined)?.job ?? "guerrero";
 const prepared = (role: string) => role === "mago" ? ["fire-bolt", "magic-missile"]
   : role === "sanador" ? ["sacred-flame", "inflict-wounds"] : [];
@@ -346,7 +351,7 @@ export const dnd5eRuleset = {
           text: [...data.traits, ...data.actions].join("\n"), source: "SRD 5.1", data })),
       ],
       starter(id, name, role) {
-        const entry = classFor(role);
+        const entry = dnd5eCatalog.classes.find(({ id }) => id === classFor(role).id)!;
         const caster = role === "mago" || role === "sanador";
         const attackId = role === "asesino" ? "dagger" : caster ? "quarterstaff" : "longsword";
         return { character: withDnd5eClass(entry, {
@@ -366,9 +371,12 @@ export const dnd5eRuleset = {
         return Object.values(dnd5eState(state.systemState ?? null).actors).map((actor) => {
           const role = roleOf(state.party.get(actor.id)?.sheet);
           const death = actor.death;
-          return { id: actor.id, name: actor.name, kind: actor.kind, job: classFor(role).name, level: actor.level,
+          return { id: actor.id, name: actor.name, kind: actor.kind, job: classFor(role).label, level: actor.level,
             hp: actor.hp, maxHp: actor.maxHp, defense: actor.ac, defenseLabel: "CA", inspiration: actor.inspiration, dead: death.dead,
-            attributes: Object.entries(actor.abilities).map(([label, value]) => ({ label, value, detail: String(Math.floor((value - 10) / 2)) })),
+            attributes: Object.entries(actor.abilities).map(([label, value]) => {
+              const mod = Math.floor((value - 10) / 2);
+              return { label, value, detail: mod >= 0 ? `+${mod}` : `−${-mod}` };
+            }),
             facts: [{ label: "Salvaciones de muerte", value: death.dead ? "Muerto" : death.stable ? "Estable"
               : `${death.successes} éxitos / ${death.failures} fallos` }],
             resources: [...Object.entries(actor.spellSlots).map(([level, pool]) => ({ label: `Conjuro · Nivel ${level}`, ...pool })),
