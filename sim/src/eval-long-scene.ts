@@ -136,6 +136,9 @@ export const longScene: QualityScene = {
   ],
 };
 
+/** Multi-session mode restarts the host after the setup and after the Varadero chores, so the late probes open a third session. */
+export const sessionBreaks = [departureBeat, 38] as const;
+
 export const recallCheckpoints = [
   { id: "signal", kind: "fact", plantedBeat: 1, probeBeat: 41, target: "Two copper-colored ribbons identify the relay." },
   { id: "ledger-location", kind: "fact", plantedBeat: 1, probeBeat: 41, target: "The duty notebook is in the second drawer under the green cloth." },

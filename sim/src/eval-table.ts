@@ -78,6 +78,8 @@ export async function playTable(
     scripted?: readonly (readonly string[])[];
     contextSystem?: DmContextSystemOption;
     captureReplyLedger?: boolean;
+    /** Beats after which the hosted server restarts from SQLite, splitting the play into sessions. */
+    sessionBreaks?: readonly number[];
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -93,6 +95,8 @@ export async function playTable(
   let canonPath = options.path;
   const runtime = options.runtime ?? 2;
   let game: Awaited<ReturnType<typeof startEvalHost>> | MultiplayerGame | undefined;
+  let restart: (() => Promise<void>) | undefined;
+  let sessions = 1;
   const add = (line: Omit<Line, "ref">) => transcript.push({ ...line, ref: `L${transcript.length + 1}` });
   let state: TableState | undefined;
   let previousRollCursor = 0;
@@ -123,6 +127,7 @@ export async function playTable(
     return view;
   };
   try {
+    if (options.sessionBreaks?.length && !options.http) throw new Error("Session breaks require the hosted HTTP table");
     const audit: ConstructorParameters<typeof MultiplayerGame>[3] = (entry) => {
       if (entry.event === "turn_error" && entry.recovered !== true) {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
@@ -140,6 +145,7 @@ export async function playTable(
     if (options.http) {
       const host = await startEvalHost(models.dm, audit, { ...settings, path: options.path, contextSystem: options.contextSystem });
       game = host;
+      restart = host.restart;
       sessionId = host.id;
       canonPath = host.path;
     } else {
@@ -245,6 +251,11 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         outcome = "finished";
         break;
       }
+      if (restart && options.sessionBreaks?.includes(timings.length) && timings.length < options.turns) {
+        await restart();
+        sessions++;
+        state = await capture(await poll(narrationCursor, rollCursor, state.actionCursor));
+      }
     }
   } catch (error) {
     issues.push(evalIssue(error, turn, "play"));
@@ -287,7 +298,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     }
   }
   return {
-    transcript, timings, issues, outcome, events, canon, runtime, ledger,
+    transcript, timings, issues, outcome, events, canon, runtime, ledger, sessions,
     seats: seats.map(({ name, persona }) => ({ name, persona })),
   };
 }

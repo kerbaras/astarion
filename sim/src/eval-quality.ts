@@ -8,18 +8,27 @@ import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
 import { judgeLong, longEvidence, longFormat } from "./eval-long-judge.js";
-import { longCampaign, longScene } from "./eval-long-scene.js";
+import { longCampaign, longScene, sessionBreaks } from "./eval-long-scene.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
+import type { TableResult } from "./eval-table.js";
 
 const brain = "gpt-6.2-sol";
 const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
 
 export async function runQuality(
-  dir: string, options: { arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number },
+  dir: string, options: {
+    arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number;
+    sessions?: boolean; longContextTokens?: number;
+  },
 ) {
-  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs } = options;
+  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens } = options;
+  if (sessions && !longHorizon) throw new Error("--sessions requires --long-horizon");
+  if (longContextTokens !== undefined && (arm !== "gm-long-qdrant"
+    || !Number.isSafeInteger(longContextTokens) || longContextTokens < 1_000 || longContextTokens > 128_000)) {
+    throw new Error("--long-context-tokens requires --arm gm-long-qdrant and a whole number in [1000, 128000]");
+  }
   if (!Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
     || !(capUsd > 0 && capUsd <= budgetMaximum)) {
@@ -31,7 +40,7 @@ export async function runQuality(
   const retrievalCounts = () => ({ brain: 0, narrator: 0, storyteller: 0, citations: 0 });
   let retrievals = retrievalCounts();
   const contextSystem = resolveEvalArm(arm, {
-    apiKey: key, budget,
+    apiKey: key, budget, contextWindowTokens: longContextTokens,
     onRetrieval(role, cites) {
       retrievals[role]++;
       retrievals.citations += cites;
@@ -71,6 +80,7 @@ export async function runQuality(
       retrievals = retrievalCounts();
       const table = await playTable(models, budget, {
         ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
+        sessionBreaks: sessions ? sessionBreaks : undefined,
       });
       const playEndSpend = budget.report().estimatedUsd;
       const reviews: Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>[] = [];
@@ -100,6 +110,7 @@ export async function runQuality(
       try { budget.check(); } catch { stopped = true; }
       runs.push({
         play, outcome: table.outcome, turns: table.timings.length,
+        ...(sessions && { sessions: table.sessions, transcriptBytes: transcriptBytes(table.transcript) }),
         reviews: reviews.length, judgeModels: [...new Set(reviews.map(({ model }) => model).filter(Boolean))],
         issues: issues.map(({ kind, phase }) => ({ kind, phase })),
         ...(arm === "gm-long-qdrant" && { retrievals }),
@@ -122,14 +133,17 @@ export async function runQuality(
   const spend = budget.report();
   const modelPolicy = { brain, narrator: terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier", judgeSampling: "Reasoning API defaults; no temperature or seed control" };
-  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name, results, spend };
+  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name,
+    ...(sessions && { sessionBreaks }), ...(longContextTokens !== undefined && { longContextTokens }), results, spend };
   save(join(dir, "summary.json"), summary);
   const f = (n: number | null) => n === null ? "—" : n.toFixed(2);
   const markdown = [
     `# DM quality: ${arm}`, "",
     `Source revision: \`${revision}\` · Kit SHA-256: \`${kitSha256}\``,
     `Budget: $ ${spend.estimatedUsd.toFixed(6)} estimated, $ ${spend.unconfirmedUsd.toFixed(6)} unconfirmed reserved, $ ${capUsd} cap.`,
-    `Requested: ${plays} plays per scene × ${judges} judgments per play.`, "",
+    `Requested: ${plays} plays per scene × ${judges} judgments per play.`,
+    ...sessions ? [`Sessions: the host restarts from SQLite after beats ${sessionBreaks.join(" and ")}.`] : [],
+    ...longContextTokens !== undefined ? [`Long-context window: ${longContextTokens} tokens.`] : [], "",
     "Means weight plays equally. Play SD is the sample SD of play means; judge SD is the pooled within-play sample SD. Only fully judged plays are included.", "",
     "| Scene | Metric | Mean | Play SD | Judge SD | Complete plays |",
     "| --- | --- | ---: | ---: | ---: | ---: |",
@@ -144,6 +158,12 @@ export async function runQuality(
   writeFileSync(join(dir, "summary.md"), markdown, { mode: 0o600 });
   console.log(`${dir}/summary.md: ${results.reduce((n, scene) => n + scene.completePlays, 0)}/${plays * scenes.length} complete plays; estimated USD ${spend.estimatedUsd.toFixed(6)}`);
   if (interrupted || stopped) process.exitCode = 1;
+}
+
+/** Bytes of the shared lines a long-context arm would replay, to show when a play outgrows its window. */
+export function transcriptBytes(transcript: TableResult["transcript"]) {
+  return transcript.filter(({ audience }) => !audience)
+    .reduce((sum, { speaker, text }) => sum + Buffer.byteLength(JSON.stringify({ speaker, text })) + 1, 0);
 }
 
 /** Nearest-rank percentiles of the beats' time to the narrator's first words. */
