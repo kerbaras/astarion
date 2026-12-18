@@ -201,6 +201,7 @@ test("repeatsPreviousNarration catches copied paragraphs and long sentences with
 test("an owed answer retells what was heard only when each sentence was said as is", () => {
   const heard = ["Sobre las brasas hay una olla tapada.", "No se sabe si la olla está caliente."];
   assert.equal(retellsHeard("Sobre las  brasas hay una olla tapada.", heard), true);
+  assert.equal(retellsHeard("sobre las brasas hay una olla tapada", heard), true, "a dropped period is still a retelling");
   assert.equal(retellsHeard("La olla está caliente.", heard), false, "a confirmation inside an earlier doubt is new");
   assert.equal(retellsHeard("Sobre las brasas hay una olla tapada. Huele a cebolla.", heard), false);
   assert.equal(retellsHeard("Sobre las brasas hay una olla tapada."), false);
