@@ -105,7 +105,7 @@ export function MuteButton() {
         type="button"
         className={`ptt is-call${state.muted ? " is-muted" : ""}${state.callSpeaking ? " is-recording" : ""}`}
         aria-pressed={state.muted}
-        aria-label={state.muted ? "Micrófono silenciado. Activar" : "Micrófono abierto. Silenciar"}
+        aria-label="Silenciar micrófono"
         onClick={() => dispatch({ type: "mute" })}
       >
         {state.muted ? <MicOff size={28} strokeLinecap="square" /> : <Mic size={28} strokeLinecap="square" />}

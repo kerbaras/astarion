@@ -205,8 +205,7 @@ export function reducer(state: TableState, action: Action): TableState {
     case "roll": {
       const request = state.request;
       if (!request) return state;
-      const total = action.die + request.bonus;
-      const success = total >= request.dc;
+      const success = rollSucceeds(action.die, request.bonus, request.dc);
       const roll: Entry = { id: id(state, "r"), kind: "roll", seatId: state.seatId, label: request.label, die: action.die, bonus: request.bonus, dc: request.dc, physical: action.physical };
       const outcome = ROLL_OUTCOMES[request.label] ?? ROLL_OUTCOMES.default;
       const entries = resolveRequests(state.entries);
@@ -239,6 +238,9 @@ export function reducer(state: TableState, action: Action): TableState {
       return { ...state, empty: action.on };
   }
 }
+
+/** A natural 20 always succeeds, whatever the total (house rule). */
+export const rollSucceeds = (die: number, bonus: number, dc: number) => die === 20 || die + bonus >= dc;
 
 export const statRequest = (seatId: string, stat: keyof typeof STAT_NAMES, dc = 13): Request => ({
   label: STAT_NAMES[stat],

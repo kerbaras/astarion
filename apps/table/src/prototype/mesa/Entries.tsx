@@ -3,7 +3,7 @@ import { CHARACTERS } from "../data/characters";
 import { actorName, seat } from "../data/party";
 import type { Entry } from "../data/types";
 import { useTable } from "../state/context";
-import { visibleParagraphs } from "../state/table";
+import { rollSucceeds, visibleParagraphs } from "../state/table";
 import { D20 } from "../ui/Glyphs";
 import { Plate } from "../ui/Plate";
 import { Ribbon } from "../ui/Ribbon";
@@ -68,7 +68,7 @@ export function PlayerLine({ entry }: { entry: Entry & { kind: "player" } }) {
 
 export function RollLedger({ entry }: { entry: Entry & { kind: "roll" } }) {
   const total = entry.die + entry.bonus;
-  const success = entry.dc === undefined ? undefined : total >= entry.dc;
+  const success = entry.dc === undefined ? undefined : rollSucceeds(entry.die, entry.bonus, entry.dc);
   const sign = entry.bonus >= 0 ? "+" : "−";
   return (
     <div className="roll-ledger" role="group" aria-label={`Tirada de ${actorName(entry.seatId)}`}>

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
+import { CHARACTERS } from "../data/characters";
 import { useTable } from "../state/context";
-import type { Request } from "../state/table";
+import { rollSucceeds, type Request } from "../state/table";
 import { D20 } from "../ui/Glyphs";
 import { signed } from "./Personaje";
 
@@ -25,7 +26,8 @@ export function Dados() {
 
   if (result) {
     const total = result.die + request.bonus;
-    const success = total >= request.dc;
+    const success = rollSucceeds(result.die, request.bonus, request.dc);
+    const note = result.die === 20 ? "20 natural: éxito sin importar la suma." : !success && !CHARACTERS[state.seatId].inspiration ? "Ganás Inspiración: gastala en otra tirada para tener Ventaja." : null;
     return (
       <div className="dice">
         <p className={`dice-total numeral numeral-xl ${success ? "is-success" : "is-failure"}`}>{total}</p>
@@ -33,6 +35,7 @@ export function Dados() {
         <p className="numeral ledger-math">
           {result.physical ? "dado físico" : "d20"} {result.die} {signed(request.bonus)} = {total} vs CD {request.dc}
         </p>
+        {note ? <p className="body muted">{note}</p> : null}
         <button type="button" className="primary wide" onClick={back}>
           Volver a la historia
         </button>
