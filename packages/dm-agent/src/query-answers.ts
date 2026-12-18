@@ -171,9 +171,10 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
   const refersToOther = (clause: string, match: RegExpMatchArray) =>
     another?.test(clause.slice(match.index! + match[0].length));
-  const clauses = question.split(/[?!;.\n]+/u).map(words).filter(Boolean);
+  const clauses = question.replace(/\s+/gu, " ").split(/[?!;.]+/u).map(words).filter(Boolean);
+  const namesAnotherSubject = [...names].some((name) => mentions(text, name));
   const ownClauses = clauses.filter((clause) =>
-    /\b(?:yo|mi|mis|me)\b/.test(clause) || !matchesIn(clause, labels).some((match) => refersToOther(clause, match)));
+    /\b(?:yo|mi|mis|me)\b/.test(clause) || !namesAnotherSubject);
   const asks = (fields: string[]) => ownClauses.some((clause) =>
     matchesIn(clause, fields).some((match) => !refersToOther(clause, match)));
   const answers: string[] = [];
