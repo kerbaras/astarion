@@ -2503,6 +2503,9 @@ export async function planTurn(
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {
+        const refused = refusedSeats(candidatePlan);
+        const retried = refusalRetry;
+        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
           const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
@@ -2522,9 +2525,6 @@ export async function planTurn(
             continue;
           }
         }
-        const refused = refusedSeats(candidatePlan);
-        const retried = refusalRetry;
-        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
         if (refused.length && !retried && attempt < 2) {
           fallbackPlan = candidatePlan;
           refusalRetry = { plan: candidatePlan, seats: refused };
