@@ -43,6 +43,30 @@ test("private motives and fears may be explicitly unanswered in a talk intent", 
   }
 });
 
+test("a motive question repair names the outcome its dialogue kind accepts", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "¿Y por qué entrarías vos?";
+  const inputs = [{ id: "ask", seat: "ana", text: span }];
+  const intent = (questionOutcome: TurnPlanIntent["questionOutcome"]) => ({
+    id: "why", kind: "talk", actor: "ana", npcId: "guard", span, dialogueKind: "agenda", questionOutcome });
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /intents\.0\.questionOutcome: [^;]*dialogueKind:"agenda"[^;]*status:"unknown"/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ask"], intents: [attempts === 1
+        ? intent({ status: "partially_answered", unresolved: "No dice qué buscan adentro." })
+        : intent({ status: "unknown", reason: "Prefiero guardarme mis motivos." })] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 2);
+  assert.equal(plan.intents[0]?.questionOutcome?.status, "unknown");
+});
+
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
   const failure = [{ type: "clock" as const, clockId: "alarm", amount: 1 }];
