@@ -12,6 +12,7 @@ import type {
   NarratorContextRequest,
   NarratorContextResult,
 } from "./context-system.js";
+import { DESCRIBE_ADDENDUM, describeTool } from "./describe.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { joinNarratorDirection } from "./narrator.js";
 import { observeTool, withModelRole } from "./observability.js";
@@ -136,7 +137,11 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
       ({ direction: await storyteller.buildNarratorContext(request) })))
     .addNode("gameMaster", node("narrator", "game-master.cue", ({ request }: NarratorState) =>
       ({ gameMasterCue: cue?.turn === request.turn ? publicCue(cue.cue, request) : undefined })))
-    .addNode("voice", ({ direction, gameMasterCue }) => ({ bundle: joinNarratorDirection(direction, gameMasterCue) }))
+    .addNode("voice", ({ request, direction, gameMasterCue }) => ({ bundle: joinNarratorDirection({
+      ...direction,
+      systemAddendum: [direction.systemAddendum, DESCRIBE_ADDENDUM].filter(Boolean).join("\n\n"),
+      tools: [...direction.tools ?? [], describeTool(request)],
+    }, gameMasterCue) }))
     .addEdge(START, "storyteller")
     .addEdge(START, "gameMaster")
     .addEdge(["storyteller", "gameMaster"], "voice")
