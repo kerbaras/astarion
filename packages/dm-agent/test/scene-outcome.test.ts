@@ -477,6 +477,11 @@ test("a callout keeps the player's delivery and a reply owed to a hero is not pu
   assert.ok(facts.includes(answer), facts.join(" | "));
   assert.ok(facts.includes("Bea, te escucho."), facts.join(" | "));
   assert.ok(!facts.some((fact) => /^(?:Ana|Bea|Caio):/u.test(fact)), facts.join(" | "));
+  store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Ana Vidal") }, ctx);
+  const shared = buildSceneOutcome({ events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId,
+    execution, delivered: [] });
+  assert.ok(shared.beats.some(({ fact }) => fact === `Ana Robles, ${answer}`),
+    shared.beats.map(({ fact }) => fact).join(" | "));
   const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
   assert.ok(narration.text.includes(`Bea le dice a Ana Robles: «${teasing}»`), narration.text);
   assert.doesNotMatch(narration.text, /grit/u);

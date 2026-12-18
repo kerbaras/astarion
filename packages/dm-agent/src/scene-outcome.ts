@@ -1299,7 +1299,7 @@ export function buildSceneOutcome(params: {
   const clauseBeat = (ref: string, seat: string, reason: string) => {
     const actor = nameOf(seat);
     const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
-    const fact = sentence(namesHero(safeReason, actor) ? safeReason : addressing(actor, safeReason, knowledge.publicNames));
+    const fact = sentence(namesHero(safeReason, actor, knowledge.publicNames) ? safeReason : addressing(actor, safeReason, knowledge.publicNames));
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -2617,9 +2617,10 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   return { text: prose.join(" "), speech };
 }
 
-function namesHero(text: string, name: string): boolean {
+function namesHero(text: string, name: string, publicNames: readonly string[]): boolean {
+  const shared = new Set(publicNames.filter((other) => other !== name).flatMap((other) => other.split(/\s+/u)));
   return mentionsPhrase(text, name) || name.split(/\s+/u).some((part) => /^\p{Lu}\p{L}{2,}$/u.test(part)
-    && new RegExp(`(?<!\\p{L})${part}(?!\\p{L})`, "u").test(text));
+    && !shared.has(part) && new RegExp(`(?<!\\p{L})${part}(?!\\p{L})`, "u").test(text));
 }
 
 function addressing(name: string, text: string, properNames: readonly string[]): string {
