@@ -1140,19 +1140,20 @@ function partyDeparture(
       spentAction: false,
     };
   }
-  const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+  const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
-  const conflicts = [...new Set(plan.intents.flatMap((other) => {
-    if (other.kind !== "travel" || other.actor === intent.actor || !present.has(other.actor)
+  const conflicts = new Map<string, string>();
+  for (const other of plan.intents) {
+    if (other.kind !== "travel" || other.actor === intent.actor || conflicts.has(other.actor) || !present.has(other.actor)
       || (sheets.get(other.actor)?.hp ?? 0) <= 0
       || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
-      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) return [];
+      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) continue;
     const alternative = openTravelRoute(state, sessionId, other);
-    return alternative && alternative.id !== route.id ? [other.actor] : [];
-  }))];
-  if (!conflicts.length) return undefined;
-  const plural = conflicts.length > 1;
-  const conflictNames = conflicts.map((actor) => sheets.get(actor)!.name);
+    if (alternative && alternative.id !== route.id) conflicts.set(other.actor, alternative.to);
+  }
+  if (!conflicts.size) return undefined;
+  const plural = conflicts.size > 1;
+  const conflictNames = [...conflicts.keys()].map((actor) => sheets.get(actor)!.name);
   return {
     intentId: intent.id,
     kind: intent.kind,
@@ -1161,8 +1162,9 @@ function partyDeparture(
     eventSeqs: [],
     rejection: {
       code: "party_split",
-      message: `rumbo a ${sceneName}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
-      alternatives: [`Ir con ${leader} hacia ${sceneName}`, ...conflictNames.map((name) => `Ir con ${name} hacia ${sceneName}`)],
+      message: `rumbo a ${sceneName(destination)}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
+      alternatives: [`Ir con ${leader} hacia ${sceneName(destination)}`,
+        ...[...conflicts].map(([actor, to]) => `Ir con ${sheets.get(actor)!.name} hacia ${sceneName(to)}`)],
     },
     spentAction: false,
   };
