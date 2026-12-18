@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { encodeCallClip, SpeechSegmenter } from "../src/hooks/callAudio";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { encodeCallClip, SpeechSegmenter, transcribeCallClip } from "../src/hooks/callAudio";
 
 const sampleRate = 1000;
 const speech = new Float32Array(20).fill(0.1);
 const quiet = new Float32Array(20).fill(0.001);
+
+afterEach(() => vi.useRealTimers());
 
 function feed(segmenter: SpeechSegmenter, frame: Float32Array, count: number) {
   const clips: Float32Array[][] = [];
@@ -70,5 +72,34 @@ describe("call audio", () => {
     expect(wav.getUint16(34, true)).toBe(16);
     expect(wav.getUint32(40, true)).toBe(6);
     expect([44, 46, 48].map((offset) => wav.getInt16(offset, true))).toEqual([-32767, 0, 32767]);
+  });
+
+  it.each(["new turn", "elapsed deadline", "unchanged turn"] as const)(
+    "handles a delayed transcript: %s",
+    async (change) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      let turn = 8;
+      const audio = new Blob();
+      let finish!: (text: string) => void;
+      const transcribe = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+      const send = vi.fn(async () => {});
+      const pending = transcribeCallClip({ audio, turn, deadline: 2_000 }, transcribe, () => turn, send);
+      expect(transcribe).toHaveBeenCalledWith(audio);
+      if (change === "new turn") turn++;
+      if (change === "elapsed deadline") vi.setSystemTime(2_000);
+      finish("Ataco.");
+      await pending;
+      if (change === "unchanged turn") expect(send).toHaveBeenCalledExactlyOnceWith("Ataco.");
+      else expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not spend on a queued clip from a previous turn", async () => {
+    const transcribe = vi.fn(async () => "Ataco.");
+    const send = vi.fn(async () => {});
+    await transcribeCallClip({ audio: new Blob(), turn: 8, deadline: null }, transcribe, () => 9, send);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -5,6 +5,25 @@ const MIN_VOICED_MS = 180;
 const END_SILENCE_MS = 650;
 const MAX_CLIP_MS = 12_000;
 
+export type CallWindow = { turn: number; deadline: number | null };
+export type CallClip = CallWindow & { audio: Blob };
+
+export function callWindowOpen({ deadline }: CallWindow) {
+  return deadline === null || Date.now() < deadline;
+}
+
+export async function transcribeCallClip(
+  clip: CallClip,
+  transcribe: (audio: Blob) => Promise<string>,
+  currentTurn: () => number | undefined,
+  send: (text: string) => Promise<void>,
+) {
+  const current = () => clip.turn === currentTurn() && callWindowOpen(clip);
+  if (!current()) return;
+  const text = (await transcribe(clip.audio)).trim();
+  if (text && current()) await send(text);
+}
+
 export class SpeechSegmenter {
   #lead: Float32Array[] = [];
   #leadSamples = 0;

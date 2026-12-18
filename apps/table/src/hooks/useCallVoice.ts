@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { encodeCallClip, SpeechSegmenter } from "./callAudio";
+import { callWindowOpen, encodeCallClip, SpeechSegmenter, transcribeCallClip } from "./callAudio";
+import type { CallClip, CallWindow } from "./callAudio";
 import workletUrl from "./callMic.worklet.js?url&no-inline";
 import { micProblem } from "./useVoice";
 
@@ -8,6 +9,7 @@ const MAX_QUEUED_CLIPS = 3;
 type Options = {
   transcribe?: (audio: Blob) => Promise<string>;
   allowed: boolean;
+  turnWindow: CallWindow;
   blocksMic: () => boolean;
   send: (text: string) => Promise<void>;
 };
@@ -17,7 +19,7 @@ type Capture = {
   stream?: MediaStream;
   mic?: AudioWorkletNode;
   segmenter: SpeechSegmenter;
-  queue: Blob[];
+  queue: CallClip[];
   busy: boolean;
   hearing: boolean;
 };
@@ -50,9 +52,10 @@ export function useCallVoice(options: Options) {
   }, [close]);
 
   useLayoutEffect(() => {
+    const turnChanged = options.turnWindow.turn !== latest.current.turnWindow.turn;
     latest.current = options;
     const capture = active.current;
-    if (capture && !options.allowed) {
+    if (capture && (turnChanged || !options.allowed)) {
       capture.queue.length = 0;
       capture.segmenter.reset();
       if (capture.hearing) {
@@ -83,14 +86,15 @@ export function useCallVoice(options: Options) {
     setTranscribing(true);
     try {
       while (active.current === capture && !latest.current.blocksMic()) {
-        const audio = capture.queue.shift();
+        const clip = capture.queue.shift();
         const { transcribe, allowed } = latest.current;
-        if (!audio || !allowed || !transcribe) break;
-        const text = (await transcribe(audio)).trim();
-        if (text && active.current === capture) {
-          if (!latest.current.allowed) throw new Error("La mesa ya no puede recibir este mensaje de voz.");
-          await latest.current.send(text);
-        }
+        if (!clip || !allowed || !transcribe) break;
+        await transcribeCallClip(clip, transcribe,
+          () => active.current === capture ? latest.current.turnWindow.turn : undefined,
+          async (text) => {
+            if (!latest.current.allowed) throw new Error("La mesa ya no puede recibir este mensaje de voz.");
+            await latest.current.send(text);
+          });
       }
     } catch (cause) {
       if (active.current === capture) {
@@ -127,8 +131,8 @@ export function useCallVoice(options: Options) {
       const mic = current.mic = new AudioWorkletNode(context, "call-mic", { numberOfOutputs: 0, channelCount: 1 });
       mic.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
         if (active.current !== current) return;
-        const { allowed, blocksMic } = latest.current;
-        if (!allowed || blocksMic()) current.segmenter.reset();
+        const { allowed, blocksMic, turnWindow } = latest.current;
+        if (!allowed || blocksMic() || !callWindowOpen(turnWindow)) current.segmenter.reset();
         else {
           const clip = current.segmenter.push(data);
           if (clip && current.queue.length >= MAX_QUEUED_CLIPS) {
@@ -136,7 +140,7 @@ export function useCallVoice(options: Options) {
             mute();
             return;
           }
-          if (clip) current.queue.push(encodeCallClip(clip, context.sampleRate));
+          if (clip) current.queue.push({ ...turnWindow, audio: encodeCallClip(clip, context.sampleRate) });
           void drain(current);
         }
         if (current.hearing !== current.segmenter.speaking) {
