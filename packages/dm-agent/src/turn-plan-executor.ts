@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -15,6 +15,7 @@ import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
+import { lootLabel, lootNamed } from "./loot.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { citesPublicRules } from "./rules-manual.js";
@@ -291,6 +292,7 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
     case "roll_cancelled":
       return false;
     case "clue_handed_off":
+    case "body_looted":
     case "feature_transitioned":
       return !explicitAct;
     case "npc_utterance": {
@@ -1499,15 +1501,25 @@ function adjudicateIntent(
         if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
         }
-        if (taking && intent.itemSpan && !intent.clueId) {
+        const lootKey = `loot-${body.id}`;
+        const lootReceipt = taking ? recordIdempotent.previous(intent.id, lootKey) : undefined;
+        const loot = lootReceipt?.type === "body_looted" ? lootReceipt.payload.loot : bodyLoot(world, sessionId, scene.id, body.id);
+        const namedLoot = taking && intent.itemSpan && !intent.clueId && lootNamed(loot, intent.itemSpan);
+        if (taking && intent.itemSpan && !intent.clueId && !namedLoot) {
           return { result: {
             intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
             summary: `${actor.name} revisa el cuerpo y no encuentra ${intent.itemSpan}.`, spentAction: false,
           } };
         }
-        const clueIds = taking && intent.clueId ? [intent.clueId] : [...world.clues.keys()];
+        const clueIds = !taking ? [...world.clues.keys()] : intent.clueId ? [intent.clueId] : namedLoot ? [] : [...world.clues.keys()];
         const eventSeqs: number[] = [];
         const names: string[] = [];
+        if (taking && lootReceipt) eventSeqs.push(lootReceipt.seq);
+        else if (taking && !intent.clueId && loot.length) {
+          eventSeqs.push(recordIdempotent({
+            type: "loot_body", sceneId: scene.id, npcId: body.id, playerId: actor.id, cause: { sourceId: actor.id },
+          }, intent.id, lootKey).seq);
+        }
         for (const clueId of clueIds) {
           const key = `recover-${clueId}`;
           const previous = taking ? recordIdempotent.previous(intent.id, key) : undefined;
@@ -1526,6 +1538,7 @@ function adjudicateIntent(
             eventSeqs.push(event.seq);
           }
         }
+        if (!taking) names.push(...loot.map(lootLabel));
         if (taking && intent.clueId && !eventSeqs.length) {
           return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
         }

@@ -17,6 +17,7 @@ import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech, reviewProse } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { ProviderRejection } from "./providers.js";
+import { lootLabel } from "./loot.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -336,6 +337,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const confirmedResult = sentence(open
         ? `${giver} abre ${prop.name} y se lo entrega a ${nameOf(toId)}`
         : `${giver} le entrega ${prop.name} a ${nameOf(toId)}`);
+      return beat(confirmedResult, { confirmedResult });
+    }
+    case "body_looted": {
+      const { npcId, playerId, loot } = event.payload;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} saqueó el cuerpo de ${nameOf(npcId)}`);
+      const confirmedResult = sentence(`${nameOf(playerId)} toma del cuerpo de ${nameOf(npcId)}: ${listed(loot.map(lootLabel))}`);
       return beat(confirmedResult, { confirmedResult });
     }
     case "feature_transitioned": {
@@ -1234,6 +1241,10 @@ export function buildSceneOutcome(params: {
         for (const { id } of escortedNpcs(state.sceneWorld, sessionId, seq)) substantiveNpcs.add(id);
         const route = state.sceneWorld.topology.routes.find(({ id }) => id === event.payload.routeId);
         if (route?.method === "social") substantiveNpcs.add(route.npcId);
+      }
+      if (event?.type === "body_looted") {
+        substantiveNpcs.add(event.payload.npcId);
+        continue;
       }
       if (event?.type === "clue_handed_off") {
         substantiveNpcs.add(event.payload.fromId);

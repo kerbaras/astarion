@@ -1,5 +1,6 @@
 import {
-  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema,
+  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcLootSchema, npcSchema,
+  rulesetRefSchema,
   slotSchema, tableEffectSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
@@ -128,6 +129,7 @@ const handoffClue = z.strictObject({
   recovered: z.literal(true).optional(),
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
+const lootBody = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
 const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
   z.strictObject({ kind: z.literal("identity") }),
@@ -217,6 +219,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   transitionFeature.extend({ type: z.literal("transition_feature") }),
   revealClue.extend({ type: z.literal("reveal_clue") }),
   handoffClue.extend({ type: z.literal("handoff_clue") }),
+  lootBody.extend({ type: z.literal("loot_body") }),
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
   npcDialogue.extend({ type: z.literal("npc_dialogue") }),
@@ -315,6 +318,7 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("scene_traveled"), payload: travel }),
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("clue_handed_off"), payload: handoffClue }),
+  z.strictObject({ ...envelope, type: z.literal("body_looted"), payload: lootBody.extend({ loot: npcLootSchema }) }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({
     ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({

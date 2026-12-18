@@ -15,6 +15,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { advanceCombat, openEncounter } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
+import { heldItems } from "../src/loot.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { createGameServer } from "../src/serve.js";
 import { tableRollResults } from "../src/table-display.js";
@@ -5261,4 +5262,47 @@ test("the planner flags table frustration without changing what it resolves", as
   assert.equal(flagged.frustrated, true);
   assert.equal(flagged.decision, "wait");
   assert.equal((await planTurn(reply(false), options)).frustrated, undefined);
+});
+
+test("looting a defeated enemy takes its authored coins and items once, with a canon receipt", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  kit.kit.npcs[0].loot = [{ kind: "coins", amount: 12 }, { kind: "item", id: "llave_compuerta", name: "Llave de la compuerta", quantity: 1 }];
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+
+  const search = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo").results[0];
+  assert.match(search.summary!, /encuentra: el papel del pestillo, 12 monedas, Llave de la compuerta/u);
+  assert.deepEqual(search.eventSeqs, []);
+
+  const span = "Me llevo la llave de la compuerta";
+  const named = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave de la compuerta" }, span);
+  assert.equal(named.results[0].status, "applied", JSON.stringify(named.results[0].rejection));
+  const looted = store.read().filter((event) => event.type === "body_looted");
+  assert.equal(looted.length, 1);
+  assert.deepEqual(named.results[0].eventSeqs, [looted[0].seq]);
+  assert.equal(store.read().some(({ type }) => type === "clue_handed_off"), false, "naming loot leaves the prop on the body");
+  assert.deepEqual([...state().party.get("ana")!.inventory], [["coins", 12], ["llave_compuerta", 1]]);
+  assert.deepEqual(heldItems(state(), "ana"), ["Llave de la compuerta × 1"]);
+  const coins = d20Canon(state(), store.read(), ctx.sessionId).party.find(({ id }) => id === "ana")?.inventory.coins;
+  assert.equal(coins, (state().party.get("ana")!.sheet as CharacterSheet).inventory.coins + 12);
+
+  const retry = executeTurnPlan(named.plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(retry.results[0].eventSeqs, named.results[0].eventSeqs);
+  assert.equal(store.read().filter(({ type }) => type === "body_looted").length, 1);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: named, delivered: [] });
+  const fact = outcome.beats.map(({ fact }) => fact).join(" ");
+  assert.match(fact, /Ana toma del cuerpo de centinela: 12 monedas y Llave de la compuerta\./u);
+  assert.ok(outcome.beats.some(({ numbers }) => numbers.includes(12)));
+
+  const again = play("bea", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo").results[0];
+  assert.match(again.summary!, /encuentra: el papel del pestillo\./u);
+  const rest = play("bea", { kind: "search_body", npcId: "guard", bodyAction: "take" }, "Saqueo el cuerpo").results[0];
+  assert.equal(rest.status, "applied");
+  assert.deepEqual(store.read().filter(({ seq }) => rest.eventSeqs.includes(seq)).map(({ type }) => type), ["clue_handed_off"]);
+  assert.equal(state().party.get("bea")?.inventory.size, 0);
+  assert.equal(replay(store.read(), d20Ruleset).seq, state().seq);
 });

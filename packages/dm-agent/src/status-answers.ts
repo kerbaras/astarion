@@ -10,6 +10,7 @@ type StatusView = {
   combat: Snapshot["combat"];
   items: ReadonlyMap<string, number>;
   itemDefinitions: CampaignPackage["rules"]["items"];
+  itemNames?: ReadonlyMap<string, string>;
 };
 
 const list = new Intl.ListFormat("es-UY");
@@ -29,7 +30,7 @@ const visibleStates = {
   envenenado: "bajo un efecto de veneno", asustado: "bajo un efecto de miedo",
 };
 
-function describeInventory({ hero, items, itemDefinitions }: StatusView) {
+function describeInventory({ hero, items, itemDefinitions, itemNames }: StatusView) {
   const { weapons, armors, consumables, coins } = hero.inventory;
   const possessions = [
     ...weapons.map((id) => WEAPONS[id].name),
@@ -40,7 +41,7 @@ function describeInventory({ hero, items, itemDefinitions }: StatusView) {
       if (id === "coins" || quantity <= 0) return [];
       const definition = itemDefinitions[id];
       const name = definition && typeof definition === "object" && "name" in definition && typeof definition.name === "string"
-        ? definition.name : id.replaceAll("_", " ");
+        ? definition.name : itemNames?.get(id) ?? id.replaceAll("_", " ");
       return [`${name} × ${quantity}`];
     }),
   ];
