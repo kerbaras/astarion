@@ -1760,7 +1760,7 @@ export class MultiplayerGame {
 
   /** Commits the Storyteller's scene edits between turns, so a turn never sees the scene map change under it. */
   #commitSceneEdits() {
-    if (this.#released || this.#closing || this.#pausedAt !== undefined || this.#phase !== "waiting" || this.#journal) return;
+    if (this.#released || this.#pausedAt !== undefined || this.#phase !== "waiting" || this.#journal) return;
     for (const command of this.#sceneEdits.splice(0)) {
       const edit = { gameId: this.id, type: command.type, sceneId: command.sceneId };
       try {

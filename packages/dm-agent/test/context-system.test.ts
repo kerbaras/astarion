@@ -663,8 +663,10 @@ test("MultiplayerGame commits the Storyteller's scene edits through the engine b
     [["nowhere", "Unknown scene: nowhere"]]);
 
   await runBeat(2);
-  await game.close();
+  const closed = game.close();
+  propose?.([{ type: "revise_scene", sceneId, set: { mood: "Vacío" }, reason: "La plaza se vacía" }]);
+  await closed;
   assert.equal(revisedMidTurn, false);
-  assert.deepEqual(revisions().map(({ payload }) => payload.set?.mood), ["De luto", "Desconfiado"]);
-  assert.equal(replay(canon()).sceneWorld!.scenes.get(sceneId)!.definition.mood, "Desconfiado");
+  assert.deepEqual(revisions().map(({ payload }) => payload.set?.mood), ["De luto", "Desconfiado", "Vacío"]);
+  assert.equal(replay(canon()).sceneWorld!.scenes.get(sceneId)!.definition.mood, "Vacío");
 });
