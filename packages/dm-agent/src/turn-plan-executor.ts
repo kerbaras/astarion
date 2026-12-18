@@ -1758,6 +1758,11 @@ function adjudicateIntent(
         const payer = job && (state.sceneWorld?.npcs.get(job.npcId));
         const payerName = payer ? npcName(payer.id, payer.name) : "nadie";
         const previous = recordIdempotent.previous(intent.id, "claim-0");
+        if (!previous && job && intent.npcId !== job.npcId) {
+          const addressee = intent.npcId ? scene.npcs.get(intent.npcId) : undefined;
+          return { result: reject(intent, "invalid_target", `Encargo ${intent.jobId}: lo paga ${job.npcId}.`, state, sessionId,
+            `${addressee ? npcName(addressee.id, addressee.name) : "nadie acá"} no paga ese encargo, lo paga ${payerName}`) };
+        }
         const claim = previous ? undefined
           : claimJobReward(state, sessionId, intent.jobId, intent.actor, (id) => npcName(id, state.sceneWorld?.npcs.get(id)?.name ?? id));
         if (claim && "refusal" in claim) {
