@@ -191,6 +191,14 @@ export function openrouter(
   );
 }
 
+/** An OpenAI-compatible Chat Completions server, such as a local Ollama (`http://127.0.0.1:11434/v1`). */
+export function openaiCompatible(
+  baseUrl: string, model: string, reasoningEffort?: ReasoningEffort, intercept?: RequestInterceptor, timeoutMs?: number,
+): DmModel {
+  return chatCompletions("Local", `${baseUrl.replace(/\/+$/u, "")}/chat/completions`, "local", model, reasoningEffort,
+    undefined, intercept, undefined, timeoutMs);
+}
+
 function chatCompletions(
   provider: string,
   url: string,
@@ -200,6 +208,7 @@ function chatCompletions(
   routeProvider?: string,
   intercept?: RequestInterceptor,
   serviceTier?: ServiceTier,
+  timeoutMs?: number,
 ): DmModel {
   const parameters = {
     max_completion_tokens: reasoningEffort ? 4096 : 800,
@@ -218,7 +227,7 @@ function chatCompletions(
           return { role: "tool", tool_call_id: message.call.id, content: JSON.stringify(message.result) };
         })],
         ...(tools.length && { tools: tools.map((tool) => ({ type: "function", function: tool })) }),
-      }, provider, intercept);
+      }, provider, intercept, timeoutMs);
       const reply: OpenAiMessage | undefined = data.choices?.[0]?.message;
       if (!reply || reply.refusal) {
         throw new ProviderRejection(`${provider} no devolvió contenido`, reply?.refusal ? "refusal" : "empty response");

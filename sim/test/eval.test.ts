@@ -52,6 +52,22 @@ test("failed usage and aborted requests retain a reservation and expose the fail
   assert.ok(stalled.report().unconfirmedUsd > 0);
 });
 
+test("a self-hosted model costs nothing but records usage and still stops at the table deadline", async () => {
+  const budget = new EvalBudget(0.000001);
+  const local = budget.local("brain", "gpt-oss:20b");
+  const body = JSON.stringify({ model: "gpt-oss:20b" });
+  await local(body, async () => ({ usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+  assert.deepEqual(budget.report().calls.map((call) => [call.estimatedUsd, call.usage?.input]), [[0, 100]]);
+  await assert.rejects(local(JSON.stringify({ model: "qwen3.5:9b" }), async () => ({})), { kind: "exception" });
+  const stalled = new EvalBudget(1);
+  const controller = new AbortController();
+  stalled.signal = controller.signal;
+  await assert.rejects(stalled.local("narrator", "gemma4:12b")(body.replace("gpt-oss:20b", "gemma4:12b"), async (signal) => {
+    controller.abort();
+    signal?.throwIfAborted();
+  }), { kind: "stall" });
+});
+
 test("the Sol intent check and Terra narration reach the same ledger through official providers", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async (url: string) => url.endsWith("/responses")
     ? Response.json({

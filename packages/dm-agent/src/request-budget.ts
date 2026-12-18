@@ -95,6 +95,31 @@ export class EvalBudget {
     };
   }
 
+  /** Meters a request to a self-hosted model: it costs nothing, but obeys the cap and table deadline and records token usage. */
+  local(role: ModelRole, model: string): RequestInterceptor {
+    return async (body, send) => {
+      this.check();
+      if (JSON.parse(body).model !== model) this.#halt("exception", "Unexpected local model request configuration");
+      const call = this.#reserve(role, model, 0);
+      let response;
+      this.#inFlight++;
+      try {
+        response = await send(this.signal);
+      } catch (error) {
+        if (this.signal?.aborted || (error instanceof Error && error.name === "TimeoutError")) {
+          this.#halt("stall", `${role} (${model}) timed out`);
+        }
+        const status = error instanceof Error ? /: HTTP (\d{3})$/u.exec(error.message)?.[1] : undefined;
+        this.#halt("exception", `${role} (${model}) request failed${status ? ` (HTTP ${status})` : ""}`);
+      } finally {
+        this.#inFlight--;
+      }
+      call.usage = readUsage(response);
+      this.#settle(call, 0);
+      return response;
+    };
+  }
+
   /** Meters a call outside the Responses API: reserves `reservedUsd` under the cap, then settles to what `send` says it cost. */
   async meter<T>(role: ModelRole, model: string, reservedUsd: number, send: () => Promise<{ value: T; usd: number }>) {
     this.check();
