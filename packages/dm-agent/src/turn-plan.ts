@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -128,6 +128,7 @@ export const turnPlanIntentSchema = z.strictObject({
   offerId: idSchema.optional(),
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
+  navigation: navigationSchema.optional(),
   intermediateStop: z.literal(true).optional(),
   sharedDeparture: z.literal(true).optional(),
   departureCondition: z.array(z.union([
@@ -155,7 +156,10 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
+  if (navigation && (kind !== "travel" || !routeId || destinationId)) {
+    ctx.addIssue({ code: "custom", path: ["navigation"], message: "navigation requiere un intent travel con routeId, sin destinationId." });
+  }
   if (ruleAnswer && kind !== "query") {
     ctx.addIssue({ code: "custom", path: ["ruleAnswer"], message: "Solo kind:query lleva ruleAnswer." });
   }
@@ -253,6 +257,13 @@ export const sceneChangeProposalSchema = z.strictObject({
 });
 export type SceneChangeProposal = z.infer<typeof sceneChangeProposalSchema>;
 
+const entityMoveProposalSchema = z.strictObject({
+  entityId: idSchema,
+  locationId: idSchema,
+  navigation: navigationSchema,
+  reason: z.string().trim().min(1).max(300),
+});
+
 const tableReason = z.string().trim().min(1).max(300);
 /** What the Game Master asks of the kit's roll tables, the clock and lasting effects; the engine rolls and validates. */
 export const tableActionsSchema = z.strictObject({
@@ -266,6 +277,15 @@ export const tableActionsSchema = z.strictObject({
   passTime: z.strictObject({ minutes: z.int().positive().max(7 * MINUTES_PER_DAY), reason: tableReason }).optional(),
 });
 export type TableActions = z.infer<typeof tableActionsSchema>;
+
+/** The Game Master's public note to the narrator: what this narration must land, for whom, and ambience for chime-ins. */
+export const narratorCueSchema = z.strictObject({
+  focus: z.string().trim().min(1).max(300).optional(),
+  spotlight: z.array(idSchema).max(6).optional(),
+  pacing: z.enum(["linger", "brisk"]).optional(),
+  ambience: z.array(z.string().trim().min(1).max(200)).max(3).optional(),
+});
+export type NarratorCue = z.infer<typeof narratorCueSchema>;
 
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
@@ -286,7 +306,9 @@ export const turnPlanDraftSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
+  entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
+  narratorCue: narratorCueSchema.optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
   for (let i = 0; i < plan.intents.length; i++) {
@@ -359,7 +381,9 @@ export const turnPlanSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
+  entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
+  narratorCue: narratorCueSchema.optional(),
 });
 
 export type TurnPlan = z.infer<typeof turnPlanSchema>;
@@ -415,16 +439,19 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
 
 const PLAN_TOOL_NAME = "submit_turn_plan";
 
-function buildPlanTool(): Tool {
-  const { $schema: _dialect, ...parameters } = z.toJSONSchema(turnPlanDraftSchema, { target: "draft-7", io: "input" });
+/** The plan tool; only context systems that read a narrator cue offer the Brain `narratorCue`. */
+function buildPlanTool(narratorCue: boolean): Tool {
+  const { $schema: _dialect, properties, ...rest } = z.toJSONSchema(turnPlanDraftSchema, { target: "draft-7", io: "input" });
+  const { narratorCue: cueProperty, ...planProperties } = properties ?? {};
   return {
     name: PLAN_TOOL_NAME,
     description: "Devolvé el TurnPlan estructurado para las declaraciones de este turno. No ejecuta mutaciones ni tiradas.",
-    parameters,
+    parameters: { ...rest, properties: narratorCue ? { ...planProperties, narratorCue: cueProperty } : planProperties },
   };
 }
 
-const planTools: readonly Tool[] = [buildPlanTool()];
+const planTools: readonly Tool[] = [buildPlanTool(false)];
+const cuedPlanTools: readonly Tool[] = [buildPlanTool(true)];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
@@ -546,7 +573,15 @@ export function travelDestination(state: Projection, { destinationId, routeId }:
 
 export function openTravelRoute(state: Projection, sessionId: string, intent: TurnPlanIntent) {
   return projectScene(state, sessionId)?.reachableExits.find((route) =>
-    (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
+    (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route)
+    && navigationAllowsTravel(state, sessionId, route, intent));
+}
+
+export function navigationAllowsTravel(state: Projection, sessionId: string, route: Route, intent: TurnPlanIntent) {
+  if (!intent.navigation) return true;
+  const atlas = state.sceneWorld?.atlas;
+  return navigationPathOpen(state, sessionId, atlas?.sceneLocation.get(route.from),
+    atlas?.sceneLocation.get(route.to), intent.navigation);
 }
 
 type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[];
@@ -1158,7 +1193,8 @@ function clarificationIntentProblem(
       if (!scene || combat.active) return `La opción «${label}» no puede viajar desde esta situación.`;
       const candidates = scene.reachableExits.filter((exit) =>
         intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
-      const openExit = candidates.find((exit) => exit.open && exit.to !== scene.id);
+      const openExit = candidates.find((exit) => exit.open && exit.to !== scene.id
+        && (!intent.navigation || openTravelRoute(state, sessionId, intent)?.id === exit.id));
       if (!openExit) {
         const need = candidates[0]?.needs;
         return `La opción «${label}» apunta a un camino que no está abierto${need ? ` (falta ${need})` : ""}. No ofrezcas salidas cerradas como opción de aclaración.`;
@@ -2160,6 +2196,7 @@ export async function planTurn(
       planContext,
       transcript: params.transcript,
       knowledge: tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration),
+      ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
@@ -2173,9 +2210,10 @@ export async function planTurn(
     ...(brainContext?.messages ?? []),
   ];
   const contextTools = new Map(brainContext?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
+  const baseTools = brainContext?.narratorCue ? cuedPlanTools : planTools;
   const tools = contextTools.size
-    ? [...planTools, ...brainContext!.tools!.map(({ tool }) => tool)]
-    : planTools;
+    ? [...baseTools, ...brainContext!.tools!.map(({ tool }) => tool)]
+    : baseTools;
   const maxToolRounds = Math.max(0, brainContext?.maxToolRounds ?? 4);
   const inputIds = new Set(params.inputs.map(({ id }) => id));
 
@@ -2305,7 +2343,9 @@ export async function planTurn(
         ...(clarification && { clarification }),
         ...(parsed.data.frustrated && { frustrated: true }),
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
+        ...(parsed.data.entityMoves?.length && { entityMoves: parsed.data.entityMoves }),
         ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
+        ...(brainContext?.narratorCue && parsed.data.narratorCue && { narratorCue: parsed.data.narratorCue }),
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {

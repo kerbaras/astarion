@@ -96,6 +96,7 @@ export async function runQuality(
         ...(longHorizon && { playEstimatedUsd: playEndSpend - startSpend,
           judgeEstimatedUsd: budget.report().estimatedUsd - playEndSpend }),
         values: reviews.map((review) => "values" in review ? review.values : qualityValues(review.judgment)),
+        firstWordsMs: table.timings.flatMap(({ firstRecapMs }) => firstRecapMs === null ? [] : [firstRecapMs]),
       });
       process.stdout.write(`${scene.id} play ${play}: ${table.outcome}, ${reviews.length}/${judges} judgments, ${issues.length} issue(s)\n`);
     }
@@ -103,8 +104,9 @@ export async function runQuality(
     results.push({
       scene: scene.id, provenance: scene.provenance, seed: scene.seed, targetTurns: scene.turns,
       completePlays: complete.length,
-      runs: runs.map(({ values: _values, ...run }) => run),
+      runs: runs.map(({ values: _values, firstWordsMs: _firstWords, ...run }) => run),
       metrics: summarizeMetrics(complete.map(({ values }) => values)),
+      firstWords: firstWordsLatency(runs.flatMap(({ firstWordsMs }) => firstWordsMs)),
     });
   }
   const spend = budget.report();
@@ -123,8 +125,23 @@ export async function runQuality(
     "| --- | --- | ---: | ---: | ---: | ---: |",
     ...results.flatMap(({ scene, metrics, completePlays }) => Object.entries(metrics).map(([metric, stats]) =>
       `| ${scene} | ${metric}${Object.hasOwn(qualityRubric, metric) || metric === "coherence" ? " (1–5)" : metric === "turnsToAnswer" ? " (turns)" : " (count)"} | ${f(stats.mean)} | ${f(stats.playSd)} | ${f(stats.judgeSd)} | ${completePlays}/${plays} |`)),
+    "", "Time to the narrator's first words: from the first player message of a beat to the first DM narration, every beat of every play.", "",
+    "| Scene | Beats | p50 (s) | p90 (s) | Mean (s) |",
+    "| --- | ---: | ---: | ---: | ---: |",
+    ...results.map(({ scene, firstWords: { beats, p50Ms, p90Ms, meanMs } }) =>
+      `| ${scene} | ${beats} | ${f(p50Ms && p50Ms / 1000)} | ${f(p90Ms && p90Ms / 1000)} | ${f(meanMs && meanMs / 1000)} |`),
   ].join("\n") + "\n";
   writeFileSync(join(dir, "summary.md"), markdown, { mode: 0o600 });
   console.log(`${dir}/summary.md: ${results.reduce((n, scene) => n + scene.completePlays, 0)}/${plays * scenes.length} complete plays; estimated USD ${spend.estimatedUsd.toFixed(6)}`);
   if (interrupted || stopped) process.exitCode = 1;
+}
+
+/** Nearest-rank percentiles of the beats' time to the narrator's first words. */
+export function firstWordsLatency(samples: readonly number[]) {
+  const sorted = [...samples].sort((a, b) => a - b);
+  const rank = (p: number) => sorted.length ? sorted[Math.ceil(p * sorted.length) - 1] : null;
+  return {
+    beats: sorted.length, p50Ms: rank(0.5), p90Ms: rank(0.9),
+    meanMs: sorted.length ? sorted.reduce((sum, ms) => sum + ms, 0) / sorted.length : null,
+  };
 }

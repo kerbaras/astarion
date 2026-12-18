@@ -117,7 +117,11 @@ const stepLocal = z.strictObject({
 });
 const standLocal = z.strictObject({ ...localMoveFields, action: z.literal("stand_up") });
 const localMove = z.discriminatedUnion("action", [stepLocal, standLocal]);
-const travel = z.strictObject({ ...sceneScope, routeId: idSchema, actorIds: recipients });
+export const navigationSchema = z.strictObject({
+  fromLocationId: idSchema,
+  connectionIds: z.array(idSchema).min(1),
+});
+const travel = z.strictObject({ ...sceneScope, routeId: idSchema, actorIds: recipients, navigation: navigationSchema.optional() });
 const stuntFeature = z.strictObject({
   ...sceneScope, actorId: idSchema, source: z.strictObject({ kind: z.literal("feature"), id: idSchema }), transitionId: idSchema,
 });
@@ -185,10 +189,10 @@ export const locationSceneCauseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("trigger"), triggerId: idSchema }),
   z.strictObject({ kind: z.literal("proposal"), reason }),
 ]);
-const moveEntity = z.strictObject({ entityId: idSchema, locationId: idSchema, reason });
+const moveEntity = z.strictObject({ entityId: idSchema, locationId: idSchema, reason, navigation: navigationSchema.optional() });
 export const entityMoveCauseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("table"), tableId: idSchema, rollSeq: z.int().positive() }),
-  z.strictObject({ kind: z.literal("proposal"), reason }),
+  z.strictObject({ kind: z.literal("proposal"), reason, navigation: navigationSchema.optional() }),
 ]);
 const rollSeq = z.int().positive();
 const rollKitTable = z.strictObject({
@@ -399,6 +403,7 @@ export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
 export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;
+export type Navigation = z.infer<typeof navigationSchema>;
 export type DirectorCommand = z.infer<typeof directorCommandSchema>;
 export type DirectorEvent = z.infer<typeof directorEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;

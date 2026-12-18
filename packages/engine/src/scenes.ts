@@ -7,7 +7,7 @@ import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
-import { arrivalSceneId, createAtlas, sceneLocation } from "./locations.js";
+import { arrivalSceneId, createAtlas, navigationPathOpen, sceneLocation } from "./locations.js";
 import type { Atlas } from "./locations.js";
 import { createTableBook } from "./tables.js";
 import type { TableBook } from "./tables.js";
@@ -466,6 +466,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         if (!route) throw new Error(`Route ${routeId} is not a reachable exit from ${sceneId}`);
         const blocker = routeBlocker(world, sessionId, route);
         if (blocker) throw new Error(`Route ${routeId} is not open: ${blocker}`);
+        if (event.payload.navigation && !navigationPathOpen(state, sessionId,
+          world.atlas.sceneLocation.get(sceneId), world.atlas.sceneLocation.get(route.to), event.payload.navigation)) {
+          throw new Error("Navigation path is not open");
+        }
         destinationId = arrivalSceneId(world, route.to);
         for (const id of present) if (!travelers.has(id)) (session.leftBehind ??= new Map()).set(id, sceneId);
         for (const [id, at] of session.leftBehind ?? []) if (at === destinationId) session.leftBehind!.delete(id);

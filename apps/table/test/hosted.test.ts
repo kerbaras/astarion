@@ -411,6 +411,12 @@ describe("Hosted Mesa", () => {
       expect(html).not.toMatch(/Te desconectaste|Saliste de la sala|Ya no estás en la sala|Volver a entrar/);
     });
 
+    it("does not offer call mode in the recap even when the host still advertises speech", () => {
+      const html = render({ ...finished({ outcome: "completed", recap }), speech: true }, "La partida terminó.");
+      expect(html).toContain("Fin de la partida");
+      expect(html).not.toContain("Modo llamada");
+    });
+
     it.each([
       ["defeated", "El grupo cayó"],
       ["stalled", "La mesa se detuvo"],

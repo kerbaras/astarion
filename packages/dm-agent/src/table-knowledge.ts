@@ -58,6 +58,19 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
       disclosedFeatures.set(discovery.sceneId, features);
     }
   }
+  for (const scene of world?.scenes.values() ?? []) {
+    for (const { id: featureId, transitions } of scene.definition.features) {
+      const feature = scene.features.get(featureId);
+      if (feature?.changedBy?.sessionId !== sessionId) continue;
+      const finding = transitions?.find(({ to }) => to === feature.state)?.finding;
+      if (!finding) continue;
+      for (const [id, clue] of world?.clues ?? []) {
+        if (publicClues.has(id) || !mentionsTableTerm(finding, clue.definition.fact)) continue;
+        publicClues.add(id);
+        publicFacts.push(clue.definition.fact);
+      }
+    }
+  }
   for (const [id, npc] of npcs) {
     if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
   }
@@ -77,6 +90,16 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
   const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
   const hiddenTerms = new Set<string>();
+  for (const { id, hidden, kind, crossing } of world?.atlas.connections ?? []) {
+    if (!hidden && kind !== "hidden_passage") continue;
+    hiddenTerms.add(id);
+    if (crossing) hiddenTerms.add(crossing);
+  }
+  for (const { definition } of world?.atlas.entities.values() ?? []) {
+    if (!definition.hidden) continue;
+    hiddenTerms.add(definition.id);
+    hiddenTerms.add(definition.name);
+  }
   for (const [sceneId, scene] of world?.scenes ?? []) {
     const undisclosed = (feature: { id: string; state: string }) =>
       hiddenFeature(feature) && !disclosedFeatures.get(sceneId)?.has(feature.id);
