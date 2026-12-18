@@ -186,6 +186,7 @@ export class MultiplayerGame {
   #savedContextState?: unknown;
   readonly #contextSystem: DmContextSystem;
   #closing = false;
+  #closeWork?: Promise<void>;
   #released = false;
   #idleCombatTurns = 0;
   #retryFromCanon = false;
@@ -301,7 +302,7 @@ export class MultiplayerGame {
           this.#save();
         }
       }
-      if (this.finished) this.#release();
+      if (this.finished) this.#closeFinishedGame();
     } catch (error) {
       db?.close();
       store?.close();
@@ -1035,7 +1036,7 @@ export class MultiplayerGame {
     this.#phase = "finished";
     this.#say("table", "El anfitrión cerró la mesa.");
     this.#save();
-    this.#release();
+    this.#closeFinishedGame();
     return { phase: this.#phase };
   }
 
@@ -1129,16 +1130,26 @@ export class MultiplayerGame {
     return { accepted: true, turn, narrationOnly, retryFromCanon };
   }
 
-  async close() {
+  close() {
+    return this.#closeWork ??= this.#close();
+  }
+
+  #closeFinishedGame() {
+    void this.close().catch((error: unknown) => {
+      this.audit({ event: "game_close_failed", gameId: this.id, error: String(error) });
+    });
+  }
+
+  async #close() {
     this.#closing = true;
     this.#clearTimer();
     try {
       await this.#work;
       await this.#chimeInWork;
       await this.#contextSyncWork;
-      await this.#contextSystem.close?.();
     } finally {
-      this.#release();
+      try { await this.#contextSystem.close?.(); }
+      finally { this.#release(); }
     }
   }
 
@@ -1409,7 +1420,7 @@ export class MultiplayerGame {
     this.#journal = undefined;
     this.#backupRound(journal.turn);
     if (this.#runtimeVersion === 2) this.#scheduleContextSync(state);
-    if (this.finished && !this.#contextSyncWork) this.#release();
+    if (this.finished) this.#closeFinishedGame();
     if (!this.#closing && this.#phase === "waiting"
       && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#resolve();
   }
@@ -1585,7 +1596,6 @@ export class MultiplayerGame {
     if (work instanceof Promise) {
       const tracked = work.catch(onSyncError).finally(() => {
         if (this.#contextSyncWork === tracked) this.#contextSyncWork = undefined;
-        if (this.finished && !this.#contextSyncWork) this.#release();
       });
       this.#contextSyncWork = tracked;
     }
