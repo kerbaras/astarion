@@ -40,6 +40,8 @@ const campaign: CampaignPackageV2 = {
       connections: [
         { id: "secret_stair", between: ["hall", "crypt"], oneWay: true, kind: "hidden_passage", hidden: true,
           requires: [{ type: "feature_state", sceneId: "hall", featureId: "panel", state: "open" }] },
+        { id: "sealed_tunnel", between: ["crypt", "hall"], kind: "hidden_passage", hidden: true,
+          requires: [{ type: "quest_flag", questId: "tunnel_open" }] },
       ],
       scenes: [{
         id: "hall", locationId: "hall", name: "Sala de mapas", regionId: "vale", x: 0, y: 0, question: "¿Qué revisan?",
@@ -78,10 +80,11 @@ const campaign: CampaignPackageV2 = {
   },
 };
 
-function setup(t: TestContext, sheet = hero, kit = campaign) {
+function setup(t: TestContext, sheet = hero, kit = campaign, topologyId = kit.kit.topologies[0].id) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
-  const topology = kit.kit.topologies[0];
+  const topology = kit.kit.topologies.find(({ id }) => id === topologyId);
+  assert.ok(topology);
   store.initialize(kit, 7, ctx, { topologyId: topology.id });
   store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, ctx);
   store.record({ type: "set_sheet", playerId: "ana", sheet }, ctx);
@@ -177,7 +180,7 @@ test("investigate proposes searching a defeated body, not a living NPC", (t) => 
 
 test("investigate matches hidden passages and features without presenting them as observations", (t) => {
   const { request } = setup(t);
-  const [route] = investigate(request(), inspect("Cripta")).matches;
+  const [route] = investigate(request(), inspect("secret_stair")).matches;
   assert.equal(route.id, "secret_stair");
   assert.equal(route.hiddenFromNarrator, true);
   assert.deepEqual(route.intent, { kind: "check", actor: "ana", checkId: "read_panel" });
@@ -185,6 +188,25 @@ test("investigate matches hidden passages and features without presenting them a
   assert.equal(feature.id, "drawer");
   assert.equal(feature.hiddenFromNarrator, true);
   assert.equal(feature.intent?.improvisation?.skill, "percibir");
+});
+
+test("the flooded route proposes the authored check that unlocks it even if it is not a search check", (t) => {
+  const { request } = setup(t, hero, loadDemoKitCampaign(), "compuerta_inundada");
+  const result = investigate(request(), inspect("Bóveda de Raíces"));
+  assert.deepEqual(result.matches.map(({ id, intent }) => [id, intent]), [
+    ["seguir_carta", { kind: "check", actor: "ana", checkId: "calmar_mensajero" }],
+  ]);
+});
+
+test("a hidden route with an unmet requirement and no unlocking check does not offer a roll", (t) => {
+  const { request } = setup(t);
+  const result = investigate(request(), inspect("sealed_tunnel"));
+  const [route] = result.matches;
+  assert.equal(route.id, "sealed_tunnel");
+  assert.ok(route.blocked);
+  assert.equal(route.needsRoll, false);
+  assert.equal(route.intent, undefined);
+  assert.equal(result.fallback, undefined);
 });
 
 test("investigate parses a Storyteller cue's check and keeps the secret GM-only", (t) => {

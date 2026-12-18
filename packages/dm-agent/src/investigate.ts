@@ -1,4 +1,4 @@
-import { defeatedNpcInScene, hasFeatureReach, locationExits, presentHeroes, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { conditionHolds, defeatedNpcInScene, hasFeatureReach, locationExits, presentHeroes, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import { characterSheetSchema, DIFFICULTIES, rangoForLevel, statIdSchema } from "@astarion/engine/rulesets/d20";
 import type { DifficultyId, SkillId, StatId } from "@astarion/engine/rulesets/d20";
 import type { SceneCondition, StakesCheckDefinition } from "@astarion/package-schema";
@@ -99,7 +99,8 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
   const match = targetMatcher(target);
   const ranked: { score: number; result: Match }[] = [];
   const add = (score: number, result: Match) => ranked.push({ score, result });
-  const checks = (scene.definition.checks ?? []).filter((check) => {
+  const authoredChecks = scene.definition.checks ?? [];
+  const checks = authoredChecks.filter((check) => {
     const { stat, skill, observation } = check;
     if (stat === "FUE" || (skill && nonSearchSkills.has(skill))) return false;
     if (observation || stat === "INT" || stat === "PER" || skill === "investigar" || skill === "percibir"
@@ -187,14 +188,22 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
   }
   const addRoute = (score: number, id: string, requires: readonly SceneCondition[]) => {
     if (!score) return;
-    const linked = checks.filter((check) => successEdges(check).some((edge) => requires.some((condition) => {
+    const unmet = requires.filter((condition) => condition.type === "clue_discovered"
+      ? hiddenClue(condition.clueId) : !conditionHolds(state, condition));
+    const linked = authoredChecks.filter((check) => successEdges(check).some((edge) => unmet.some((condition) => {
       if (condition.type === "clue_discovered") return edge.type === "clue" && edge.clueId === condition.clueId;
       if (condition.type !== "feature_state" || condition.sceneId !== scene.definition.id || edge.type !== "feature"
         || edge.featureId !== condition.featureId) return false;
       return scene.features.get(edge.featureId)?.transitions?.some(({ id, to }) => id === edge.transitionId && to === condition.state);
     })));
     for (const check of linked) add(score, { kind: "route", id, hiddenFromNarrator: true, ...checkResult(check) });
-    if (!linked.length) add(score, { kind: "route", id, hiddenFromNarrator: true, ...improvise("PER", "percibir", "media") });
+    if (linked.length) return;
+    if (!requires.length) {
+      add(score, { kind: "route", id, hiddenFromNarrator: true, ...improvise("PER", "percibir", "media") });
+    } else {
+      add(score, { kind: "route", id, hiddenFromNarrator: true, needsRoll: false,
+        ...(unmet.length ? { blocked: "Ninguna prueba de la escena satisface los requisitos pendientes de este paso." } : { alreadyResolved: true }) });
+    }
   };
   const locationId = world.atlas.sceneLocation.get(scene.definition.id);
   for (const { connection, toLocationId } of locationId ? locationExits(state, locationId) : []) {
