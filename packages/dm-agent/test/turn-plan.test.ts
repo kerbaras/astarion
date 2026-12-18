@@ -4515,19 +4515,20 @@ test("outside combat, backing away from danger resolves as ordinary movement", (
   }
 });
 
-test("outside combat, backing away to a landmark heads for the landmark", (t) => {
+test("outside combat, a retreat heads for a landmark further out and away from one that is not", (t) => {
   for (const [zone, featureZone, expected, arrived] of [
-    ["cerca", "cerca", "cerca", true], ["cuerpo_a_cuerpo", "lejos", "cerca", false],
+    ["cuerpo_a_cuerpo", "lejos", "cerca", false], ["cerca", "lejos", "lejos", true],
+    ["cerca", "cerca", "lejos", undefined], ["cerca", "cuerpo_a_cuerpo", "lejos", undefined],
   ] as const) {
     const kit = sluiceKit();
     kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!.zone = featureZone;
     const { store, ctx, play, state, combat } = combatTable(t, 12, kit);
     store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), zone } }, ctx);
     const [result] = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "door" },
-      "Retrocedo hasta la puerta").results;
+      "Retrocedo, con la puerta como referencia").results;
     const scenario = JSON.stringify({ zone, featureZone, result });
     assert.equal(result.status, "applied", scenario);
-    assert.deepEqual(result.approach, { targetId: "door", arrived }, scenario);
+    assert.deepEqual(result.approach, arrived === undefined ? undefined : { targetId: "door", arrived }, scenario);
     assert.equal(state().sceneWorld?.actions.get(ctx.sessionId)?.positions.get("ana") ?? zone, expected, scenario);
     assert.equal(combat(), undefined);
   }

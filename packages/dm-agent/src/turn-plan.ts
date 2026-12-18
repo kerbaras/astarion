@@ -2035,8 +2035,11 @@ function advanceProjectedFeatures(
     const current = positions.get(intent.actor);
     if (!current) return;
     const action = intent.moveAction ?? "step";
-    const approachedFeature = !inCombat && intent.targetId && (action === "step" || action === "disengage")
-      ? scene.features.get(intent.targetId)
+    const feature = !inCombat && intent.targetId ? scene.features.get(intent.targetId) : undefined;
+    const featureZone = feature?.zone;
+    const approachedFeature = action === "step" || (action === "disengage" && featureZone !== undefined
+      && [...current].every((zone) => ZONE_ORDER[featureZone] > ZONE_ORDER[zone]))
+      ? feature
       : undefined;
     const anchorZones = !approachedFeature && intent.targetId && intent.targetId !== intent.actor
       ? positions.get(intent.targetId)

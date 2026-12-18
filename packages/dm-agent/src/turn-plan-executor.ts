@@ -1413,8 +1413,11 @@ function adjudicateIntent(
           const engage = action === "engage";
           const disengage = action === "disengage";
           const resolvedTarget = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
+          const landmark = disengage && intent.targetId ? scene.features.get(intent.targetId) : undefined;
+          const landmarkFurtherOut = landmark?.zone !== undefined && !hiddenFeature(landmark)
+            && ZONE_ORDER[landmark.zone] > ZONE_ORDER[scene.positions.get(intent.actor) ?? actor.sheet.zone];
           const retreatsFromDanger = disengage && !inCombat && intent.targetId !== undefined && !resolvedTarget
-            && !scene.features.has(intent.targetId);
+            && !landmarkFurtherOut;
           const targetId = retreatsFromDanger ? undefined : intent.targetId;
           const target = targetId ? resolvedTarget : undefined;
           const approached = targetId && !target && action === "step"
