@@ -8,6 +8,7 @@ import type { HostedState } from "../src/sources/hosted";
 import type { HostedRoll, TableEvent } from "../src/protocol/table";
 import { applyTableEvent, emptyTable } from "../src/state/table";
 import { Feed } from "../src/ui/Feed";
+import { RollCard } from "../src/ui/RollCard";
 import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
 import { Table } from "../src/ui/Table";
 import * as tableHooks from "../src/hooks/useTable";
@@ -252,6 +253,48 @@ describe("Hosted Mesa", () => {
     };
   }
 
+  it("marks committed rolls historical only on the first poll and keeps roll IDs stable across reloads", async () => {
+    vi.useFakeTimers();
+    const history = hostedState();
+    const rollResults = [
+      { seq: 10, text: "Ana · Prueba: 1d20: 20 + 3 = 23 (20 natural) vs CD 12 → éxito",
+        dice: [{ count: 1, sides: 20, faces: [20], total: 20, natural: 20 as const }] },
+      { seq: 12, text: "Ana · Daño: 2d6: [2, 5] + 3 → 10 PV",
+        dice: [{ count: 2, sides: 6, faces: [2, 5], total: 7 }] },
+    ];
+    history.rollResults = rollResults.slice(0, 1);
+    const delta = { ...history, rollCursor: 12, narration: [], actions: [], rollResults: rollResults.slice(1) };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(history)).mockResolvedValueOnce(Response.json(delta));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    const resultEvents: Extract<TableEvent, { kind: "roll_result" }>[] = [];
+    try {
+      await source.connect({ status: vi.fn(), event: (event) => { if (event.kind === "roll_result") resultEvents.push(event); } });
+      await vi.advanceTimersByTimeAsync(1250);
+    } finally {
+      source.disconnect();
+    }
+    expect(resultEvents[0]).toMatchObject({ id: "roll-10-0", snapshot: true, dice: rollResults[0].dice });
+    expect(resultEvents[1]).toStrictEqual({ kind: "roll_result", id: "roll-12-0",
+      text: rollResults[1].text, dice: rollResults[1].dice });
+    const reload = hostedEvents({ ...history, rollResults }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId);
+    expect(reload).toContainEqual({ ...resultEvents[1], snapshot: true });
+    const markup = (entry: typeof resultEvents[number]) => renderToStaticMarkup(createElement(RollCard, { entry, fresh: true }));
+    expect(markup(resultEvents[0])).not.toContain("live-roll");
+    expect(markup(resultEvents[0])).toContain("20 natural");
+    expect(markup(resultEvents[1])).toContain("live-roll");
+    expect(markup(resultEvents[1])).toMatch(/class="die-value"[^>]*>2<.*class="die-value"[^>]*>5</);
+    expect(markup(resultEvents[1])).toContain("+ 3 → 10 PV");
+  });
+
+  it("does not invent faces for a sum-only result", () => {
+    const entry = { kind: "roll_result" as const, id: "manual-sum", text: "Ana · Daño: 2d6: 7 + 3 → 10 PV",
+      dice: [{ count: 2, sides: 6, faces: null, total: 7 }] };
+    const markup = renderToStaticMarkup(createElement(RollCard, { entry, fresh: true }));
+    expect(markup.match(/class="die-value"/g)).toHaveLength(1);
+    expect(markup).toMatch(/class="die-value"[^>]*>2d6</);
+  });
+
   it("shows a waiting seat its place in initiative", () => {
     const order = [turnOrder.current, { id: "hero_3", name: "Nara" }, { id: seat.playerId, name: seat.name }];
     const table = hostedEvents({ ...hostedState(), turnOrder: { ...turnOrder, order } },
@@ -421,6 +464,12 @@ describe("Hosted Mesa", () => {
       expect(html).toContain("Salir de la mesa");
       expect(html).toContain("placeholder=\"La partida terminó\"");
       expect(html).not.toMatch(/Te desconectaste|Saliste de la sala|Ya no estás en la sala|Volver a entrar/);
+    });
+
+    it("does not offer call mode in the recap even when the host still advertises speech", () => {
+      const html = render({ ...finished({ outcome: "completed", recap }), speech: true }, "La partida terminó.");
+      expect(html).toContain("Fin de la partida");
+      expect(html).not.toContain("Modo llamada");
     });
 
     it.each([

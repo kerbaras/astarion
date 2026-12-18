@@ -17,8 +17,8 @@ import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { narrateChimeIn } from "./chime-in.js";
-import { castNarration } from "./narration-audio.js";
-import type { SpokenSegment } from "./narration-audio.js";
+import { castNarration, splitSpokenSegments } from "./narration-audio.js";
+import type { SpokenSegment, VoiceCastingOptions } from "./narration-audio.js";
 import { playerScene, playerSheet } from "./player-panels.js";
 import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
@@ -196,7 +196,7 @@ export class MultiplayerGame {
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
       seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
-      canShowAssets?: boolean } = {},
+      canShowAssets?: boolean; narratorVoiceId?: string } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -593,11 +593,12 @@ export class MultiplayerGame {
         const opening = scene
           ? tableKnowledge(state, this.id).authoredText(`${scene.name}. ${scene.sensoryFrame ?? ""} ¿Qué hacen ahora?`)
           : "La aventura comienza. ¿Qué hacen?";
-        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, [{ text: opening }]);
+        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
       } else {
-        this.#say("dm", this.#dm!.formatNarration(
+        const opening = this.#dm!.formatNarration(
           "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?",
-        ));
+        );
+        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
       }
       this.#save();
       this.#backupRound(0);
@@ -740,14 +741,33 @@ export class MultiplayerGame {
     };
   }
 
+  #voiceCasting(state: ReturnType<typeof replay>): VoiceCastingOptions {
+    const npcVoices = new Map<string, string>();
+    if (state.sceneWorld) {
+      for (const [id, npc] of state.sceneWorld.npcs) {
+        if (npc.voiceId) npcVoices.set(id, npc.voiceId);
+      }
+    } else if (this.#dm?.campaign) {
+      for (const npc of this.#dm.campaign.npcs) {
+        if (npc.voiceId) npcVoices.set(npc.id, npc.voiceId);
+      }
+    }
+    return {
+      narratorVoiceId: this.host.narratorVoiceId ?? state.sceneWorld?.narratorVoiceId ?? this.#dm?.campaign.audio.narratorVoiceId,
+      ...(npcVoices.size && { npcVoices }),
+    };
+  }
+
   narrationAudio(token: string | undefined, cursor: number, index: number) {
-    this.#seat(token, this.#view(this.#events()).party);
+    const events = this.#events();
+    const state = replay(events);
+    this.#seat(token, this.#view(events, state).party);
     const entry = this.#entries[cursor - 1];
-    if (!entry || entry.recipients) return;
-    const part = entry.speech?.[index];
+    if (!entry?.speech || entry.recipients) return;
+    const part = entry.speech[index];
     if (!part) return;
-    const voice = castNarration(this.#entries)(part.npcId);
-    if (voice) return { voice, text: part.text };
+    const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
+    if (voice) return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
   }
 
   #events() {
@@ -1318,7 +1338,7 @@ export class MultiplayerGame {
         this.audit({ event: "chime_in", gameId: this.id, turn, dropped: "dropped" in result ? result.dropped : "stale" });
         return;
       }
-      this.#say("dm", result.text, undefined, undefined, [], undefined, undefined, [{ text: result.text }]);
+      this.#say("dm", result.text, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: result.text }]));
       this.#save();
     }).catch((error: unknown) => {
       this.audit({ event: "chime_in", gameId: this.id, turn, dropped: "error", error: String(error) });
@@ -1376,7 +1396,10 @@ export class MultiplayerGame {
       }
     }
     if (ending) {
-      if (!(this.#runtimeVersion === 2 && ending.kind === "dm" && journal.outcomeNarrated)) this.#say(ending.kind, ending.text);
+      if (!(this.#runtimeVersion === 2 && ending.kind === "dm" && journal.outcomeNarrated)) {
+        this.#say(ending.kind, ending.text, undefined, undefined, [], undefined, undefined,
+          ending.kind === "dm" ? splitSpokenSegments([{ text: ending.text }]) : undefined);
+      }
       this.#phase = "finished";
     } else {
       this.#turn++;
@@ -1388,11 +1411,12 @@ export class MultiplayerGame {
         const pending = this.#heldDeclarations.filter(({ intent }) => intent.actor === hero.id)
           .map(({ intent }) => `«${intent.span}»`).join("; ");
         if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) {
-          this.#say("dm", pending
+          const prompt = pending
             ? `${hero.name}, quedó pendiente: ${pending}. Escribí «Confirmo» para intentarlo, o decí qué hacés en cambio.`
             : continuing
               ? `${hero.name}, seguís en el mismo turno de iniciativa.${actionLeft ? " Todavía te queda la acción." : ""}`
-              : `¿Qué hacés, ${hero.name}?`, hero.id);
+              : `¿Qué hacés, ${hero.name}?`;
+          this.#say("dm", prompt, hero.id, undefined, [], undefined, undefined, splitSpokenSegments([{ text: prompt }]));
         }
         this.#arm();
       }
@@ -1504,7 +1528,7 @@ export class MultiplayerGame {
       settled: [...replay(this.#store.read()).actions.values()]
         .filter((action) => action.turn === this.#turn && action.status !== "accepted").map((action) => action.playerId),
     });
-    if (narration) this.#say("dm", narration, playerId, recapAnchor);
+    if (narration) this.#say("dm", narration, playerId, recapAnchor, [], undefined, undefined, splitSpokenSegments([{ text: narration }]));
     step.complete = true;
     // Actions the step served without an effect of their own, such as talk or shared travel, end with the step.
     const state = replay(this.#store.read());
@@ -1619,7 +1643,10 @@ export class MultiplayerGame {
     }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
-    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq, narration.speech);
+    if (narration.text) {
+      this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq,
+        narration.speech ?? splitSpokenSegments([{ text: narration.text }]));
+    }
     if (narration.clarification) {
       this.#say("table", narration.clarification);
       journal.clarificationReadings = narration.clarificationReadings;
@@ -1665,7 +1692,7 @@ export class MultiplayerGame {
     if (this.#delivered().includes(marker)) return;
     const recap = sessionRecap(events, state, this.id, this.#entries);
     if (!recap) return;
-    this.#say("dm", recap, undefined, undefined, [marker]);
+    this.#say("dm", recap, undefined, undefined, [marker], undefined, undefined, splitSpokenSegments([{ text: recap }]));
     this.#save();
   }
 

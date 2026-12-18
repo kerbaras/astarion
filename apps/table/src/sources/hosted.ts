@@ -127,15 +127,21 @@ function rollRequestNote(text: string, actor?: string) {
   };
 }
 
-export function hostedEvents(state: HostedState, from: Cursor, playerId: string, handoutSnapshot = true): TableEvent[] {
+export function hostedEvents(state: HostedState, from: Cursor, playerId: string, snapshot = from.rollCursor === 0): TableEvent[] {
   const { actions, narration, rollResults, panels, turn, phase, deadline, turnOrder } = state;
   const events: TableEvent[] = [];
   let nextRoll = 0;
   let nextEntry = 0;
+  let rollIndex = 0;
   const appendRolls = (through: number) => {
     while (nextRoll < rollResults.length && rollResults[nextRoll].seq <= through) {
-      const { seq, text } = rollResults[nextRoll];
-      events.push({ kind: "table_note", id: `roll-${seq}-${nextRoll++}`, text });
+      const { seq, text, dice } = rollResults[nextRoll];
+      if (rollResults[nextRoll - 1]?.seq !== seq) rollIndex = 0;
+      const id = `roll-${seq}-${rollIndex++}`;
+      nextRoll++;
+      events.push(dice?.length
+        ? { kind: "roll_result", id, text, dice, ...(snapshot && { snapshot: true as const }) }
+        : { kind: "table_note", id, text });
     }
   };
   const appendNarration = (through: number) => {
@@ -165,7 +171,7 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string,
   appendNarration(Infinity);
   appendRolls(Infinity);
   for (const { seq: _seq, presented, caption, ...asset } of state.handouts ?? []) {
-    events.push({ kind: "handout", handout: { ...asset, caption: caption ?? "" }, present: presented && !handoutSnapshot });
+    events.push({ kind: "handout", handout: { ...asset, caption: caption ?? "" }, present: presented && !snapshot });
   }
 
   const ready = state.readiness.some((seat) => seat.playerId === playerId && seat.ready);

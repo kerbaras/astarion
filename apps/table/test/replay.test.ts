@@ -16,9 +16,9 @@ const recording: Recording = {
   ],
 };
 
-function harness(speed = 1) {
+function harness(speed = 1, input = recording) {
   const queue: { ms: number; run: () => void }[] = [];
-  const source = new ReplaySource(recording, {
+  const source = new ReplaySource(input, {
     speed,
     maxGapMs: 6000,
     schedule: (run, ms) => {
@@ -33,6 +33,18 @@ function harness(speed = 1) {
 }
 
 describe("ReplaySource", () => {
+  it("flags preloaded rolls as history without muting rolls streamed during playback", async () => {
+    const roll = { kind: "roll" as const, id: "old-roll", turn: 1, playerId: "hero_1",
+      label: "Percibir", sides: 20, rolls: [1], modifier: 2, total: 3, dc: 12, success: false };
+    const live = { ...roll, id: "new-roll" };
+    const { queue, events, connected } = harness(1, {
+      ...recording, liveFrom: 1, events: [{ at: 0, event: roll }, { at: 200, event: live }],
+    });
+    await connected;
+    expect(events).toEqual([{ ...roll, snapshot: true }]);
+    queue.shift()!.run();
+    expect(events.at(-1)).toEqual(live);
+  });
   it("loads history at once, then streams the rest with scaled, capped gaps", async () => {
     const { queue, events, statuses, connected } = harness(2);
     await connected;

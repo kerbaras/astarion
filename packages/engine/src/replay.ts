@@ -19,6 +19,7 @@ import {
   oweTriggeredRolls, partyPlace,
 } from "./tables.js";
 import { applyStakesOutcome, authorizeStakesRoll, declareCheckHelp, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
+import { rulesetFor, systemRegistry } from "./system-registry.js";
 import { applyGeneratedWorld } from "./world-generation.js";
 
 type CanonReducer = {
@@ -27,8 +28,6 @@ type CanonReducer = {
   apply: (state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) => void;
   rulesets: ReadonlyMap<string, Ruleset>;
 };
-
-const rulesets = new Map([["astarion-d20@0.3.0", d20Ruleset]]);
 
 type KitEvent = Exclude<CanonEvent, RunStarted | WorldGenerated>;
 
@@ -39,7 +38,7 @@ function applyKitEvent(state: Projection, event: KitEvent, ruleset?: Ruleset) {
   const sceneBefore = state.sessions.get(event.sessionId)?.sceneId;
   applyKitEventOnly(state, event, ruleset);
   if (sceneBefore !== state.sessions.get(event.sessionId)?.sceneId) revealDefaultAssets(state, event.sessionId, event.seq);
-  oweTriggeredRolls(state, event, locationBefore);
+  oweTriggeredRolls(state, event, locationBefore, ruleset);
 }
 
 function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset) {
@@ -88,14 +87,19 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return;
     }
     case "check_help_declared":
+      if (ruleset?.system) throw new Error("This ruleset does not use d20 authored checks");
       return declareCheckHelp(state, event);
     case "roll_requested":
+      if (ruleset?.system && event.payload.pending.action === STAKES_CHECK) {
+        throw new Error("This ruleset does not use d20 authored checks");
+      }
       return applyEventV1(state, event, event.payload.pending.action === STAKES_CHECK
         ? stakesRuleset(state, event.payload.pending, event)
         : ruleset ?? (isFleeRule(state, event.payload.pending.action) || usesActionPolicy(event.payload.pending) ? d20Ruleset : undefined));
     case "combat_fled":
     case "rule_resolved":
       if (event.type === "rule_resolved" && event.payload.action === STAKES_CHECK) {
+        if (ruleset?.system) throw new Error("This ruleset does not use d20 authored checks");
         applyEventV1(state, event, stakesRuleset(state, event.payload, event));
         return applyStakesOutcome(state, event);
       }
@@ -114,7 +118,7 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
   }
   applyEventV1(state, event, ruleset ?? (event.type === "rule_resolved" && usesActionPolicy(event.payload) ? d20Ruleset : undefined));
   applyEscapeCombat(state, event);
-  applyActionEvent(state, event);
+  if (!ruleset?.system) applyActionEvent(state, event);
   if (event.type === "combat_started") {
     const director = projectDirector(state, event.sessionId);
     if (director) delete director.invitation;
@@ -129,7 +133,7 @@ export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number
       if (event.type === "world_generated") throw new Error("Runtime 1 does not support generated worlds");
       applyEventV1(state, event, ruleset);
     },
-    rulesets,
+    rulesets: systemRegistry,
   }],
   [SCENE_RUNTIME_VERSION, {
     parse: (input) => eventSchemaV2.parse(input),
@@ -141,7 +145,7 @@ export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number
       if (event.type === "world_generated") throw new Error("Runtime 2 does not support generated worlds");
       applyKitEvent(state, event, ruleset);
     },
-    rulesets,
+    rulesets: systemRegistry,
   }],
   [CURRENT_RUNTIME_VERSION, {
     parse: (input) => eventSchemaV3.parse(input),
@@ -154,7 +158,7 @@ export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number
       if (!state.generatedWorld) throw new Error("Canon log is missing world_generated");
       applyKitEvent(state, event, ruleset);
     },
-    rulesets,
+    rulesets: systemRegistry,
   }],
 ]);
 
@@ -180,8 +184,8 @@ export function replay(log: readonly unknown[], ruleset?: Ruleset | "pinned"): P
   }
   verifyPackagePin(first.payload);
   const state = reducer.initialize(first);
-  const { id, version } = first.payload.ruleset;
-  const verifier = ruleset === "pinned" ? reducer.rulesets.get(`${id}@${version}`) : ruleset;
+  const registered = rulesetFor(first.payload.ruleset, ruleset);
+  const verifier = ruleset !== undefined || registered?.system ? registered : undefined;
   for (let i = 1; i < log.length; i++) {
     const event = reducer.parse(log[i]);
     if (event.type === "run_started" || event.seq !== state.seq + 1) {

@@ -8,6 +8,7 @@ import { authorizeInspiration } from "./inspiration.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
+import { systemContext } from "./ruleset.js";
 import type { JsonValue, Ruleset } from "./ruleset.js";
 
 export type RollRecord = {
@@ -52,8 +53,10 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
     throw new Error("No matching ruleset is configured");
   }
   const answered = answeredRolls(state, rule);
-  authorizeInspiration(state, rule);
-  const { action, args } = authorizeRule(state, sessionId, rule);
+  const system = ruleset.system;
+  if (system && rule.inspiration) throw new Error("Ruleset-specific options belong in rule args");
+  if (!system) authorizeInspiration(state, rule);
+  const { action, args } = system ? rule : authorizeRule(state, sessionId, rule);
   const manual = new Set(rule.manual ?? []);
   const rng: Draw[] = [];
   let used = 0;
@@ -78,7 +81,8 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
   let outcome: JsonValue;
   try {
     outcome = isFleeRule(state, rule.action) ? resolveFlee(state, sessionId, rule, dice)
-      : ruleset.resolve({ action, args }, dice, rule.revision ?? 0);
+      : ruleset.resolve({ action, args }, dice, rule.revision ?? 0,
+        system && systemContext(state, sessionId, system.defaultChecks));
   } catch (error) {
     if (error instanceof RollNeeded) return { kind: "roll_needed", request: error.request };
     throw error;

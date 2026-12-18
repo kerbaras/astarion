@@ -4,6 +4,7 @@
   "title": "El Portal del Sur",
   "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
   "language": "es",
+  "audio": { "narratorVoiceId": "txi9LWuE8tUdrmjnPriY" },
   "toneNotes": [
     "Fantasía oscura con portales y raíces antiguas; contenido 100% original.",
     "Español rioplatense con voseo natural (vos, mirá, vení, dejá).",
@@ -596,6 +597,7 @@
         "fear": "Que la compuerta ceda y los Druidas la culpen de la fuga.",
         "boundary": "No deja pasar a nadie con armas levantadas ni cede ante amenazas.",
         "voice": "Seca y cortante; habla en voseo breve y mide cada paso.",
+        "voiceId": "2KrcT8wE5IyKnWz2nknz",
         "answers": [
           { "id": "debajo_del_umbral", "topic": "Qué hay en la bajada, tras la reja, o qué custodia", "line": "Esa bajada va al calabozo del sur y a la Cámara del Portal. La losa floja junto a la reja llama a la guardia: no la pises." },
           { "id": "buscar_a_tomas", "topic": "Dónde buscar a Tomás", "line": "Lo vi bajar hacia la Cámara del Portal. Si lo vas a buscar, empezá por la reja de la Bóveda." }
@@ -622,6 +624,7 @@
         "fear": "Que la brecha seque el monte y deje a los Druidas sin refugio.",
         "boundary": "Jamás ayuda a quien lastime a un druida desarmado o queme las raíces.",
         "voice": "Serena y susurrada; mezcla imágenes de savia, salitre y hierro frío.",
+        "voiceId": "yA5jrK1S9cpCAojBYyMu",
         "answers": [
           { "id": "quien_es_la_reina", "topic": "Quién es la Reina Druida o qué papel tiene", "line": "Es quien gobierna a los Druidas del Sur. La vas a encontrar en la Cámara del Portal, tratando de contener la brecha." },
           { "id": "que_hay_abajo", "topic": "Qué hay abajo de la Encrucijada, en la Bóveda o detrás de la reja", "line": "Bajo la Bóveda está el calabozo del sur. Las raíces rodean el camino hasta la Cámara del Portal; ahí es donde la tierra se abrió." }
@@ -645,6 +648,7 @@
         "fear": "Quedar atrapado entre la crecida y una patrulla que lo tome por traidor.",
         "boundary": "No pelea en primera línea ni suelta la carta sin garantía de paso.",
         "voice": "Rápido y entrecortado; mira por encima del hombro y usa voseo apurado.",
+        "voiceId": "Hw05DSJqSd5iZ9AswbcE",
         "offers": [
           {
             "id": "paso_del_mensajero",
@@ -662,6 +666,7 @@
         "fear": "Que el portal se cierre con alguien atrapado del otro lado.",
         "boundary": "No deja el calabozo sin marcar una salida segura para la Encrucijada.",
         "voice": "Práctico y cansado; frases cortas con humor seco.",
+        "voiceId": "LpFgGZKnqzZNQYkCyARb",
         "offers": [
           {
             "id": "ruta_de_escape",
@@ -678,6 +683,7 @@
         "fear": "Perder el control de la brecha y condenar a los Druidas.",
         "boundary": "No entrega el sello sin un compromiso verificable; si muere, los Druidas quedan hostiles.",
         "voice": "Grave, pausada y autoritaria en voseo antiguo; nunca grita cuando amenaza.",
+        "voiceId": "5QBvsPE0xvNJervBOXBu",
         "answers": [
           { "id": "sostener_las_runas", "topic": "Cómo estabilizar el sello; si falta reparar la grieta o qué hacer y adónde ir después de sellarla", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo.", "afterFeature": { "featureId": "sello_de_raices", "state": "sellado", "line": "No queda nada que reparar en el sello. Dejen las runas como están." } },
           { "id": "estado_de_la_brecha", "topic": "Qué pasa con el portal o la runa partida; si la brecha sigue siendo un peligro o si es seguro cruzar", "line": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha. El arco todavía aguanta, pero no por mucho.", "afterFeature": { "featureId": "sello_de_raices", "state": "sellado", "line": "La brecha ya no empuja: el sello está firme. Aunque quede la marca de la grieta, el arco aguanta y el paso hacia el Portal del Sur es seguro." } }

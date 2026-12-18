@@ -2,7 +2,7 @@ import type { Handout, HostedTurn, RollRequest, Seat, Sheet, TableEnding, TableE
 
 export type SceneEntry = { kind: "scene"; id: string; name: string; turn: number };
 
-export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "handout" | "table_note" }> | SceneEntry;
+export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "roll_result" | "handout" | "table_note" }> | SceneEntry;
 
 export type TableState = {
   seats: Seat[];
@@ -66,6 +66,7 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
     }
     case "narration":
     case "action":
+    case "roll_result":
     case "table_note":
       return appendFeed(state, event);
   }
