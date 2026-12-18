@@ -73,6 +73,7 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
   for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "detect"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
+  assert.ok(!tools.includes("describe"), "describe is narrator-only");
   assert.equal(bundle.narratorCue, true);
   assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_preview"), "the commit gate already adjudicates every intent");
   assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_ruling"), "act rules and validates free-form actions in one call");
@@ -95,6 +96,9 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   assert.deepEqual(JSON.parse(cue!), { gameMasterCue: { focus: "Que Ana sienta que la escucharon.", spotlight: ["Ana"], pacing: "linger" } });
   assert.match(bundle.systemAddendum ?? "", /gameMasterCue/u);
   assert.equal(bundle.maxToolRounds, 1);
+  const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
+  assert.ok(tools.includes("describe"), "describe is offered to the narrator");
+  assert.ok(!tools.includes("detect"), "detect is Brain-only");
   assert.ok(!JSON.stringify(bundle.messages).includes("gatedCues"));
 
   const stale = await system.buildNarratorContext(narratorRequest(3));
