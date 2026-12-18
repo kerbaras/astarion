@@ -168,6 +168,50 @@ test("gm-storyteller onTurnEnd updates state asynchronously, traces under storyt
   assert.deepEqual(restored.exportState?.(), persisted);
 });
 
+test("gm-storyteller keeps updates with overlong brief items or a stray closing brace", async (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const longThread = `Ana preguntó por las huellas del barro ${"y por el rastro que se pierde junto al pozo ".repeat(5)}`.trim();
+  const update = {
+    gmBrief: {
+      activeGoals: ["Investigar la plaza"],
+      openThreads: [longThread, ...Array.from({ length: 6 }, (_, index) => `Hilo pendiente ${index + 1}`)],
+      worldMotion: [],
+      nextFocus: "Responder a la inspección de Ana",
+      frustration: "none",
+    },
+    narratorBrief: { storyBeat: "La plaza guarda silencio.", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [] },
+  };
+  const transcript: ContextTranscript = {
+    enteredAt: 1,
+    narration: [{ cursor: 1, seq: 1, text: "Llegan a la plaza bajo la lluvia." }],
+    players: [{ afterNarration: 1, afterRoll: 1, playerId: "ana", text: "Miro las huellas en el barro." }],
+    rolls: [],
+    names: new Map([["ana", "Ana"]]),
+  };
+
+  for (const text of [JSON.stringify(update), `${JSON.stringify(update)}}`]) {
+    const model: DmModel = { async generate() { return { text }; } };
+    const system = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model });
+    const saved: StorytellerState[] = [];
+    const audits: Record<string, unknown>[] = [];
+    await system.onTurnEnd?.({
+      sessionId: ctx.sessionId, model, state, events, transcript, knowledge,
+      saveState: (next) => saved.push(next as StorytellerState),
+      audit: (event) => audits.push(event),
+    });
+
+    assert.deepEqual(audits.filter(({ event }) => event === "storyteller_update_skipped"), []);
+    assert.equal(saved.length, 1);
+    const [first, ...rest] = saved[0].gmBrief.openThreads;
+    assert.ok(first.length <= 180 && first.endsWith("…") && longThread.startsWith(first.slice(0, -1)), first);
+    assert.deepEqual(rest, ["Hilo pendiente 1", "Hilo pendiente 2", "Hilo pendiente 3", "Hilo pendiente 4", "Hilo pendiente 5"]);
+  }
+});
+
 test("gm-storyteller tools (remember_story, get_table_knowledge, consult_storyteller) work and stay public-safe", async (t) => {
   const { store, ctx } = setupSceneGame(t);
   const events = store.read();
