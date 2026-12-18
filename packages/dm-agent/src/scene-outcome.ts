@@ -11,6 +11,7 @@ import type { NarratorContextResult } from "./context-system.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel, Message, Reply } from "./model.js";
+import { splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
@@ -2255,6 +2256,41 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
   ].filter(Boolean).join(" ");
 }
 
+/** Deterministic speech segments for fallback narration, keeping narrator and NPC voices distinct. */
+export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[] {
+  const speech: SpokenSegment[] = [];
+  const narrate = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const last = speech.at(-1);
+    if (last && !last.npcId && last.text.length + 1 + trimmed.length <= 1_500) last.text += ` ${trimmed}`;
+    else speech.push({ text: trimmed });
+  };
+  const motif = outcome.motifs[0];
+  if (motif) narrate(sentence(motif.text));
+  for (const beat of outcome.beats) {
+    if (beat.quote && beat.npcId) {
+      if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
+      else if (replySpeaker(beat)) narrate(`${replySpeaker(beat)}:`);
+      const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(beat.quote)
+        ? beat.quote + beat.crossingQuote.trailingPunctuation : beat.quote;
+      speech.push({ text: spokenQuote, npcId: beat.npcId });
+      if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
+    } else if (beat.fact) {
+      narrate(beat.fact);
+    }
+    for (const cost of beat.clueAtCost?.cost ?? []) narrate(cost);
+    if (beat.frame) narrate(beat.frame);
+    if (beat.alternatives?.length) narrate(`Alternativas: ${beat.alternatives.join("; ")}.`);
+  }
+  const invitation = outcome.invitation;
+  if (invitation) {
+    const prompt = invitationPrompt(invitation);
+    narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
+  }
+  return splitSpokenSegments(speech);
+}
+
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.stayPromptKeys ?? [])];
 }
@@ -2654,7 +2690,7 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: prose.join(" "), speech };
+  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
 };
 
 function mentionsPhrase(text: string, phrase: string): boolean {
@@ -2779,6 +2815,6 @@ export async function narrateSceneOutcome(
       if (stage === "parse") messageHistory.push({ role: "user", text: "El borrador no era JSON válido. Respondé solo con el objeto JSON del esquema." });
     }
   }
-  return { text: renderSceneOutcome(outcome), motifIds: renderedOutcomeKeys(outcome), fallback: true, fallbackReasons,
-    ...(proseReviews.length && { proseReviews }) };
+  return { text: renderSceneOutcome(outcome), speech: renderSceneOutcomeSpeech(outcome), motifIds: renderedOutcomeKeys(outcome),
+    fallback: true, fallbackReasons, ...(proseReviews.length && { proseReviews }) };
 }
