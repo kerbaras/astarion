@@ -1428,6 +1428,7 @@ export function buildSceneOutcome(params: {
     }, "partially_answered", speaker, recipients))] : [primary];
   };
   const told = new Set<number>();
+  const directions = new Map<string, { ref: string; index: number; opening: string; reasons: string[]; askers: string[]; answeredIntentIds: string[] }>();
   const repeated = new Set<number>();
   const questions = new Set<string>();
   const narratorAnswers = new Set<string>();
@@ -1496,18 +1497,27 @@ export function buildSceneOutcome(params: {
       }) });
       continue;
     }
-    if (result.status === "applied" && intent?.dialogueKind === "local_guidance" && intent.npcId) {
-      const destination = travelDestination(state, intent);
+    if (result.status === "applied" && (intent?.dialogueKind === "local_guidance" || intent?.dialogueKind === "lead") && intent.npcId) {
+      const destination = result.guidanceDestinationId ?? travelDestination(state, intent);
       const place = destination && (knowledge.sceneName(destination)
         ?? (result.guidanceDestinationId === destination ? state.sceneWorld?.scenes.get(destination)?.definition.name : undefined));
       const speaker = nameOf(intent.npcId);
       const asker = nameOf(result.actor);
       const reason = plannedQuestion?.status === "partially_answered" && publicAnswer(plannedQuestion.unresolved);
-      const quote = [place ? `Preguntá en ${place}.` : "Preguntá en un comercio del pueblo.", reason && sentence(reason)]
-        .filter(Boolean).join(" ");
-      const fact = `«${quote}» —le dice ${speaker} a ${asker}.`;
-      beats.push(questionBeat({ ref, ...eventBeat(fact, { kind: "utterance", quote, npcId: intent.npcId }) },
-        reason ? "partially_answered" : "answered", speaker, [asker]));
+      const opening = intent.dialogueKind === "lead" ? `Fíjense en ${place ?? "el lugar del que les hablé"}.`
+        : place ? `Preguntá en ${place}.` : "Preguntá en un comercio del pueblo.";
+      const key = `${intent.npcId}:${destination ?? ""}`;
+      const direction = directions.get(key) ?? { ref, index: beats.length, opening, reasons: [], askers: [], answeredIntentIds: [] };
+      if (!reason) direction.answeredIntentIds.push(result.intentId);
+      if (reason && !direction.reasons.includes(sentence(reason))) direction.reasons.push(sentence(reason));
+      if (!direction.askers.includes(asker)) direction.askers.push(asker);
+      directions.set(key, direction);
+      const quote = [direction.opening, ...direction.reasons].join(" ");
+      const status = direction.reasons.length ? "partially_answered" as const : "answered" as const;
+      const fact = `«${quote}» —${direction.askers.length > 1 ? "les" : "le"} dice ${speaker} a ${listed(direction.askers)}.`;
+      beats[direction.index] = questionBeat({ ref: direction.ref,
+        ...eventBeat(fact, { kind: "utterance", quote, npcId: intent.npcId }),
+        ...(direction.answeredIntentIds.length && { answeredIntentIds: direction.answeredIntentIds }) }, status, speaker, direction.askers);
       continue;
     }
     const target = intent?.targetId ?? intent?.npcId;
