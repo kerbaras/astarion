@@ -116,12 +116,15 @@ const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const dialogueQuotes = /[«»“”"]/gu;
 const speechVerb = "(?:grit|pregunt|susurr|contest|exclam|murmur)(?:o|a|an|amos)|respond(?:o|e|en|emos)|digo|decimos|dic(?:e|en)";
-const speechAttribution = (speaker: string) => new RegExp(`^(?:${escapeRegex(speaker.split(/\s+/u)[0] ?? speaker)}(?:\\s+\\p{L}+){0,2},?\\s+)?(?:(?:le|les|te)\\s+)?(?:${speechVerb})(?:\\s+(?:a|al)\\s+[^:«“"]{1,40}?)?\\s*:\\s*(?=\\S)`, "iu");
+const speechAttribution = (speaker: string) => {
+  const name = [...(speaker.split(/\s+/u)[0] ?? speaker).normalize("NFD")]
+    .map((char) => /\p{M}/u.test(char) ? "" : `${escapeRegex(char)}\\p{M}*`).join("");
+  return new RegExp(`^(?:${name}(?:\\s+[\\p{L}\\p{M}]+){0,2},?\\s+)?(?:(?:le|les|te)\\s+)?(?:${speechVerb})(?:\\s+(?:a|al)\\s+[^:«“"]{1,40}?)?\\s*:\\s*(?=\\S)`, "iu");
+};
 const withoutAttribution = (span: string, speaker: string) => {
-  const text = span.normalize("NFC");
-  const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "");
-  const lead = speechAttribution(fold(speaker)).exec(fold(text));
-  return lead ? text.slice(lead[0].length) : text;
+  const text = span.normalize("NFD");
+  const lead = speechAttribution(speaker).exec(text);
+  return (lead ? text.slice(lead[0].length) : text).normalize("NFC");
 };
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [

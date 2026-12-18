@@ -612,6 +612,10 @@ for (const { actor, targetId, span, loud, name, attribution, words } of [
     attribution: "Ana le dice a Bea:", words: "Le dijimos al centinela: no te acerques." },
   { actor: "ana", targetId: "bea", span: "Matias le dice a Bea: Vamos.", loud: undefined, name: "Matías",
     attribution: "Matías le dice a Bea:", words: "Vamos." },
+  { actor: "ana", targetId: "bea", span: "Gritá al centinela: no te acerques.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Gritá al centinela: no te acerques." },
+  { actor: "ana", targetId: "bea", span: "유나 le grita a Bea: ¡Corre!", loud: "shout" as const, name: "유나",
+    attribution: "유나 le grita a Bea:", words: "¡Corre!" },
 ]) test(`a callout quotes only the spoken words, not the player's attribution: ${span}`, async (t) => {
   const { store, ctx } = setup(t);
   if (name) store.record({ type: "set_sheet", playerId: actor, sheet: sheet(actor, name) }, ctx);
