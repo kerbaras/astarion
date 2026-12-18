@@ -192,6 +192,10 @@ async function main() {
   if (kitPath !== undefined && values.runtime === "1") {
     throw new Error(`${kitOption} requiere runtime 2; no se puede usar con --runtime 1.`);
   }
+  const longQdrant = values.context === "gm-long-qdrant";
+  if (longQdrant && values.runtime === "1") {
+    throw new Error("--context gm-long-qdrant requiere runtime 2; no se puede usar con --runtime 1.");
+  }
   const kitCampaign = kitPath === undefined ? undefined : loadExternalKit(kitPath, kitOption);
   const manualRolls = values.dados !== "auto";
   const narratorProvider = narratorName ? (narratorOverride ?? provider) : undefined;
@@ -280,7 +284,7 @@ async function main() {
         strictNarration: action === "host",
         transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
-        contextSystem: values.context === "gm-long-qdrant"
+        contextSystem: longQdrant
           ? createLongQdrantGameMasterContextSystem({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
           : hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
       });
