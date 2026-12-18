@@ -189,5 +189,6 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
     if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   }
-  return asks(labels) ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
+  return asks(labels) ? "" : searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
+    question, { limit: 1 }).map(formatRule).join(" ");
 }

@@ -150,6 +150,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const dexSave = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "How do Saving Throws work with DEX?" }, ada.token);
   assert.equal(dexSave.answer, savingThrows.answer);
+  const condition = await request(game + "/messages", 200,
+    { kind: "query", turn: first.turn, text: "¿Bea tiene alguna condición?" }, ada.token);
+  assert.equal(condition.answer, "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones.");
   await send(ada.token, first.turn, "Miro entre los juncos.");
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
