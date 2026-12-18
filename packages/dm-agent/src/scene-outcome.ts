@@ -558,7 +558,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event), knowledge ??= tableKnowledge(state, sessionId));
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event.payload), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
@@ -2248,7 +2248,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     beats: outcome.beats.map((beat) => {
-      const event = events.get(Number(/^e(\d+)(?:\.\d+)?$/u.exec(beat.ref)?.[1]));
+      const event = events.get(Number(/^e(\d+)(?:\.\d+)?(?::finding)?$/u.exec(beat.ref)?.[1]));
       const quote = beat.quote;
       const introduces = quote && event?.type === "npc_utterance"
         ? [...unrevealed].filter((name) => mentionsTableTerm(quote, name) && mentionsTableTerm(event.payload.gist, name))

@@ -7303,6 +7303,38 @@ for (const face of [2, 16]) {
 }
 
 for (const face of [2, 16]) {
+  test(`a passed Identify on a creature tells the table its name and a concrete fact; a failed one tells neither (d20=${face})`, (t) => {
+    const campaign = kit();
+    const creature = campaign.kit.npcs[0];
+    creature.name = "Babosa de turba";
+    const { store, ctx } = setup(t, campaign);
+    const fact = "Es una babosa de turba: la sal la hace retroceder";
+    const withheld = () => withheldNames(replay(store.read(), d20Ruleset), ctx.sessionId).includes(creature.name);
+    assert.equal(withheld(), true);
+    const proposal = plan(store, 1, [
+      { id: "identify", kind: "improvise", actor: "ana", span: "Trato de identificar a la criatura", targetId: creature.id,
+        improvisation: { id: "identificar_criatura", name: "Identificar a la criatura", target: "any", roll: "check", stat: "INT",
+          skill: "saber_arcano", difficulty: "media", finding: fact } },
+    ]);
+    const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+    assert.ok(pending.pendingRoll);
+    const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+      resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [face] } } });
+    const events = store.read();
+    const outcome = renderSceneOutcome(buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+      execution, delivered: [] }));
+    if (face === 16) {
+      assert.match(outcome, /babosa de turba/iu);
+      assert.equal(outcome.match(/la sal la hace retroceder/giu)?.length, 1);
+      assert.equal(withheld(), false);
+    } else {
+      assert.doesNotMatch(outcome, /babosa de turba|sal la hace/iu);
+      assert.equal(withheld(), true);
+    }
+  });
+}
+
+for (const face of [2, 16]) {
   test(`a passed improvised Perception check answers its linked question with the finding and keeps it known (d20=${face})`, (t) => {
     const { store, ctx } = setup(t);
     const fact = "Hay rasguños frescos de ganzúa alrededor del cerrojo";
