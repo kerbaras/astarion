@@ -7,6 +7,7 @@ import { actions, SKILL_ABILITIES } from "./schemas.js";
 import type { Character } from "./schemas.js";
 
 export { abilityModifier, proficiencyBonus } from "./mechanics.js";
+export { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
 export { ABILITIES, characterSchema, CONDITIONS, DAMAGE_TYPES, SKILL_ABILITIES } from "./schemas.js";
 export type { Ability, Character, Condition, DamageType } from "./schemas.js";
 

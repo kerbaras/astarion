@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { abilities, campaign, context, encounter } from "../example/dnd5e-encounter.js";
 import { replay, resumeRule, startRun } from "../src/index.js";
 import type { CheckOptions, RuleRequest } from "../src/index.js";
-import { abilityModifier, dnd5eState, proficiencyBonus } from "../src/rulesets/dnd5e/index.js";
+import { abilityModifier, dnd5eCatalog, dnd5eState, fromDnd5eMonster, proficiencyBonus, withDnd5eClass } from "../src/rulesets/dnd5e/index.js";
 import { has } from "../src/rulesets/dnd5e/mechanics.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
@@ -12,12 +12,12 @@ function game(t: TestContext, checks?: Partial<CheckOptions>, input: unknown = c
   const log = new SqliteCanonLog(":memory:");
   t.after(() => log.close());
   log.initialize(input, 123, context, { checks });
-  const rule = (action: string, args: RuleRequest["args"], faces?: number[]) => {
+  const rule = (action: string, args: RuleRequest["args"], faces?: number[], ...moreFaces: number[][]) => {
     let event = log.record({ type: "resolve_rule", action, args, ...(faces && { manual: ["ada"] }) }, context);
-    if (faces) {
+    for (const answer of faces ? [faces, ...moreFaces] : []) {
       assert.equal(event.type, "roll_requested");
       const { rollId } = event.payload;
-      log.record({ type: "answer_roll", rollId, answer: { faces } }, context);
+      log.record({ type: "answer_roll", rollId, answer: { faces: answer } }, context);
       event = log.record(resumeRule(log.project(), rollId), context);
     }
     assert.equal(event.type, "rule_resolved");
@@ -33,6 +33,38 @@ function game(t: TestContext, checks?: Partial<CheckOptions>, input: unknown = c
 test("5e modifiers and proficiency scale at the SRD breakpoints", () => {
   assert.deepEqual([1, 8, 9, 10, 11, 20, 30].map(abilityModifier), [-5, -1, -1, 0, 0, 5, 10]);
   assert.deepEqual([1, 4, 5, 9, 13, 17, 20].map(proficiencyBonus), [2, 2, 3, 4, 5, 6, 6]);
+});
+
+test("SRD catalogs parse and every monster adapts to an engine actor", () => {
+  assert.equal(dnd5eCatalog.classes.length, 12);
+  assert.deepEqual([0, 1, 2, 3].map((level) => dnd5eCatalog.spells.filter((spell) => spell.level === level).length), [24, 49, 54, 42]);
+  for (const entry of dnd5eCatalog.monsters) assert.equal(fromDnd5eMonster(entry).maxHp, entry.hp);
+  const warlock = dnd5eCatalog.classes.find(({ id }) => id === "warlock")!;
+  const hero = withDnd5eClass(warlock, { id: "ada", name: "Ada", level: 5, abilities, ac: 16, maxHp: 30 });
+  assert.deepEqual(hero.spellSlots, {});
+  assert.deepEqual(hero.pactSlots, { 3: { max: 2, remaining: 2 } });
+});
+
+test("a catalog fighter and giant rat complete a pinned, replayable 5e fight", (t) => {
+  const { log, rule, actor } = game(t);
+  const fighter = dnd5eCatalog.classes.find(({ id }) => id === "fighter")!;
+  const rat = dnd5eCatalog.monsters.find(({ id }) => id === "giant-rat")!;
+  rule("create_character", { character: withDnd5eClass(fighter, {
+    id: "ada", name: "Ada", abilities, ac: 16, maxHp: 11,
+    attacks: { spear: { kind: "melee", ability: "str", proficient: true,
+      damage: [{ type: "piercing", dice: { count: 1, sides: 6 }, addAbility: true }] } },
+  }) });
+  rule("create_character", { character: fromDnd5eMonster(rat) });
+  rule("roll_initiative", { actors: ["ada", rat.id] }, [20]);
+  const order = dnd5eState(log.project().systemState!).turns.bridge.initiative;
+  log.record({ type: "start_combat", order }, context);
+  log.record({ type: "next_turn" }, context);
+  rule("attack", { actorId: "ada", targetId: rat.id, attackId: "spear", distance: 5 }, [20], [4, 4]);
+  const state = log.project();
+  assert.equal(dnd5eState(state.systemState!).actors[rat.id].death.dead, true);
+  assert.deepEqual(actor().hitDice, [{ sides: 10, max: 1, remaining: 1 }]);
+  log.record({ type: "end_combat", reason: "party_won" }, context);
+  assert.deepEqual(replay(log.read()).systemState, log.project().systemState);
 });
 
 test("5e uses skill expertise, saving throw proficiency and canceling advantage", (t) => {

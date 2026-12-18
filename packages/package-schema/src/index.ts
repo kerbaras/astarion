@@ -5,6 +5,10 @@ import { idSchema, text, packageRulesetSchema } from "./primitives.js";
 
 export { idSchema, rulesetRefSchema } from "./primitives.js";
 export { D20_SKILLS, D20_STATS } from "./d20-checks.js";
+export {
+  dnd5eAbilitySchema, dnd5eCatalogSchema, dnd5eClassSchema, dnd5eDamageTypeSchema, dnd5eDiceSchema, dnd5eMonsterSchema, dnd5eSpellSchema,
+} from "./dnd5e-catalog.js";
+export type { Dnd5eClass, Dnd5eMonster, Dnd5eSpell } from "./dnd5e-catalog.js";
 export { campaignPackageV2Schema, kitTopologySchema } from "./kit.js";
 export type { CampaignPackageV2, StakesCheckDefinition } from "./kit.js";
 export {
