@@ -604,7 +604,9 @@ function makeTableKnowledgeTool(
  * - Narrator (System 1) receives ONLY public `narratorBrief` + `freeCues` (never `gatedCues`) plus public `remember_story` and `get_table_knowledge` tools.
  * - All Storyteller LLM calls are traced under the `"storyteller"` role for Langfuse observability.
  */
-export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmContextSystem {
+export function createGmStorytellerContextSystem(init: DmContextSystemInit): Omit<DmContextSystem, "exportState"> & {
+  exportState(): StorytellerState | undefined;
+} {
   const initialSaved = parseSavedState(init.savedState);
   const defaultSystem = createDefaultContextSystem({
     sessionId: init.sessionId,

@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { replay, resumeRule } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import type { CampaignPackageV2, StakesCheckDefinition } from "@astarion/package-schema";
+import { tableKnowledge } from "../src/context-system.js";
+import type { BrainContextRequest } from "../src/context-system.js";
+import { investigateInContext } from "../src/index.js";
+import { buildPlanContext, turnPlanIntentSchema } from "../src/turn-plan.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
+
+const ctx = { sessionId: "investigate_test", actor: "dm" };
+const hero: CharacterSheet = {
+  id: "ana", name: "Ana", job: "mago", weapon: "baston", armor: "ninguna",
+  stats: { INT: 3, PER: 2, AGI: 1, VIT: 0, FUE: -1 }, trainedSkills: ["investigar"], jobSkills: [],
+  level: 4, xp: 0, hp: 10, maxHp: 10, mp: 10, maxMp: 10,
+  inventory: { weapons: ["baston"], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+  conditions: [], caido: false, zone: "cerca",
+  deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+};
+const panel = { type: "feature", featureId: "panel" } as const;
+const failure = [{ type: "clock", clockId: "alarm", amount: 1 }] satisfies StakesCheckDefinition["failure"];
+const campaign: CampaignPackageV2 = {
+  schemaVersion: 2, id: "search_kit", title: "Sala de mapas", language: "es", toneNotes: [], contentToAvoid: [],
+  ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
+  kit: {
+    regions: [{ id: "vale", name: "Valle" }],
+    topologies: [{
+      id: "vale", entrySceneId: "hall", openEnded: true,
+      locations: [
+        { id: "hall", name: "Sala", regionId: "vale", x: 0, y: 0, initialSceneId: "hall" },
+        { id: "crypt", name: "Cripta", regionId: "vale", x: 1, y: 0, initialSceneId: "crypt" },
+      ],
+      connections: [
+        { id: "secret_stair", between: ["hall", "crypt"], oneWay: true, kind: "hidden_passage", hidden: true,
+          requires: [{ type: "feature_state", sceneId: "hall", featureId: "panel", state: "open" }] },
+      ],
+      scenes: [{
+        id: "hall", locationId: "hall", name: "Sala de mapas", regionId: "vale", x: 0, y: 0, question: "¿Qué revisan?",
+        npcIds: ["guard"],
+        features: [
+          { id: "urn", name: "Ánfora", initialState: "intacta", states: ["intacta"], zone: "lejos" },
+          { id: "panel", name: "Panel", initialState: "hidden", states: ["hidden", "open"], zone: "cerca",
+            transitions: [{ id: "lift", from: "hidden", to: "open", action: "Levantar el panel" }] },
+          { id: "drawer", name: "Cajón", initialState: "oculto", states: ["oculto"] },
+        ],
+        checks: [{ id: "read_panel", target: panel, stat: "INT", skill: "investigar", dc: 13, reason: "Leer las marcas del panel",
+          requiresReach: true, success: [{ ...panel, transitionId: "lift" }], failure, natural20: [], natural1: failure }],
+        clocks: [{ id: "alarm", name: "Alarma", segments: 3, signal: "Suenan pasos.", onFillComplicationId: "bell" }],
+      }, {
+        id: "crypt", locationId: "crypt", name: "Cripta", regionId: "vale", x: 1, y: 0, question: "¿Qué revisan?",
+        npcIds: [], features: [], terminal: true,
+      }],
+      routes: [
+        { id: "crypt_fight", from: "hall", to: "crypt", method: "combat", npcId: "guard", requires: [] },
+        { id: "crypt_deal", from: "hall", to: "crypt", method: "social", npcId: "guard", offerId: "pass", requires: [] },
+        { id: "crypt_panel", from: "hall", to: "crypt", method: "stealth", featureId: "panel", requires: [] },
+      ],
+    }],
+    npcs: [{ id: "guard", name: "Sereno", archetype: "Centinela", want: "Vigilar", fear: "La niebla",
+      boundary: "No baja a oscuras", voice: "Seca", offers: [{ id: "pass", terms: "Ceder el paso", cost: "Una vela" }] }],
+    complications: [{ id: "bell", topologyId: "vale", sceneId: "hall", cue: "Suena la campana." }],
+    clues: [], objectives: [{ id: "reach", topologyId: "vale", goal: "Llegar a la cripta",
+      routeIds: ["crypt_fight", "crypt_deal", "crypt_panel"] }],
+    twists: [], bosses: [], palettes: [],
+  },
+};
+
+function setup(t: TestContext, sheet = hero) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  store.initialize(campaign, 7, ctx);
+  store.record({ type: "enter_scene", sceneId: "hall", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet }, ctx);
+  const request = (): BrainContextRequest => {
+    const events = store.read();
+    const state = replay(events, d20Ruleset);
+    return { ...ctx, turn: 1, events, state, inputs: [], knowledge: tableKnowledge(state, ctx.sessionId),
+      planContext: buildPlanContext(state, events, ctx.sessionId, []) };
+  };
+  return { store, request };
+}
+
+const inspect = (target: string) => ({ actor: "ana", target });
+function investigate(...args: Parameters<typeof investigateInContext>) {
+  const result = investigateInContext(...args);
+  if ("error" in result) assert.fail(result.error);
+  return result;
+}
+
+test("investigate rejects unknown or unconscious actors and invalid args", (t) => {
+  const { request } = setup(t, { ...hero, hp: 0, caido: true });
+  for (const args of [inspect("panel"), { actor: "npc", target: "panel" }, inspect(" "), { ...inspect("panel"), reveal: true }]) {
+    assert.ok("error" in investigateInContext(request(), args));
+  }
+});
+
+test("investigate matches visible features with player phrasing, reports reach and proposes observe", (t) => {
+  const { request } = setup(t);
+  const [result] = investigate(request(), { ...inspect("Reviso el anfora"), method: "desde acá" }).matches;
+  assert.deepEqual(result, { kind: "feature", id: "urn", name: "Ánfora", inReach: false, needsRoll: false,
+    intent: { kind: "observe", actor: "ana", featureId: "urn" } });
+});
+
+test("investigate proposes a roll without touching canon; only the engine resolves the check", (t) => {
+  const { request, store } = setup(t);
+  const initial = request();
+  const snapshot = structuredClone(initial.state);
+  const [result] = investigate(initial, inspect("panel")).matches;
+  assert.equal(result.kind, "check");
+  assert.equal(result.hiddenFromNarrator, true);
+  assert.deepEqual([result.stat, result.skill, result.dc, result.bonus, result.inReach], ["INT", "investigar", 13, 5, true]);
+  assert.deepEqual(result.intent, { kind: "check", actor: "ana", checkId: "read_panel" });
+  assert.deepEqual(initial.state, snapshot);
+  assert.deepEqual(store.read(), initial.events);
+
+  const span = "Reviso el panel";
+  const intent = turnPlanIntentSchema.parse({ ...result.intent, id: "i1", span });
+  const execution = executeTurnPlan({ runId: ctx.sessionId, turn: 1, sequence: initial.state.seq,
+    inputs: [{ seat: "ana", text: span }], intents: [intent] }, store, ctx, { manualRolls: true });
+  assert.equal(execution.results[0].status, "awaiting_roll");
+  const [pending] = investigate(request(), inspect("panel")).matches;
+  assert.match(pending.blocked ?? "", /already open/u);
+  assert.equal(pending.intent, undefined);
+
+  const rollId = execution.results[0].rollId!;
+  store.record({ type: "answer_roll", rollId, answer: { faces: [18] } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(request().state, rollId), ctx);
+  const resolved = investigate(request(), inspect("panel")).matches;
+  assert.ok(resolved.some(({ alreadyResolved, intent }) => alreadyResolved && !intent));
+  assert.ok(resolved.some(({ intent }) => intent?.kind === "observe"));
+});
+
+test("investigate proposes searching a defeated body, not a living NPC", (t) => {
+  const { request, store } = setup(t);
+  assert.deepEqual(investigate(request(), inspect("Sereno")).matches, []);
+  store.record({ type: "change_npc_disposition", sceneId: "hall", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  for (const target of ["Sereno", "el cadáver"]) {
+    const [body] = investigate(request(), inspect(target)).matches;
+    assert.deepEqual(body.intent, { kind: "search_body", actor: "ana", npcId: "guard", bodyAction: "search" });
+    assert.equal(body.needsRoll, false);
+  }
+});
+
+test("investigate matches hidden passages and features without presenting them as observations", (t) => {
+  const { request } = setup(t);
+  const [route] = investigate(request(), inspect("Cripta")).matches;
+  assert.equal(route.id, "secret_stair");
+  assert.equal(route.hiddenFromNarrator, true);
+  assert.deepEqual(route.intent, { kind: "check", actor: "ana", checkId: "read_panel" });
+  const [feature] = investigate(request(), inspect("Cajon")).matches;
+  assert.equal(feature.id, "drawer");
+  assert.equal(feature.hiddenFromNarrator, true);
+  assert.equal(feature.intent?.improvisation?.skill, "percibir");
+});
+
+test("investigate parses a Storyteller cue's check and keeps the secret GM-only", (t) => {
+  const { request } = setup(t);
+  const [cue] = investigate(request(), inspect("azulejos"), [{
+    id: "mural", trigger: "Buscar patrones en los azulejos", requiredCheck: "INT CD 17", secret: "Ocultan una firma.",
+  }]).matches;
+  assert.equal(cue.gatedCueId, "mural");
+  assert.equal(cue.secret, "Ocultan una firma.");
+  assert.equal(cue.hiddenFromNarrator, true);
+  assert.deepEqual(cue.intent?.improvisation, { id: "investigar", name: "Investigar", target: "self",
+    roll: "check", stat: "INT", skill: "investigar", difficulty: "muy_dificil" });
+});
+
+test("investigate offers an engine-executable fallback for an unmatched target", (t) => {
+  const { request, store } = setup(t);
+  const initial = request();
+  const result = investigate(initial, inspect("manchas de tinta"));
+  assert.deepEqual(result.matches, []);
+  assert.deepEqual(result.bonuses, { INT: 5, PER: 2 });
+  assert.equal(result.fallback?.intent.improvisation?.difficulty, "media");
+  const span = "Busco manchas de tinta";
+  const intent = turnPlanIntentSchema.parse({ ...result.fallback?.intent, id: "i1", span });
+  const execution = executeTurnPlan({ runId: ctx.sessionId, turn: 1, sequence: initial.state.seq,
+    inputs: [{ seat: "ana", text: span }], intents: [intent] }, store, ctx, { manualRolls: true });
+  assert.equal(execution.results[0].status, "awaiting_roll");
+});

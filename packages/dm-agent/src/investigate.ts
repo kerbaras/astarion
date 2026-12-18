@@ -1,0 +1,195 @@
+import { defeatedNpcInScene, hasFeatureReach, locationExits, presentHeroes, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { characterSheetSchema, DIFFICULTIES, rangoForLevel, statIdSchema } from "@astarion/engine/rulesets/d20";
+import type { DifficultyId, SkillId, StatId } from "@astarion/engine/rulesets/d20";
+import type { SceneCondition, StakesCheckDefinition } from "@astarion/package-schema";
+import { z } from "zod";
+import type { BrainContextRequest, ContextTool } from "./context-system.js";
+import type { GatedCue } from "./gm-storyteller-context.js";
+import { observeTool, withModelRole } from "./observability.js";
+import { hiddenFeature } from "./table-knowledge.js";
+import type { TurnPlanIntent } from "./turn-plan.js";
+
+const argsSchema = z.strictObject({
+  actor: z.string().min(1).describe("ID del héroe que investiga."),
+  target: z.string().trim().min(1).max(240).describe("Qué investiga el héroe en la escena."),
+  method: z.string().trim().min(1).max(200).optional().describe("Cómo lo intenta, según lo que declaró."),
+});
+const { $schema: _dialect, ...parameters } = z.toJSONSchema(argsSchema, { target: "draft-7", io: "input" });
+const note = "Esto solo propone intents. Enviá el elegido en submit_turn_plan con id y el span literal del jugador; el motor valida, tira y registra. No pases secretos al narrador: narrá solo hallazgos públicos confirmados por el motor.";
+
+const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const stopwords = new Set(["con", "que", "del", "las", "los", "una", "por", "the", "for", "buscar", "revisar",
+  "investigar", "inspeccionar", "inspect", "search", "look"]);
+const tokens = (text: string) => text.split(" ").filter((word) => word.length >= 3 && !stopwords.has(word));
+
+function targetMatcher(target: string) {
+  const query = normalize(target);
+  const words = tokens(query);
+  return (...fields: (string | undefined)[]) => {
+    let score = 0;
+    for (const field of fields) {
+      if (!field || !query) continue;
+      const value = normalize(field);
+      if (value === query) return 3;
+      if (!value) continue;
+      if (query.length >= 3 && ` ${value} `.includes(` ${query} `)
+        || value.length >= 3 && ` ${query} `.includes(` ${value} `)) score = Math.max(score, 2);
+      else if (tokens(value).some((word) => words.includes(word))) score = Math.max(score, 1);
+    }
+    return score;
+  };
+}
+
+const successEdges = (check: StakesCheckDefinition) => [...check.success, ...check.natural20];
+
+function cueRoll(requiredCheck = ""): [StatId, SkillId | undefined, DifficultyId] {
+  const text = normalize(requiredCheck);
+  const stat = statIdSchema.safeParse(text.match(/\b(?:per|int|fue|agi|vit)\b/u)?.[0].toUpperCase());
+  const chosen = stat.success ? stat.data : "PER";
+  const dc = Number(text.match(/\b(?:cd|dc)\s*(\d+)\b/u)?.[1] ?? text.match(/\b(\d+)\b/u)?.[1] ?? 12);
+  const difficulty = dc <= 10 ? "facil" : dc <= 13 ? "media" : dc <= 16 ? "dificil" : "muy_dificil";
+  return [chosen, chosen === "INT" ? "investigar" : chosen === "PER" ? "percibir" : undefined, difficulty];
+}
+
+type IntentProposal = Omit<TurnPlanIntent, "id" | "span">;
+type Match = {
+  kind: "check" | "feature" | "body" | "gatedCue" | "route";
+  id: string;
+  name?: string;
+  checkId?: string;
+  needsRoll: boolean;
+  stat?: StatId;
+  skill?: SkillId;
+  dc?: number;
+  bonus?: number;
+  alreadyResolved?: true;
+  blocked?: string;
+  inReach?: boolean;
+  hiddenFromNarrator?: true;
+  gatedCueId?: string;
+  secret?: string;
+  intent?: IntentProposal;
+};
+
+export function investigateInContext(request: BrainContextRequest, args: unknown, gatedCues: readonly GatedCue[] = []) {
+  const parsed = argsSchema.safeParse(args);
+  if (!parsed.success) return { error: z.prettifyError(parsed.error) };
+  const { actor, target } = parsed.data;
+  const { state, sessionId, planContext } = request;
+  const world = state.sceneWorld;
+  const session = state.sessions.get(sessionId);
+  const scene = session?.sceneId ? world?.scenes.get(session.sceneId) : undefined;
+  const hero = characterSheetSchema.safeParse(state.party.get(actor)?.sheet);
+  if (!world || !scene || !hero.success || hero.data.id !== actor || !presentHeroes(state, sessionId).includes(actor)
+    || hero.data.hp <= 0 || hero.data.caido || hero.data.deathSaves.dead || session?.escapePositions?.has(actor)
+    || hero.data.conditions.some(({ kind }) => kind === "aturdido")) {
+    return { error: "El actor debe ser un héroe consciente presente en la escena activa." };
+  }
+  const bonus = (stat: StatId, skill?: SkillId) => hero.data.stats[stat]
+    + (skill && hero.data.trainedSkills.includes(skill) ? rangoForLevel(hero.data.level) : 0);
+  const bonuses = { INT: bonus("INT", "investigar"), PER: bonus("PER", "percibir") };
+  const improvise = (stat: StatId, skill: SkillId | undefined, difficulty: DifficultyId) => ({
+    needsRoll: true, stat, skill, dc: DIFFICULTIES[difficulty], bonus: bonus(stat, skill),
+    intent: { kind: "improvise", actor, improvisation: {
+      id: "investigar", name: "Investigar", target: "self", roll: "check", stat, skill, difficulty,
+    } } satisfies IntentProposal,
+  });
+  const match = targetMatcher(target);
+  const ranked: { score: number; result: Match }[] = [];
+  const add = (score: number, result: Match) => ranked.push({ score, result });
+  const checks = scene.definition.checks ?? [];
+  const sceneChecks = new Map(planContext.scene?.id === scene.definition.id ? planContext.scene.checks.map((check) => [check.id, check]) : []);
+  const checkResult = ({ id, stat, skill, dc }: StakesCheckDefinition) => {
+    const check = sceneChecks.get(id);
+    const blocked = check
+      ? check.unavailableFor.find(({ heroId }) => heroId === actor)?.reason
+        ?? (check.outOfReachFor?.includes(actor) ? "Feature is out of range" : undefined)
+      : stakesCheckBlocker(state, { sessionId, actor }, actor, id);
+    const alreadyResolved = blocked === "Cannot retry a check that already succeeded" || /^Clue .* is already known to all participants$/u.test(blocked ?? "");
+    return { checkId: id, needsRoll: !blocked, stat, skill, dc, bonus: bonus(stat, skill),
+      ...(alreadyResolved ? { alreadyResolved: true as const } : blocked ? { blocked }
+        : { intent: { kind: "check", actor, checkId: id } satisfies IntentProposal }) };
+  };
+  const hiddenClue = (id: string) => !world.clues.get(id)?.discoveries.some(({ sessionId: owner }) => owner === sessionId);
+  for (const check of checks) {
+    let score = match(check.id, check.reason);
+    let hidden = false;
+    for (const ref of [check.target, ...successEdges(check)]) {
+      if (ref.type === "feature") {
+        const feature = scene.features.get(ref.featureId);
+        score = Math.max(score, match(ref.featureId, feature?.name, feature?.approach));
+        hidden ||= Boolean(feature && hiddenFeature(feature));
+      } else if (ref.type === "clue") {
+        const clue = world.clues.get(ref.clueId)?.definition;
+        score = Math.max(score, match(ref.clueId, clue?.prop?.name));
+        hidden ||= hiddenClue(ref.clueId);
+      }
+    }
+    if (score) add(score, { kind: "check", id: check.id, ...checkResult(check), ...(hidden && { hiddenFromNarrator: true }) });
+  }
+  for (const feature of scene.features.values()) {
+    const score = match(feature.id, feature.name, feature.approach);
+    if (!score) continue;
+    const inReach = !feature.zone || hasFeatureReach(state, sessionId, actor, feature.id, feature.zone);
+    const related = ranked.filter(({ result }) => result.kind === "check" && checks.some((check) =>
+      check.id === result.id && [check.target, ...successEdges(check)].some((ref) => ref.type === "feature" && ref.featureId === feature.id)));
+    for (const { result } of related) result.inReach ??= inReach;
+    if (hiddenFeature(feature)) {
+      if (!related.length) add(score, { kind: "feature", id: feature.id, name: feature.name, inReach,
+        hiddenFromNarrator: true, ...improvise("PER", "percibir", "media") });
+    } else if (!related.some(({ result }) => !result.alreadyResolved)) {
+      add(score, { kind: "feature", id: feature.id, name: feature.name, inReach, needsRoll: false,
+        intent: { kind: "observe", actor, featureId: feature.id } });
+    }
+  }
+  for (const id of world.npcs.keys()) {
+    const body = defeatedNpcInScene(world, sessionId, scene.definition.id, id);
+    if (!body) continue;
+    const score = match(id, body.name) || (tokens(normalize(target)).some((word) =>
+      ["body", "corpse", "cuerpo", "cadaver", "difunto"].includes(word)) ? 1 : 0);
+    if (score) add(score, { kind: "body", id, name: body.name, needsRoll: false,
+      ...(session?.combat ? { blocked: "Solo podés revisar el cuerpo fuera de combate." }
+        : { intent: { kind: "search_body", actor, npcId: id, bodyAction: "search" } }) });
+  }
+  for (const cue of gatedCues) {
+    const score = match(cue.id, cue.trigger);
+    if (score) add(score, { kind: "gatedCue", id: cue.id, gatedCueId: cue.id, secret: cue.secret,
+      hiddenFromNarrator: true, ...improvise(...cueRoll(cue.requiredCheck)) });
+  }
+  const addRoute = (score: number, id: string, requires: readonly SceneCondition[]) => {
+    if (!score) return;
+    const linked = checks.filter((check) => successEdges(check).some((edge) => requires.some((condition) => {
+      if (condition.type === "clue_discovered") return edge.type === "clue" && edge.clueId === condition.clueId;
+      if (condition.type !== "feature_state" || condition.sceneId !== scene.definition.id || edge.type !== "feature"
+        || edge.featureId !== condition.featureId) return false;
+      return scene.features.get(edge.featureId)?.transitions?.some(({ id, to }) => id === edge.transitionId && to === condition.state);
+    })));
+    for (const check of linked) add(score, { kind: "route", id, hiddenFromNarrator: true, ...checkResult(check) });
+    if (!linked.length) add(score, { kind: "route", id, hiddenFromNarrator: true, ...improvise("PER", "percibir", "media") });
+  };
+  const locationId = world.atlas.sceneLocation.get(scene.definition.id);
+  for (const { connection, toLocationId } of locationId ? locationExits(state, locationId) : []) {
+    if (!connection.hidden && connection.kind !== "hidden_passage") continue;
+    const destination = world.atlas.locations.get(toLocationId)?.definition;
+    addRoute(match(connection.id, connection.crossing, toLocationId, destination?.name), connection.id, connection.requires ?? []);
+  }
+  for (const route of world.topology.routes) {
+    if (route.from !== scene.definition.id || route.method !== "investigation" || !routeBlocker(world, sessionId, route)) continue;
+    addRoute(match(route.id, route.crossing, route.to, world.scenes.get(route.to)?.definition.name), route.id,
+      [{ type: "clue_discovered", clueId: route.clueId }]);
+  }
+  const best = Math.max(0, ...ranked.map(({ score }) => score));
+  const matches = ranked.filter(({ score }) => score === best).map(({ result }) => result);
+  return { matches, bonuses, ...(!matches.length && { fallback: improvise("INT", "investigar", "media") }), note };
+}
+
+export function investigateTool(request: BrainContextRequest, gatedCues?: readonly GatedCue[]): ContextTool {
+  return {
+    tool: { name: "investigate", description: "Busca qué acción o Prueba corresponde a una investigación declarada en la escena. Solo para el Game Master.", parameters },
+    execute: (args) => withModelRole("rulekeeper", () => observeTool(
+      { id: `rulekeeper-investigate-${request.turn}`, name: "rulekeeper.investigate", args },
+      () => investigateInContext(request, args, gatedCues),
+    )),
+  };
+}

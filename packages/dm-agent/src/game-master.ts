@@ -13,8 +13,10 @@ import type {
   NarratorContextResult,
 } from "./context-system.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+import { investigateTool } from "./investigate.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
+import { mentionsTableTerm } from "./table-knowledge.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
 
@@ -23,6 +25,7 @@ Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento 
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
 - Rulekeeper: rules_lookup o rules_ruling solo ante una regla dudosa o una acción cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
 - Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
+- investigate: ante una búsqueda declarada, consultá qué intent propone la escena; no copies hallazgos ocultos al narrador.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
 const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
@@ -98,6 +101,16 @@ function node<S, U>(role: "storyteller" | "rulekeeper" | "cartographer" | "narra
 export function createGameMasterContextSystem(init: DmContextSystemInit): DmContextSystem {
   const saved = parseSaved(init.savedState);
   const storyteller = createGmStorytellerContextSystem({ ...init, savedState: saved ? saved.storyteller : init.savedState });
+  const gatedCuesFor = ({ state, sessionId }: Pick<BrainContextRequest, "state" | "sessionId">) => {
+    const story = storyteller.exportState();
+    return story?.lastSceneId !== undefined && story.lastSceneId !== state.sessions.get(sessionId)?.sceneId
+      ? [] : story?.cueSheet.gatedCues ?? [];
+  };
+  const narratorRequest = <T extends NarratorContextRequest | ChimeInCueRequest>(request: T): T => {
+    const secrets = gatedCuesFor(request).map(({ secret }) => secret);
+    return { ...request, isPublicText: (text: string) => request.isPublicText(text)
+      && !secrets.some((secret) => mentionsTableTerm(text, secret)) };
+  };
   let cue = saved?.cue;
   let seen: { turn: number; sinceSeq: number | undefined; seq: number } | undefined;
 
@@ -123,7 +136,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
         ...story,
         systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, RULEKEEPER_CONSULT_ADDENDUM,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
-        tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
+        tools: [...story.tools ?? [], ...rules, investigateTool(request, gatedCuesFor(request)), ...map?.tools ?? []],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
         narratorCue: true,
       } };
@@ -166,7 +179,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     },
 
     async buildNarratorContext(request) {
-      return (await narratorGraph.invoke({ request })).bundle;
+      return (await narratorGraph.invoke({ request: narratorRequest(request) })).bundle;
     },
 
     onPlan(plan: TurnPlan) {
@@ -174,8 +187,9 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     },
 
     chimeInCues(request: ChimeInCueRequest): ChimeInCues | undefined {
-      const story = storyteller.chimeInCues?.(request);
-      const ambience = cue?.cue.ambience?.filter(request.isPublicText) ?? [];
+      const safeRequest = narratorRequest(request);
+      const story = storyteller.chimeInCues?.(safeRequest);
+      const ambience = cue?.cue.ambience?.filter(safeRequest.isPublicText) ?? [];
       const freeCues = [...new Set([...ambience, ...story?.freeCues ?? []])].slice(0, MAX_CHIME_IN_CUES);
       if (!freeCues.length && !story?.storytellerDirection) return undefined;
       return { freeCues, ...(story?.storytellerDirection && { storytellerDirection: story.storytellerDirection }) };
