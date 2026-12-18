@@ -14,10 +14,10 @@ export function micProblem(cause: unknown): string {
   return "No pudimos abrir el micrófono. Probá de nuevo.";
 }
 
-type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
+export type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
 
 /** Records one held clip in memory; nothing leaves the device until the player lets go. */
-async function startClip(): Promise<Clip> {
+export async function startClip(): Promise<Clip> {
   if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder unavailable");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const mimeType = CLIP_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
@@ -34,6 +34,19 @@ async function stopClip({ recorder, chunks, startedAt }: Clip) {
   await stopped;
   recorder.stream.getTracks().forEach((track) => track.stop());
   return { audio: new Blob(chunks, { type: recorder.mimeType }), duration: performance.now() - startedAt };
+}
+
+/** Stops a released hold and transcribes it; the text to send, or what to tell the player when there is none. */
+export async function finishClip(
+  clip: Clip,
+  transcribe: (audio: Blob) => Promise<string>,
+  onTranscribing: () => void,
+): Promise<{ text: string } | { problem: string }> {
+  const { audio, duration } = await stopClip(clip);
+  if (duration < MIN_CLIP_MS || !audio.size) return { problem: "Mantené apretado el micrófono mientras hablás." };
+  onTranscribing();
+  const text = (await transcribe(audio)).trim();
+  return text ? { text } : { problem: "No te escuchamos. Probá de nuevo más cerca del micrófono." };
 }
 
 /**
@@ -84,17 +97,14 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     const recorded = clip.current;
     clip.current = null;
     try {
-      if (!recorded || !transcribe) return;
-      const { audio, duration } = await stopClip(recorded);
-      if (discard) return;
-      if (duration < MIN_CLIP_MS || !audio.size) {
-        setError("Mantené apretado el micrófono mientras hablás.");
+      if (!recorded) return;
+      if (discard || !transcribe) {
+        await stopClip(recorded);
         return;
       }
-      setTranscribing(true);
-      const text = (await transcribe(audio)).trim();
-      if (!text) setError("No te escuchamos. Probá de nuevo más cerca del micrófono.");
-      return text || undefined;
+      const heard = await finishClip(recorded, transcribe, () => setTranscribing(true));
+      if ("problem" in heard) setError(heard.problem);
+      else return heard.text;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
     } finally {
