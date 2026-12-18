@@ -21,6 +21,7 @@ export type SystemTable = {
   label: string;
   instructions: string;
   actions: Readonly<Record<string, z.ZodType>>;
+  offensiveActions?: readonly string[];
   die?: 4 | 6 | 8 | 10 | 12 | 20 | 100;
   rules?: readonly { id: string; kind: "rule" | "spell" | "item" | "creature" | "check"; title: string; text: string; source: string; data?: object }[];
   sheets(state: Projection): SystemSheet[];

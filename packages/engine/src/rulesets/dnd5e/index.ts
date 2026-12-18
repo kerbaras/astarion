@@ -342,6 +342,7 @@ export const dnd5eRuleset = {
       die: 20,
       instructions: 'Para Percepción usá kind:"check", systemAction:{action:"check",args:{skill:"perception",dc:12}}. Para una salvación usá saving_throw con ability y dc. Para un ataque elegí attackId y distance en pies. Para lanzar un conjuro preparado usá kind:"skill", action:"cast_spell", y spellId y distance en args.',
       actions: { check: actions.check, saving_throw: actions.saving_throw, attack: actions.attack, cast_spell: actions.cast_spell, rest: actions.rest },
+      offensiveActions: ["attack", "cast_spell"],
       rules: [
         { id: "5e-check", kind: "rule", title: "Ability checks and saving throws", source: "SRD 5.1",
           text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." },

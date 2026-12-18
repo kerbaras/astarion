@@ -1258,15 +1258,21 @@ function adjudicateIntent(
         if (!combat) throw new Error("Solo se cede el turno en combate.");
         return { result: applied([], `${actor.name} cede el turno.`, false) };
       }
-      if (intent.kind === "attack" && !combat && intent.targetId) {
+      const actorId = actor.id;
+      if (!spec && intent.kind === "attack" && !combat && intent.targetId) {
         const opened = openSystemEncounter(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
-      const actorId = actor.id;
       if (!spec || !Object.hasOwn(table.actions, spec.action)) throw new Error("Falta una acción válida del sistema.");
       const args = { ...spec.args, actorId, ...(intent.targetId && { targetId: intent.targetId }) };
       const request: Extract<Command, { type: "resolve_rule" }> = { type: "resolve_rule", action: spec.action,
         args: table.prepare?.(state, actorId, spec.action, args) ?? args };
+      const targetId = request.args.targetId;
+      if (!combat && typeof targetId === "string" && (intent.kind === "attack"
+        || (table.offensiveActions?.includes(spec.action) && scene?.npcs.has(targetId)))) {
+        const opened = openSystemEncounter(read, sessionId, targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
+      }
       if (manualRolls) request.manual = [actorId];
       const event = recordIdempotent(request, intent.id, "system-action");
       if (event.type === "roll_requested") return {
