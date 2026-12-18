@@ -833,7 +833,7 @@ test("a chosen clarification check still resolves after the planner adds its fin
   const originalText = "Reviso la puerta.";
   const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
     stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
-  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, improvisation };
+  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, involves: [], improvisation };
   const finding = "La bisagra de abajo está suelta y cede al empujarla.";
   const critiques: PlanCritique[] = [];
   let attempts = 0;
@@ -860,7 +860,7 @@ test("a chosen clarification check keeps the finding it was offered with", async
   const originalText = "Reviso la puerta.";
   const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
     stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
-  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText,
+  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText, involves: [],
     improvisation: { ...improvisation, finding: "La bisagra de abajo está suelta." } };
   const other = { ...selected, id: "lock", improvisation: { ...improvisation, finding: "El cerrojo tiene rasguños frescos." } };
   let attempts = 0;
