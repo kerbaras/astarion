@@ -41,6 +41,13 @@ function hasLeakedHeading(text: string): boolean {
 const normalizeProse = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/gu, " ").trim();
 
+/** Whether every sentence of an answer is one the table already heard. */
+export function retellsHeard(answer: string, heard: readonly string[] = []): boolean {
+  const told = heard.map(normalizeProse);
+  const sentences = answer.split(/(?<=[.!?…])\s+/u).map(normalizeProse).filter(Boolean);
+  return told.length > 0 && sentences.length > 0 && sentences.every((sentence) => told.some((line) => line.includes(sentence)));
+}
+
 export function repeatsPreviousNarration(text: string, previous?: string): boolean {
   if (!previous?.trim()) return false;
   const current = normalizeProse(text);

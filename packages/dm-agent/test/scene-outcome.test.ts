@@ -3297,7 +3297,7 @@ test("a numbered clarification reply uses that player's previous options after a
 
 type BeatContext = {
   inputs: { id: string; seat: string; text: string; carriedOver?: boolean; clarification?: { originalText: string; selectedReading?: string } }[];
-  owedReplies?: { id: string; span: string }[];
+  owedReplies?: { id: string; span: string; heard?: string[] }[];
   mustAdvance: boolean;
 };
 
@@ -3509,6 +3509,58 @@ test("a structured partial answer leaves the original clause owed", async (t) =>
   table.submit(ana, "Sigo escuchando.", "next");
   await table.until(({ turn }) => turn === 3);
   assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [question]);
+});
+
+test("a late message the beat is already planning stays settled when its sender writes again mid-plan", async (t) => {
+  const late = "Miro la olla de cerca. ¿Tiene alguna trampa?";
+  const gates = [0, 1].map(() => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    await gates[table.seen.length - 1]?.promise;
+    return {
+      intents: [],
+      dispositions: inputs.flatMap(({ text }, input) => text.split(/(?<=[.?]) /u).map((span) => ({
+        input, span, status: "acknowledged", reason: "Entendido.",
+      }))),
+    };
+  }, 1, 300);
+  const ana = table.join("Ana");
+  const whilePlanning = async (beat: number, inputId: string, text: string) => {
+    for (let i = 0; i < 200 && table.seen.length < beat; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    table.action(ana, inputId, text);
+    gates[beat - 1].resolve();
+  };
+  table.submit(ana, "Entro al patio.", "first");
+  await whilePlanning(1, "late", late);
+  await table.until(({ turn }) => turn === 2);
+  await whilePlanning(2, "mid-plan", "Atento a cualquier ruido.");
+  assert.ok(table.seen[1].inputs.some(({ text }) => text === late), JSON.stringify({ seen: table.seen.map(({ inputs }) => inputs), narration: table.state().narration.map(({ turn, text }) => [turn, text]) }));
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "Sigo.", "third");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen.at(-1)?.owedReplies ?? [], [], "the beat that planned the late message already answered it");
+});
+
+test("an owed partial answer is not paid by retelling what the table already heard", async (t) => {
+  const question = "¿Alguien más huele ese guiso o soy yo?";
+  const confirmed = "Sobre las brasas hay una olla tapada.";
+  const unresolved = "Por ahora, Ana es la única que comentó el olor.";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs[0].text === question
+    ? { intents: [{ id: "ask", kind: "scene_question", actor: "hero_1", span: question,
+      questionOutcome: { status: "partially_answered", confirmed, unresolved } }] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer: unresolved })) }, 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo oliendo.", "next");
+  await table.until(({ turn }) => turn === 3);
+  const told = table.state().narration.filter(({ text }) => text.includes(unresolved));
+  assert.deepEqual(told.map(({ turn }) => turn), [1], "the table already heard that the smell question is only half answered");
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span, heard }) => ({ span, heard })),
+    [{ span: question, heard: [confirmed, unresolved] }]);
 });
 
 test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
