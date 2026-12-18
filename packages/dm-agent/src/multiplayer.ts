@@ -1660,6 +1660,11 @@ export class MultiplayerGame {
     const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
       answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
+    const bySeq = new Map(events.map((event) => [event.seq, event]));
+    const spoken = (seqs: readonly number[]) => seqs.flatMap((seq) => {
+      const event = bySeq.get(seq);
+      return event?.type === "npc_utterance" ? [event.payload.gist] : [];
+    });
     const partialAnswers = new Map(execution.plan.intents.flatMap(({ id, questionOutcome }) =>
       questionOutcome?.status === "partially_answered"
         ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]] as const : []));
@@ -1669,7 +1674,8 @@ export class MultiplayerGame {
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
-      const heard = linked?.flatMap((result) => result?.status === "applied" ? partialAnswers.get(result.intentId) ?? [] : []);
+      const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
+        ? [...spoken(result.eventSeqs), ...partialAnswers.get(result.intentId)!] : []);
       if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];

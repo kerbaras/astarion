@@ -365,7 +365,7 @@ const planInputSchema = z.strictObject({
 const replySourceSchema = z.strictObject({
   id: z.string().min(1), messageId: z.string().min(1), turn: z.int().positive(),
   seat: idSchema, span: dispositionSchema.shape.span,
-  heard: z.array(z.string().trim().min(1).max(240)).max(8).optional(),
+  heard: z.array(z.string().trim().min(1)).optional(),
 });
 
 const messageReplySchema = replySourceSchema.extend({

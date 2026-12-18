@@ -3563,6 +3563,24 @@ test("an owed partial answer is not paid by retelling what the table already hea
     [{ span: question, heard: [confirmed, unresolved] }]);
 });
 
+test("an owed partial NPC answer remembers the clue the NPC already said", async (t) => {
+  const question = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const unresolved = "La reja no indica quién hizo el pestillo.";
+  const table = hostedBeats(t, ({ inputs }) => ({ intents: inputs[0].text === question ? [{
+    id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist", dialogueKind: "answer", clueId: "latch",
+    questionOutcome: { status: "partially_answered", unresolved },
+  }] : [] }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo escuchando.", "next");
+  await table.until(({ turn }) => turn === 3);
+  const [owed] = table.seen[1].owedReplies ?? [];
+  assert.equal(owed?.span, question);
+  assert.ok(owed.heard?.some((line) => /pestillo/u.test(line) && line !== unresolved), JSON.stringify(owed.heard));
+  assert.ok(owed.heard?.includes(unresolved));
+});
+
 test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
   const publicQuestion = "¿Qué dice el cartel?";
   const privateQuestion = "¿Qué explica la carta?";
