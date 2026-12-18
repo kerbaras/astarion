@@ -1,4 +1,4 @@
-import { commit } from "@astarion/engine";
+import { agentEffectSchema, commit, propose } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection } from "@astarion/engine";
 import { d20Ruleset, DIFFICULTIES, difficultyIdSchema, rangoForLevel, skillIdSchema, statIdSchema } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, SkillId, StatId } from "@astarion/engine/rulesets/d20";
@@ -114,7 +114,8 @@ const previewArgs = z.strictObject({
 /** The Rulekeeper as a consultant: cited rule answers and rulings, no dry runs. */
 export const RULEKEEPER_CONSULT_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
 - rules_lookup cita el manual (docs/v2/rules.md), hechizos, objetos y criaturas del kit, y las pruebas autorizadas de la escena. Ante una pregunta de reglas, consultalo y, si la respuesta no es sobre la propia ficha, agregá al intent query un ruleAnswer: text en castellano rioplatense, sustentado solo por lo citado, y citations con los id de entradas rule, spell o item del manual. Las criaturas del kit y las pruebas de la escena son solo para vos: no las cites ante los jugadores. Sin cita no hay respuesta.
-- rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.`;
+- rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.
+- apply valida un efecto temporal sin escribir canon. Si devuelve proposal, copiala a tableActions.applyEffects para confirmarlo; no lo des por hecho hasta el commit.`;
 
 export const RULEKEEPER_ADDENDUM = `${RULEKEEPER_CONSULT_ADDENDUM}
 - rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
@@ -127,6 +128,20 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
     withModelRole("rulekeeper", () => observeTool({ id: `rulekeeper-${name}-${request.turn}`, name: `rulekeeper.${name}`, args }, run));
   const invalid = (error: z.ZodError) => ({ error: z.prettifyError(error) });
   return [
+    {
+      tool: { name: "apply", description: "Propone un efecto temporal sobre un objetivo del canon, por minutos de juego.", parameters: jsonSchema(agentEffectSchema) },
+      execute: (args) => traced("apply", args, () => {
+        const parsed = agentEffectSchema.safeParse(args);
+        if (!parsed.success) return invalid(parsed.error);
+        try {
+          propose(request.events, { type: "apply_effect", ...parsed.data }, { sessionId, actor: "dm" }, d20Ruleset);
+          return { proposal: parsed.data };
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          return { error: error.message };
+        }
+      }),
+    },
     {
       tool: { name: "rules_lookup", description: "Busca en el manual de reglas, hechizos, objetos, criaturas y pruebas de la escena.", parameters: jsonSchema(lookupArgs) },
       execute: (args) => traced("lookup", args, () => {

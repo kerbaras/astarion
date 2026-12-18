@@ -17,7 +17,7 @@ import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech, reviewProse } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { ProviderRejection } from "./providers.js";
-import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -526,7 +526,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
       const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
       const invented = entry.kind === "invention" && event.type === "table_result_revealed"
-        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
+        ? [...world!.tables.effects.values()].find((effect) => "rollSeq" in effect && effect.rollSeq === rollSeq)?.effect.text : undefined;
       const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
         : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
       return told ? beat(told, { confirmedResult: told }) : undefined;
@@ -535,9 +535,17 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "effect_ended": {
       const effect = event.type === "effect_applied" ? world?.tables.effects.get(`effect-${event.seq}`)
         : world?.tables.effects.get(event.payload.effectId);
-      const roll = effect && world?.tables.rolls.get(effect.rollSeq);
-      if (!effect || !roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      if (!effect) return undefined;
       const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
+      if ("source" in effect) {
+        const applied = stateAt(state, events, effect.appliedSeq);
+        const atEvent = stateAt(state, events, event.seq);
+        if (!agentEffectTargetIsPublic(applied, sessionId, effect) || !agentEffectTargetIsPublic(atEvent, sessionId, effect)
+          || !tableKnowledge(atEvent, sessionId).isPublicTranscriptText(fact)) return undefined;
+      } else {
+        const roll = world?.tables.rolls.get(effect.rollSeq);
+        if (!roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      }
       return beat(fact, { confirmedResult: fact });
     }
     case "location_scene_changed": {

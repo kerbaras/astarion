@@ -40,7 +40,7 @@ export type PlanExecutionResult = {
   heldDeclarations?: HeldDeclaration[];
   /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
   sceneChangeRejections?: SceneChangeRejection[];
-  /** Table rolls, reveals, inventions, effect ends or time the engine refused, with its reason. */
+  /** Table rolls, reveals, effect proposals, effect ends or time the engine refused, with its reason. */
   tableRejections?: TableActionRejection[];
 };
 
@@ -696,7 +696,7 @@ export function executeTurnPlan(
       return undefined;
     }
   };
-  const { rolls = [], reveals = [], inventions = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  const { rolls = [], reveals = [], inventions = [], applyEffects = [], endEffects = [], passTime } = plan.tableActions ?? {};
   if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
@@ -708,6 +708,9 @@ export function executeTurnPlan(
   }
   for (const [index, { rollSeq, effect }] of inventions.entries()) {
     tableAction("inventions", { type: "apply_invented_effect", rollSeq, effect }, `invention:${index}`);
+  }
+  for (const [index, effect] of applyEffects.entries()) {
+    tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
   for (const [index, { effectId, reason }] of endEffects.entries()) {
     tableAction("endEffects", { type: "end_effect", effectId, reason }, `end-effect:${index}`);
