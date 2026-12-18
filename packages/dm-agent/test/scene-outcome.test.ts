@@ -480,7 +480,7 @@ test("a callout keeps the player's delivery and a reply owed to a hero is not pu
   store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Ana Vidal") }, ctx);
   const shared = buildSceneOutcome({ events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId,
     execution, delivered: [] });
-  assert.ok(shared.beats.some(({ fact }) => fact === `Ana Robles, ${answer}`),
+  assert.ok(shared.beats.some(({ fact }) => fact === `Ana Robles${answer.slice("Ana".length)}`),
     shared.beats.map(({ fact }) => fact).join(" | "));
   const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
   assert.ok(narration.text.includes(`Bea le dice a Ana Robles: «${teasing}»`), narration.text);

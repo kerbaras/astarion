@@ -2625,6 +2625,7 @@ function namesHero(text: string, name: string, publicNames: readonly string[]): 
 
 function addressing(name: string, text: string, properNames: readonly string[]): string {
   const first = text.match(/^\p{L}+/u)?.[0] ?? "";
+  if (name.split(/\s+/u).includes(first)) return name + text.slice(first.length);
   const proper = properNames.some((known) => known.split(/\s+/u).includes(first));
   return `${name}, ${proper ? text : text[0].toLowerCase() + text.slice(1)}`;
 }
