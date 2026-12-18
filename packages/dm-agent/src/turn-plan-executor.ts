@@ -292,7 +292,6 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
     case "roll_cancelled":
       return false;
     case "clue_handed_off":
-    case "body_looted":
     case "feature_transitioned":
       return !explicitAct;
     case "npc_utterance": {
@@ -1514,12 +1513,6 @@ function adjudicateIntent(
         const clueIds = !taking ? [...world.clues.keys()] : intent.clueId ? [intent.clueId] : namedLoot ? [] : [...world.clues.keys()];
         const eventSeqs: number[] = [];
         const names: string[] = [];
-        if (taking && lootReceipt) eventSeqs.push(lootReceipt.seq);
-        else if (taking && !intent.clueId && loot.length) {
-          eventSeqs.push(recordIdempotent({
-            type: "loot_body", sceneId: scene.id, npcId: body.id, playerId: actor.id, cause: { sourceId: actor.id },
-          }, intent.id, lootKey).seq);
-        }
         for (const clueId of clueIds) {
           const key = `recover-${clueId}`;
           const previous = taking ? recordIdempotent.previous(intent.id, key) : undefined;
@@ -1537,6 +1530,12 @@ function adjudicateIntent(
             }, intent.id, key);
             eventSeqs.push(event.seq);
           }
+        }
+        if (taking && lootReceipt) eventSeqs.push(lootReceipt.seq);
+        else if (taking && !intent.clueId && loot.length) {
+          eventSeqs.push(recordIdempotent({
+            type: "loot_body", sceneId: scene.id, npcId: body.id, playerId: actor.id, cause: { sourceId: actor.id },
+          }, intent.id, lootKey).seq);
         }
         if (!taking) names.push(...loot.map(lootLabel));
         if (taking && intent.clueId && !eventSeqs.length) {
