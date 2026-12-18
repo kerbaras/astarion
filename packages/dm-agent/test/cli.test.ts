@@ -330,8 +330,8 @@ test("host validates both capped models before creating a spend ledger", (t) => 
   for (const [args, error] of [
     [["--provider", "gemini"], /requiere modelos oficiales de OpenAI/],
     [["--narrator-provider", "gemini", "--narrator-model", "gemini-test"], /requiere modelos oficiales de OpenAI/],
-    [["--provider", "openai", "--model", "unpriced-model"], /No priority rate for unpriced-model/],
-    [["--provider", "openai", "--model", "unpriced-model", "--service-tier", "default"], /No standard rate for unpriced-model/],
+    [["--provider", "openai", "--model", "unpriced-model"], /No standard rate for unpriced-model/],
+    [["--provider", "openai", "--model", "unpriced-model", "--service-tier", "priority"], /No priority rate for unpriced-model/],
     [["--service-tier", "ultrafast"], /^Uso: pnpm dm/m],
   ] as const) {
     const dataDir = join(dir, "games");
