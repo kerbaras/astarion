@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoiceChannel } from "../sources/source";
 import { SpeechDetector } from "./callAudio";
-import workletUrl from "./callMic.worklet.js?url&no-inline";
 
 const CLIP_TYPES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
 const MIN_CLIP_MS = 400;
+const METER_RATE = 16_000;
 const NOT_HEARD = "No te escuchamos. Probá de nuevo más cerca del micrófono.";
 
 export function micProblem(cause: unknown): string {
@@ -17,42 +17,43 @@ export function micProblem(cause: unknown): string {
   return "No pudimos abrir el micrófono. Probá de nuevo.";
 }
 
-export type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number; meter: AudioContext; speech: SpeechDetector };
+export type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
 
-/** Records one held clip in memory and listens for speech in it; nothing leaves the device until the player lets go. */
+/** Records one held clip in memory; nothing leaves the device until the player lets go. */
 export async function startClip(): Promise<Clip> {
   if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder unavailable");
-  const meter = new AudioContext();
-  let stream: MediaStream | undefined;
-  try {
-    const resumed = meter.resume();
-    const streamRequest = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-      .then((opened) => (stream = opened));
-    const [opened] = await Promise.all([streamRequest, resumed, meter.audioWorklet.addModule(workletUrl)]);
-    const speech = new SpeechDetector(meter.sampleRate);
-    const mic = new AudioWorkletNode(meter, "call-mic", { numberOfOutputs: 0, channelCount: 1 });
-    mic.port.onmessage = ({ data }: MessageEvent<Float32Array>) => speech.push(data);
-    meter.createMediaStreamSource(opened).connect(mic);
-    const mimeType = CLIP_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
-    const recorder = new MediaRecorder(opened, mimeType ? { mimeType } : undefined);
-    const clip: Clip = { recorder, chunks: [], startedAt: performance.now(), meter, speech };
-    recorder.ondataavailable = (event) => event.data.size && clip.chunks.push(event.data);
-    recorder.start();
-    return clip;
-  } catch (cause) {
-    stream?.getTracks().forEach((track) => track.stop());
-    void meter.close().catch(() => undefined);
-    throw cause;
-  }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const mimeType = CLIP_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  const clip: Clip = { recorder, chunks: [], startedAt: performance.now() };
+  recorder.ondataavailable = (event) => event.data.size && clip.chunks.push(event.data);
+  recorder.start();
+  return clip;
 }
 
-async function stopClip({ recorder, chunks, startedAt, meter, speech }: Clip) {
+async function stopClip({ recorder, chunks, startedAt }: Clip) {
   const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
   recorder.stop();
   await stopped;
   recorder.stream.getTracks().forEach((track) => track.stop());
-  void meter.close().catch(() => undefined);
-  return { audio: new Blob(chunks, { type: recorder.mimeType }), duration: performance.now() - startedAt, heard: speech.heard };
+  return { audio: new Blob(chunks, { type: recorder.mimeType }), duration: performance.now() - startedAt };
+}
+
+/** Whether any channel of the clip has speech; a clip the browser cannot decode is left to speech-to-text. */
+async function heardSpeech(audio: Blob) {
+  let decoded: AudioBuffer;
+  try {
+    decoded = await new OfflineAudioContext(1, 1, METER_RATE).decodeAudioData(await audio.arrayBuffer());
+  } catch {
+    return true;
+  }
+  const frame = Math.round(decoded.sampleRate * 0.02);
+  return Array.from({ length: decoded.numberOfChannels }, (_, index) => {
+    const samples = decoded.getChannelData(index);
+    const speech = new SpeechDetector(decoded.sampleRate);
+    for (let at = 0; at < samples.length; at += frame) speech.push(samples.subarray(at, at + frame));
+    return speech.heard;
+  }).some(Boolean);
 }
 
 /**
@@ -64,9 +65,9 @@ export async function finishClip(
   transcribe: (audio: Blob) => Promise<string>,
   onTranscribing: () => void,
 ): Promise<{ text: string } | { problem: string }> {
-  const { audio, duration, heard } = await stopClip(clip);
+  const { audio, duration } = await stopClip(clip);
   if (duration < MIN_CLIP_MS || !audio.size) return { problem: "Mantené apretado el micrófono mientras hablás." };
-  if (!heard) return { problem: NOT_HEARD };
+  if (!(await heardSpeech(audio))) return { problem: NOT_HEARD };
   onTranscribing();
   const text = (await transcribe(audio)).trim();
   return text ? { text } : { problem: NOT_HEARD };

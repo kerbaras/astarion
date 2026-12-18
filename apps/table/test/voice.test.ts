@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finishClip, startClip } from "../src/hooks/useVoice";
 
-const sampleRate = 48_000;
+const sampleRate = 16_000;
 const frameLength = sampleRate / 50;
 const invented = "¿Puedo investigar la biblioteca?";
 
-const mics: { port: { onmessage: ((event: { data: Float32Array }) => void) | null } }[] = [];
+/** What the mic picked up during the hold, per channel; the fake decoder returns it for the recorded clip. */
+let channels: number[][] = [];
+let decodable = true;
 let now = 0;
 
 class FakeRecorder extends EventTarget {
@@ -23,50 +25,48 @@ class FakeRecorder extends EventTarget {
   }
 }
 
-class FakeAudioContext {
-  readonly sampleRate = sampleRate;
-  readonly audioWorklet = { addModule: async () => undefined };
-  resume = async () => undefined;
-  close = async () => undefined;
-  createMediaStreamSource() {
-    return { connect: () => undefined };
-  }
-}
-
-class FakeWorkletNode {
-  readonly port = { onmessage: null, close: () => undefined };
-  constructor() {
-    mics.push(this);
+class FakeOfflineAudioContext {
+  constructor(_channels: number, _length: number, readonly sampleRate: number) {}
+  async decodeAudioData() {
+    if (!decodable) throw new DOMException("Unable to decode audio data", "EncodingError");
+    return {
+      sampleRate: this.sampleRate,
+      numberOfChannels: channels.length,
+      getChannelData: (index: number) => Float32Array.from(channels[index]),
+    };
   }
 }
 
 /** What the mic hears while the button is held: 20 ms frames at `level` (peak amplitude, 0 for digital silence). */
-function hear(ms: number, level: number) {
+function hear(ms: number, level: number, ...others: number[]) {
   for (let elapsed = 0; elapsed < ms; elapsed += 20) {
-    const frame = Float32Array.from({ length: frameLength }, (_, index) => level * Math.sin(index / 6) * (0.6 + 0.4 * Math.random()));
-    mics.forEach((mic) => mic.port.onmessage?.({ data: frame }));
+    [level, ...others].forEach((peak, channel) => {
+      for (let index = 0; index < frameLength; index++) {
+        (channels[channel] ??= []).push(peak * Math.sin(index / 6) * (0.6 + 0.4 * Math.random()));
+      }
+    });
     now += 20;
   }
 }
 
 /** Holds push-to-talk through `sounds`, lets go, and reports whether the clip reached speech-to-text. */
-async function hold(...sounds: [ms: number, level: number][]) {
+async function hold(...sounds: [ms: number, ...levels: number[]][]) {
   const transcribe = vi.fn(async () => invented);
   const clip = await startClip();
-  sounds.forEach(([ms, level]) => hear(ms, level));
+  sounds.forEach(([ms, ...levels]) => hear(ms, ...(levels as [number])));
   const result = await finishClip(clip, transcribe, () => undefined);
   return { uploaded: transcribe.mock.calls.length > 0, result };
 }
 
 beforeEach(() => {
-  mics.length = 0;
+  channels = [];
+  decodable = true;
   now = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const track = { stop: () => undefined };
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
   vi.stubGlobal("MediaRecorder", FakeRecorder);
-  vi.stubGlobal("AudioContext", FakeAudioContext);
-  vi.stubGlobal("AudioWorkletNode", FakeWorkletNode);
+  vi.stubGlobal("OfflineAudioContext", FakeOfflineAudioContext);
 });
 
 afterEach(() => {
@@ -93,6 +93,17 @@ describe("push-to-talk", () => {
     const { uploaded, result } = await hold(...sounds);
     expect(uploaded).toBe(true);
     expect(result).toEqual({ text: invented });
+  });
+
+  it("hears speech on either channel of a stereo mic", async () => {
+    const { uploaded } = await hold([300, 0, 0], [800, 0, 0.15], [300, 0, 0]);
+    expect(uploaded).toBe(true);
+  });
+
+  it("leaves a clip the browser cannot decode to speech-to-text", async () => {
+    decodable = false;
+    const { uploaded } = await hold([1_000, 0]);
+    expect(uploaded).toBe(true);
   });
 
   it("still asks for a longer hold before checking for speech", async () => {
