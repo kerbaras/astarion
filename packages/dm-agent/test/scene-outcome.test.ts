@@ -3618,9 +3618,9 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   assert.equal(state().phase, "waiting");
   assert.equal(state().turn, 2);
   assert.equal(calls, 3);
-  assert.equal(narrationCalls, 0);
+  assert.equal(narrationCalls, 1);
   assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm"
-    && /Ana: «Enciendo el farol»\. Bea: «Miro la puerta»\. No llegué a resolverlo/.test(text)));
+    && /Ana y Bea, no llegué a resolver lo que plantearon\. ¿Me lo cuentan de otra forma\?$/.test(text)));
   const [failure] = audit.filter(({ event }) => event === "turn_error");
   assert.equal(failure?.recovered, true);
   assert.match(String(failure?.error), /TurnPlan válido/);
@@ -3642,11 +3642,17 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   }
 });
 
-test("a planner failure acknowledges what each seat said without planner text", async (t) => {
+async function plannerFailureReply(t: TestContext, held: (input: string) => string) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-plan-held-"));
   const path = join(dir, "game.sqlite");
+  const heldInputs: string[] = [];
   const model: DmModel = {
-    async generate(_system, _messages, tools) {
+    async generate(system, messages, tools) {
+      if (!tools.length && system.includes("no llegaste a resolver")) {
+        const input = (messages[0] as { text: string }).text;
+        heldInputs.push(input);
+        return { text: held(input) };
+      }
       if (!tools.length) throw new Error("Narrator offline");
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: "una puerta secreta", npcId: "nadie" }],
@@ -3663,17 +3669,45 @@ test("a planner failure acknowledges what each seat said without planner text", 
   const ana = game.join("Ana", "guerrero");
   const bea = game.join("Bea", "mago");
   const cata = game.join("Cata", "guerrero");
-  game.submit(ana.token, 1, "¿Qué hay adentro de la excavación?");
-  game.submit(bea.token, 1, "Le pregunto a la guardia quién cavó el túnel.");
-  game.submit(cata.token, 1, "Miro si hay huellas frescas en el barro.");
+  game.submit(ana.token, 1, "Me acerco a la reja y le pongo una mano encima. ¿Qué hay adentro del dique?");
+  game.submit(bea.token, 1, "Le pregunto al guardia quién abrió el túnel.");
+  game.submit(cata.token, 1, "Me agacho y miro si hay huellas frescas hacia la Sala de cadenas.");
   const state = () => game.state(0, 0, 0, null);
   for (let i = 0; i < 200 && state().turn === 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(state().turn, 2);
-  const held = state().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").map(({ text }) => text).join(" ");
-  assert.match(held, /Ana[^«]*«¿Qué hay adentro de la excavación\?»/);
-  assert.match(held, /Bea[^«]*«Le pregunto a la guardia quién cavó el túnel\.?»/);
-  assert.match(held, /Cata[^«]*«Miro si hay huellas frescas en el barro\.?»/);
-  assert.doesNotMatch(held, /Me quedó algo pendiente|puerta secreta|TurnPlan|intent|span|nadie/i);
+  const text = state().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").at(-1)?.text ?? "";
+  assert.doesNotMatch(text, /Me quedó algo pendiente|puerta secreta|TurnPlan|intent|span|nadie|Sala de cadenas|«/i);
+  assert.equal(text.match(/\?/g)?.length, 1);
+  assert.match(text, /\?$/);
+  return { text, heldInputs };
+}
+
+test("a planner failure restates each seat's ask in the DM's words with one question", async (t) => {
+  const { text, heldInputs } = await plannerFailureReply(t, () => JSON.stringify({
+    lines: [
+      { seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
+      { seat: "hero_2", text: "Bea, querés que el guardia te diga quién abrió el túnel" },
+      { seat: "hero_3", text: "Cata, buscás rastros frescos por donde siguió alguien" },
+    ],
+    question: "¿Me lo cuentan de otra forma?",
+  }));
+  assert.equal(heldInputs.length, 1);
+  assert.doesNotMatch(heldInputs[0], /Sala de cadenas|puerta secreta|nadie/);
+  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés que el guardia te diga quién abrió el túnel\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
+});
+
+test("a planner failure falls back to naming the seats when the restatement leaks or quotes", async (t) => {
+  for (const reply of [
+    { seat: "hero_3", text: "Cata, querés ir a la Sala de cadenas" },
+    { seat: "hero_3", text: "Cata, dijiste «me agacho y miro si hay huellas frescas»" },
+  ]) {
+    const { text } = await plannerFailureReply(t, () => JSON.stringify({
+      lines: [{ seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
+        { seat: "hero_2", text: "Bea, querés hablar con el guardia" }, reply],
+      question: "¿Me lo cuentan de otra forma?",
+    }));
+    assert.match(text, /Ana, Bea y Cata, no llegué a resolver lo que plantearon\. ¿Me lo cuentan de otra forma\?$/);
+  }
 });
 
 test("a downed hero cannot send a free-flow action outside combat", (t) => {
