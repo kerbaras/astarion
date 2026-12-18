@@ -893,7 +893,7 @@ export function buildPlanContext(
       const skill = JOB_SKILLS[id];
       return skill ? [{ id, name: skill.name, mpCost: skill.mpCost }] : [];
     }) : [],
-    coins: state.party.get(hero.id)?.inventory.get("coins") ?? 0,
+    coins: (state.party.get(hero.id)?.inventory.get("coins") ?? 0) + ("caido" in hero ? hero.inventory.coins : 0),
     consumables: "caido" in hero ? Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
       .map(([id, qty]) => ({ id, qty })) : [],
     trainedSkills: "caido" in hero ? hero.trainedSkills : [],

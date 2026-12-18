@@ -1730,11 +1730,18 @@ function adjudicateIntent(
             `no encuentra eso entre lo que vende ${seller}`) };
         }
         const quantity = intent.quantity ?? 1;
-        const coins = state.party.get(intent.actor)?.inventory.get("coins") ?? 0;
+        const buyer = sheets.get(intent.actor);
+        const pocket = state.party.get(intent.actor)?.inventory.get("coins") ?? 0;
+        const coins = pocket + (buyer?.inventory.coins ?? 0);
         const previous = recordIdempotent.previous(intent.id, "buy");
         if (!previous && coins < ware.price * quantity) {
           return { result: reject(intent, "missing_item", "No alcanzan las monedas.", state, sessionId,
             `no puede pagar ${quantity > 1 ? `${quantity} × ${ware.name}` : ware.name}: cuesta ${ware.price * quantity} po y tiene ${coins} po`) };
+        }
+        if (!previous && buyer && pocket < ware.price * quantity) {
+          recordIdempotent({ type: "set_inventory", playerId: intent.actor, itemId: "coins", quantity: coins }, intent.id, "buy-purse");
+          recordIdempotent({ type: "set_sheet", playerId: intent.actor,
+            sheet: { ...buyer, inventory: { ...buyer.inventory, coins: 0 } } }, intent.id, "buy-sheet");
         }
         const event = previous ?? recordIdempotent({ type: "buy_ware", sceneId: scene.id, npcId: npc.id, playerId: intent.actor,
           wareId: ware.id, quantity, cause: { sourceId: intent.actor } }, intent.id, "buy");
