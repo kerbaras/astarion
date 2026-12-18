@@ -2617,7 +2617,7 @@ function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: S
   return { ...outcome, beats: outcome.beats.map(({ fact, npcId: _npcId, answeredIntentIds: _answeredIntentIds, ...beat }) => beat.quote === undefined
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
       || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction || beat.rejectedAction ? beat : { fact, ...beat } : {
-    replyId: beat.ref, speaker: replySpeaker(beat),
+    replyId: beat.ref, speaker: replySpeaker(beat), voice: beat.npc?.voice, quote: beat.quote,
     addressees: beat.playerCallout ? [beat.playerCallout.target ?? "el grupo"] : beat.questionOutcome?.askers ?? beat.questions?.map(({ asker }) => asker),
     ...(beat.playerCallout && { playerCallout: true }),
     ...(beat.crossingQuote && { crossingQuote: true }),

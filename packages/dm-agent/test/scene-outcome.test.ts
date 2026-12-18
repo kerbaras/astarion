@@ -435,8 +435,9 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   const message = narrator.seen[0].messages[0];
   assert.equal(message.role, "user");
   const facts = JSON.parse(message.text);
-  assert.equal(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout").speaker, "Ana");
-  assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
+  assert.deepEqual(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout"),
+    { replyId: "r:shout", speaker: "Ana", quote: shout, addressees: ["Centinela"], playerCallout: true });
+  assert.equal(narrated.text.split(shout).length, 2);
 });
 
 for (const { actor, targetId, shout, loud, refusal, attribution } of [
@@ -771,7 +772,7 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
       const { beats } = JSON.parse(message.text);
       assert.equal(beats.length, 2);
       assert.equal(beats[0].actions.length, 2);
-      assert.ok(!message.text.includes(quote));
+      assert.equal(beats[1].quote, quote);
       return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
         segments: [{ kind: "narration", text: actions }, { kind: "reply", replyId: beats[1].replyId, lead }] }) };
     } },
@@ -1019,6 +1020,18 @@ test("delivery cues affect speech alone and don't bleed into adjacent speech or 
   assert.deepEqual(cued.speech?.filter(({ delivery }) => delivery), [
     { text: first.text, delivery: "sighs" },
     { text: outcome.beats[1].quote, npcId: outcome.beats[1].npcId, delivery: "whispers" },
+  ]);
+});
+
+test("the narrator reads each sealed line and its speaker's voice so it can cue the delivery", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, firstTurn);
+  const { model, seen } = narratorReturning(goodDraft(outcome));
+  await narrateSceneOutcome(model, outcome, []);
+  const facts = JSON.parse((seen[0].messages[0] as { text: string }).text) as { beats: Record<string, unknown>[] };
+  assert.deepEqual(facts.beats.filter(({ replyId }) => replyId).map(({ speaker, voice, quote }) => ({ speaker, voice, quote })), [
+    { speaker: "Herbolaria", voice: "Serena y susurrada; imágenes de savia.", quote: "Bajo el musgo hay un pestillo, tocalo despacio." },
+    { speaker: "Centinela", voice: "Seco y cortante; voseo breve.", quote: "En eso no puedo ceder." },
   ]);
 });
 
