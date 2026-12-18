@@ -76,7 +76,8 @@ function unheardTableTexts(state: Projection): string[] {
       default: return [];
     }
   }));
-  const invented = [...world.tables.effects.values()].filter(({ rollSeq }) => world.tables.rolls.get(rollSeq)?.revealedSeq === undefined)
+  const invented = [...world.tables.effects.values()]
+    .filter((effect) => "rollSeq" in effect && world.tables.rolls.get(effect.rollSeq)?.revealedSeq === undefined)
     .map(({ effect }) => effect.text);
   const hiddenEntities = [...world.atlas.entities.values()].flatMap(({ definition }) =>
     [definition.gmNotes, definition.hidden ? definition.description : undefined].filter((text): text is string => Boolean(text)));

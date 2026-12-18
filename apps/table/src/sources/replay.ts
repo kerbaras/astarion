@@ -1,3 +1,4 @@
+import { asHistory } from "../protocol/table";
 import type { PlayerIntent, Sheet, TableEvent } from "../protocol/table";
 import { PracticeDm } from "./practice-dm";
 import type { Recording } from "./recording";
@@ -48,7 +49,7 @@ export class ReplaySource implements TableSource {
   async connect(listener: SourceListener) {
     this.#listener = listener;
     const { events, liveFrom } = this.#recording;
-    for (const { event } of events.slice(0, liveFrom)) this.#emit(event);
+    for (const { event } of events.slice(0, liveFrom)) this.#emit(asHistory(event));
     listener.status("replay");
     this.#play(liveFrom);
   }

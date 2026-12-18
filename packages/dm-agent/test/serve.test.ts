@@ -14,6 +14,7 @@ import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
+import { createNarrationAudio } from "../src/narration-audio.js";
 import { createGameServer } from "../src/serve.js";
 import { maxAudioBytes } from "../src/speech.js";
 import { EvalStop } from "../src/request-budget.js";
@@ -141,6 +142,57 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("hosted feed stays plain while a cue selects Spanish v3 for the whole narration", async (t) => {
+  const text = "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda.";
+  const followup = "El viento se lleva el eco de sus pasos.";
+  const invitation = "¿Qué hacen ahora?";
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+        { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+      ] } }] };
+    },
+    narrator: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { beats } = JSON.parse(message.text) as { beats: unknown[] };
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation,
+        segments: beats.map((_, index) => index === 0
+          ? { kind: "narration", text, delivery: "whispers" } : { kind: "narration", text: followup }),
+      }) };
+    } },
+  };
+  const bodies: unknown[] = [];
+  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    return new Response("audio");
+  });
+  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+    { defaultRuntime: 2, narrationAudio, strictNarration: true });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  const entry = state.narration.at(-1);
+  assert.equal(entry.text, `${text} ${followup} ${invitation}`);
+  assert.equal(entry.speech, undefined);
+  assert.equal(entry.audioSegments, 2);
+  for (let segment = 0; segment < entry.audioSegments; segment++) {
+    const response = await fetch(base + game + `/narration-audio?cursor=${entry.cursor}&segment=${segment}`, {
+      headers: { authorization: `Bearer ${ana.token}` },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "audio");
+  }
+  assert.deepEqual(bodies, [
+    { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" },
+    { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" },
+  ]);
+});
 
 test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {
   const plans: { inputs: { seat: string; text: string }[] }[] = [];
@@ -3395,6 +3447,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
+  assert.deepEqual(answered.rollResults[0].dice, [{ count: 1, sides: 20, faces: [12], total: 12, mode: "normal" }]);
   assert.ok(answered.rollResults[0].seq > asked.rollCursor);
   assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),

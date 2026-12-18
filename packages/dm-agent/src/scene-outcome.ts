@@ -9,11 +9,12 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
+import { deliveryCues } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
-import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -522,7 +523,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
       const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
       const invented = entry.kind === "invention" && event.type === "table_result_revealed"
-        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
+        ? [...world!.tables.effects.values()].find((effect) => "rollSeq" in effect && effect.rollSeq === rollSeq)?.effect.text : undefined;
       const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
         : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
       return told ? beat(told, { confirmedResult: told }) : undefined;
@@ -531,9 +532,18 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "effect_ended": {
       const effect = event.type === "effect_applied" ? world?.tables.effects.get(`effect-${event.seq}`)
         : world?.tables.effects.get(event.payload.effectId);
-      const roll = effect && world?.tables.rolls.get(effect.rollSeq);
-      if (!effect || !roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      if (!effect) return undefined;
       const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
+      if ("source" in effect) {
+        if (mode === "recall") return undefined;
+        const applied = stateAt(state, events, effect.appliedSeq);
+        const atEvent = stateAt(state, events, event.seq);
+        if (!agentEffectTargetIsPublic(applied, sessionId, effect) || !agentEffectTargetIsPublic(atEvent, sessionId, effect)
+          || !tableKnowledge(atEvent, sessionId).isPublicTranscriptText(fact)) return undefined;
+      } else {
+        const roll = world?.tables.rolls.get(effect.rollSeq);
+        if (!roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      }
       return beat(fact, { confirmedResult: fact });
     }
     case "location_scene_changed": {
@@ -2277,9 +2287,10 @@ export function sessionRecap(_events: readonly CanonEvent[], state: Projection, 
 const maxNarrationLine = 600;
 export const maxDialogueLead = 90;
 const line = z.string().trim().min(1).max(maxNarrationLine);
+const delivery = z.enum(deliveryCues).optional();
 const segment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("narration"), text: line }),
-  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional() }),
+  z.strictObject({ kind: z.literal("narration"), text: line, delivery }),
+  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional(), delivery }),
 ]);
 export const narrationSchema = z.strictObject({
   ambience: z.strictObject({ motifId: z.string(), text: line }).nullable(),
@@ -2288,7 +2299,7 @@ export const narrationSchema = z.strictObject({
   invitation: line.nullable(),
 });
 type NarrationDraft = z.infer<typeof narrationSchema>;
-const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "ref", "callback", "invitation"]);
+const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "delivery", "ref", "callback", "invitation"]);
 const schemaProblems = (issues: z.ZodError["issues"]) => issues.map(({ path, code }) => {
   const field = path.map((part) => typeof part === "number" || narrationFields.has(String(part)) ? part : "?").join(".");
   return `${field || "draft"} (${code})`;
@@ -2465,6 +2476,11 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const allTexts = [draft.ambience?.text, ...draftTexts.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
+  if ([draft.ambience?.text, ...draft.segments.map((part, index) =>
+    part.kind === "reply" ? part.lead : outcome.beats[index]?.kind === "crossing" ? undefined : part.text),
+    callback?.settled ? undefined : draft.callback?.text, draft.invitation].some((text) => text && /\[[^\]\r\n]+\]/u.test(text))) {
+    problems.push("No escribas marcas entre corchetes en el texto; usá solo el campo delivery para la voz.");
+  }
   for (const text of allTexts) {
     if (/\bdesde donde est[aá]s\b/iu.test(text)) {
       problems.push("Narrá la perspectiva de la mesa o nombrá al personaje que observa.");
@@ -2587,17 +2603,17 @@ export function proseGateEvidence(outcome: SceneOutcome) {
 export function assembleNarration({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) {
   const prose: string[] = [];
   const speech: SpokenSegment[] = [];
-  const narrate = (text: string) => {
+  const narrate = (text: string, delivery?: SpokenSegment["delivery"]) => {
     prose.push(text);
     const last = speech.at(-1);
-    if (last && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
-    else speech.push({ text });
+    if (!delivery && last && !last.delivery && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
+    else speech.push({ text, ...(delivery && { delivery }) });
   };
   if (ambience) narrate(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     const beat = outcome.beats[i];
     if (part.kind === "narration") {
-      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text));
+      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text), part.delivery);
       continue;
     }
     if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
@@ -2606,7 +2622,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
     prose.push(beat.crossingQuote ? beat.fact : `«${beat.quote}»`);
     const quote = beat.quote!;
     const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(quote) ? quote + beat.crossingQuote.trailingPunctuation : quote;
-    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }) });
+    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }), ...(part.delivery && { delivery: part.delivery }) });
     if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) narrate(sentence(callback.text));

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, agentEffectSchema, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -274,6 +274,7 @@ export const tableActionsSchema = z.strictObject({
   })).max(4).optional(),
   reveals: z.array(z.strictObject({ rollSeq: z.int().positive() })).max(4).optional(),
   inventions: z.array(z.strictObject({ rollSeq: z.int().positive(), effect: tableEffectSchema })).max(2).optional(),
+  applyEffects: z.array(agentEffectSchema).max(4).optional(),
   endEffects: z.array(z.strictObject({ effectId: idSchema, reason: tableReason })).max(4).optional(),
   passTime: z.strictObject({ minutes: z.int().positive().max(7 * MINUTES_PER_DAY), reason: tableReason }).optional(),
 });
@@ -966,7 +967,7 @@ export function buildPlanContext(
   });
 
   const locations = world?.atlas.authored ? offscreenLocations(state, sessionId) : [];
-  const tables = world?.tables.tables.size ? tableView(state, sessionId) : undefined;
+  const tables = world ? tableView(state, sessionId) : undefined;
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
     scene: sceneContext,
@@ -1018,11 +1019,12 @@ function tableView(state: Projection, sessionId: string) {
         ...(entry.kind === "invention" && roll.inventedSeq === undefined && { needsInvention: true }),
       };
     }),
-    effects: activeEffects(state).map(({ id, effect, target, endsAtMinute }) => ({
-      effectId: id, name: effect.name, text: effect.text, target,
-      ...(endsAtMinute !== undefined && { minutesLeft: endsAtMinute - book.minute }),
-      ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
-    })),
+    effects: activeEffects(state).filter((effect) => !("sessionId" in effect) || effect.sessionId === sessionId)
+      .map(({ id, effect, target, endsAtMinute }) => ({
+        effectId: id, name: effect.name, text: effect.text, target,
+        ...(endsAtMinute !== undefined && { minutesLeft: endsAtMinute - book.minute }),
+        ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
+      })),
   };
 }
 

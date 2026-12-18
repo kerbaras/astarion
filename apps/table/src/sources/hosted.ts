@@ -127,15 +127,21 @@ function rollRequestNote(text: string, actor?: string) {
   };
 }
 
-export function hostedEvents(state: HostedState, from: Cursor, playerId: string): TableEvent[] {
+export function hostedEvents(state: HostedState, from: Cursor, playerId: string, snapshot = from.rollCursor === 0): TableEvent[] {
   const { actions, narration, rollResults, panels, turn, phase, deadline, turnOrder } = state;
   const events: TableEvent[] = [];
   let nextRoll = 0;
   let nextEntry = 0;
+  let rollIndex = 0;
   const appendRolls = (through: number) => {
     while (nextRoll < rollResults.length && rollResults[nextRoll].seq <= through) {
-      const { seq, text } = rollResults[nextRoll];
-      events.push({ kind: "table_note", id: `roll-${seq}-${nextRoll++}`, text });
+      const { seq, text, dice } = rollResults[nextRoll];
+      if (rollResults[nextRoll - 1]?.seq !== seq) rollIndex = 0;
+      const id = `roll-${seq}-${rollIndex++}`;
+      nextRoll++;
+      events.push(dice?.length
+        ? { kind: "roll_result", id, text, dice, ...(snapshot && { snapshot: true as const }) }
+        : { kind: "table_note", id, text });
     }
   };
   const appendNarration = (through: number) => {
@@ -237,7 +243,7 @@ export class HostedSource implements TableSource {
       try {
         const state = await this.api.state(this.seat.token, cursor, active.signal);
         if (active.signal.aborted) return;
-        for (const event of hostedEvents(state, cursor, this.seat.playerId)) {
+        for (const event of hostedEvents(state, cursor, this.seat.playerId, !connected)) {
           if (event.kind === "scene" || event.kind === "sheet" || event.kind === "seats") {
             const encoded = JSON.stringify(event);
             if (event.kind === "scene") { if (scene === encoded) continue; scene = encoded; }

@@ -955,6 +955,25 @@ test("a question to another hero is voiced in character without answering for th
   assert.ok(narration.text.includes(`Ana le pregunta a Bea: «${question}»`));
 });
 
+test("delivery cues affect speech alone and don't bleed into adjacent speech or sealed quotes", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, firstTurn);
+  const plain = goodDraft(outcome);
+  const draft = { ...plain, segments: plain.segments.map((part, index) => index === 0
+    ? { ...part, delivery: "sighs" } : index === 1 ? { ...part, delivery: "whispers" } : part) };
+  const [first, reply, ...rest] = draft.segments;
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, delivery: "custom" }, reply, ...rest] }).join(), /delivery/u);
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, text: `[whispers] ${first.text}` }, reply, ...rest] }).join(), /corchetes/u);
+  const original = await narrateSceneOutcome(narratorReturning(plain).model, outcome, []);
+  const cued = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(cued.fallback, false);
+  assert.equal(cued.text, original.text);
+  assert.deepEqual(cued.speech?.filter(({ delivery }) => delivery), [
+    { text: first.text, delivery: "sighs" },
+    { text: outcome.beats[1].quote, npcId: outcome.beats[1].npcId, delivery: "whispers" },
+  ]);
+});
+
 test("SceneOutcome holds committed gameplay and canonical dialogue in order, with voices and no hidden canon", (t) => {
   const { store, ctx } = setup(t);
   const { execution, outcome } = play(store, ctx, 1, firstTurn);
@@ -6203,6 +6222,7 @@ for (const [shape, crossing] of [
   ["dash attribution", "La guardiana levanta el rastrillo. —Dice ella—: «Pisen las tablas secas.»"],
   ["dash dialogue", "—Pisen las tablas secas —dice la guardiana. El grupo cruza por el puente."],
   ["repeated words", "La guardiana señala las tablas secas: «Las tablas secas». El grupo cruza por el puente."],
+  ["bracketed route text", "La guardiana señala el cartel [Paso libre]: «Pisen las tablas secas». El grupo cruza por el puente."],
 ]) {
   test(`an exact authored crossing with ${shape} passes without allowing new dialogue`, async (t) => {
     const campaign = kit();
