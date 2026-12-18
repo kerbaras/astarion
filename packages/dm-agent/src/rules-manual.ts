@@ -102,7 +102,7 @@ export function kitRuleEntries(state: Projection): RuleEntry[] {
     return {
       id: boss ? `creature.kit.${boss.id}` : `creature.npc.${npcId}`, kind: "creature",
       title: boss && !active ? `${name} (${boss.id})` : name, source,
-      aliases: [...(active ? [npcId] : !state.generatedWorld ? [npcId, name] : []), ...(boss ? [boss.id] : [])],
+      aliases: [...(active ? [npcId] : []), ...(boss ? [boss.id] : [])],
       text: [
         `${name} (${boss ? "jefe de " : ""}rango ${monster.rank}): ${monster.maxHp} PV, DEF ${monster.def}, ataque ${signed(monster.attackBonus)}, daño ${dice(monster.damageDice)} + ${monster.damageBonus}, ${monster.actionsPerRound} acciones por ronda, ${monster.xp} XP.`,
         ...monster.traits.map((trait) => `Rasgo: ${trait}.`),
@@ -113,11 +113,10 @@ export function kitRuleEntries(state: Projection): RuleEntry[] {
     };
   };
   return [
-    ...campaign.kit.npcs.flatMap(({ id, name }) => {
+    ...campaign.kit.npcs.map(({ id, name }) => {
       const boss = kitBossForNpc(campaign.kit.bosses, id, state.generatedWorld?.bossId);
-      if (boss && !state.generatedWorld) return [];
       if (boss) activeBosses.add(boss.id);
-      return [creature(id, name, boss, true)];
+      return creature(id, name, boss, true);
     }),
     ...campaign.kit.bosses.filter(({ id }) => !activeBosses.has(id))
       .map((boss) => creature(boss.npcId, names.get(boss.npcId) ?? boss.npcId, boss)),

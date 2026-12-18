@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { replay } from "@astarion/engine";
+import { propose, replay } from "@astarion/engine";
+import type { CanonEvent, Command } from "@astarion/engine";
 import { ARMORS, builtinPreset, CONSUMABLES, d20Ruleset, JOB_SKILLS, MONSTER_RANKS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { openEncounter } from "../src/combat-driver.js";
 import { createDefaultContextSystem, tableKnowledge, withRulekeeper } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTool } from "../src/context-system.js";
 import type { DmModel, Reply } from "../src/model.js";
@@ -37,7 +39,7 @@ function setupSceneGame(t: TestContext) {
     deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
   };
   store.record({ type: "set_sheet", playerId: "ana", sheet: ana }, init);
-  return { store, context: { sessionId, actor: "dm" } };
+  return { store, ana, context: { sessionId, actor: "dm" } };
 }
 
 function brainRequest(store: SqliteCanonLog): BrainContextRequest {
@@ -131,10 +133,6 @@ test("the lookup tool finds the active kit's NPC blocks, alternate boss variants
   const [queen] = await lookup("queen");
   assert.equal(queen.id, `creature.kit.${state.generatedWorld?.bossId}`);
   assert.deepEqual((await lookup("Reina Druida")).map(({ id }) => id), [queen.id]);
-  const beforeWorld = { ...state, generatedWorld: undefined };
-  assert.deepEqual(searchRules(ruleEntries(beforeWorld, sessionId), "Reina Druida").map(({ title }) => title), [
-    "Reina Druida (reina_guardiana)", "Reina Druida (reina_desconfiada)",
-  ]);
   for (const id of ["reina_guardiana", "reina_desconfiada"]) {
     const [variant] = await lookup(`creature.kit.${id}`);
     assert.equal(variant.id, `creature.kit.${id}`);
@@ -145,6 +143,40 @@ test("the lookup tool finds the active kit's NPC blocks, alternate boss variants
   assert.ok(prop.data && "holderNpcId" in prop.data && !("releases" in prop.data) && !("fact" in prop.data));
   for (const entry of [vigia, queen, prop]) assert.equal(citesPublicRules([entry.id]), false);
   assert.deepEqual(store.read(), events);
+});
+
+test("a replayed runtime-2 save looks up the same first boss variant that combat opens with", (t) => {
+  const { store, ana, context } = setupSceneGame(t);
+  const [run] = store.read();
+  assert.equal(run.type, "run_started");
+  assert.ok(run.payload.runtimeVersion === 3 && run.payload.topologyId);
+  const { checkOptions: _checkOptions, topologyId, ...payload } = run.payload;
+  const events: CanonEvent[] = [{ ...run, payload: { ...payload, runtimeVersion: 2, topologyId } }];
+  const read = () => replay(events, d20Ruleset);
+  const record = (command: Command) => {
+    const event = propose(events, command, context, d20Ruleset);
+    events.push(event);
+    return event;
+  };
+  const cause = { sourceId: "setup" };
+  record({ type: "enter_scene", sceneId: "crossroads", cause });
+  record({ type: "enter_scene", sceneId: "boveda_de_raices", routeId: "bajar_al_umbral", cause });
+  record({ type: "enter_scene", sceneId: "camara_del_portal", routeId: "irrupcion_forzada", cause });
+  record({ type: "set_sheet", playerId: ana.id, sheet: ana });
+  const state = read();
+  assert.equal(state.run.runtimeVersion, 2);
+  assert.equal(state.generatedWorld, undefined);
+  const entries = ruleEntries(state, sessionId);
+  const byId = searchRules(entries, "queen");
+  const byName = searchRules(entries, "Reina Druida");
+  assert.deepEqual(byId.map(({ id }) => id), ["creature.kit.reina_guardiana"]);
+  assert.deepEqual(byName, byId);
+  assert.equal(searchRules(entries, "reina_desconfiada")[0].title, "Reina Druida (reina_desconfiada)");
+  const [initiative] = openEncounter(read, sessionId, ["queen"], record);
+  assert.equal(initiative.type, "rule_resolved");
+  const { combatants } = initiative.payload.args as { combatants: { id: string; monster?: object }[] };
+  const { tactics: _tactics, ...monster } = byId[0].data as { tactics: unknown };
+  assert.deepEqual(combatants.find(({ id }) => id === "queen")?.monster, monster);
 });
 
 test("rules_ruling is traced under the rulekeeper role and keeps an authored check's stat and DC", async (t) => {
