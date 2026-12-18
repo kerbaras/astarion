@@ -356,6 +356,66 @@ for (const roll of ["success", "failure", "manual success"] as const) {
   });
 }
 
+function ledgerTable(t: TestContext, id: string) {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+  const ruleset = { id, version: "1.0.0" };
+  const table = systemTable(ruleset)!;
+  const store = new SqliteCanonLog(":memory:");
+  t.after(() => store.close());
+  const ctx = { sessionId: "table", actor: "dm" };
+  store.initialize({ ...kit, ruleset }, 2, ctx);
+  for (const [hero, name] of [["hero_1", "Ada"], ["hero_2", "Bea"]]) {
+    store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character", args: table.starter(hero, name, "asesino") }, ctx);
+    store.record({ type: "set_sheet", playerId: hero, sheet: { id: hero, name, job: "asesino" } }, ctx);
+  }
+  store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
+  const systemAction: { action: string; args: Record<string, JsonValue> } = id === "blades-in-the-dark"
+    ? { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } }
+    : id === "dnd5e" ? { action: "check", args: { skill: "sleight_of_hand", dc: 1 } }
+      : { action: "check", args: { attribute: "reflex", difficulty: 0 } };
+  const theft = "Saco el cuaderno de cuentas del atril.";
+  const plan = (actors: string[]) => ({
+    runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
+    inputs: actors.map((seat) => ({ seat, text: theft })),
+    intents: actors.map((actor) => ({ id: `steal_${actor}`, kind: "check" as const, actor, span: theft,
+      featureId: "window", transitionId: "take_ledger", systemAction })),
+  });
+  const rolledBy = () => store.read().flatMap((event) =>
+    event.type === "rule_resolved" && event.payload.action === systemAction.action ? [event.payload.args.actorId] : []);
+  return { store, ctx, plan, rolledBy };
+}
+
+for (const manualRolls of [false, true]) {
+  test(`Ink and Iron queues no second roll once the ledger is stolen${manualRolls ? " with manual dice" : ""}`, (t) => {
+    const { store, ctx, plan, rolledBy } = ledgerTable(t, "blades-in-the-dark");
+    const turn = plan(["hero_1", "hero_2"]);
+    let execution = executeTurnPlan(turn, store, ctx, { manualRolls });
+    if (manualRolls) {
+      assert.equal(execution.pendingRoll?.playerId, "hero_1");
+      execution = executeTurnPlan(turn, store, ctx, { manualRolls, existingResults: execution.results,
+        resumedRoll: { rollId: execution.pendingRoll.rollId, answer: { faces: [5, 1] } } });
+    }
+    assert.equal(execution.pendingRoll, undefined);
+    assert.equal(store.read().filter((event) => event.type === "feature_transitioned" && event.payload.transitionId === "take_ledger").length, 1);
+    assert.deepEqual(rolledBy(), ["hero_1"]);
+    assert.equal(execution.results.find(({ intentId }) => intentId === "steal_hero_2")?.rejection?.code, "already_resolved");
+  });
+}
+
+for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
+  test(`${id} rolls nothing for a transition that already happened`, (t) => {
+    const { store, ctx, plan, rolledBy } = ledgerTable(t, id);
+    store.record({ type: "transition_feature", sceneId: "printworks", featureId: "window", transitionId: "take_ledger",
+      cause: { sourceId: "hero_1" } }, ctx);
+    for (const manualRolls of [false, true]) {
+      const execution = executeTurnPlan(plan(["hero_2"]), store, ctx, { manualRolls });
+      assert.equal(execution.pendingRoll, undefined);
+      assert.equal(execution.results[0].rejection?.code, "already_resolved");
+    }
+    assert.deepEqual(rolledBy(), []);
+  });
+}
+
 for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
   test(`${id} conditional departure requires a successful system action`, async (t) => {
     for (const result of id === "blades-in-the-dark" ? ["failure", "success", "zero effect"] : ["failure", "success"]) {
