@@ -1,6 +1,8 @@
 /** What a seat is visibly doing in the composer before it sends anything. */
 export type SeatActivity = "typing" | "talking" | "idle";
 export type Composing = { playerId: string; kind: Exclude<SeatActivity, "idle"> };
+/** Whether a seat's voiced narration is playing, has caught up with the table, or is switched off. */
+export type NarrationListening = "playing" | "heard" | "off";
 
 export const tablePacing = {
   /** Quiet before the table's own rhythm is known (fewer than `minSamples` pauses). */
@@ -20,6 +22,12 @@ export const tablePacing = {
   talkingTtlMs: 20_000,
   /** No burst stays open longer than this, whoever is still composing. */
   hardCapMs: 20_000,
+  /** A "playing" heartbeat, or a fresh narration presumed playing for a listening seat, holds the burst this long. */
+  listeningTtlMs: 8_000,
+  /** Nobody waits on a narration longer than this, whoever is still listening. */
+  maxListeningMs: 60_000,
+  /** After a seat finishes hearing the narration, the burst gives it at least this long to start answering. */
+  heardQuietMs: 4_000,
   /** A message arriving while the Brain plans reopens the burst at most this many times per beat. */
   maxReplans: 2,
   /** Only this early in planning: later, restarting the Brain costs the beat more than the late message saves. */
@@ -35,6 +43,9 @@ type Burst = { startedAt: number; lastAt: number; seats: Set<string> };
 export class TablePacer {
   readonly #pauses: number[] = [];
   readonly #composing = new Map<string, { kind: Composing["kind"]; until: number }>();
+  readonly #listening = new Map<string, { state: NarrationListening; until: number; reportedAt: number }>();
+  #heardAt = -Infinity;
+  #narratedAt = -Infinity;
   #lastMessageAt?: number;
   #burst?: Burst;
 
@@ -56,6 +67,38 @@ export class TablePacer {
     else this.#composing.set(playerId, {
       kind: activity, until: at + (activity === "typing" ? tablePacing.typingTtlMs : tablePacing.talkingTtlMs),
     });
+  }
+
+  listening(playerId: string, state: NarrationListening, at: number) {
+    const prior = this.#listening.get(playerId);
+    if (state === "playing") {
+      this.#listening.set(playerId, { state, until: at + tablePacing.listeningTtlMs, reportedAt: at });
+      return;
+    }
+    if (prior?.state === "playing" && prior.until > at) this.#heardAt = Math.max(this.#heardAt, at);
+    this.#listening.set(playerId, { state, until: at, reportedAt: at });
+  }
+
+  /**
+   * A voiced narration reached the table: every seat with narration on that answered the previous one is presumed
+   * to be hearing it (a closed tab stops being waited on after one narration), and messages
+   * still waiting for the story only start their quiet once it lands, so nothing advances before the table hears it.
+   */
+  narrated(at: number) {
+    for (const seat of this.#listening.values()) {
+      if (seat.state === "off" || seat.reportedAt < this.#narratedAt) continue;
+      seat.state = "playing";
+      seat.until = Math.max(seat.until, at + tablePacing.listeningTtlMs);
+    }
+    this.#narratedAt = at;
+    if (!this.#burst) return;
+    this.#burst.startedAt = Math.max(this.#burst.startedAt, at);
+    this.#burst.lastAt = Math.max(this.#burst.lastAt, at);
+  }
+
+  /** Opens a burst nobody has spoken in yet, for a story beat that is ready to run once the table is. */
+  hold(at: number) {
+    this.#burst ??= { startedAt: at, lastAt: at, seats: new Set() };
   }
 
   /** The slow cycle took the burst; whatever arrives next starts a new one. */
@@ -91,8 +134,11 @@ export class TablePacer {
     const composing = this.composing(at);
     const spoken = new Set([...burst.seats, ...waiting]);
     const allSpoken = active.length > 0 && active.every((id) => spoken.has(id));
+    const heard = Math.min(burst.startedAt + tablePacing.maxListeningMs, Math.max(this.#heardAt,
+      ...[...this.#listening.values()].flatMap(({ state, until }) => state === "playing" && until > at ? [until] : [])));
+    const quietFrom = Math.max(burst.lastAt, heard);
     const quiet = allSpoken && !composing.length ? tablePacing.allSpokenQuietMs : this.quietMs();
-    const held = Math.max(burst.lastAt + quiet, ...composing.map(({ playerId }) => this.#composing.get(playerId)!.until));
-    return Math.min(held, burst.startedAt + tablePacing.hardCapMs);
+    const held = Math.max(quietFrom + (quietFrom > burst.lastAt ? Math.max(quiet, tablePacing.heardQuietMs) : quiet), ...composing.map(({ playerId }) => this.#composing.get(playerId)!.until));
+    return Math.min(held, Math.max(burst.startedAt, heard) + tablePacing.hardCapMs);
   }
 }
