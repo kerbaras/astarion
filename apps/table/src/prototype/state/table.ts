@@ -128,16 +128,21 @@ function replyTo(state: TableState): TableState {
   return enqueue({ ...state, replyIndex: state.replyIndex + 1 }, { paragraphs: reply });
 }
 
+/** A roll request stops being rollable once it is rolled or the scene moves on. */
+function resolveRequests(entries: Entry[]): Entry[] {
+  return entries.map((entry) => (entry.kind === "request" && !entry.resolved ? { ...entry, resolved: true } : entry));
+}
+
 export function reducer(state: TableState, action: Action): TableState {
   switch (action.type) {
     case "mode": {
       if (action.mode === state.mode) return state;
-      if (action.mode === "exploracion") return { ...state, mode: "exploracion", request: undefined, queue: [] };
+      if (action.mode === "exploracion") return { ...state, mode: "exploracion", request: undefined, queue: [], entries: resolveRequests(state.entries) };
       const fight = COMBAT_OPENING.map((entry) => ({ ...entry, id: `${entry.id}-${state.counter}` }));
       const [scene, opening] = fight;
       return {
         ...state, mode: "combate", round: 1, turn: 0, other: undefined, request: undefined, counter: state.counter + 1,
-        entries: [...state.entries, scene],
+        entries: [...resolveRequests(state.entries), scene],
         queue: [{ paragraphs: opening.kind === "narration" ? opening.paragraphs : [] }],
       };
     }
@@ -204,7 +209,7 @@ export function reducer(state: TableState, action: Action): TableState {
       const success = total >= request.dc;
       const roll: Entry = { id: id(state, "r"), kind: "roll", seatId: state.seatId, label: request.label, die: action.die, bonus: request.bonus, dc: request.dc, physical: action.physical };
       const outcome = ROLL_OUTCOMES[request.label] ?? ROLL_OUTCOMES.default;
-      const entries = state.entries.map((entry) => (entry.kind === "request" && !entry.resolved ? { ...entry, resolved: true } : entry));
+      const entries = resolveRequests(state.entries);
       return enqueue(
         { ...state, request: undefined, counter: state.counter + 1, entries: [...entries, roll] },
         { paragraphs: success ? outcome.success : outcome.failure, then: state.mode === "combate" ? "nextTurn" : undefined },
