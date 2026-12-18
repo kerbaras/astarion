@@ -51,7 +51,7 @@ function rejection(cause: HostedError): Extract<Receipt, { kind: "rejected" }> {
 export class HostedApi {
   readonly path: string;
 
-  constructor(gameId: string, private readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
+  constructor(gameId: string, readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
     this.path = `/games/${gameId}`;
   }
 
