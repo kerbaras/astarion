@@ -309,6 +309,43 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
   } finally { log.close(); }
 });
 
+for (const roll of ["success", "failure", "manual success"] as const) {
+  test(`Ink and Iron records the ledger theft after a ${roll} roll only if effective`, (t) => {
+    const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+    const store = new SqliteCanonLog(":memory:");
+    t.after(() => store.close());
+    const ctx = { sessionId: "table", actor: "dm" };
+    const actor = "hero_1";
+    const table = systemTable(kit.ruleset)!;
+    const failed = roll === "failure";
+    const manualRolls = roll === "manual success";
+    store.initialize(kit, failed ? 5 : 2, ctx);
+    store.record({ type: "resolve_rule", action: table.starterAction!, args: table.starter(actor, "Ada", "asesino") }, ctx);
+    store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
+    store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
+    const plan: Parameters<typeof executeTurnPlan>[0] = {
+      runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
+      inputs: [{ seat: actor, text: "Saco el cuaderno del atril y, si lo consigo, escapo al callejón." }],
+      intents: [
+        { id: "steal", kind: "check", actor, span: "Saco el cuaderno del atril", featureId: "ledger", transitionId: "take_ledger",
+          systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } } },
+        { id: "escape", kind: "travel", actor, span: "si lo consigo, escapo al callejón", routeId: "alley_route",
+          departureCondition: [{ kind: "act_completed", intentId: "steal" }] },
+      ],
+    };
+    const first = executeTurnPlan(plan, store, ctx, { manualRolls });
+    if (manualRolls) {
+      assert.ok(first.pendingRoll);
+      assert.ok(!store.read().some(({ type }) => type === "feature_transitioned"));
+      executeTurnPlan(plan, store, ctx, { manualRolls, existingResults: first.results,
+        resumedRoll: { rollId: first.pendingRoll.rollId, answer: { faces: [5, 1] } } });
+    }
+    const thefts = store.read().filter((event) => event.type === "feature_transitioned" && event.payload.transitionId === "take_ledger");
+    assert.equal(thefts.length, failed ? 0 : 1);
+    assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, failed ? "printworks" : "alley");
+  });
+}
+
 for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
   test(`${id} conditional departure requires a successful system action`, async (t) => {
     for (const result of id === "blades-in-the-dark" ? ["failure", "success", "zero effect"] : ["failure", "success"]) {

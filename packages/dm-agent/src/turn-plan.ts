@@ -2259,7 +2259,7 @@ export async function planTurn(
   const rulesInstructions = system
     ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
       `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId.${system.turn ? " El primer ataque a una criatura de escena abre el combate; no asumas que impactó." : ""}
-- ${system.instructions}\n`)
+- ${system.instructions}${system.actionSucceeded ? "\n- Si una prueba ya incluye realizar una transición disponible de un feature sin zone ni requiresCheck, poné featureId y transitionId en el mismo intent de la prueba. No agregues otro interact para hacer esa misma acción; el motor aplica la transición solo si la prueba logra su objetivo." : ""}\n`)
     : plannerInstructions;
   const instructions = (brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions) + (assets.length
     ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."

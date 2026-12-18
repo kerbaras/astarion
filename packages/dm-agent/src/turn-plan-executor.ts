@@ -674,7 +674,7 @@ export function executeTurnPlan(
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
       const intent = plan.intents.find(({ id }) => id === waiting.intentId);
-      if (intent) waiting.eventSeqs.push(...systemCheckDiscoveries(intent, resumedEvent, stateAfterAnswer,
+      if (intent) waiting.eventSeqs.push(...systemCheckEffects(intent, resumedEvent, stateAfterAnswer,
         context.sessionId, recordIdempotent).map(({ seq }) => seq));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), ruleset), context.sessionId);
@@ -1287,7 +1287,7 @@ function adjudicateIntent(
           status: "awaiting_roll", rollId: event.payload.rollId },
         pendingRollEvent: event,
       };
-      return { result: applied([event, ...systemCheckDiscoveries(intent, event, state, sessionId, recordIdempotent)],
+      return { result: applied([event, ...systemCheckEffects(intent, event, state, sessionId, recordIdempotent)],
         summarizeRuleOutcome(event, state)) };
     }
     if (intent.kind === "support") {
@@ -2335,25 +2335,45 @@ function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentRes
   };
 }
 
-function systemCheckDiscoveries(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
+function systemCheckEffects(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
   record: IntentRecorder): CanonEvent[] {
-  if (!intent.systemAction || event.type !== "rule_resolved" || event.payload.action !== "check") return [];
-  const { outcome } = event.payload;
-  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return [];
+  if (!intent.systemAction || event.type !== "rule_resolved") return [];
+  const { action, outcome } = event.payload;
+  const revealsClue = action === "check" && outcome && typeof outcome === "object" && "success" in outcome && outcome.success === true;
+  const canTransition = intent.featureId && intent.transitionId
+    && systemTable(state.run.ruleset)?.actionSucceeded?.(action, outcome) === true;
+  if (!revealsClue && !canTransition) return [];
   const { sceneWorld: world } = state;
   const scene = projectScene(state, sessionId);
   const featureId = intent.featureId ?? intent.targetId;
-  if (!world || !scene || !featureId || !scene.features.has(featureId)) return [];
-  return [...world.clues.entries()].flatMap(([clueId, clue]) => {
+  const feature = featureId && scene?.features.get(featureId);
+  if (!world || !scene || !featureId || !feature) return [];
+  const effects: CanonEvent[] = [];
+  if (canTransition && feature.zone === undefined) {
+    const transition = feature.transitions?.find(({ id }) => id === intent.transitionId);
+    const gated = transition && world.scenes.get(scene.id)?.definition.checks
+      ?.some((check) => isCheckSuccessTransition(check, featureId, transition.id));
+    if (transition && !gated) {
+      const key = "system-check-feature";
+      const previous = record.previous(intent.id, key);
+      if (previous) effects.push(previous);
+      else if (feature.state === transition.from) effects.push(record({ type: "transition_feature", sceneId: scene.id,
+        featureId, transitionId: transition.id, cause: { sourceId: intent.actor } }, intent.id, key));
+    }
+  }
+  if (!revealsClue) return effects;
+  for (const [clueId, clue] of world.clues) {
     if (!clue.definition.discoveries.some((route) => route.method === "inspect" && route.featureId === featureId
-      && route.topologyId === world.topology.id && route.sceneId === scene.id)) return [];
+      && route.topologyId === world.topology.id && route.sceneId === scene.id)) continue;
     const subKey = `system-check-clue-${clueId}`;
     const previous = record.previous(intent.id, subKey);
-    if (previous) return [previous];
-    if (clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) return [];
-    return [record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
-      recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey)];
-  });
+    if (previous) effects.push(previous);
+    else if (!clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) {
+      effects.push(record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
+        recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey));
+    }
+  }
+  return effects;
 }
 
 /**
