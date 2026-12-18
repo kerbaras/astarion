@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { actorName } from "../data/party";
 import { RECAP } from "../data/story";
 import { useReturnFocus } from "../hooks/useReturnFocus";
@@ -31,6 +31,15 @@ export function Mesa({ seatId }: { seatId: string }) {
     setAnnouncement(myTurn ? `Te toca, ${actorName(seatId)}. Ronda ${state.round}.` : "");
   }, [myTurn, state.round, seatId]);
 
+  // The ending replaces every open sheet, so none of them can close or take focus behind it.
+  // Focus returns to whatever opened the first of them.
+  const [endTrigger, setEndTrigger] = useState<HTMLElement>();
+  useLayoutEffect(() => {
+    if (!state.ended || stack.length === 0) return;
+    setEndTrigger(stack[0].trigger);
+    reset();
+  }, [state.ended, stack, reset]);
+
   const jumpTo = useCallback(
     (entryId: string) => {
       reset();
@@ -51,9 +60,9 @@ export function Mesa({ seatId }: { seatId: string }) {
           <VoiceDock clockRunning={clockRunning} />
         </div>
         <SheetHost stack={stack} currentScene={scene?.scene ?? 1} onJump={jumpTo} />
-        {state.ended ? (
+        {state.ended && stack.length === 0 ? (
           <Ending
-            trigger={stack[0]?.trigger}
+            trigger={endTrigger}
             onBack={() => {
               reset();
               dispatch({ type: "ended", on: false });
