@@ -1,11 +1,10 @@
 import { useId, useState } from "react";
-import { CHARACTERS } from "../data/characters";
 import { useTable } from "../state/context";
 import { rollSucceeds, type Request } from "../state/table";
 import { D20 } from "../ui/Glyphs";
 import { signed } from "./Personaje";
 
-type Result = { request: Request; die: number; physical: boolean };
+type Result = { request: Request; die: number; physical: boolean; earnsInspiration: boolean };
 
 /** Contextual dice: only exists while Ciro asks for a roll. Digital or your own physical d20. */
 export function Dados() {
@@ -18,7 +17,8 @@ export function Dados() {
   if (!request) return <p className="body muted">Ciro no pidió ninguna tirada. Los dados aparecen cuando hacen falta.</p>;
 
   const roll = (die: number, isPhysical: boolean) => {
-    setResult({ request, die, physical: isPhysical });
+    const earnsInspiration = !rollSucceeds(die, request.bonus, request.dc) && !state.inspiration;
+    setResult({ request, die, physical: isPhysical, earnsInspiration });
     dispatch({ type: "roll", die, physical: isPhysical });
   };
   const typed = Number(physical);
@@ -27,7 +27,7 @@ export function Dados() {
   if (result) {
     const total = result.die + request.bonus;
     const success = rollSucceeds(result.die, request.bonus, request.dc);
-    const note = result.die === 20 ? "20 natural: éxito sin importar la suma." : !success && !CHARACTERS[state.seatId].inspiration ? "Ganás Inspiración: gastala en otra tirada para tener Ventaja." : null;
+    const note = result.die === 20 ? "20 natural: éxito sin importar la suma." : result.earnsInspiration ? "Ganás Inspiración: gastala en otra tirada para tener Ventaja." : null;
     return (
       <div className="dice">
         <p className={`dice-total numeral numeral-xl ${success ? "is-success" : "is-failure"}`}>{total}</p>

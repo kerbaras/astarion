@@ -36,6 +36,8 @@ export type TableState = {
   other?: string;
   reconnecting: boolean;
   ended: boolean;
+  /** Inspiración tokens held: starts from the sheet, a failed roll earns one (hold at most one). */
+  inspiration: number;
   empty: boolean;
   lineIndex: number;
   replyIndex: number;
@@ -76,7 +78,7 @@ export function initialState(seatId: string): TableState {
   return {
     seatId, mode: "exploracion", round: 1, turn: 0, entries: STORY, queue: [], narration: "idle",
     voice: true, voiceError: false, mic: "ptt", muted: false, callSpeaking: false, ptt: "ready",
-    reconnecting: false, ended: false, empty: false, lineIndex: 0, replyIndex: 0, counter: 0,
+    reconnecting: false, ended: false, empty: false, inspiration: CHARACTERS[seatId].inspiration, lineIndex: 0, replyIndex: 0, counter: 0,
   };
 }
 
@@ -210,7 +212,7 @@ export function reducer(state: TableState, action: Action): TableState {
       const outcome = ROLL_OUTCOMES[request.label] ?? ROLL_OUTCOMES.default;
       const entries = resolveRequests(state.entries);
       return enqueue(
-        { ...state, request: undefined, counter: state.counter + 1, entries: [...entries, roll] },
+        { ...state, request: undefined, counter: state.counter + 1, entries: [...entries, roll], inspiration: success ? state.inspiration : Math.max(state.inspiration, 1) },
         { paragraphs: success ? outcome.success : outcome.failure, then: state.mode === "combate" ? "nextTurn" : undefined },
       );
     }

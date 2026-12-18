@@ -45,7 +45,7 @@ export function Personaje({ initialTab = "ficha" }: { initialTab?: PersonajeTab 
           <span className="numeral">{sheet.defense}</span>
           <span className="caption">Defensa</span>
         </span>
-        {sheet.inspiration ? (
+        {state.inspiration ? (
           <span className="inspiration-token">
             <Inspiracion size={20} />
             <span className="label">Inspiración</span>
