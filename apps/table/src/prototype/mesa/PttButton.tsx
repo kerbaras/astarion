@@ -44,6 +44,12 @@ export function PttButton() {
     origin.current = null;
     release();
   };
+  const onPointerCancel = () => {
+    origin.current = null;
+    if (!held) return;
+    dispatch({ type: "pttCancelling", on: true });
+    release();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if ((event.key === " " || event.key === "Enter") && !event.repeat) {
       event.preventDefault();
@@ -74,7 +80,7 @@ export function PttButton() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
         onContextMenu={(event) => event.preventDefault()}
