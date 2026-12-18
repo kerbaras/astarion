@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 import type { Dice } from "../../dice.js";
 import type { JsonValue, Ruleset, SystemContext } from "../../ruleset.js";
-import { applyDamage, d20, freshDeath, has, heal, incapacitated, maxHp, modifier, proficiency } from "./mechanics.js";
+import { applyDamage, conditionImmune, d20, freshDeath, has, heal, incapacitated, maxHp, modifier, proficiency } from "./mechanics.js";
 import { actions, SKILL_ABILITIES } from "./schemas.js";
 import type { Character } from "./schemas.js";
 
@@ -191,7 +191,7 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
     case "condition": {
       const { targetId, condition, operation } = actions.condition.parse(args);
       const actor = combatant(state, targetId);
-      const immune = operation === "apply" && actor.conditionImmunities.includes(condition);
+      const immune = operation === "apply" && conditionImmune(actor, condition);
       const conditions = immune ? actor.conditions : operation === "apply" ? [...new Set([...actor.conditions, condition])]
         : actor.conditions.filter((value) => value !== condition);
       return { kind: action, immune, updates: [{ ...actor, conditions }] };

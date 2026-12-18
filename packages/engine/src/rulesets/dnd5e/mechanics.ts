@@ -9,7 +9,13 @@ export const maxHp = (actor: Character) => actor.exhaustion >= 4 ? Math.max(1, M
 export const freshDeath = () => ({ successes: 0, failures: 0, stable: false, dead: false });
 
 export function has(actor: Character, ...conditions: Condition[]): boolean {
-  return conditions.some((condition) => actor.conditions.includes(condition) || (condition === "unconscious" && actor.hp === 0));
+  return conditions.some((condition) =>
+    (condition === "unconscious" && actor.hp === 0)
+    || (actor.conditions.includes(condition) && !(condition === "poisoned" && actor.conditions.includes("petrified"))));
+}
+
+export function conditionImmune(actor: Character, condition: Condition): boolean {
+  return actor.conditionImmunities.includes(condition) || (condition === "poisoned" && has(actor, "petrified"));
 }
 
 export function incapacitated(actor: Character): boolean {
@@ -35,9 +41,10 @@ export function applyDamage(actor: Character, components: Damage[], magical: boo
   for (const { type, amount } of components) groups.set(type, (groups.get(type) ?? 0) + amount);
   const applies = (entries: Character["resistances"], type: DamageType) =>
     entries.some((entry) => entry.type === type && !(entry.nonmagical && magical));
+  const petrified = has(actor, "petrified");
   const damage = Array.from(groups, ([type, raw]) => {
-    const immune = applies(actor.immunities, type);
-    const resistant = has(actor, "petrified") || applies(actor.resistances, type);
+    const immune = (petrified && type === "poison") || applies(actor.immunities, type);
+    const resistant = petrified || applies(actor.resistances, type);
     const vulnerable = applies(actor.vulnerabilities, type);
     return { type, raw, amount: immune ? 0 : (resistant ? Math.floor(raw / 2) : raw) * (vulnerable ? 2 : 1) };
   });

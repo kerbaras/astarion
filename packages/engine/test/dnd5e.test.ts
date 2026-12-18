@@ -141,6 +141,22 @@ test("the current 5e actor cannot act after leaving combat", (t) => {
   assert.throws(() => rule("cast_spell", { actorId: "ada", spellId: "light", level: 0 }), /no action available/);
 });
 
+test("petrification blocks poison damage and new poisoning, and suspends existing poison", (t) => {
+  const { ada, rule, actor } = game(t);
+  ada({ conditions: ["petrified"] });
+  const condition = (condition: string, operation: string) => rule("condition", { targetId: "ada", condition, operation });
+  rule("damage", { targetId: "ada", damage: [{ type: "poison", amount: 8 }, { type: "piercing", amount: 8 }] });
+  assert.equal(actor().hp, 16);
+  assert.equal((condition("poisoned", "apply") as { immune: boolean }).immune, true);
+  assert.deepEqual(actor().conditions, ["petrified"]);
+  condition("petrified", "remove");
+  condition("poisoned", "apply");
+  condition("petrified", "apply");
+  assert.equal(has(actor(), "poisoned"), false);
+  condition("petrified", "remove");
+  assert.equal(has(actor(), "poisoned"), true);
+});
+
 test("a scripted 5e encounter records a player's crit and exactly replays a mixed dice source", (t) => {
   const log = new SqliteCanonLog(":memory:");
   t.after(() => log.close());
