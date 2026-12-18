@@ -22,13 +22,14 @@ export const SCENES: Scene[] = [
 ];
 
 export const HANDOUTS: Handout[] = [
-  { id: "plano", title: "Plano del muelle", caption: "Dibujado por un pescador. Los pilotes marcados en azul no figuran en el original.", plate: "muelle" },
-  { id: "sello", title: "Sello de cera azul", caption: "Una campana con tres olas debajo.", plate: "sello" },
-  { id: "faro", title: "El faro de Salmuera", caption: "Apagado desde la noche en que sonó la campana.", plate: "faro" },
-  { id: "campana", title: "La campana", caption: "Bronce verde. Nadie la tocó, dicen todos.", plate: "campana" },
+  { id: "plano", title: "Plano del muelle", caption: "Dibujado por un pescador. Los pilotes marcados en azul no figuran en el original.", art: "muelle" },
+  { id: "sello", title: "Sello de cera azul", caption: "Una campana con tres olas debajo.", art: "sello" },
+  { id: "faro", title: "El faro de Salmuera", caption: "Apagado desde la noche en que sonó la campana.", art: "faro" },
+  { id: "campana", title: "La campana", caption: "Bronce verde. Nadie la tocó, dicen todos.", art: "campana" },
 ];
 
 export const STORY: Entry[] = [
+  { id: "m1", kind: "note", text: "Mesa: esto es un prototipo. La voz, el micrófono y el resto de la mesa están simulados." },
   { id: "s3", kind: "scene", scene: 3, title: "La casa del farero", ago: "hace 40 min", plate: "faro" },
   {
     id: "n1", kind: "narration", paragraphs: [
@@ -58,7 +59,8 @@ export const STORY: Entry[] = [
       { speaker: "Remo, el cuidador", text: "¿Quién baja a esta hora? El muelle está cerrado por orden del faro." },
     ],
   },
-  { id: "o1", kind: "ooc", text: "Ilse: offroll, ¿alguien anotó cómo se llamaba el cuidador?" },
+  { id: "p5", kind: "player", seatId: "ilse", text: "Offroll: ¿alguien anotó cómo se llamaba el cuidador?" },
+  { id: "m2", kind: "note", text: "Mesa: Kael volvió a la mesa." },
   { id: "p4", kind: "player", seatId: "kael", text: "Le muestro el sello azul que encontramos en la casa y le pregunto si lo conoce." },
   {
     id: "n5", kind: "narration", paragraphs: [

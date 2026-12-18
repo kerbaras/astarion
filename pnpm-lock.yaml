@@ -39,18 +39,9 @@ importers:
       '@astarion/engine':
         specifier: workspace:*
         version: link:../../packages/engine
-      '@fontsource-variable/atkinson-hyperlegible-next':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/fraunces':
-        specifier: ^5.3.2
-        version: 5.3.2
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.2
-      '@fontsource-variable/literata':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource/cormorant-garamond':
         specifier: ^5.3.0
         version: 5.3.1
@@ -144,17 +135,8 @@ packages:
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
 
-  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1':
-    resolution: {integrity: sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==}
-
-  '@fontsource-variable/fraunces@5.3.2':
-    resolution: {integrity: sha512-OGyiJOTaae2Wf6PO26LGuXTAgZTV11gb0vqs+F6xpmk5OkUvnCArlIT//2yV78XgYGvrgDPUJzC4Gq9jdso7DQ==}
-
   '@fontsource-variable/inter@5.3.2':
     resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
-
-  '@fontsource-variable/literata@5.3.1':
-    resolution: {integrity: sha512-7RoXGs8zRVm1XR8YIkRrc07hTm+63elDGzMLqBpxI4k99USlITpRBhAYUK7gpl/rNY1ZrMGAdHbi9yg7omPthA==}
 
   '@fontsource/cormorant-garamond@5.3.1':
     resolution: {integrity: sha512-p4s1hwOL1LRi3yttsa53gytDm1PwcBI7ImJ5K/IRtLOxajZCCaQKLsNPE6VBs4e2YL3WkB6vEMon5ocHqPeO6w==}
@@ -947,13 +929,7 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1': {}
-
-  '@fontsource-variable/fraunces@5.3.2': {}
-
   '@fontsource-variable/inter@5.3.2': {}
-
-  '@fontsource-variable/literata@5.3.1': {}
 
   '@fontsource/cormorant-garamond@5.3.1': {}
 

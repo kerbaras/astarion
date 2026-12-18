@@ -9,7 +9,12 @@ export type Mode = "exploracion" | "combate";
 export type Narration = "idle" | "thinking" | "speaking" | "paused";
 export type Ptt = "ready" | "recording" | "cancelling" | "transcribing";
 export type MicMode = "ptt" | "llamada";
-export type Request = { label: string; bonus: number; dc: number };
+export type Request = { label: string; command: string; why: string; bonus: number; dc: number };
+export type PersonajeTab = "ficha" | "grimorio" | "bolso";
+
+/** Ciro's reading speeds, cycled from the narrator strip. */
+export const SPEEDS = [1, 1.25, 1.5] as const;
+export type Speed = (typeof SPEEDS)[number];
 
 type Cue = { paragraphs: Paragraph[]; then?: "nextTurn" | { request: Request } };
 
@@ -23,13 +28,17 @@ export type TableState = {
   narration: Narration;
   /** The narration entry Ciro is reading and how far he got. */
   speaking?: { entryId: string; paragraph: number; then?: Cue["then"] };
+  speed: Speed;
   voice: boolean;
   voiceError: boolean;
+  /** Prototype state: the browser said no to the microphone. */
+  micDenied: boolean;
   mic: MicMode;
   muted: boolean;
   callSpeaking: boolean;
   ptt: Ptt;
-  undo?: string;
+  /** The line just sent, while it travels to the table (the dock shows «Enviado»). */
+  sending?: string;
   draft?: string;
   request?: Request;
   /** Someone else holding the floor in exploration. */
@@ -38,6 +47,8 @@ export type TableState = {
   ended: boolean;
   /** Inspiración tokens held: starts from the sheet, a failed roll earns one (hold at most one). */
   inspiration: number;
+  /** The Personaje tab you last opened, kept for the session. */
+  tab: PersonajeTab;
   empty: boolean;
   lineIndex: number;
   replyIndex: number;
@@ -52,14 +63,15 @@ export type Action =
   | { type: "pause" }
   | { type: "resume" }
   | { type: "skip" }
+  | { type: "speed" }
   | { type: "voice"; on: boolean }
   | { type: "voiceError"; on: boolean }
+  | { type: "micDenied"; on: boolean }
   | { type: "pttStart" }
   | { type: "pttCancelling"; on: boolean }
   | { type: "pttRelease" }
   | { type: "pttSend" }
   | { type: "send"; text: string }
-  | { type: "undo" }
   | { type: "settle" }
   | { type: "draft"; text?: string }
   | { type: "request"; request: Request }
@@ -72,13 +84,14 @@ export type Action =
   | { type: "other"; name?: string }
   | { type: "reconnecting"; on: boolean }
   | { type: "ended"; on: boolean }
+  | { type: "tab"; tab: PersonajeTab }
   | { type: "empty"; on: boolean };
 
 export function initialState(seatId: string): TableState {
   return {
-    seatId, mode: "exploracion", round: 1, turn: 0, entries: STORY, queue: [], narration: "idle",
-    voice: true, voiceError: false, mic: "ptt", muted: false, callSpeaking: false, ptt: "ready",
-    reconnecting: false, ended: false, empty: false, inspiration: CHARACTERS[seatId].inspiration, lineIndex: 0, replyIndex: 0, counter: 0,
+    seatId, mode: "exploracion", round: 1, turn: 0, entries: STORY, queue: [], narration: "idle", speed: 1,
+    voice: true, voiceError: false, micDenied: false, mic: "ptt", muted: false, callSpeaking: false, ptt: "ready",
+    reconnecting: false, ended: false, empty: false, inspiration: CHARACTERS[seatId].inspiration, tab: "ficha", lineIndex: 0, replyIndex: 0, counter: 0,
   };
 }
 
@@ -111,7 +124,7 @@ function finishCue(state: TableState, then: Cue["then"]): TableState {
   if (!then) return state;
   if (then === "nextTurn") return nextTurn(state);
   const request = then.request;
-  const entry: Entry = { id: id(state, "q"), kind: "request", seatId: state.seatId, label: request.label, bonus: request.bonus, dc: request.dc };
+  const entry: Entry = { id: id(state, "q"), kind: "request", seatId: state.seatId, ...request };
   return { ...state, counter: state.counter + 1, request, entries: [...state.entries, entry] };
 }
 
@@ -123,17 +136,16 @@ function nextTurn(state: TableState): TableState {
 function sendLine(state: TableState, text: string): TableState {
   const callout = state.mode === "combate" && !isMyTurn(state);
   const entry: Entry = { id: id(state, "p"), kind: "player", seatId: state.seatId, text, callout };
-  const next = { ...state, counter: state.counter + 1, entries: [...state.entries, entry], draft: undefined, ptt: "ready" as const, callSpeaking: false };
-  if (callout) return next;
-  return { ...next, undo: entry.id };
+  return { ...state, counter: state.counter + 1, entries: [...state.entries, entry], sending: entry.id, draft: undefined, ptt: "ready" as const, callSpeaking: false };
 }
 
-/** Ciro's answer to whatever the player just said, once the undo window closes. */
-function replyTo(state: TableState): TableState {
+/** Ciro's answer to whatever the player just said, once it reaches the table. A quick callout gets none. */
+function replyTo(state: TableState, sent?: Entry): TableState {
+  if (sent?.kind === "player" && sent.callout) return state;
   const sheet = CHARACTERS[state.seatId];
   if (isMyTurn(state)) {
-    const request = { label: "Ataque", bonus: sheet.attack.bonus, dc: 12 };
-    return enqueue(state, { paragraphs: [{ text: `Ciro mira la mesa. «A ver si te sale: tirá ${request.label}.»` }], then: { request } });
+    const request: Request = { label: "Ataque", command: "Tirá para atacar", why: "El ahogado está a tu alcance", bonus: sheet.attack.bonus, dc: 12 };
+    return enqueue(state, { paragraphs: [{ text: "Ciro mira la mesa. «A ver si te sale: tirá para atacar.»" }], then: { request } });
   }
   const reply = REPLIES[Math.min(state.replyIndex, REPLIES.length - 1)];
   return enqueue({ ...state, replyIndex: state.replyIndex + 1 }, { paragraphs: reply });
@@ -181,6 +193,8 @@ export function reducer(state: TableState, action: Action): TableState {
       return state.narration === "paused" ? { ...state, narration: "speaking" } : state;
     case "skip":
       return state.speaking ? finishCue({ ...state, narration: "idle", speaking: undefined }, state.speaking.then) : state;
+    case "speed":
+      return { ...state, speed: SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length] };
     case "voice": {
       const next = { ...state, voice: action.on };
       return action.on || !state.speaking ? next : finishCue({ ...next, narration: "idle", speaking: undefined }, state.speaking.then);
@@ -189,6 +203,8 @@ export function reducer(state: TableState, action: Action): TableState {
       const next = { ...state, voiceError: action.on };
       return !action.on || !state.speaking ? next : finishCue({ ...next, narration: "idle", speaking: undefined }, state.speaking.then);
     }
+    case "micDenied":
+      return { ...state, micDenied: action.on, ptt: "ready" };
     case "pttStart":
       return state.ptt === "ready" ? { ...state, ptt: "recording" } : state;
     case "pttCancelling":
@@ -205,10 +221,8 @@ export function reducer(state: TableState, action: Action): TableState {
     }
     case "send":
       return sendLine(state, action.text);
-    case "undo":
-      return state.undo ? { ...state, undo: undefined, entries: state.entries.filter((entry) => entry.id !== state.undo) } : state;
     case "settle":
-      return state.undo ? replyTo({ ...state, undo: undefined }) : state;
+      return state.sending ? replyTo({ ...state, sending: undefined }, state.entries.find((entry) => entry.id === state.sending)) : state;
     case "draft":
       return { ...state, draft: action.text };
     case "request":
@@ -247,14 +261,27 @@ export function reducer(state: TableState, action: Action): TableState {
       return { ...state, ended: action.on };
     case "empty":
       return { ...state, empty: action.on };
+    case "tab":
+      return { ...state, tab: action.tab };
   }
 }
 
 /** A natural 20 always succeeds, whatever the total (house rule). */
 export const rollSucceeds = (die: number, bonus: number, dc: number) => die === 20 || die + bonus >= dc;
 
-export const statRequest = (seatId: string, stat: keyof typeof STAT_NAMES, dc = 13): Request => ({
+export const statRequest = (seatId: string, stat: keyof typeof STAT_NAMES, why: string, dc = 13): Request => ({
   label: STAT_NAMES[stat],
+  command: `Tirá ${STAT_NAMES[stat]}`,
+  why,
   bonus: CHARACTERS[seatId].stats[stat],
   dc,
 });
+
+/** How a roll reads in the ledger: a word, never a colour. */
+export function rollOutcome(die: number, bonus: number, dc: number | undefined, label: string) {
+  if (dc === undefined) return undefined;
+  if (die === 20) return "Crítico";
+  const success = rollSucceeds(die, bonus, dc);
+  if (label === "Ataque") return success ? "Acierta" : "Falla";
+  return success ? "Logra" : "Falla";
+}

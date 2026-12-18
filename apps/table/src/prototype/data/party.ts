@@ -1,10 +1,10 @@
 import type { Enemy, Seat, StatId } from "./types";
 
 export const SEATS: Seat[] = [
-  { id: "brenna", name: "Brenna", job: "Asesina", level: 3, hue: "#D9A441" },
-  { id: "tomas", name: "Tomás", job: "Guerrero", level: 3, hue: "#6FB3D9", taken: true },
-  { id: "ilse", name: "Ilse", job: "Maga", level: 3, hue: "#B98EDB" },
-  { id: "kael", name: "Kael", job: "Sanador", level: 2, hue: "#8FBF6A", taken: true },
+  { id: "brenna", name: "Brenna", job: "Asesina", level: 3, seat: 1 },
+  { id: "tomas", name: "Tomás", job: "Guerrero", level: 3, seat: 2, taken: true },
+  { id: "ilse", name: "Ilse", job: "Maga", level: 3, seat: 3 },
+  { id: "kael", name: "Kael", job: "Sanador", level: 2, seat: 4, taken: true },
 ];
 
 export const ENEMIES: Enemy[] = [
@@ -21,11 +21,14 @@ export const actorName = (id: string) => seat(id)?.name ?? ENEMIES.find((enemy) 
 export const STAT_NAMES: Record<StatId, string> = { FUE: "Fuerza", AGI: "Agilidad", PER: "Percepción", VIT: "Vitalidad", INT: "Intelecto" };
 
 export const STAT_HELP: Record<StatId, string> = {
-  FUE: "Empujar, trepar, cargar y pegar con armas pesadas. Se suma a esos ataques y a su daño.",
-  AGI: "Esquivar, moverte sin ruido y apuntar. Se suma a ataques con armas ligeras o a distancia.",
+  FUE: "Empujar, trepar, cargar y pegar con armas pesadas.",
+  AGI: "Esquivar, moverte sin ruido y apuntar con armas ligeras o a distancia.",
   PER: "Notar lo escondido: huellas, trampas, una mentira, un ruido detrás de la puerta.",
   VIT: "Aguantar venenos, frío y cansancio. Te da más puntos de vida.",
-  INT: "Saber, investigar y hacer magia. Se suma a los ataques mágicos y a su daño.",
+  INT: "Saber, investigar y hacer magia.",
 };
 
 export const STAT_ORDER: StatId[] = ["FUE", "AGI", "PER", "VIT", "INT"];
+
+/** A trained skill adds two to its attribute. */
+export const TRAINED_BONUS = 2;

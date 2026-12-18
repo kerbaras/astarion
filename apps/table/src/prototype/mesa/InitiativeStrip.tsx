@@ -1,31 +1,47 @@
+import { useEffect, useRef } from "react";
 import { INITIATIVE, actorName } from "../data/party";
 import { useTable } from "../state/context";
-import { currentActor, nextActor } from "../state/table";
+import { isMyTurn } from "../state/table";
 import { Disc } from "../ui/Disc";
 import { Ribbon } from "../ui/Ribbon";
 
-/** Strict initiative: who acts, in order, with the ribbon on the current slot. */
+/** Strict initiative in place of the narrator strip: the ribbon over whoever acts, spent slots as rings. */
 export function InitiativeStrip() {
-  const { state } = useTable();
-  const current = currentActor(state);
-  const next = nextActor(state);
-  const summary = current === state.seatId ? "Te toca a vos" : `Turno de ${actorName(current)}${next === state.seatId ? " · después vos" : ""}`;
+  const { state, dispatch } = useTable();
+  const list = useRef<HTMLOListElement>(null);
+  const canPass = isMyTurn(state) && !state.request && !state.sending && state.ptt === "ready" && state.narration === "idle";
+
+  // Keep the acting slot in view when names are too wide for one screen, without moving the page.
+  useEffect(() => {
+    const strip = list.current;
+    const slot = strip?.children[state.turn] as HTMLElement | undefined;
+    if (!strip || !slot) return;
+    if (slot.offsetLeft < strip.scrollLeft || slot.offsetLeft + slot.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = slot.offsetLeft - strip.offsetLeft;
+  }, [state.turn]);
+
   return (
-    <nav className="initiative" aria-label="Orden de iniciativa">
-      <p className="initiative-summary label">{summary}</p>
-      <ol className="initiative-list">
+    <nav className="a-init initiative" aria-label={`Orden de iniciativa, ronda ${state.round}`}>
+      <ol ref={list} className="initiative-slots">
         {INITIATIVE.map((id, index) => {
-          const active = index === state.turn;
-          const mine = id === state.seatId;
+          const current = index === state.turn;
+          const spent = index < state.turn;
           return (
-            <li key={id} className={`initiative-slot${active ? " is-current" : ""}${mine ? " is-mine" : ""}`} aria-current={active ? "step" : undefined}>
-              {active ? <Ribbon className="initiative-ribbon" height={16} /> : <span className="initiative-ribbon-space" />}
-              <Disc seatId={id} size={36} />
-              <span className="caption">{mine ? "Vos" : actorName(id)}</span>
+            <li key={id} className={`a-init__slot${current ? " is-current" : ""}`} aria-current={current ? "step" : undefined}>
+              {current ? <Ribbon size="short" /> : null}
+              <Disc id={id} spent={spent} />
+              <span className="initiative-name">{id === state.seatId ? "Vos" : actorName(id)}</span>
+              {spent ? <span className="visually-hidden">, ya actuó</span> : null}
             </li>
           );
         })}
       </ol>
+      {canPass ? (
+        <div className="a-init__end">
+          <button type="button" className="a-btn a-btn--secondary a-btn--sm" onClick={() => dispatch({ type: "passTurn" })}>
+            Pasar
+          </button>
+        </div>
+      ) : null}
     </nav>
   );
 }

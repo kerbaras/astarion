@@ -5,7 +5,16 @@ const brenna: Character = {
   pronoun: "ella",
   hp: 18, maxHp: 24, mp: 4, maxMp: 8, defense: 14, rank: 2, xp: 40, nextXp: 100, inspiration: 1,
   stats: { FUE: 0, AGI: 3, PER: 2, VIT: 1, INT: 0 },
-  skills: ["Sigilo", "Cerraduras", "Engaño", "Acrobacias"],
+  skills: [
+    { name: "Atletismo", stat: "FUE" },
+    { name: "Sigilo", stat: "AGI", trained: true },
+    { name: "Cerraduras", stat: "AGI", trained: true },
+    { name: "Acrobacia", stat: "AGI" },
+    { name: "Buscar", stat: "PER", trained: true },
+    { name: "Intuición", stat: "PER" },
+    { name: "Aguante", stat: "VIT" },
+    { name: "Engaño", stat: "INT", trained: true },
+  ],
   conditions: [{ name: "Empapada", effect: "−1 a Sigilo hasta que te seques junto a un fuego." }],
   gifts: [
     {
@@ -53,7 +62,7 @@ const brenna: Character = {
     { id: "tonico", name: "Tónico de maná", kind: "consumible", count: 1, detail: "Recuperás 3 PM", use: "Tomo el tónico de maná" },
     { id: "ganzuas", name: "Ganzúas", kind: "herramienta", count: 6, detail: "Para Cerraduras; una se rompe si fallás por 5 o más" },
     { id: "soga", name: "Soga de cáñamo", kind: "herramienta", detail: "15 m, con gancho" },
-    { id: "sello", name: "Sello de cera azul", kind: "historia", detail: "Lo encontraron en la casa del farero", plate: "sello", lore: "Una campana con tres olas debajo. Remo dice que no es del faro." },
+    { id: "sello", name: "Sello de cera azul", kind: "historia", detail: "Lo encontraron en la casa del farero", art: "sello", lore: "Una campana con tres olas debajo. Remo dice que no es del faro." },
     { id: "diario", name: "Diario mojado de Odalys", kind: "historia", detail: "Las últimas páginas están arrancadas", lore: "«Si la campana suena sola, no bajen al muelle con la marea baja.»" },
   ],
   coins: 34,
@@ -70,9 +79,17 @@ const brenna: Character = {
 const ilse: Character = {
   seatId: "ilse",
   pronoun: "ella",
-  hp: 6, maxHp: 20, mp: 9, maxMp: 12, defense: 12, rank: 2, xp: 55, nextXp: 100, inspiration: 0,
+  hp: 5, maxHp: 20, mp: 9, maxMp: 12, defense: 12, rank: 2, xp: 55, nextXp: 100, inspiration: 0,
   stats: { FUE: -1, AGI: 1, PER: 1, VIT: 0, INT: 3 },
-  skills: ["Arcanos", "Historia", "Investigación"],
+  skills: [
+    { name: "Atletismo", stat: "FUE" },
+    { name: "Acrobacia", stat: "AGI" },
+    { name: "Intuición", stat: "PER" },
+    { name: "Aguante", stat: "VIT" },
+    { name: "Arcanos", stat: "INT", trained: true },
+    { name: "Historia", stat: "INT", trained: true },
+    { name: "Investigación", stat: "INT", trained: true },
+  ],
   conditions: [{ name: "Escalofrío", effect: "Tus pruebas de Vitalidad tienen Desventaja hasta descansar." }],
   gifts: [
     {
@@ -105,7 +122,7 @@ const ilse: Character = {
     { id: "tunica", name: "Túnica forrada", kind: "armadura", detail: "Defensa 12 · Puesta" },
     { id: "pocion", name: "Poción de vida", kind: "consumible", count: 1, detail: "Recuperás 2d4 + 2 PV", use: "Tomo una poción de vida" },
     { id: "tiza", name: "Tiza de sal", kind: "herramienta", count: 3, detail: "Dibuja un círculo que los ahogados no cruzan por un minuto", use: "Dibujo un círculo de sal" },
-    { id: "sello", name: "Sello de cera azul", kind: "historia", detail: "Brenna tiene el original; vos un calco", plate: "sello" },
+    { id: "sello", name: "Sello de cera azul", kind: "historia", detail: "Brenna tiene el original; vos un calco", art: "sello" },
   ],
   coins: 12,
   lines: [

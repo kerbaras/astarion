@@ -1,115 +1,171 @@
-import { Undo2 } from "lucide-react";
-import { CHARACTERS } from "../data/characters";
+import { useEffect, useState } from "react";
 import { actorName, seat } from "../data/party";
+import { RECAP } from "../data/story";
 import type { Entry } from "../data/types";
+import { readingTime } from "../hooks/useSimulation";
 import { useTable } from "../state/context";
-import { rollSucceeds, visibleParagraphs } from "../state/table";
-import { D20 } from "../ui/Glyphs";
+import { rollOutcome, visibleParagraphs } from "../state/table";
+import { Icon } from "../ui/Icon";
 import { Plate } from "../ui/Plate";
 import { Ribbon } from "../ui/Ribbon";
-import type { CSSProperties } from "react";
 
-export function SceneBreak({ entry, current }: { entry: Entry & { kind: "scene" }; current: boolean }) {
+/** A modifier as the table says it: «+ 2», «− 1». */
+export const spaced = (value: number) => `${value < 0 ? "−" : "+"} ${Math.abs(value)}`;
+
+export function Recap() {
   return (
-    <section id={`entry-${entry.id}`} className="scene-break" aria-label={`Escena ${entry.scene}: ${entry.title}`}>
-      {entry.plate ? <Plate id={entry.plate} className="scene-plate" /> : null}
-      <div className="scene-heading">
-        {current ? <Ribbon className="scene-ribbon" height={32} /> : null}
-        <h2 className="scene-title">{entry.title}</h2>
-        <p className="caption">
-          Escena {entry.scene} · {entry.ago}
-          {current ? " · en curso" : ""}
-        </p>
-      </div>
+    <section className="recap" aria-label="Antes, en la mesa">
+      <h2 className="a-section">Antes, en la mesa</h2>
+      <ul>
+        {RECAP.map((line) => (
+          <li key={line} className="t-body">
+            {line}
+          </li>
+        ))}
+      </ul>
     </section>
+  );
+}
+
+export function SceneBreak({ entry, ribbon }: { entry: Entry & { kind: "scene" }; ribbon: boolean }) {
+  return (
+    <section id={`entry-${entry.id}`} className={`a-scene${entry.plate ? "" : " a-scene--plain"}`} aria-label={`Escena ${entry.scene}: ${entry.title}${ribbon ? ", en curso" : ""}`}>
+      {entry.plate ? <Plate id={entry.plate} /> : null}
+      {ribbon ? <Ribbon size="long" /> : null}
+      <p className="a-scene__label">
+        Escena {entry.scene} · {entry.ago}
+      </p>
+      <h2 className="a-scene__title">{entry.title}</h2>
+    </section>
+  );
+}
+
+const sentences = (text: string) => text.match(/[^.!?…]+[.!?…]+[»”"]?\s*|[^.!?…]+$/g) ?? [text];
+
+/** Which sentence Ciro is on, paced like the paragraph itself. Holds still while he is paused. */
+function useSpokenSentence(parts: string[], running: boolean, speed: number) {
+  const [index, setIndex] = useState(0);
+  const total = parts.join("").length;
+  const part = parts[index] ?? "";
+  useEffect(() => {
+    if (!running || index >= parts.length - 1) return;
+    const timer = window.setTimeout(() => setIndex(index + 1), (readingTime(parts.join(""), speed) * part.length) / total);
+    return () => window.clearTimeout(timer);
+  }, [running, index, parts, part, total, speed]);
+  return index;
+}
+
+function Paragraph({ text, speaker, speaking }: { text: string; speaker?: string; speaking: boolean }) {
+  const { state } = useTable();
+  const [parts] = useState(() => sentences(text));
+  const now = useSpokenSentence(parts, speaking && state.narration === "speaking", state.speed);
+  const spoken = speaking ? parts.map((part, index) => (index === now ? <span key={index} className="a-narration__now">{part}</span> : part)) : text;
+  return (
+    <p className={`a-narration${speaking ? " a-narration--speaking" : ""}`} aria-current={speaking ? "true" : undefined}>
+      {speaker ? (
+        <>
+          <span className="a-narration__spoken">—{spoken}</span> —dice {speaker}.
+        </>
+      ) : (
+        spoken
+      )}
+    </p>
   );
 }
 
 export function Narration({ entry }: { entry: Entry & { kind: "narration" } }) {
   const { state } = useTable();
-  const paragraphs = visibleParagraphs(state, entry);
   const reading = state.speaking?.entryId === entry.id ? state.speaking.paragraph : -1;
   return (
-    <div className="narration">
-      {paragraphs.map((paragraph, index) => (
-        <p
-          key={index}
-          className={`story${paragraph.speaker ? " is-speech" : ""}${index === reading ? " is-reading" : ""}`}
-          aria-current={index === reading ? "true" : undefined}
-        >
-          {paragraph.speaker ? <span className="speaker">{paragraph.speaker}</span> : null}
-          {paragraph.speaker ? <q>{paragraph.text}</q> : paragraph.text}
-        </p>
+    <>
+      {visibleParagraphs(state, entry).map((paragraph, index) => (
+        <Paragraph key={index} text={paragraph.text} speaker={paragraph.speaker} speaking={index === reading} />
       ))}
-    </div>
+    </>
   );
 }
 
 export function PlayerLine({ entry }: { entry: Entry & { kind: "player" } }) {
-  const { state, dispatch } = useTable();
-  const player = seat(entry.seatId);
-  const mine = entry.seatId === state.seatId;
+  const { state } = useTable();
+  const sending = state.sending === entry.id;
   return (
-    <figure className="player-line" style={{ "--hue": player?.hue } as CSSProperties}>
-      <figcaption className="label player-name">
-        {player?.name}
-        {mine ? <span className="caption"> · vos</span> : null}
-        {entry.callout ? <span className="tag">Aviso rápido</span> : null}
-      </figcaption>
-      <blockquote className="body">{entry.text}</blockquote>
-      {state.undo === entry.id ? (
-        <button type="button" className="tertiary undo" onClick={() => dispatch({ type: "undo" })}>
-          <Undo2 size={18} strokeLinecap="square" aria-hidden /> Deshacer
-        </button>
-      ) : null}
-    </figure>
+    <div className={`a-line a-seat-${seat(entry.seatId)?.seat ?? 1}${sending ? " a-line--sending" : ""}`}>
+      <p className="a-line__who">
+        {actorName(entry.seatId)}
+        {entry.seatId === state.seatId ? " · vos" : ""}
+        {entry.callout ? (
+          <>
+            {" · "}
+            <Icon name="hand" size="sm" />
+            aviso rápido
+          </>
+        ) : null}
+        {sending ? " · enviando…" : ""}
+      </p>
+      <p className="a-line__text">{entry.text}</p>
+    </div>
+  );
+}
+
+/** Someone else holding the floor, shown where their line will land. */
+export function LiveLine({ seatId }: { seatId: string }) {
+  return (
+    <div className={`a-line a-line--sending a-seat-${seat(seatId)?.seat ?? 1}`} role="status">
+      <p className="a-line__who">{actorName(seatId)} · está hablando…</p>
+      <p className="a-line__text" aria-hidden>
+        …
+      </p>
+    </div>
   );
 }
 
 export function RollLedger({ entry }: { entry: Entry & { kind: "roll" } }) {
   const total = entry.die + entry.bonus;
-  const success = entry.dc === undefined ? undefined : rollSucceeds(entry.die, entry.bonus, entry.dc);
-  const sign = entry.bonus >= 0 ? "+" : "−";
+  const outcome = rollOutcome(entry.die, entry.bonus, entry.dc, entry.label);
   return (
-    <div className="roll-ledger" role="group" aria-label={`Tirada de ${actorName(entry.seatId)}`}>
-      <D20 size={20} className="roll-glyph" />
-      <span className="label">
+    <div className={`a-roll${outcome === "Crítico" ? " a-roll--critical" : ""}`} role="group" aria-label={`Tirada de ${actorName(entry.seatId)}`}>
+      <Icon name="d20" size="sm" />
+      <div className="a-roll__what">
         {actorName(entry.seatId)} · {entry.label}
-      </span>
-      <span className="numeral ledger-math">
-        {entry.physical ? "dado físico " : "d20 "}
-        {entry.die} {sign} {Math.abs(entry.bonus)} = {total}
-        {entry.dc !== undefined ? ` vs CD ${entry.dc}` : ""}
-      </span>
-      {success !== undefined ? <span className={`result ${success ? "is-success" : "is-failure"}`}>{success ? "Éxito" : "Falla"}</span> : null}
+        <span className="a-roll__maths">
+          {entry.physical ? "dado físico" : "d20"} {entry.die} {spaced(entry.bonus)}
+          {entry.dc !== undefined ? ` · necesitás ${entry.dc}` : ""}
+        </span>
+      </div>
+      <span className="a-roll__total">{total}</span>
+      {outcome ? <span className="a-roll__outcome">{outcome}</span> : null}
     </div>
   );
 }
 
-export function RequestCard({ entry }: { entry: Entry & { kind: "request" } }) {
+export function RollRequest({ entry }: { entry: Entry & { kind: "request" } }) {
   const { state, open } = useTable();
   if (entry.resolved) return null;
   const mine = entry.seatId === state.seatId;
-  const name = CHARACTERS[entry.seatId] ? seat(entry.seatId)?.name : entry.seatId;
   return (
-    <div className="request-card">
-      <D20 size={28} className="request-glyph" />
-      <div>
-        <p className="heading">{mine ? `Ciro te pide ${entry.label}` : `Ciro le pide ${entry.label} a ${name}`}</p>
-        <p className="caption">
-          CD {entry.dc} · sumás {entry.bonus >= 0 ? "+" : "−"}
-          {Math.abs(entry.bonus)}
-        </p>
-      </div>
+    <div className="a-request">
+      <p className="a-request__head">
+        <Icon name="d20" />
+        {mine ? entry.command : `${actorName(entry.seatId)} tira ${entry.label}`}
+      </p>
+      <p className="a-request__why">
+        {entry.why} · necesitás {entry.dc}
+      </p>
       {mine ? (
-        <button type="button" className="secondary small" onClick={() => open({ kind: "dados" })}>
-          Tirar
-        </button>
+        <div className="a-request__actions">
+          <button type="button" className="a-btn a-btn--primary" onClick={(event) => open({ kind: "dados" }, event.currentTarget)}>
+            <Icon name="d20" size="sm" />
+            Tirar d20 {spaced(entry.bonus)}
+          </button>
+          <button type="button" className="a-btn a-btn--secondary" onClick={(event) => open({ kind: "dados", physical: true }, event.currentTarget)}>
+            Ya tiré
+          </button>
+        </div>
       ) : null}
     </div>
   );
 }
 
-export function OocNote({ entry }: { entry: Entry & { kind: "ooc" } }) {
-  return <p className="ooc">{entry.text}</p>;
+export function TableNote({ entry }: { entry: Entry & { kind: "note" } }) {
+  return <p className="a-note">{entry.text}</p>;
 }

@@ -1,19 +1,14 @@
-import type { CSSProperties } from "react";
-import { seat } from "../data/party";
+import { actorName, seat } from "../data/party";
 
-type Props = { seatId: string; size?: 28 | 36 | 48 | 56; enemy?: boolean };
+type Props = { id: string; large?: boolean; spent?: boolean };
 
-/** A seat's identity: a solid initial disc in the seat hue. Never colored text. */
-export function Disc({ seatId, size = 36, enemy }: Props) {
-  const player = seat(seatId);
-  const label = player?.name ?? "Ahogado";
+/** Identity: a seat-coloured disc with an initial. Foes are neutral; a spent disc is a ring, never faded. */
+export function Disc({ id, large, spent }: Props) {
+  const player = seat(id);
+  const classes = ["a-disc", player ? `a-seat-${player.seat}` : "a-disc--foe", large ? "a-disc--lg" : "", spent ? "a-disc--spent" : ""];
   return (
-    <span
-      className={`disc disc-${size}${enemy || !player ? " disc-enemy" : ""}`}
-      style={player ? ({ "--hue": player.hue } as CSSProperties) : undefined}
-      aria-hidden
-    >
-      {label.charAt(0)}
+    <span className={classes.filter(Boolean).join(" ")} aria-hidden>
+      {actorName(id).charAt(0)}
     </span>
   );
 }

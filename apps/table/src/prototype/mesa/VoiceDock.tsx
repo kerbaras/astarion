@@ -1,58 +1,63 @@
-import { Keyboard, MoreHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { actorName } from "../data/party";
 import { TURN_SECONDS } from "../hooks/useSimulation";
 import { useTable } from "../state/context";
-import { Disc } from "../ui/Disc";
-import { D20 } from "../ui/Glyphs";
-import { ContextRow } from "./ContextRow";
-import { MuteButton, PttButton } from "./PttButton";
+import { Icon } from "../ui/Icon";
+import { Talk } from "./Talk";
 
 const PTT_CAP = 45;
 
+/** Personaje, the talk control, and Escribir (Colgar in a call): the thumb row, nothing stacked above it. */
 export function VoiceDock({ clockRunning }: { clockRunning: boolean }) {
   const { state, dispatch, open } = useTable();
-  const elapsed = useRecordingClock(state.ptt === "recording" || state.ptt === "cancelling");
+  const ref = useRef<HTMLElement>(null);
+  const elapsed = useTicker(state.ptt === "recording" || state.ptt === "cancelling");
+  const turn = useTicker(clockRunning);
+  const labels = useLabelsFit(ref);
+  const call = state.mic === "llamada";
 
   useEffect(() => {
     if (elapsed >= PTT_CAP) dispatch({ type: "pttRelease" });
   }, [elapsed, dispatch]);
 
-  const primary = state.request ? (
-    <button type="button" className="primary roll-button" onClick={() => open({ kind: "dados" })}>
-      <D20 size={24} />
-      Tirar {state.request.label}
-    </button>
-  ) : state.mic === "llamada" ? (
-    <MuteButton />
-  ) : (
-    <PttButton />
-  );
-
   return (
-    <footer className="dock">
-      {clockRunning ? <span className="turn-clock" style={{ animationDuration: `${TURN_SECONDS}s` }} aria-hidden /> : null}
-      <ContextRow elapsed={elapsed} />
-      <div className="dock-controls">
-        <button type="button" className="dock-side" onClick={() => open({ kind: "personaje" })} aria-label={`Personaje: ${actorName(state.seatId)}`}>
-          <Disc seatId={state.seatId} size={48} />
+    <footer ref={ref} className={`a-dock dock${labels ? "" : " is-bare"}`}>
+      {clockRunning ? <span className="a-dock__clock turn-clock" style={{ animationDuration: `${TURN_SECONDS}s` }} aria-hidden /> : null}
+      <div className="a-dock__side">
+        <button type="button" className="a-iconbtn a-iconbtn--outlined" onClick={(event) => open({ kind: "personaje" }, event.currentTarget)} aria-label={`Personaje: ${actorName(state.seatId)}`}>
+          <Icon name="character" />
         </button>
-        {primary}
-        {state.mic === "llamada" ? (
-          <button type="button" className="icon-button dock-side" onClick={() => open({ kind: "mas" })} aria-label="Más opciones de llamada">
-            <MoreHorizontal size={24} strokeLinecap="square" />
+        <span className="dock-label" aria-hidden>
+          Personaje
+        </span>
+        <span className="dock-label dock-probe" data-probe aria-hidden>
+          Personaje
+        </span>
+      </div>
+      <Talk elapsed={elapsed} remaining={clockRunning ? Math.max(0, TURN_SECONDS - turn) : null} />
+      <div className="a-dock__side">
+        {call ? (
+          <button type="button" className="a-iconbtn a-iconbtn--outlined" onClick={() => dispatch({ type: "mic", mode: "ptt" })} aria-label="Colgar">
+            <Icon name="phone" />
           </button>
         ) : (
-          <button type="button" className="icon-button dock-side" onClick={() => open({ kind: "escribir" })} aria-label="Escribir">
-            <Keyboard size={24} strokeLinecap="square" />
+          <button type="button" className="a-iconbtn a-iconbtn--outlined" onClick={(event) => open({ kind: "escribir" }, event.currentTarget)} aria-label="Escribir">
+            <Icon name="keyboard" />
           </button>
         )}
+        <span className="dock-label" aria-hidden>
+          {call ? "Colgar" : "Escribir"}
+        </span>
+        <span className="dock-label dock-probe" data-probe aria-hidden>
+          {call ? "Colgar" : "Escribir"}
+        </span>
       </div>
     </footer>
   );
 }
 
-function useRecordingClock(running: boolean) {
+/** Seconds since `running` turned on. */
+function useTicker(running: boolean) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!running) return setSeconds(0);
@@ -60,4 +65,25 @@ function useRecordingClock(running: boolean) {
     return () => window.clearInterval(timer);
   }, [running]);
   return seconds;
+}
+
+/**
+ * Whether every dock label fits its column at the text size actually rendered. Enlarged
+ * text does not trip `em` media queries, so the dock measures hidden copies of its labels
+ * and drops them all, before the controls ever shrink.
+ */
+function useLabelsFit(ref: RefObject<HTMLElement | null>) {
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const dock = ref.current;
+    if (!dock) return;
+    const probes = () => Array.from(dock.querySelectorAll<HTMLElement>("[data-probe]"));
+    const measure = () => setFits(probes().every((probe) => probe.offsetWidth <= (probe.parentElement?.clientWidth ?? 0)));
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    for (const probe of probes()) observer.observe(probe);
+    measure();
+    return () => observer.disconnect();
+  }, [ref]);
+  return fits;
 }

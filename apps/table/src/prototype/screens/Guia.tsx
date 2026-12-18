@@ -1,63 +1,52 @@
-import { ChevronLeft } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { SEATS } from "../data/party";
-import type { PlateId } from "../data/types";
-import { Disc } from "../ui/Disc";
-import { Bolso, Ciro, D20, Defensa, Grimorio, Inspiracion, Mana, Vida } from "../ui/Glyphs";
+import { Engraving } from "../ui/Engraving";
+import { Icon, ICONS } from "../ui/Icon";
 import { Meter } from "../ui/Meter";
-import { Plate } from "../ui/Plate";
+import { Disc } from "../ui/Disc";
+import { PLATE_IDS, Plate } from "../ui/Plate";
 import { Ribbon } from "../ui/Ribbon";
 import { Wordmark } from "../ui/Wordmark";
 
-const COLORS: [string, string, string, string][] = [
-  ["ground", "#121614", "Fondo, lector", "—"],
-  ["surface", "#1B211E", "Hojas, dock, tarjetas", "—"],
-  ["surface-2", "#242C28", "Presionado, seleccionado, campos", "—"],
-  ["rule", "#3A4741", "Filetes decorativos", "1.9"],
-  ["rule-strong", "#6B7871", "Bordes de controles, pistas de medidores", "3.95"],
-  ["bone", "#EDE6D6", "Texto principal, historia", "14.7"],
-  ["bone-2", "#B8B1A2", "Texto secundario", "8.6"],
-  ["bone-3", "#8C877B", "Notas, nunca sobre surface-2", "5.1"],
-  ["ember", "#E8613A", "La única acción en vivo: PTT, tu turno, cinta, PV grave", "5.4"],
-  ["verdigris", "#5DB89F", "Ciro y narración, éxito", "7.7"],
-  ["ochre", "#E0AE4C", "Dados, Inspiración, monedas (≥16px)", "9.0"],
-  ["tide", "#7EA6E0", "PM y Grimorio", "7.3"],
+const COLORS: [string, string][] = [
+  ["ground", "Fondo y lector"],
+  ["surface", "Hojas, dock, tarjetas"],
+  ["surface-2", "Presionado, campos, pistas"],
+  ["rule", "Filetes"],
+  ["rule-strong", "Bordes de controles"],
+  ["ink", "Texto e iconos"],
+  ["ink-2", "Texto secundario"],
+  ["ink-3", "Notas y deshabilitado"],
+  ["now", "Dónde está la historia: hablar, tu turno, la cinta, el botón primario"],
+  ["narrator", "Solo Ciro"],
+  ["dice", "Solo dados"],
+  ["magic", "PM y costos de dones"],
 ];
 
 const TYPE: [string, string, string][] = [
-  ["display", "Fraunces 34/38 · 600", "Las Campanas de Sal"],
-  ["title", "Fraunces 24/30 · 600", "Bajo el muelle"],
-  ["story", "Literata 19/30 · 400", "La marea dejó un pasillo de piedra negra que huele a sal vieja."],
-  ["heading", "Atkinson 18/24 · 700", "Lo que buscan"],
-  ["body", "Atkinson 16/24 · 400", "Me quedo atrás, en la sombra, y escucho."],
-  ["label", "Atkinson 14/20 · 600", "Mantené para hablar"],
-  ["caption", "Atkinson 13/18 · 400 · piso", "Escena 4 · hace 12 min"],
-];
-
-const GLYPHS: [string, ReactNode][] = [
-  ["d20", <D20 key="d20" />],
-  ["Inspiración", <Inspiracion key="i" />],
-  ["PV", <Vida key="pv" />],
-  ["PM", <Mana key="pm" />],
-  ["Defensa", <Defensa key="d" />],
-  ["Grimorio", <Grimorio key="g" />],
-  ["Bolso", <Bolso key="b" />],
-  ["Ciro", <Ciro key="c" />],
+  ["a-display", "Fraunces 34 · 600", "Las Campanas de Sal"],
+  ["a-title", "Fraunces 24 · 600", "Bajo el muelle"],
+  ["t-story", "Literata 19 · 400", "La marea dejó un pasillo de piedra negra que huele a sal vieja."],
+  ["t-strong", "Atkinson 16 · 700", "Tirá Percepción"],
+  ["t-body", "Atkinson 16 · 400", "Me quedo atrás, en la sombra, y escucho."],
+  ["a-label", "Atkinson 14 · 700", "Mantené para hablar"],
+  ["a-caption", "Atkinson 13 · 400 · el piso", "Escena 4 · hace 12 min"],
+  ["t-num", "Atkinson 24 · 700 · tabulares", "+3 · 16 · 18/24"],
 ];
 
 const DO_DONT: [string, string][] = [
-  ["Un solo acento por pantalla: ember marca lo que pasa ahora.", "Dorado en títulos, links, bordes y botones a la vez."],
-  ["Elevación = un paso de superficie + filete de 1px.", "Sombras, brillos, blur o vidrio para «dar profundidad»."],
-  ["La historia sin caja, a 19/30, con aire.", "Burbujas de chat y tarjetas para cada línea."],
-  ["Estado con palabra + glifo: «Éxito», «Grave».", "Solo un color rojo o verde para decirlo."],
-  ["Una línea de contexto sobre el dock.", "Seis bandas apiladas en el borde del pulgar."],
+  ["Un color por trabajo: now marca dónde está la historia.", "Usar now para decorar o para errores."],
+  ["Elevación = un paso de superficie y un filete.", "Sombras, brillos, blur, vidrio o degradés."],
+  ["La historia sin caja, a 19, con aire.", "Burbujas de chat y tarjetas para cada línea."],
+  ["Resultado con palabra: «Logra», «Falla», «Crítico».", "Rojo o verde para decirlo."],
+  ["Una cinta por pantalla.", "Cintas como adorno o en cada tarjeta."],
   ["Dados cuando Ciro los pide.", "Una pestaña de dados siempre a la vista."],
 ];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="guia-section">
-      <h2 className="title">{title}</h2>
+      <h2 className="a-title">{title}</h2>
       {children}
     </section>
   );
@@ -66,40 +55,47 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** The design language reference, rendered with the same tokens and components it describes. */
 export function Guia() {
   return (
-    <main className="guia">
-      <header className="guia-bar">
-        <a className="icon-button" href="#/" aria-label="Volver al prototipo">
-          <ChevronLeft size={24} strokeLinecap="square" />
+    <main className="a-root guia">
+      <header className="a-topbar">
+        <span className="a-topbar__text">
+          <span className="a-topbar__title">Guía de diseño · «La Cinta»</span>
+        </span>
+        <a className="a-iconbtn" href="#/" aria-label="Volver al prototipo">
+          <Icon name="close" />
         </a>
-        <span className="label">Guía de diseño · «La Cinta»</span>
       </header>
       <div className="guia-body">
-        <Wordmark size="lg" />
-        <p className="story">
-          Un libro de aventuras impreso, releído por un diseñador de señalética. Planos lisos, bordes firmes, un solo acento y una forma que se repite: la cinta
-          que marca dónde está la historia.
+        <Wordmark height={56} />
+        <p className="t-story">
+          Un libro de aventuras impreso, releído por un diseñador de señalética. Planos lisos, bordes firmes, cada color con un solo trabajo y una forma que se
+          repite: la cinta que marca dónde está la historia.
         </p>
 
-        <Section title="Color · Noche">
+        <Section title="Color">
           <ul className="swatches">
-            {COLORS.map(([name, hex, use, contrast]) => (
-              <li key={name} className="swatch">
-                <span className="swatch-chip" style={{ background: hex }} />
-                <span className="label">{name}</span>
-                <span className="caption numeral-inline">
-                  {hex} · {contrast}
+            {COLORS.map(([name, use]) => (
+              <li key={name} className="a-row a-row--compact">
+                <span className="swatch" style={{ background: `var(--${name})` }} />
+                <span className="a-row__text">
+                  <span className="a-row__title">{name}</span>
+                  <span className="a-row__note">{use}</span>
                 </span>
-                <span className="caption">{use}</span>
               </li>
             ))}
           </ul>
-          <p className="caption">Contraste contra ground. Los colores de asiento solo van en filetes y discos, nunca en texto.</p>
-          <ul className="seat-hues">
+          <p className="a-caption">Los colores de asiento solo van en discos y en la barra junto a la línea de cada jugador.</p>
+          <ul className="disc-row">
             {SEATS.map((player) => (
               <li key={player.id}>
-                <Disc seatId={player.id} size={36} />
+                <Disc id={player.id} />
               </li>
             ))}
+            <li>
+              <Disc id="ahogado-1" />
+            </li>
+            <li>
+              <Disc id="tomas" spent />
+            </li>
           </ul>
         </Section>
 
@@ -107,41 +103,29 @@ export function Guia() {
           <ul className="type-specimens">
             {TYPE.map(([role, spec, sample]) => (
               <li key={role}>
-                <span className="caption">
-                  {role} · {spec}
-                </span>
+                <span className="a-caption">{spec}</span>
                 <span className={role}>{sample}</span>
               </li>
             ))}
-            <li>
-              <span className="caption">numeral · Atkinson tabular · 700</span>
-              <span className="numeral numeral-lg">18/24 · +3 · 14</span>
-            </li>
           </ul>
         </Section>
 
-        <Section title="Forma">
-          <div className="shape-row">
-            <span className="shape-sample" style={{ "--r": "0" } as CSSProperties}>0</span>
-            <span className="shape-sample" style={{ "--r": "6px" } as CSSProperties}>6</span>
-            <span className="shape-sample" style={{ "--r": "12px" } as CSSProperties}>12</span>
-            <span className="shape-sample" style={{ "--r": "24px 24px 0 0" } as CSSProperties}>24</span>
-            <span className="shape-sample" style={{ "--r": "999px" } as CSSProperties}>∞</span>
-          </div>
-          <p className="caption">Radios: lector y láminas 0 · chips 6 · tarjetas y botones 12 · hojas 24 arriba · PTT y discos llenos. Espacio en pasos de 4.</p>
+        <Section title="La cinta">
           <div className="ribbons">
-            <Ribbon height={48} />
-            <Ribbon height={32} tone="verdigris" />
-            <Ribbon height={24} tone="bone" />
+            <Ribbon size="lg" />
+            <Ribbon size="long" />
+            <Ribbon />
+            <Ribbon size="short" />
           </div>
+          <p className="a-caption">La única marca. Una por pantalla, sobre lo que pasa ahora.</p>
         </Section>
 
-        <Section title="Glifos">
-          <ul className="glyph-grid">
-            {GLYPHS.map(([name, glyph]) => (
-              <li key={name}>
-                {glyph}
-                <span className="caption">{name}</span>
+        <Section title="Iconos">
+          <ul className="icon-grid">
+            {ICONS.map((icon) => (
+              <li key={icon.name}>
+                <Icon name={icon.name} />
+                <span className="a-caption">{icon.label}</span>
               </li>
             ))}
           </ul>
@@ -149,44 +133,66 @@ export function Guia() {
 
         <Section title="Componentes">
           <div className="component-stack">
-            <button type="button" className="primary wide">Primario: Sentarme</button>
-            <button type="button" className="secondary wide">Secundario: Seguí leyendo</button>
-            <button type="button" className="tertiary">Terciario: Pasar turno</button>
-            <Meter label="PV" value={18} max={24} tone="pv" />
-            <Meter label="PV" value={6} max={20} tone="pv" />
-            <Meter label="PM" value={4} max={8} tone="pm" />
-            <figure className="player-line" style={{ "--hue": SEATS[1].hue } as CSSProperties}>
-              <figcaption className="label player-name">Tomás</figcaption>
-              <blockquote className="body">Me acerco a la primera marca y la toco.</blockquote>
-            </figure>
-            <div className="roll-ledger">
-              <D20 size={20} className="roll-glyph" />
-              <span className="label">Brenna · Percepción</span>
-              <span className="numeral ledger-math">d20 14 + 2 = 16 vs CD 13</span>
-              <span className="result is-success">Éxito</span>
+            <button type="button" className="a-btn a-btn--primary a-btn--block">
+              Sentarme
+            </button>
+            <button type="button" className="a-btn a-btn--secondary a-btn--block">
+              Ya tiré
+            </button>
+            <button type="button" className="a-btn a-btn--tertiary">
+              Reintentar
+            </button>
+            <p className="chip-row">
+              <span className="a-chip a-chip--now">Te toca</span>
+              <span className="a-chip a-chip--narrator">Ciro</span>
+              <span className="a-chip a-chip--dice">d20</span>
+              <span className="a-chip">Envenenada</span>
+            </p>
+            <Meter label="PV" value={18} max={24} />
+            <Meter label="PV" value={5} max={20} />
+            <Meter label="PM" value={4} max={8} />
+            <div className="a-line a-seat-2">
+              <p className="a-line__who">Tomás</p>
+              <p className="a-line__text">Me acerco a la primera marca y la toco.</p>
             </div>
-            <p className="story is-reading">La frase que Ciro está leyendo lleva una barra verdigris. El texto nunca se apaga.</p>
+            <div className="a-roll">
+              <Icon name="d20" size="sm" />
+              <div className="a-roll__what">
+                Brenna · Percepción<span className="a-roll__maths">d20 14 + 2 · necesitás 13</span>
+              </div>
+              <span className="a-roll__total">16</span>
+              <span className="a-roll__outcome">Logra</span>
+            </div>
+            <p className="a-narration a-narration--speaking">
+              <span className="a-narration__now">La frase que Ciro está leyendo va subrayada.</span> El texto nunca se apaga.
+            </p>
+            <p className="a-note">Mesa: Kael volvió a la mesa.</p>
           </div>
         </Section>
 
-        <Section title="Láminas">
+        <Section title="Arte">
           <div className="plate-grid">
-            {(["faro", "pilotes", "sello", "campana"] as PlateId[]).map((plate) => (
+            {PLATE_IDS.map((plate) => (
               <Plate key={plate} id={plate} />
             ))}
           </div>
-          <p className="caption">Dos tonos planos sobre ground, 3:2, sin pinceladas ni viñetas.</p>
+          <p className="a-caption">Láminas de escena: 16:6, planos en los cuatro verdes y una sola luz en ink. Nunca detrás del texto, nunca animadas.</p>
+          <div className="plate-grid is-paper">
+            <Engraving id="muelle" />
+            <Engraving id="sello" />
+          </div>
+          <p className="a-caption">Lo impreso que encuentra la mesa: grabado a línea en paper-ink sobre paper.</p>
         </Section>
 
         <Section title="Sí y no">
           <ul className="do-dont">
             {DO_DONT.map(([yes, no]) => (
               <li key={yes}>
-                <p className="body">
-                  <span className="label is-ok">Sí</span> {yes}
+                <p className="t-body">
+                  <Icon name="check" size="sm" /> {yes}
                 </p>
-                <p className="body muted">
-                  <span className="label is-no">No</span> {no}
+                <p className="t-body t-muted">
+                  <Icon name="close" size="sm" /> {no}
                 </p>
               </li>
             ))}
@@ -194,14 +200,14 @@ export function Guia() {
         </Section>
 
         <Section title="Voz">
-          <p className="body">Voseo rioplatense, corto, cálido, concreto. Decí qué hacer, no qué pasó en el sistema.</p>
-          <ul className="chips">
-            {["Mantené para hablar", "Soltá para enviar", "Te toca", "Ciro está narrando", "Pasar turno", "Seguí leyendo"].map((copy) => (
-              <li key={copy} className="chip">
+          <p className="t-body">Voseo rioplatense, corto, cálido, concreto. Decí qué hacer, no qué pasó en el sistema.</p>
+          <p className="chip-row">
+            {["Mantené para hablar", "Te toca", "Ciro está narrando", "Tirá Percepción", "Volver al presente"].map((copy) => (
+              <span key={copy} className="a-chip">
                 {copy}
-              </li>
+              </span>
             ))}
-          </ul>
+          </p>
         </Section>
       </div>
     </main>

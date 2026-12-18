@@ -3,7 +3,10 @@
 
 export type StatId = "FUE" | "AGI" | "PER" | "VIT" | "INT";
 
-export type Seat = { id: string; name: string; job: string; level: number; hue: string; taken?: boolean };
+/** Seat colours are identity only: a disc fill and the bar beside a player's line. */
+export type SeatNumber = 1 | 2 | 3 | 4 | 5;
+
+export type Seat = { id: string; name: string; job: string; level: number; seat: SeatNumber; taken?: boolean };
 
 export type Enemy = { id: string; name: string };
 
@@ -20,6 +23,12 @@ export type Gift = {
   level?: number;
 };
 
+/** Scene plates: cut planes in the four greens with one ink light. */
+export type ScenePlateId = "faro" | "pilotes";
+
+/** Printed pieces the table finds: line engravings on paper. */
+export type HandoutArtId = "muelle" | "sello" | "faro" | "campana";
+
 export type Item = {
   id: string;
   name: string;
@@ -28,8 +37,10 @@ export type Item = {
   count?: number;
   use?: string;
   lore?: string;
-  plate?: PlateId;
+  art?: HandoutArtId;
 };
+
+export type Skill = { name: string; stat: StatId; trained?: boolean };
 
 export type Condition = { name: string; effect: string };
 
@@ -46,7 +57,7 @@ export type Character = {
   nextXp: number;
   inspiration: number;
   stats: Record<StatId, number>;
-  skills: string[];
+  skills: Skill[];
   conditions: Condition[];
   gifts: Gift[];
   items: Item[];
@@ -58,18 +69,16 @@ export type Character = {
   attack: { stat: StatId; bonus: number };
 };
 
-export type PlateId = "faro" | "muelle" | "sello" | "pilotes" | "campana" | "mercado";
-
 export type Paragraph = { text: string; speaker?: string };
 
 export type Entry =
-  | { id: string; kind: "scene"; scene: number; title: string; ago: string; plate?: PlateId }
+  | { id: string; kind: "scene"; scene: number; title: string; ago: string; plate?: ScenePlateId }
   | { id: string; kind: "narration"; paragraphs: Paragraph[] }
   | { id: string; kind: "player"; seatId: string; text: string; callout?: boolean }
   | { id: string; kind: "roll"; seatId: string; label: string; die: number; bonus: number; dc?: number; physical?: boolean }
-  | { id: string; kind: "ooc"; text: string }
-  | { id: string; kind: "request"; seatId: string; label: string; bonus: number; dc: number; resolved?: boolean };
+  | { id: string; kind: "note"; text: string }
+  | { id: string; kind: "request"; seatId: string; label: string; command: string; why: string; bonus: number; dc: number; resolved?: boolean };
 
 export type Scene = { number: number; title: string; outcome: string; entryId?: string };
 
-export type Handout = { id: string; title: string; caption: string; plate: PlateId };
+export type Handout = { id: string; title: string; caption: string; art: HandoutArtId };

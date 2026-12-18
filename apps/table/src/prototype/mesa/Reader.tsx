@@ -1,39 +1,47 @@
-import { ArrowDown } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { RECAP } from "../data/story";
 import type { Entry } from "../data/types";
 import { useTable } from "../state/context";
-import { Narration, OocNote, PlayerLine, RequestCard, RollLedger, SceneBreak } from "./Entries";
+import { type TableState, visibleParagraphs } from "../state/table";
+import { Icon } from "../ui/Icon";
+import { LiveLine, Narration, PlayerLine, Recap, RollLedger, RollRequest, SceneBreak, TableNote } from "./Entries";
 
 const NEAR_BOTTOM = 48;
 
-function renderEntry(entry: Entry, currentScene: string | undefined): ReactNode {
+function renderEntry(entry: Entry, ribbonScene: string | undefined): ReactNode {
   switch (entry.kind) {
     case "scene":
-      return <SceneBreak key={entry.id} entry={entry} current={entry.id === currentScene} />;
+      return <SceneBreak key={entry.id} entry={entry} ribbon={entry.id === ribbonScene} />;
     case "narration":
       return <Narration key={entry.id} entry={entry} />;
     case "player":
       return <PlayerLine key={entry.id} entry={entry} />;
     case "roll":
       return <RollLedger key={entry.id} entry={entry} />;
-    case "ooc":
-      return <OocNote key={entry.id} entry={entry} />;
+    case "note":
+      return <TableNote key={entry.id} entry={entry} />;
     case "request":
-      return <RequestCard key={entry.id} entry={entry} />;
+      return <RollRequest key={entry.id} entry={entry} />;
   }
 }
 
-/** The story reader: follows Ciro while you are at the bottom, never yanks you while you reread. */
+/** Everything a reader could have missed: each paragraph, line, roll and note. */
+const itemCount = (state: TableState) =>
+  state.entries.reduce((count, entry) => count + (entry.kind === "narration" ? visibleParagraphs(state, entry).length : 1), 0);
+
+/** The story feed: follows Ciro while you are at the bottom, never moves while you reread. */
 export function Reader({ currentScene }: { currentScene?: string }) {
   const { state } = useTable();
   const ref = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
-  const [recap, setRecap] = useState(true);
+  const count = itemCount(state);
+  const [seenAt, setSeenAt] = useState<number | null>(null);
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM);
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    setFollowing(atBottom);
+    setSeenAt((seen) => (atBottom ? null : (seen ?? count)));
   };
 
   const jump = (behavior: ScrollBehavior) => {
@@ -43,48 +51,49 @@ export function Reader({ currentScene }: { currentScene?: string }) {
 
   useLayoutEffect(() => jump("auto"), []);
 
-  const tick = `${state.entries.length}:${state.speaking?.paragraph ?? -1}:${state.undo ?? ""}`;
+  const tick = `${count}:${state.sending ?? ""}:${state.other ?? ""}`;
   useEffect(() => {
     if (following) jump(matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
   }, [tick, following]);
 
-  const ciroActive = state.narration === "speaking" || state.narration === "paused";
+  const fresh = seenAt === null ? 0 : count - seenAt;
+  const toast = state.reconnecting ? (
+    <div className="a-toast" role="status">
+      <Icon name="alert" size="sm" />
+      Se cortó la conexión. Reintentamos solos.
+    </div>
+  ) : null;
 
   if (state.empty) {
     return (
-      <div className="reader is-empty">
-        <p className="title">La mesa se está armando</p>
-        <p className="body muted">Cuando Ciro empiece a narrar, la historia aparece acá. Mientras, podés revisar tu personaje.</p>
+      <div className="reader-frame">
+        <div className="a-feed reader is-empty">
+          <h2 className="a-title">La mesa se está armando</h2>
+          <p className="t-body t-muted">Cuando Ciro empiece a narrar, la historia aparece acá. Mientras, podés revisar tu personaje.</p>
+        </div>
+        <div className="reader-float">{toast}</div>
       </div>
     );
   }
 
   return (
     <div className="reader-frame">
-      <div ref={ref} className="reader" onScroll={onScroll} aria-live="polite" aria-relevant="additions" tabIndex={0} aria-label="Historia">
-        <div className="reader-measure">{state.entries.map((entry) => renderEntry(entry, currentScene))}</div>
+      <div ref={ref} className="a-feed reader" onScroll={onScroll} aria-live="polite" aria-relevant="additions" tabIndex={0} aria-label="Historia">
+        <div className="reader-measure">
+          <Recap />
+          {state.entries.map((entry) => renderEntry(entry, state.mode === "combate" ? undefined : currentScene))}
+          {state.other ? <LiveLine seatId={state.other} /> : null}
+        </div>
       </div>
-      {recap ? (
-        <aside className="recap" aria-label="Antes, en la mesa">
-          <p className="heading">Antes, en la mesa…</p>
-          <ul>
-            {RECAP.map((line) => (
-              <li key={line} className="body">
-                {line}
-              </li>
-            ))}
-          </ul>
-          <button type="button" className="secondary" onClick={() => setRecap(false)}>
-            Seguí leyendo
+      <div className="reader-float">
+        {toast}
+        {fresh > 0 ? (
+          <button type="button" className="a-catchup" onClick={() => jump("smooth")}>
+            <Icon name="down" size="sm" />
+            Volver al presente · {fresh} {fresh === 1 ? "nueva" : "nuevas"}
           </button>
-        </aside>
-      ) : null}
-      {!following && ciroActive ? (
-        <button type="button" className="follow-pill" onClick={() => jump("smooth")}>
-          <ArrowDown size={18} strokeLinecap="square" aria-hidden />
-          Volver a lo que narra Ciro
-        </button>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

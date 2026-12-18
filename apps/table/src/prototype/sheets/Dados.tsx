@@ -1,42 +1,47 @@
 import { useId, useState } from "react";
+import { spaced } from "../mesa/Entries";
 import { useTable } from "../state/context";
-import { rollSucceeds, type Request } from "../state/table";
-import { D20 } from "../ui/Glyphs";
-import { signed } from "./Personaje";
+import { type Request, rollOutcome, rollSucceeds } from "../state/table";
+import { Icon } from "../ui/Icon";
 
 type Result = { request: Request; die: number; physical: boolean; earnsInspiration: boolean };
 
-/** Contextual dice: only exists while Ciro asks for a roll. Digital or your own physical d20. */
-export function Dados() {
+/** Dice only exist while Ciro asks for a roll: the app's d20, or the number from your own die. */
+export function Dados({ physical: ownDie = false }: { physical?: boolean }) {
   const { state, dispatch, back } = useTable();
   const [result, setResult] = useState<Result | null>(null);
-  const [physical, setPhysical] = useState("");
+  const [typed, setTyped] = useState("");
   const fieldId = useId();
   const request = result?.request ?? state.request;
 
-  if (!request) return <p className="body muted">Ciro no pidió ninguna tirada. Los dados aparecen cuando hacen falta.</p>;
+  if (!request) return <p className="t-body t-muted">Ciro no pidió ninguna tirada. Los dados aparecen cuando hacen falta.</p>;
 
-  const roll = (die: number, isPhysical: boolean) => {
+  const roll = (die: number, physical: boolean) => {
     const earnsInspiration = !rollSucceeds(die, request.bonus, request.dc) && !state.inspiration;
-    setResult({ request, die, physical: isPhysical, earnsInspiration });
-    dispatch({ type: "roll", die, physical: isPhysical });
+    setResult({ request, die, physical, earnsInspiration });
+    dispatch({ type: "roll", die, physical });
   };
-  const typed = Number(physical);
-  const typedOk = Number.isInteger(typed) && typed >= 1 && typed <= 20;
+  const number = Number(typed);
+  const valid = Number.isInteger(number) && number >= 1 && number <= 20;
 
   if (result) {
     const total = result.die + request.bonus;
-    const success = rollSucceeds(result.die, request.bonus, request.dc);
-    const note = result.die === 20 ? "20 natural: éxito sin importar la suma." : result.earnsInspiration ? "Ganás Inspiración: gastala en otra tirada para tener Ventaja." : null;
+    const outcome = rollOutcome(result.die, request.bonus, request.dc, request.label);
+    const note = result.die === 20 ? "20 natural: sale bien sin importar la suma." : result.earnsInspiration ? "Ganás Inspiración: gastala en otra tirada para tener Ventaja." : null;
     return (
-      <div className="dice">
-        <p className={`dice-total numeral numeral-xl ${success ? "is-success" : "is-failure"}`}>{total}</p>
-        <p className={`result-word heading ${success ? "is-success" : "is-failure"}`}>{success ? "Éxito" : "Falla"}</p>
-        <p className="numeral ledger-math">
-          {result.physical ? "dado físico" : "d20"} {result.die} {signed(request.bonus)} = {total} vs CD {request.dc}
+      <div className="dice" role="status">
+        <div className="a-die" role="img" aria-label={`El dado sacó ${result.die}`}>
+          <span>{result.die}</span>
+        </div>
+        <p className="dice-result">
+          <span className="t-num">{total}</span>
+          <span className="t-strong">{outcome}</span>
         </p>
-        {note ? <p className="body muted">{note}</p> : null}
-        <button type="button" className="primary wide" onClick={back}>
+        <p className="a-caption">
+          {result.physical ? "dado físico" : "d20"} {result.die} {spaced(request.bonus)} = {total} · necesitás {request.dc}
+        </p>
+        {note ? <p className="t-body t-muted">{note}</p> : null}
+        <button type="button" className="a-btn a-btn--primary a-btn--block" onClick={back}>
           Volver a la historia
         </button>
       </div>
@@ -45,34 +50,47 @@ export function Dados() {
 
   return (
     <div className="dice">
-      <p className="heading">
-        {request.label} · CD {request.dc}
+      <p className="t-strong">{request.command}</p>
+      <p className="a-caption">
+        {request.why} · tirás d20 {spaced(request.bonus)} y necesitás {request.dc}
       </p>
-      <p className="body muted">Tirás d20 y sumás {signed(request.bonus)}. Necesitás {request.dc} o más.</p>
-      <button type="button" className="primary wide dice-roll" onClick={() => roll(1 + Math.floor(Math.random() * 20), false)}>
-        <D20 size={28} />
-        Tirar d20
-      </button>
-      <div className="physical">
-        <label htmlFor={fieldId} className="label">
-          Tiré mi dado físico
-        </label>
-        <div className="physical-row">
+      {ownDie ? (
+        <form
+          className="physical"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (valid) roll(number, true);
+          }}
+        >
+          <label htmlFor={fieldId} className="a-label">
+            ¿Qué sacó tu dado?
+          </label>
           <input
             id={fieldId}
-            className="input numeral"
+            className="a-field"
             inputMode="numeric"
             pattern="[0-9]*"
             maxLength={2}
-            placeholder="1–20"
-            value={physical}
-            onChange={(event) => setPhysical(event.target.value.replace(/\D/g, ""))}
+            placeholder="Del 1 al 20"
+            autoFocus
+            value={typed}
+            onChange={(event) => setTyped(event.target.value.replace(/\D/g, ""))}
           />
-          <button type="button" className="secondary" disabled={!typedOk} onClick={() => roll(typed, true)}>
-            Usar este número
+          <button type="submit" className="a-btn a-btn--primary a-btn--block" disabled={!valid}>
+            Usar {valid ? number : "este número"}
           </button>
-        </div>
-      </div>
+        </form>
+      ) : (
+        <>
+          <div className="a-die" aria-hidden>
+            <span>20</span>
+          </div>
+          <button type="button" className="a-btn a-btn--primary a-btn--block" onClick={() => roll(1 + Math.floor(Math.random() * 20), false)}>
+            <Icon name="d20" size="sm" />
+            Tirar d20 {spaced(request.bonus)}
+          </button>
+        </>
+      )}
     </div>
   );
 }

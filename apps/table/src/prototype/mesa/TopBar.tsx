@@ -1,44 +1,24 @@
-import { ChevronDown, VolumeX } from "lucide-react";
-import { CAMPAIGN } from "../data/story";
+import { actorName } from "../data/party";
+import { OBJECTIVES } from "../data/story";
 import { useTable } from "../state/context";
-import { voiceLive } from "../state/table";
-import { Ciro } from "../ui/Glyphs";
+import { currentActor, isMyTurn } from "../state/table";
+import { Icon } from "../ui/Icon";
 
-export function PrototypeBand() {
-  const { open } = useTable();
-  return (
-    <div className="proto-band">
-      <span className="caption">Prototipo · voz y mesa simuladas</span>
-      <button type="button" className="tertiary proto-band-button" onClick={() => open({ kind: "prototipo" })}>
-        Estados
-      </button>
-    </div>
-  );
-}
-
-export function TopBar({ sceneNumber, sceneTitle }: { sceneNumber: number; sceneTitle: string }) {
+/** Scene and goal (or round in a fight), opening Capítulos; the menu at the far right. Nothing else. */
+export function TopBar({ sceneTitle }: { sceneTitle: string }) {
   const { state, open } = useTable();
-  const live = voiceLive(state);
-  const combat = state.mode === "combate";
+  const goal =
+    state.mode === "combate"
+      ? `Ronda ${state.round} · ${isMyTurn(state) ? "te toca" : `le toca a ${actorName(currentActor(state))}`}`
+      : (OBJECTIVES.find((objective) => !objective.done)?.text ?? "");
   return (
-    <header className="top-bar">
-      <button type="button" className="top-title" onClick={() => open({ kind: "capitulos" })} aria-label={`Capítulos. Ahora: escena ${sceneNumber}, ${sceneTitle}`}>
-        <span className="caption">
-          Cap. {CAMPAIGN.chapter} · Escena {sceneNumber}
-        </span>
-        <span className="top-scene">
-          <span className="top-scene-text">{sceneTitle}</span>
-          <ChevronDown size={18} strokeLinecap="square" aria-hidden />
-        </span>
+    <header className="a-topbar">
+      <button type="button" className="a-topbar__text" onClick={(event) => open({ kind: "capitulos" }, event.currentTarget)} aria-label={`Capítulos. Ahora: ${sceneTitle}. ${goal}`}>
+        <span className="a-topbar__title">{sceneTitle}</span>
+        <span className="a-topbar__goal">{goal}</span>
       </button>
-      <span className={`state-chip${combat ? " is-combat" : ""}`}>{combat ? `Combate · ronda ${state.round}` : "Exploración"}</span>
-      <button
-        type="button"
-        className={`icon-button ciro-toggle${live ? " is-on" : ""}`}
-        onClick={() => open({ kind: "voz" })}
-        aria-label={live ? "Voz de Ciro: activada. Ajustes de voz" : "Voz de Ciro: apagada. Ajustes de voz"}
-      >
-        {live ? <Ciro /> : <VolumeX size={24} strokeLinecap="square" />}
+      <button type="button" className="a-iconbtn" onClick={(event) => open({ kind: "menu" }, event.currentTarget)} aria-label="Menú">
+        <Icon name="more" />
       </button>
     </header>
   );

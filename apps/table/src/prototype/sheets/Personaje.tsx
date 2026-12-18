@@ -1,12 +1,12 @@
-import { ChevronRight, Lock } from "lucide-react";
 import { useState } from "react";
 import { CHARACTERS } from "../data/characters";
-import { seat, STAT_NAMES, STAT_ORDER } from "../data/party";
-import type { Character, Gift, Item } from "../data/types";
-import type { PersonajeTab } from "../hooks/useSheets";
+import { seat, STAT_HELP, STAT_NAMES, STAT_ORDER, TRAINED_BONUS } from "../data/party";
+import type { Character, Gift, Item, StatId } from "../data/types";
 import { useTable } from "../state/context";
+import type { PersonajeTab } from "../state/table";
 import { Disc } from "../ui/Disc";
-import { Bolso, Defensa, Grimorio, Inspiracion } from "../ui/Glyphs";
+import { EmptyBolso } from "../ui/EmptyArt";
+import { Icon, type IconName } from "../ui/Icon";
 import { Meter } from "../ui/Meter";
 
 export const signed = (value: number) => (value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : "0");
@@ -17,56 +17,62 @@ const TABS: { id: PersonajeTab; label: string }[] = [
   { id: "bolso", label: "Bolso" },
 ];
 
-export function Personaje({ initialTab = "ficha" }: { initialTab?: PersonajeTab }) {
-  const { state } = useTable();
-  const [tab, setTab] = useState<PersonajeTab>(initialTab);
+/** The sheet header: disc, name and job. */
+export function PersonajeHead({ seatId }: { seatId: string }) {
+  const player = seat(seatId);
+  return {
+    lead: <Disc id={seatId} large />,
+    head: (
+      <>
+        <h2 className="a-title">{player?.name}</h2>
+        <p className="a-caption">
+          {player?.job} · nivel {player?.level}
+        </p>
+      </>
+    ),
+  };
+}
+
+/** Personaje: vitals on top, then Ficha, Grimorio and Bolso. Nothing here rolls; «Usar» drafts a line for the table. */
+export function Personaje() {
+  const { state, dispatch } = useTable();
   const sheet = CHARACTERS[state.seatId];
-  const player = seat(state.seatId);
-  if (!sheet || !player) return null;
+  const { tab } = state;
+  if (!sheet) return null;
 
   return (
     <div className="personaje">
-      <div className="personaje-head">
-        <Disc seatId={state.seatId} size={56} />
-        <div>
-          <p className="title">{player.name}</p>
-          <p className="label muted">
-            {player.job} · nivel {player.level}
-          </p>
-        </div>
-      </div>
       <div className="vitals">
-        <Meter label="PV" value={sheet.hp} max={sheet.maxHp} tone="pv" />
-        <Meter label="PM" value={sheet.mp} max={sheet.maxMp} tone="pm" />
+        <Meter label="PV" value={sheet.hp} max={sheet.maxHp} />
+        <Meter label="PM" value={sheet.mp} max={sheet.maxMp} />
       </div>
-      <div className="vitals-row">
-        <span className="defense-tile">
-          <Defensa size={20} />
-          <span className="numeral">{sheet.defense}</span>
-          <span className="caption">Defensa</span>
+      <p className="vitals-row">
+        <span className="vital">
+          <Icon name="shield" size="sm" />
+          Defensa <b>{sheet.defense}</b>
         </span>
         {state.inspiration ? (
-          <span className="inspiration-token">
-            <Inspiracion size={20} />
-            <span className="label">Inspiración</span>
+          <span className="vital">
+            <Icon name="flame" size="sm" />
+            Inspiración
           </span>
         ) : null}
-        <span className="caption xp">
+        <span className="vital t-muted">
           {sheet.xp}/{sheet.nextXp} PX
         </span>
-      </div>
+      </p>
 
-      <div className="segmented" role="tablist" aria-label="Secciones del personaje">
+      <div className="a-tabs" role="tablist" aria-label="Secciones del personaje">
         {TABS.map((option) => (
           <button
             key={option.id}
             type="button"
             role="tab"
             id={`tab-${option.id}`}
+            className="a-tab"
             aria-selected={tab === option.id}
             aria-controls={`panel-${option.id}`}
-            className={tab === option.id ? "is-active" : undefined}
-            onClick={() => setTab(option.id)}
+            onClick={() => dispatch({ type: "tab", tab: option.id })}
           >
             {option.label}
           </button>
@@ -80,49 +86,59 @@ export function Personaje({ initialTab = "ficha" }: { initialTab?: PersonajeTab 
 }
 
 function Ficha({ sheet }: { sheet: Character }) {
-  const { open } = useTable();
+  const [stat, setStat] = useState<StatId | null>(null);
   return (
     <>
-      <p className="caption">Tocá una característica para ver qué hace.</p>
-      <div className="stat-tiles">
-        {STAT_ORDER.map((stat) => (
-          <button key={stat} type="button" className="stat-tile" onClick={() => open({ kind: "stat", stat })} aria-label={`${STAT_NAMES[stat]} ${signed(sheet.stats[stat])}. Ver detalle`}>
-            <span className="numeral numeral-lg">{signed(sheet.stats[stat])}</span>
-            <span className="abbr">{stat}</span>
+      <div className="a-stats">
+        {STAT_ORDER.map((id) => (
+          <button key={id} type="button" className="a-stat" aria-pressed={stat === id} onClick={() => setStat(stat === id ? null : id)}>
+            <span className="a-stat__value">{signed(sheet.stats[id])}</span>
+            <span className="a-stat__label">{STAT_NAMES[id]}</span>
           </button>
         ))}
       </div>
-      <section className="section">
-        <h3 className="heading">Habilidades</h3>
-        <ul className="chips">
-          {sheet.skills.map((skill) => (
-            <li key={skill} className="chip">
-              {skill}
+      {stat ? (
+        <section className="stat-skills" aria-label={`Habilidades de ${STAT_NAMES[stat]}`}>
+          <p className="a-caption">{STAT_HELP[stat]}</p>
+          <ul className="a-list">
+            {sheet.skills
+              .filter((skill) => skill.stat === stat)
+              .map((skill) => (
+                <li key={skill.name} className="a-row">
+                  <span className="a-row__text">
+                    <span className="a-row__title">{skill.name}</span>
+                    <span className="a-row__note">{skill.trained ? "Entrenada" : STAT_NAMES[stat]}</span>
+                  </span>
+                  <span className="a-row__mod">{signed(sheet.stats[stat] + (skill.trained ? TRAINED_BONUS : 0))}</span>
+                </li>
+              ))}
+          </ul>
+        </section>
+      ) : (
+        <p className="a-caption stat-hint">Tocá una característica para ver sus habilidades.</p>
+      )}
+      <h3 className="a-section">Estados</h3>
+      {sheet.conditions.length ? (
+        <ul className="a-list">
+          {sheet.conditions.map((condition) => (
+            <li key={condition.name} className="a-row">
+              <Icon name="moon" />
+              <span className="a-row__text">
+                <span className="a-row__title">{condition.name}</span>
+                <span className="a-row__note">{condition.effect}</span>
+              </span>
             </li>
           ))}
         </ul>
-      </section>
-      <section className="section">
-        <h3 className="heading">Estados</h3>
-        {sheet.conditions.length ? (
-          <ul className="rows">
-            {sheet.conditions.map((condition) => (
-              <li key={condition.name} className="row">
-                <span className="label">{condition.name}</span>
-                <span className="body muted">{condition.effect}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="body muted">Nada te afecta ahora.</p>
-        )}
-      </section>
+      ) : (
+        <p className="t-body t-muted">Nada te afecta ahora.</p>
+      )}
     </>
   );
 }
 
 export function giftState(gift: Gift, sheet: Character) {
-  if (gift.level) return { usable: false, note: `Bloqueado hasta nivel ${gift.level}` };
+  if (gift.level) return { usable: false, note: `Desde nivel ${gift.level}` };
   if (gift.cost > sheet.mp) return { usable: false, note: `Te faltan ${gift.cost - sheet.mp} PM` };
   return { usable: true, note: "Disponible" };
 }
@@ -130,31 +146,24 @@ export function giftState(gift: Gift, sheet: Character) {
 function GrimorioList({ sheet }: { sheet: Character }) {
   const learned = sheet.gifts.filter((gift) => !gift.level);
   const upcoming = sheet.gifts.filter((gift) => gift.level);
-  const [showUpcoming, setShowUpcoming] = useState(false);
   return (
     <>
-      <p className="caption tab-intro">
-        <Grimorio size={18} /> Tenés {sheet.mp} PM. Tocá un don para ver qué hace.
-      </p>
-      <ul className="rows">
+      <p className="a-caption tab-intro">Tenés {sheet.mp} PM. Tocá un don para ver qué hace.</p>
+      <ul className="a-list">
         {learned.map((gift) => (
           <GiftRow key={gift.id} gift={gift} sheet={sheet} />
         ))}
       </ul>
-      <section className="section">
-        <button type="button" className="disclosure" aria-expanded={showUpcoming} onClick={() => setShowUpcoming(!showUpcoming)}>
-          <span className="heading">Próximos dones</span>
-          <span className="caption">{upcoming.length} · desde nivel 4</span>
-          <ChevronRight size={20} strokeLinecap="square" className="disclosure-chevron" aria-hidden />
-        </button>
-        {showUpcoming ? (
-          <ul className="rows">
+      {upcoming.length ? (
+        <>
+          <h3 className="a-section">Próximos dones</h3>
+          <ul className="a-list">
             {upcoming.map((gift) => (
               <GiftRow key={gift.id} gift={gift} sheet={sheet} />
             ))}
           </ul>
-        ) : null}
-      </section>
+        </>
+      ) : null}
     </>
   );
 }
@@ -164,72 +173,79 @@ function GiftRow({ gift, sheet }: { gift: Gift; sheet: Character }) {
   const status = giftState(gift, sheet);
   return (
     <li>
-      <button type="button" className={`row row-button${status.usable ? "" : " is-unavailable"}`} onClick={() => open({ kind: "gift", giftId: gift.id })}>
-        <span className="row-top">
-          <span className="heading">{gift.name}</span>
-          <span className="chip chip-pm">{gift.cost} PM</span>
+      <button type="button" className={`a-row row-button${status.usable ? "" : " is-short"}`} onClick={(event) => open({ kind: "gift", giftId: gift.id }, event.currentTarget)}>
+        <Icon name="grimoire" />
+        <span className="a-row__text">
+          <span className="a-row__title">{gift.name}</span>
+          <span className="a-row__note">{status.usable ? gift.summary : status.note}</span>
         </span>
-        <span className="body muted clamp-2">{gift.summary}</span>
-        {status.usable ? null : (
-          <span className="caption row-note">
-            {gift.level ? <Lock size={14} strokeLinecap="square" aria-hidden /> : null} {status.note}
-          </span>
-        )}
+        <span className="a-row__cost">{gift.cost} PM</span>
       </button>
     </li>
   );
 }
 
-const EQUIPPED: Item["kind"][] = ["arma", "armadura"];
+const GROUPS: { title: string; kinds: Item["kind"][]; icon: IconName }[] = [
+  { title: "Equipado", kinds: ["arma", "armadura"], icon: "sword" },
+  { title: "Consumibles", kinds: ["consumible"], icon: "pouch" },
+  { title: "Herramientas", kinds: ["herramienta"], icon: "pouch" },
+  { title: "Pistas", kinds: ["historia"], icon: "map" },
+];
 
 function BolsoList({ sheet }: { sheet: Character }) {
-  const groups: { title: string; items: Item[] }[] = [
-    { title: "Equipado", items: sheet.items.filter((item) => EQUIPPED.includes(item.kind)) },
-    { title: "Consumibles", items: sheet.items.filter((item) => item.kind === "consumible") },
-    { title: "Herramientas", items: sheet.items.filter((item) => item.kind === "herramienta") },
-    { title: "Pistas", items: sheet.items.filter((item) => item.kind === "historia") },
-  ];
+  if (!sheet.items.length) {
+    return (
+      <div className="empty">
+        <EmptyBolso />
+        <p className="t-body t-muted">El bolso está vacío.</p>
+      </div>
+    );
+  }
   return (
     <>
-      {groups
-        .filter((group) => group.items.length)
-        .map((group) => (
-          <section key={group.title} className="section">
-            <h3 className="heading">{group.title}</h3>
-            <ul className="rows">
-              {group.items.map((item) => (
-                <ItemRow key={item.id} item={item} />
+      {GROUPS.map((group) => {
+        const items = sheet.items.filter((item) => group.kinds.includes(item.kind));
+        if (!items.length) return null;
+        return (
+          <section key={group.title}>
+            <h3 className="a-section">{group.title}</h3>
+            <ul className="a-list">
+              {items.map((item) => (
+                <ItemRow key={item.id} item={item} icon={item.kind === "armadura" ? "shield" : group.icon} />
               ))}
             </ul>
           </section>
-        ))}
-      <p className="ledger-line">
-        <Bolso size={20} />
-        <span className="numeral">{sheet.coins}</span>
-        <span className="label">monedas</span>
+        );
+      })}
+      <p className="coins">
+        <Icon name="pouch" size="sm" />
+        <b>{sheet.coins}</b> monedas
       </p>
     </>
   );
 }
 
-function ItemRow({ item }: { item: Item }) {
+function ItemRow({ item, icon }: { item: Item; icon: IconName }) {
   const { open, dispatch, reset } = useTable();
   return (
-    <li className="item-row">
-      <button type="button" className="row row-button" onClick={() => open({ kind: "item", itemId: item.id })}>
-        <span className="row-top">
-          <span className="heading">{item.name}</span>
-          {item.count && item.count > 1 ? <span className="numeral count">×{item.count}</span> : null}
+    <li className="a-row item-row">
+      <button type="button" className="row-button item-open" onClick={(event) => open({ kind: "item", itemId: item.id }, event.currentTarget)}>
+        <Icon name={icon} />
+        <span className="a-row__text">
+          <span className="a-row__title">
+            {item.name}
+            {item.count && item.count > 1 ? ` ×${item.count}` : ""}
+          </span>
+          <span className="a-row__note">{item.detail}</span>
         </span>
-        <span className="body muted">{item.detail}</span>
       </button>
       {item.use ? (
         <button
           type="button"
-          className="secondary small"
+          className="a-btn a-btn--secondary a-btn--sm"
           onClick={() => {
             dispatch({ type: "draft", text: item.use });
-            reset();
+            reset({ kind: "escribir" });
           }}
         >
           Usar

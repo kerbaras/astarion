@@ -5,14 +5,16 @@ import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSheets } from "../hooks/useSheets";
 import { useSimulation } from "../hooks/useSimulation";
 import { InitiativeStrip } from "../mesa/InitiativeStrip";
+import { NarratorStrip } from "../mesa/NarratorStrip";
 import { Reader } from "../mesa/Reader";
-import { PrototypeBand, TopBar } from "../mesa/TopBar";
+import { TopBar } from "../mesa/TopBar";
 import { VoiceDock } from "../mesa/VoiceDock";
 import { SheetHost } from "../sheets/SheetHost";
 import { type Table, TableContext } from "../state/context";
 import { initialState, isMyTurn, reducer } from "../state/table";
 import { Ribbon } from "../ui/Ribbon";
 
+/** Historia: TopBar, NarratorStrip, feed, VoiceDock. Combate swaps the strip for initiative. */
 export function Mesa({ seatId }: { seatId: string }) {
   const [state, dispatch] = useReducer(reducer, seatId, initialState);
   const { stack, open, back, reset } = useSheets();
@@ -21,6 +23,7 @@ export function Mesa({ seatId }: { seatId: string }) {
 
   const scenes = state.entries.filter((entry) => entry.kind === "scene");
   const scene = scenes[scenes.length - 1];
+  const combat = state.mode === "combate";
 
   const myTurn = isMyTurn(state);
   const [announcement, setAnnouncement] = useState("");
@@ -38,21 +41,25 @@ export function Mesa({ seatId }: { seatId: string }) {
 
   return (
     <TableContext.Provider value={table}>
-      <div className={`mesa${state.mode === "combate" ? " is-combat" : ""}`}>
-        <div className="mesa-main" inert={stack.length > 0 || state.ended}>
-          <PrototypeBand />
-          <TopBar sceneNumber={scene?.scene ?? 1} sceneTitle={scene?.title ?? ""} />
-          {state.mode === "combate" ? <InitiativeStrip /> : null}
+      <div className="a-root mesa">
+        <div className={`mesa-main${combat ? " is-combat" : ""}`} inert={stack.length > 0 || state.ended}>
+          <div className="mesa-head">
+            <TopBar sceneTitle={scene?.title ?? ""} />
+            {combat ? <InitiativeStrip /> : <NarratorStrip />}
+          </div>
           <Reader currentScene={scene?.id} />
           <VoiceDock clockRunning={clockRunning} />
         </div>
         <SheetHost stack={stack} currentScene={scene?.scene ?? 1} onJump={jumpTo} />
-        {state.ended ? <Ending
+        {state.ended ? (
+          <Ending
+            trigger={stack[0]?.trigger}
             onBack={() => {
               reset();
               dispatch({ type: "ended", on: false });
             }}
-          /> : null}
+          />
+        ) : null}
         <p className="visually-hidden" aria-live="assertive">
           {announcement}
         </p>
@@ -61,23 +68,23 @@ export function Mesa({ seatId }: { seatId: string }) {
   );
 }
 
-function Ending({ onBack }: { onBack: () => void }) {
+function Ending({ trigger, onBack }: { trigger?: HTMLElement; onBack: () => void }) {
   const ref = useRef<HTMLElement>(null);
-  useReturnFocus();
+  useReturnFocus(trigger);
   useEffect(() => ref.current?.focus({ preventScroll: true }), []);
   return (
     <section ref={ref} className="ending" role="dialog" aria-modal="true" aria-label="Fin de la sesión" tabIndex={-1}>
-      <Ribbon height={48} />
-      <p className="caption">Fin de la sesión</p>
-      <h1 className="display">Hasta la próxima marea</h1>
+      <Ribbon size="lg" />
+      <p className="a-label">Fin de la sesión</p>
+      <h1 className="a-display">Hasta la próxima marea</h1>
       <ol className="ending-list">
         {[...RECAP, "Remo admitió que el sello azul es de los que vinieron con la niebla.", "Dos ahogados salieron del agua bajo el muelle."].map((line) => (
-          <li key={line} className="body">
+          <li key={line} className="t-body">
             {line}
           </li>
         ))}
       </ol>
-      <button type="button" className="secondary wide" onClick={onBack}>
+      <button type="button" className="a-btn a-btn--secondary a-btn--block" onClick={onBack}>
         Volver a la historia
       </button>
     </section>

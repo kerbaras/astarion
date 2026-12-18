@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { actorName } from "../data/party";
 import { useTable } from "../state/context";
 import { isMyTurn } from "../state/table";
+import { Icon } from "../ui/Icon";
 
 export function Escribir() {
   const { state, dispatch, back } = useTable();
@@ -21,12 +22,12 @@ export function Escribir() {
         send();
       }}
     >
-      <label htmlFor={fieldId} className="label">
+      <label htmlFor={fieldId} className="a-label">
         {callout ? "Aviso rápido: una frase, no gasta tu turno" : `Lo que dice o hace ${actorName(state.seatId)}`}
       </label>
       <textarea
         id={fieldId}
-        className="input"
+        className="a-field field-area"
         rows={4}
         value={text}
         maxLength={callout ? 120 : 600}
@@ -34,7 +35,8 @@ export function Escribir() {
         onChange={(event) => setText(event.target.value)}
         placeholder={callout ? "¡Cuidado atrás!" : "Me acerco despacio a la puerta…"}
       />
-      <button type="submit" className="primary wide" disabled={!text.trim()}>
+      <button type="submit" className="a-btn a-btn--primary a-btn--block" disabled={!text.trim()}>
+        <Icon name="send" size="sm" />
         Enviar
       </button>
     </form>

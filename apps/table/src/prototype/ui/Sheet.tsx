@@ -1,23 +1,26 @@
-import { ChevronLeft, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useReturnFocus } from "../hooks/useReturnFocus";
+import { Icon } from "./Icon";
 
 type Props = {
   label: string;
-  title?: ReactNode;
-  /** Nested sheets show «Volver» instead of a close cross. */
+  /** The header's name block; defaults to the label as the sheet title. */
+  head?: ReactNode;
+  lead?: ReactNode;
+  /** Nested sheets go back one level with «Volver» instead of closing. */
   nested?: boolean;
   full?: boolean;
   top: boolean;
+  trigger?: HTMLElement;
   onBack: () => void;
   children: ReactNode;
   footer?: ReactNode;
 };
 
-/** Bottom sheet: r24 top, grabber, flat scrim. Escape and the system back pop one level. */
-export function Sheet({ label, title, nested, full, top, onBack, children, footer }: Props) {
+/** Bottom sheet over the story: grab handle, flat scrim, one surface step up. Escape and system back pop one level. */
+export function Sheet({ label, head, lead, nested, full, top, trigger, onBack, children, footer }: Props) {
   const ref = useRef<HTMLElement>(null);
-  useReturnFocus();
+  useReturnFocus(trigger);
 
   useEffect(() => {
     if (!top) return;
@@ -29,16 +32,23 @@ export function Sheet({ label, title, nested, full, top, onBack, children, foote
 
   return (
     <div className={`sheet-layer${nested ? " is-nested" : ""}`} inert={!top}>
-      <div className="sheet-scrim" onClick={onBack} aria-hidden />
-      <section ref={ref} className={`sheet${full ? " is-full" : ""}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
-        <span className="sheet-grabber" aria-hidden />
-        <header className="sheet-head">
-          <button type="button" className="icon-button" onClick={onBack} aria-label={nested ? "Volver" : "Cerrar"}>
-            {nested ? <ChevronLeft size={24} strokeLinecap="square" /> : <X size={24} strokeLinecap="square" />}
-          </button>
-          {title ? <h2 className="sheet-title">{title}</h2> : null}
+      <div className="a-scrim sheet-scrim" onClick={onBack} aria-hidden />
+      <section ref={ref} className={`a-sheet sheet${full ? " is-full" : ""}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
+        <div className="a-sheet__grab" aria-hidden />
+        <header className="a-sheet__head">
+          {lead}
+          <div className="a-sheet__name">{head ?? <h2 className="a-title">{label}</h2>}</div>
+          {nested ? (
+            <button type="button" className="a-btn a-btn--tertiary a-btn--sm" onClick={onBack}>
+              Volver
+            </button>
+          ) : (
+            <button type="button" className="a-iconbtn" onClick={onBack} aria-label="Cerrar">
+              <Icon name="close" />
+            </button>
+          )}
         </header>
-        <div className="sheet-body">{children}</div>
+        <div className="a-sheet__body sheet-body">{children}</div>
         {footer ? <footer className="sheet-foot">{footer}</footer> : null}
       </section>
     </div>

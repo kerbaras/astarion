@@ -1,30 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StatId } from "../data/types";
 
 export type SheetRoute =
-  | { kind: "personaje"; tab?: PersonajeTab }
-  | { kind: "stat"; stat: StatId }
+  | { kind: "personaje" }
   | { kind: "gift"; giftId: string }
   | { kind: "item"; itemId: string }
   | { kind: "capitulos" }
   | { kind: "handout"; handoutId: string }
-  | { kind: "dados" }
+  | { kind: "dados"; physical?: boolean }
   | { kind: "voz" }
   | { kind: "escribir" }
-  | { kind: "mas" }
+  | { kind: "menu" }
   | { kind: "prototipo" };
 
-export type PersonajeTab = "ficha" | "grimorio" | "bolso";
+/** An open sheet and the control that opened it, which gets focus back when it closes. */
+export type OpenSheet = { route: SheetRoute; trigger?: HTMLElement };
+
+const asTrigger = (element?: Element | null) => (element instanceof HTMLElement ? element : undefined);
 
 /**
  * A stack of bottom sheets that the system back gesture unwinds one level at a
  * time: every sheet is a history entry, so back closes the top sheet first.
+ * History only stores the depth; openers stay in React state.
  */
 export function useSheets() {
-  const [stack, setStack] = useState<SheetRoute[]>([]);
-  const stackRef = useRef<SheetRoute[]>([]);
+  const [stack, setStack] = useState<OpenSheet[]>([]);
+  const stackRef = useRef<OpenSheet[]>([]);
 
-  const commit = (next: SheetRoute[]) => {
+  const commit = (next: OpenSheet[]) => {
     stackRef.current = next;
     setStack(next);
   };
@@ -41,8 +43,9 @@ export function useSheets() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const open = useCallback((route: SheetRoute) => {
-    const next = [...stackRef.current, route];
+  /** Opens a sheet on top. Pass the button that opened it (`event.currentTarget`) so focus can return there. */
+  const open = useCallback((route: SheetRoute, trigger?: Element | null) => {
+    const next = [...stackRef.current, { route, trigger: asTrigger(trigger) }];
     history.pushState({ sheets: next.length }, "");
     commit(next);
   }, []);
@@ -51,21 +54,28 @@ export function useSheets() {
     if (stackRef.current.length) history.back();
   }, []);
 
-  /** Close every sheet, then optionally open one fresh on top of the reader. */
-  const reset = useCallback((route?: SheetRoute) => {
-    const depth = stackRef.current.length;
-    if (depth) {
-      commit([]);
-      history.go(-depth);
-    }
-    if (!route) return;
-    if (!depth) return open(route);
-    const reopen = () => {
-      window.removeEventListener("popstate", reopen);
-      open(route);
-    };
-    window.addEventListener("popstate", reopen);
-  }, [open]);
+  /**
+   * Close every sheet, then optionally open one fresh on top of the reader. The
+   * new sheet returns focus to `trigger`, or else to whatever opened the first sheet.
+   */
+  const reset = useCallback(
+    (route?: SheetRoute, trigger?: Element | null) => {
+      const depth = stackRef.current.length;
+      const opener = asTrigger(trigger) ?? stackRef.current[0]?.trigger;
+      if (depth) {
+        commit([]);
+        history.go(-depth);
+      }
+      if (!route) return;
+      if (!depth) return open(route, opener);
+      const reopen = () => {
+        window.removeEventListener("popstate", reopen);
+        open(route, opener);
+      };
+      window.addEventListener("popstate", reopen);
+    },
+    [open],
+  );
 
   return { stack, open, back, reset };
 }
