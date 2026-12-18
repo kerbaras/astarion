@@ -156,4 +156,20 @@ describe("call audio", () => {
     feed(segmenter, speech, 10);
     expect(feed(segmenter, quiet, 33)).toHaveLength(1);
   });
+
+  it.each([["action", "free-flow"], ["free-flow", "action"]] as const)(
+    "never emits a sentence tail when the window switches from %s to %s",
+    (before, after) => {
+      const segmenter = new SpeechSegmenter(sampleRate);
+      feed(segmenter, speech, 10);
+      expect(segmenter.speaking).toBe(true);
+      const keep = callWindowCurrent({ kind: before, turn: 8, deadline: null }, { kind: after, turn: 9, deadline: null });
+      expect(keep).toBe(false);
+      if (!keep) segmenter.discardSpeech();
+      expect(feed(segmenter, speech, 10)).toEqual([]);
+      expect(feed(segmenter, quiet, 33)).toEqual([]);
+      feed(segmenter, speech, 10);
+      expect(feed(segmenter, quiet, 33)).toHaveLength(1);
+    },
+  );
 });

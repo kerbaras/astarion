@@ -58,8 +58,7 @@ export function useCallVoice(options: Options) {
     const capture = active.current;
     if (capture && !callWindowCurrent(previous, current)) {
       capture.queue = capture.queue.filter((clip) => callWindowCurrent(clip, current));
-      if (previous.kind === "aside" && current?.kind === "action") capture.segmenter.discardSpeech();
-      else capture.segmenter.reset();
+      capture.segmenter.discardSpeech();
       if (capture.hearing) {
         capture.hearing = false;
         setHearing(false);
