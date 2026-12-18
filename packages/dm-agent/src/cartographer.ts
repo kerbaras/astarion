@@ -1,5 +1,5 @@
 import { locationExits, navigationExitOpen, projectScene, routeBlocker } from "@astarion/engine";
-import type { CanonEvent, EntityState, Projection } from "@astarion/engine";
+import type { CanonEvent, EntityState, Navigation, Projection } from "@astarion/engine";
 import { idSchema } from "@astarion/package-schema";
 import type { KitConnection, SceneCondition } from "@astarion/package-schema";
 import { z } from "zod";
@@ -45,7 +45,7 @@ export type RoutePlan =
 
 /** A change since the Game Master last looked that puts a roaming entity in the party's way. */
 export type CartographerAlert = {
-  kind: "entity_at_party" | "entity_approaching" | "crossed_paths";
+  kind: "entity_at_party" | "entity_approaching" | "crossed_paths" | "entity_on_route";
   entityId: string;
   name: string;
   locationId: string;
@@ -204,10 +204,28 @@ function partyArrivalSeq(state: Projection, sessionId: string): number {
 
 const isEntityMove = (event: CanonEvent): event is EntityMoved => event.type === "entity_moved";
 
+type TraveledLeg = { from: string; to: string; connectionId?: string };
+
+function traveledLegs(connections: readonly KitConnection[], from: string, to: string, navigation?: Navigation): TraveledLeg[] {
+  if (!navigation) return from === to ? [] : [{ from, to }];
+  const legs: TraveledLeg[] = [];
+  let at = from;
+  for (const connectionId of navigation.connectionIds) {
+    const connection = connections.find(({ id }) => id === connectionId);
+    if (!connection) return [];
+    const [start, end] = connection.between;
+    const next = at === start ? end : at === end && !connection.oneWay ? start : undefined;
+    if (!next) return [];
+    legs.push({ from: at, to: next, connectionId });
+    at = next;
+  }
+  return at === to ? legs : [];
+}
+
 /**
  * What changed after `sinceSeq` that puts a roaming entity in the party's way: an entity now standing where the
- * party is (it arrived, or the party walked in), one that moved next to the party, or one that took the same
- * connection the opposite way as the party, passing it on the road. With no `sinceSeq` every current one is new.
+ * party is, one met at a stop along its route, one that moved next to the party, or one that took the same
+ * connection the opposite way. With no `sinceSeq` every current one is new.
  */
 export function cartographerAlerts(
   state: Projection, events: readonly CanonEvent[], sessionId: string, sinceSeq?: number,
@@ -220,28 +238,43 @@ export function cartographerAlerts(
   const fresh = (seq: number) => sinceSeq === undefined || seq > sinceSeq;
   const near = neighbours(state, here);
   const alerts: CartographerAlert[] = [];
-  const raise = (kind: CartographerAlert["kind"], entity: EntityState, seq: number) => alerts.push({
-    kind, entityId: entity.definition.id, name: entity.definition.name, locationId: entity.locationId, seq,
+  const raise = (kind: CartographerAlert["kind"], entity: EntityState, seq: number, locationId = entity.locationId) => alerts.push({
+    kind, entityId: entity.definition.id, name: entity.definition.name, locationId, seq,
     ...(entity.definition.hidden && { hidden: true as const }),
   });
 
-  const partyLegs = recent.flatMap((event) => {
+  const trips = recent.flatMap((event) => {
     if (event.type !== "scene_traveled" || event.sessionId !== sessionId) return [];
     const route = state.sceneWorld!.topology.routes.find(({ id }) => id === event.payload.routeId);
     const from = atlas.sceneLocation.get(event.payload.sceneId);
     const to = route && atlas.sceneLocation.get(route.to);
-    return from && to && from !== to ? [{ from, to, seq: event.seq }] : [];
+    return from && to ? [{ seq: event.seq, legs: traveledLegs(atlas.connections, from, to, event.payload.navigation) }] : [];
   });
-  const moves = recent.filter(isEntityMove);
+  const partyLegs = trips.flatMap(({ legs }) => legs);
+  const moves = recent.filter(isEntityMove).map((event) => {
+    const { fromLocationId, toLocationId, cause } = event.payload;
+    return { event, legs: traveledLegs(atlas.connections, fromLocationId, toLocationId,
+      cause.kind === "proposal" ? cause.navigation : undefined) };
+  });
 
   for (const entity of atlas.entities.values()) {
     const movedAt = entity.movedBy?.seq ?? 0;
-    const crossing = moves.find(({ payload }) => payload.entityId === entity.definition.id
-      && partyLegs.some(({ from, to }) => payload.fromLocationId === to && payload.toLocationId === from));
+    const entityMoves = moves.filter(({ event }) => event.payload.entityId === entity.definition.id);
+    const crossing = entityMoves.find(({ legs }) => legs.some((patrol) => partyLegs.some((party) =>
+      patrol.from === party.to && patrol.to === party.from
+      && (!patrol.connectionId || !party.connectionId || patrol.connectionId === party.connectionId))));
+    let encounter: { locationId: string; seq: number } | undefined;
+    for (const trip of trips) {
+      const nextMove = entityMoves.find(({ event }) => event.seq > trip.seq)?.event;
+      const locationId = nextMove?.payload.fromLocationId ?? entity.locationId;
+      if (trip.legs.some(({ to }) => to === locationId)) encounter = { locationId, seq: trip.seq };
+    }
     if (entity.locationId === here && (fresh(movedAt) || fresh(partyArrivedAt))) {
       raise("entity_at_party", entity, Math.max(movedAt, partyArrivedAt));
     } else if (crossing) {
-      raise("crossed_paths", entity, crossing.seq);
+      raise("crossed_paths", entity, crossing.event.seq);
+    } else if (encounter) {
+      raise("entity_on_route", entity, encounter.seq, encounter.locationId);
     } else if (near.has(entity.locationId) && fresh(movedAt) && movedAt > 0) {
       raise("entity_approaching", entity, movedAt);
     }
@@ -253,6 +286,7 @@ const ALERT_TEXT: Record<CartographerAlert["kind"], (alert: CartographerAlert) =
   entity_at_party: ({ name, locationId }) => `${name} está en ${locationId}, donde está el grupo.`,
   entity_approaching: ({ name, locationId }) => `${name} se movió a ${locationId}, a un tramo del grupo.`,
   crossed_paths: ({ name, locationId }) => `${name} se cruzó con el grupo en el camino y ahora está en ${locationId}.`,
+  entity_on_route: ({ name, locationId }) => `El grupo encontró a ${name} en ${locationId} durante el viaje.`,
 };
 
 export function alertText(alert: CartographerAlert): string {
