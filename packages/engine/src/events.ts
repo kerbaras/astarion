@@ -200,6 +200,13 @@ const rollKitTable = z.strictObject({
 });
 const revealTableResult = z.strictObject({ rollSeq });
 const applyInventedEffect = z.strictObject({ rollSeq, effect: tableEffectSchema });
+export const agentEffectSchema = tableEffectSchema.extend({
+  target: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("party") }),
+    z.strictObject({ kind: z.enum(["hero", "npc", "entity", "location"]), id: idSchema }),
+  ]),
+  durationMinutes: z.int().positive(),
+});
 const endEffect = z.strictObject({ effectId: idSchema, reason });
 const passTime = z.strictObject({ minutes: z.int().positive().max(7 * 24 * 60), reason });
 export const tableRollCauseSchema = z.discriminatedUnion("kind", [
@@ -240,6 +247,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
   revealTableResult.extend({ type: z.literal("reveal_table_result") }),
   applyInventedEffect.extend({ type: z.literal("apply_invented_effect") }),
+  agentEffectSchema.extend({ type: z.literal("apply_effect") }),
   endEffect.extend({ type: z.literal("end_effect") }),
   passTime.extend({ type: z.literal("pass_time") }),
   moveParty.extend({ type: z.literal("move_party") }),
@@ -354,7 +362,10 @@ const tableEvents = [
   z.strictObject({ ...envelope, type: z.literal("table_result_revealed"), payload: revealTableResult }),
   z.strictObject({
     ...envelope, type: z.literal("effect_applied"),
-    payload: z.strictObject({ rollSeq, source: z.enum(["table", "invention"]), effect: tableEffectSchema }),
+    payload: z.union([
+      z.strictObject({ rollSeq, source: z.enum(["table", "invention"]), effect: tableEffectSchema }),
+      z.strictObject({ source: z.literal("agent"), effect: agentEffectSchema }),
+    ]),
   }),
   z.strictObject({
     ...envelope, type: z.literal("effect_ended"),

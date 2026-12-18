@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { Navigation } from "@astarion/engine";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -92,21 +93,21 @@ const ana: CharacterSheet = {
   deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
 };
 
-function table(t: TestContext) {
+function table(t: TestContext, adventure = kit()) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const setup = { sessionId, actor: "setup" };
-  store.initialize(kit(), 7, setup);
+  store.initialize(adventure, 7, setup);
   store.record({ type: "enter_scene", sceneId: "square", cause: { sourceId: "setup" } }, setup);
   store.record({ type: "set_sheet", playerId: "ana", sheet: ana }, setup);
   const dm = { sessionId, actor: "dm" };
   return {
     store,
     state: () => replay(store.read(), d20Ruleset),
-    travel: (sceneId: string, routeId: string) =>
-      store.record({ type: "travel", sceneId, routeId, actorIds: ["ana"], cause: { sourceId: "ana" } }, dm),
-    move: (entityId: string, locationId: string) =>
-      store.record({ type: "move_entity", entityId, locationId, reason: "patrol" }, dm),
+    travel: (sceneId: string, routeId: string, navigation?: Navigation) =>
+      store.record({ type: "travel", sceneId, routeId, actorIds: ["ana"], cause: { sourceId: "ana" }, ...(navigation && { navigation }) }, dm),
+    move: (entityId: string, locationId: string, navigation?: Navigation) =>
+      store.record({ type: "move_entity", entityId, locationId, reason: "patrol", ...(navigation && { navigation }) }, dm),
   };
 }
 
@@ -199,11 +200,76 @@ test("alerts fire once when an entity reaches, nears or crosses the party", (t) 
   assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, inTown).map(({ kind }) => kind), ["entity_at_party"]);
   const back = store.read().at(-1)!.seq;
   move("dragon", "town");
-  travel("path", "walk_back");
   move("dragon", "road");
+  travel("path", "walk_back");
   const crossed = cartographerAlerts(state(), store.read(), sessionId, back);
   assert.deepEqual(crossed.map(({ kind, locationId }) => [kind, locationId]), [["crossed_paths", "road"]],
-    "the dragon flew road to town while the party walked town to road");
+    "the dragon flew town to road while the party walked road to town");
+});
+
+test("alerts remember a patrol met between ordinary travel events", (t) => {
+  const { store, state, travel, move } = table(t);
+  const since = move("dragon", "road").seq;
+  const encounter = travel("square", "walk_out");
+  travel("path", "walk_on");
+  move("dragon", "ridge");
+
+  assert.equal(partyLocationId(state(), sessionId), "temple");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, since), [
+    { kind: "entity_on_route", entityId: "dragon", name: "Venomfang", locationId: "road", seq: encounter.seq },
+  ]);
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, encounter.seq), [],
+    "an encounter does not repeat after its event has been seen");
+});
+
+function multiLegKit() {
+  const adventure = kit();
+  adventure.kit.topologies[0]!.routes.push({ id: "pilgrimage", from: "square", to: "nave", method: "travel", requires: [] });
+  return adventure;
+}
+
+test("alerts use intermediate stops in a committed navigation path", (t) => {
+  const { store, state, travel, move } = table(t, multiLegKit());
+  const since = move("dragon", "road").seq;
+  const trip = travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
+
+  assert.equal(partyLocationId(state(), sessionId), "temple");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, since), [
+    { kind: "entity_on_route", entityId: "dragon", name: "Venomfang", locationId: "road", seq: trip.seq },
+  ]);
+});
+
+test("alerts detect an opposite-way crossing on a later navigation leg", (t) => {
+  const { store, state, travel, move } = table(t, multiLegKit());
+  const since = move("dragon", "temple").seq;
+  const patrol = move("dragon", "road", { fromLocationId: "temple", connectionIds: ["road_temple"] });
+  travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
+
+  assert.equal(partyLocationId(state(), sessionId), "temple");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, since), [
+    { kind: "crossed_paths", entityId: "dragon", name: "Venomfang", locationId: "road", seq: patrol.seq },
+  ]);
+});
+
+test("an arrival roll sending a patrol back along the final leg is a destination encounter, not a crossing", (t) => {
+  const adventure = multiLegKit();
+  adventure.kit.topologies[0]!.tables = [{
+    id: "patrol_departure", name: "Patrol departure", die: 2, scope: { kind: "location", locationId: "temple" },
+    triggers: [{ on: "enter_location" }], entries: [{ kind: "move_entity", range: [1, 2], entityId: "dragon", toLocationId: "road" }],
+  }];
+  const { store, state, travel, move } = table(t, adventure);
+  const since = move("dragon", "temple").seq;
+  const trip = travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
+  const events = store.read();
+  const roll = events.find((event) => event.type === "kit_table_rolled");
+  assert.deepEqual(roll?.payload.cause, { kind: "trigger", on: "enter_location", eventSeq: trip.seq });
+  const departure = events.at(-1);
+  assert.equal(departure?.type, "entity_moved");
+  assert.ok(departure.seq > trip.seq, "the patrol left after the party arrived");
+  assert.equal(state().sceneWorld?.atlas.entities.get("dragon")?.locationId, "road");
+  assert.deepEqual(cartographerAlerts(state(), events, sessionId, since), [
+    { kind: "entity_on_route", entityId: "dragon", name: "Venomfang", locationId: "temple", seq: trip.seq },
+  ]);
 });
 
 test("a scene change where the party stands is not a new encounter", (t) => {

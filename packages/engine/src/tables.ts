@@ -4,6 +4,7 @@ import type { CampaignPackageV2, KitTable, TableEffect, TableTriggerKind } from 
 import type { CanonEvent, EventContext } from "./events.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
+import type { Ruleset } from "./ruleset.js";
 import { JOB_SKILLS } from "./rulesets/d20/constants.js";
 
 type Topology = CampaignPackageV2["kit"]["topologies"][number];
@@ -30,19 +31,22 @@ export type TableRoll = {
 
 export type EffectTargetRef =
   | { kind: "hero"; heroId: string }
+  | { kind: "npc"; npcId: string }
+  | { kind: "entity"; entityId: string }
   | { kind: "party"; sessionId: string }
   | { kind: "location"; locationId: string };
 
-/** A lasting effect from a table row or an accepted invention; `endedSeq` is set once it is over. */
+/** A lasting effect; `endedSeq` is set once it is over. */
 export type ActiveEffect = {
   id: string;
-  rollSeq: number;
-  effect: TableEffect;
   target: EffectTargetRef;
   appliedSeq: number;
   endsAtMinute?: number;
   endedSeq?: number;
-};
+} & (
+  | { rollSeq: number; effect: TableEffect }
+  | { source: "agent"; sessionId: string; effect: Extract<Event<"effect_applied">["payload"], { source: "agent" }>["effect"] }
+);
 
 /** Consequences the engine owes after an event; it commits them, in order, before anything else. */
 export type OwedTableWork =
@@ -282,9 +286,42 @@ export function acceptTableMove(state: Projection, event: Event<"entity_moved">)
   }
 }
 
+function agentEffectTarget(state: Projection, sessionId: string, target: Extract<ActiveEffect, { source: "agent" }>["effect"]["target"]): EffectTargetRef {
+  if (target.kind === "party") return { kind: "party", sessionId };
+  const { kind, id } = target;
+  switch (kind) {
+    case "hero":
+      if (state.party.has(id)) return { kind, heroId: id };
+      break;
+    case "npc":
+      if (state.sceneWorld?.npcs.has(id)) return { kind, npcId: id };
+      break;
+    case "entity":
+      if (state.sceneWorld?.atlas.entities.has(id)) return { kind, entityId: id };
+      break;
+    case "location":
+      if (state.sceneWorld?.atlas.locations.has(id)) return { kind, locationId: id };
+      break;
+  }
+  throw new Error(`Unknown effect target: ${kind} ${id}`);
+}
+
 export function applyEffect(state: Projection, event: Event<"effect_applied">) {
   const tables = book(state);
-  const { rollSeq, source, effect } = event.payload;
+  const { source, effect } = event.payload;
+  const id = `effect-${event.seq}`;
+  if (source === "agent") {
+    if (!state.sessions.has(event.sessionId)) throw new Error(`Unknown session: ${event.sessionId}`);
+    const target = agentEffectTarget(state, event.sessionId, effect.target);
+    const endsAtMinute = tables.minute + effect.durationMinutes;
+    if (!Number.isSafeInteger(endsAtMinute)) throw new Error("Effect end exceeds the game clock range");
+    tables.effects.set(id, {
+      id, source, sessionId: event.sessionId, effect, target, appliedSeq: event.seq, endsAtMinute,
+    });
+    state.seq = event.seq;
+    return;
+  }
+  const { rollSeq } = event.payload;
   const roll = rollFor(state, rollSeq);
   const entry = entryOf(state, roll);
   if (source === "table") {
@@ -297,7 +334,6 @@ export function applyEffect(state: Projection, event: Event<"effect_applied">) {
     if (roll.inventedSeq !== undefined) throw new Error(`Table roll ${rollSeq} already has its invention`);
     roll.inventedSeq = event.seq;
   }
-  const id = `effect-${event.seq}`;
   const startsAt = source === "table" ? roll.minute : tables.minute;
   const endsAtMinute = effect.durationMinutes ? startsAt + effect.durationMinutes : undefined;
   tables.effects.set(id, {
@@ -362,13 +398,13 @@ function castSpell(outcome: unknown): { casterId: string; level: number } | unde
 }
 
 /** Owes the trigger rolls an event earns: the party arriving at a location, or a hero casting a spell. */
-export function oweTriggeredRolls(state: Projection, event: CanonEvent, locationBefore: string | undefined) {
+export function oweTriggeredRolls(state: Projection, event: CanonEvent, locationBefore: string | undefined, ruleset?: Ruleset) {
   const tables = state.sceneWorld?.tables;
   if (!tables?.tables.size || !state.sessions.has(event.sessionId)) return;
   const { locationId } = partyPlace(state, event.sessionId);
   if (locationId && locationId !== locationBefore) owe(state, event.sessionId, "enter_location", event.seq, () => true);
   if (event.type !== "rule_resolved") return;
-  const cast = castSpell(event.payload.outcome);
+  const cast = ruleset?.system ? ruleset.system.spellCast?.(event) : castSpell(event.payload.outcome);
   if (!cast) return;
   owe(state, event.sessionId, "spell_cast", event.seq, ({ triggers }) =>
     triggers!.some((trigger) => trigger.on === "spell_cast" && cast.level >= trigger.minLevel), cast.casterId);

@@ -61,6 +61,7 @@ export type SceneWorld = {
   /** Kit roll tables, their logged results, lasting effects and the game clock. */
   tables: TableBook;
   objective?: Kit["objectives"][number];
+  narratorVoiceId?: string;
 };
 
 export function initialStateV2(event: KitRun): Projection {
@@ -72,12 +73,14 @@ export function initialStateV2(event: KitRun): Projection {
   const { kit } = campaign;
   const topology = kit.topologies.find(({ id }) => id === event.payload.topologyId);
   if (!topology) throw new Error(`Unknown topology: ${event.payload.topologyId}`);
-  return { ...initialStateV1(event), sceneWorld: createSceneWorld(topology, kit) };
+  return { ...initialStateV1(event), sceneWorld: createSceneWorld(topology, kit, campaign.audio?.narratorVoiceId) };
 }
 
-export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "clues" | "complications">): SceneWorld {
+export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "clues" | "complications">,
+  narratorVoiceId?: string): SceneWorld {
   return {
     topology,
+    ...(narratorVoiceId && { narratorVoiceId }),
     scenes: new Map(topology.scenes.map((scene) => [scene.id, {
       definition: scene,
       features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),

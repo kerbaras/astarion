@@ -68,16 +68,16 @@ export function isCheckSuccessTransition({ target, success }: StakesCheckDefinit
     && success.some((edge) => edge.type === "feature" && edge.featureId === featureId && edge.transitionId === transitionId);
 }
 
-export function validateActionCommand(state: Projection, command: Command, sessionId: string) {
+export function validateActionCommand(state: Projection, command: Command, sessionId: string, systemOwned = false) {
   if (!state.sceneWorld) return;
-  if (command.type === "resolve_rule") {
+  if (!systemOwned && command.type === "resolve_rule") {
     if (Object.hasOwn(command.args, "kind")) throw new Error("Rule args cannot override the requested action");
     if (legacyActions.has(command.action) || (command.action === "act" && !isSourcedAction(command))) {
       throw new Error("Adventure kits require canonical act, stunt or move_local commands");
     }
     if (command.action === "start_turn" || command.action === "dodge") startTurnArgs.parse(command.args);
   }
-  if (command.type === "next_turn") {
+  if (!systemOwned && command.type === "next_turn") {
     const combat = state.sessions.get(sessionId)?.combat;
     if (combat?.order.some(({ id, active }) => active && id === combat.actor) && !localActions(state, sessionId).started) {
       throw new Error("Resolve turn start before advancing");
