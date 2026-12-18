@@ -70,7 +70,7 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
     return "done";
   });
   const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
-  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview"]) {
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "detect"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
   assert.equal(bundle.narratorCue, true);
