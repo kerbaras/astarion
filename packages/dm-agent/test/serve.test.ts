@@ -26,6 +26,7 @@ import { tableKnowledge } from "../src/context-system.js";
 import { describeTool } from "../src/describe.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { rulekeeperTools } from "../src/rulekeeper.js";
+import { adventureEnding } from "../src/scene-outcome.js";
 import type { PlanContext } from "../src/turn-plan.js";
 import { systemTable } from "../src/system-table.js";
 
@@ -327,7 +328,7 @@ for (const roll of ["success", "failure", "manual success"] as const) {
       runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
       inputs: [{ seat: actor, text: "Saco el cuaderno del atril y, si lo consigo, escapo al callejón." }],
       intents: [
-        { id: "steal", kind: "check", actor, span: "Saco el cuaderno del atril", featureId: "ledger", transitionId: "take_ledger",
+        { id: "steal", kind: "check", actor, span: "Saco el cuaderno del atril", featureId: "window", transitionId: "take_ledger",
           systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } } },
         { id: "escape", kind: "travel", actor, span: "si lo consigo, escapo al callejón", routeId: "alley_route",
           departureCondition: [{ kind: "act_completed", intentId: "steal" }] },
@@ -342,7 +343,12 @@ for (const roll of ["success", "failure", "manual success"] as const) {
     }
     const thefts = store.read().filter((event) => event.type === "feature_transitioned" && event.payload.transitionId === "take_ledger");
     assert.equal(thefts.length, failed ? 0 : 1);
-    assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, failed ? "printworks" : "alley");
+    const state = store.project();
+    assert.equal(state.sessions.get(ctx.sessionId)?.sceneId, failed ? "printworks" : "alley");
+    if (!failed) assert.deepEqual(adventureEnding(state, ctx.sessionId), [
+      "Pasaron por la ventana de la imprenta.",
+      "Objetivo cumplido: Robar el cuaderno de cuentas y escapar por el callejón.",
+    ]);
   });
 }
 

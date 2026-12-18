@@ -20,7 +20,7 @@
           "features": [
             { "id": "catwalk", "name": "Pasarela de hierro", "initialState": "loose", "states": ["loose"] },
             {
-              "id": "ledger", "name": "Cuaderno de cuentas", "initialState": "on_stand", "states": ["on_stand", "taken"],
+              "id": "window", "name": "la ventana de la imprenta", "passageTo": "alley", "initialState": "on_stand", "states": ["on_stand", "taken"],
               "transitions": [{ "id": "take_ledger", "from": "on_stand", "to": "taken", "action": "Sacar el cuaderno de cuentas del atril" }]
             }
           ]
@@ -32,7 +32,7 @@
           "regionId": "dyers_quay", "x": 1, "y": 0, "terminal": true, "npcIds": [], "features": []
         }
       ],
-      "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "stealth", "featureId": "ledger", "requires": [] }]
+      "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "stealth", "featureId": "window", "requires": [] }]
     }],
     "objectives": [{
       "id": "ledger", "topologyId": "score", "goal": "Robar el cuaderno de cuentas y escapar por el callejón",
