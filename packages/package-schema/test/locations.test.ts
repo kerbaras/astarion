@@ -54,6 +54,17 @@ function kit(): CampaignPackageV2 {
 
 const vale = (input: CampaignPackageV2): Topology => input.kit.topologies[0]!;
 
+test("assets can be attached to scenes and locations without exposing arbitrary URLs or aliasing IDs", () => {
+  const input = kit();
+  const asset = { id: "map", kind: "map" as const, title: "Town sketch", src: "/handouts/town.svg" };
+  vale(input).locations![0]!.assets = [asset];
+  assert.deepEqual(parseAdventurePackage(input), input);
+  vale(input).scenes[0].assets = [asset];
+  assert.throws(() => parseAdventurePackage(input), /Duplicate asset in topology vale: map/);
+  vale(input).scenes[0].assets = [{ ...asset, id: "other", src: "/handouts/../private.png" }];
+  assert.throws(() => parseAdventurePackage(input), /assets/);
+});
+
 test("an authored location graph parses, and a trigger is a path to the win scene", () => {
   const parsed = parseAdventurePackage(kit());
   assert.equal(parsed.schemaVersion, 2);

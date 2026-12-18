@@ -71,18 +71,24 @@ const PHASES: Record<HostedTurn["phase"], string> = {
   finished: "Partida terminada",
 };
 
-export function HostedTurnBar({ state, playerId, seconds }: { state: HostedTurn; playerId: string; seconds: number | null }) {
-  const phaseLabel = state.paused
-    ? state.pause?.cause === "narration"
-      ? "Pausa del narrador · Tu asiento sigue activo"
-      : "Mesa en pausa · Tu asiento sigue activo"
-    : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
+function pauseName(state: HostedTurn) {
+  return state.pause?.cause === "narration" ? "Pausa del narrador" : "Mesa en pausa";
+}
+
+type TurnBarProps = { state: HostedTurn; playerId: string; seconds: number | null; offline?: boolean };
+
+export function HostedTurnBar({ state, playerId, seconds, offline = false }: TurnBarProps) {
+  const phaseLabel = offline
+    ? state.paused ? `${pauseName(state)} · Sin conexión` : "Sin conexión con el anfitrión"
+    : state.paused ? `${pauseName(state)} · Tu asiento sigue activo`
+      : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
+  const collecting = !offline && !state.paused && state.phase === "waiting";
   return (
     <div className="hosted-turn">
-      <span>{phaseLabel}{!state.paused && !state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
+      <span>{phaseLabel}{collecting && !state.freeFlow && state.ready && " · Confirmaste"}</span>
       {state.combat && <strong>{state.combat.actorId === playerId ? "Combate · Tu turno" : `Combate · ${state.combat.actorName ?? "DM"} · Acción bloqueada`}</strong>}
       {state.combat?.initiative && state.combat.actorId !== playerId && <span>Iniciativa: {state.combat.initiative}</span>}
-      {!state.paused && state.phase === "waiting" && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
+      {collecting && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
     </div>
   );
 }
@@ -101,6 +107,22 @@ export function HostedPauseBanner({ state }: { state: HostedTurn }) {
         {narration
           ? `El narrador no pudo validar el relato de este turno y la mesa se pausó para no inventar nada. No te desconectaste ni tenés que volver a entrar. ${retryNote}`
           : "El anfitrión pausó la mesa por un momento. Tus acciones están a salvo; no hace falta volver a entrar ni reenviar nada."}
+      </p>
+    </section>
+  );
+}
+
+/** Shown while polls fail: the last known pause stays on screen instead of the table looking resumed. */
+export function HostedOfflineBanner({ state }: { state: HostedTurn }) {
+  const title = !state.paused ? "La mesa no responde"
+    : state.pause?.cause === "narration" ? "La mesa sigue en pausa del narrador" : "La mesa sigue en pausa";
+  return (
+    <section className="pause-banner offline" role="status" aria-live="polite" tabIndex={0}>
+      <span className="eyebrow">Sin conexión con el anfitrión · Reconectando</span>
+      <strong>{title}</strong>
+      <p>
+        Perdimos contacto con la mesa y seguimos intentando solo. Lo que ya enviaste quedó guardado; no hace falta volver a entrar.
+        {state.paused && " La pausa sigue hasta que el anfitrión la retome."}
       </p>
     </section>
   );

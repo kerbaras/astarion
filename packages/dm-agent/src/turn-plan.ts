@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, agentEffectSchema, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, agentEffectSchema, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
+import { retellsHeard } from "./guard.js";
 import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -326,6 +327,7 @@ export const turnPlanDraftSchema = z.strictObject({
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
   entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
+  showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
@@ -364,6 +366,7 @@ const planInputSchema = z.strictObject({
 const replySourceSchema = z.strictObject({
   id: z.string().min(1), messageId: z.string().min(1), turn: z.int().positive(),
   seat: idSchema, span: dispositionSchema.shape.span,
+  heard: z.array(z.string().trim().min(1)).optional(),
 });
 
 const messageReplySchema = replySourceSchema.extend({
@@ -401,6 +404,7 @@ export const turnPlanSchema = z.strictObject({
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
   entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
+  showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 });
 
@@ -460,18 +464,22 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
 const PLAN_TOOL_NAME = "submit_turn_plan";
 
 /** The plan tool; only context systems that read a narrator cue offer the Brain `narratorCue`. */
-function buildPlanTool(narratorCue: boolean): Tool {
+function buildPlanTool(narratorCue: boolean, showAssets = false): Tool {
   const { $schema: _dialect, properties, ...rest } = z.toJSONSchema(turnPlanDraftSchema, { target: "draft-7", io: "input" });
-  const { narratorCue: cueProperty, ...planProperties } = properties ?? {};
+  const { narratorCue: cueProperty, showAssetId: assetProperty, ...planProperties } = properties ?? {};
   return {
     name: PLAN_TOOL_NAME,
     description: "Devolvé el TurnPlan estructurado para las declaraciones de este turno. No ejecuta mutaciones ni tiradas.",
-    parameters: { ...rest, properties: narratorCue ? { ...planProperties, narratorCue: cueProperty } : planProperties },
+    parameters: { ...rest, properties: { ...planProperties,
+      ...(narratorCue && { narratorCue: cueProperty }), ...(showAssets && { showAssetId: assetProperty }),
+    } },
   };
 }
 
 const planTools: readonly Tool[] = [buildPlanTool(false)];
 const cuedPlanTools: readonly Tool[] = [buildPlanTool(true)];
+const assetPlanTools: readonly Tool[] = [buildPlanTool(false, true)];
+const cuedAssetPlanTools: readonly Tool[] = [buildPlanTool(true, true)];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
@@ -480,7 +488,7 @@ Reglas estrictas:
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
-- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. No uses esas citas como fuente de intents.
+- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. No uses esas citas como fuente de intents.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
@@ -1453,7 +1461,7 @@ function droppedIndependentInspection(
   return undefined;
 }
 
-function declarationWords(text: string): string {
+export function declarationWords(text: string): string {
   return text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -2201,6 +2209,7 @@ export async function planTurn(
     stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
+    canShowAssets?: boolean;
     contextSystem?: DmContextSystem;
     transcript?: ContextTranscript;
     brainContext?: ContextBundle;
@@ -2212,6 +2221,9 @@ export async function planTurn(
     params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const owedReplies = new Map(params.owedReplies?.map((reply) => [reply.id, reply]));
+  const assets = params.canShowAssets
+    ? availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }))
+    : [];
   const context = {
     ...planContext,
     ...(params.transcript && { tableMemory: tableMemory(params.state, params.sessionId, params.transcript, params.inputs) }),
@@ -2230,17 +2242,21 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const instructions = brainContext?.systemAddendum
+  const instructions = (brainContext?.systemAddendum
     ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
-    : plannerInstructions;
+    : plannerInstructions) + (assets.length
+    ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
+    : "");
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
       ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
+      ...(assets.length && { availableAssets: assets }),
     }) },
     ...(brainContext?.messages ?? []),
   ];
   const contextTools = new Map(brainContext?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
-  const baseTools = brainContext?.narratorCue ? cuedPlanTools : planTools;
+  const baseTools = brainContext?.narratorCue ? (assets.length ? cuedAssetPlanTools : cuedPlanTools)
+    : (assets.length ? assetPlanTools : planTools);
   const tools = contextTools.size
     ? [...baseTools, ...brainContext!.tools!.map(({ tool }) => tool)]
     : baseTools;
@@ -2294,8 +2310,10 @@ export async function planTurn(
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
-      const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers } = parsed.data;
-      if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
+      const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
+      if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
+        problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
+      } else if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
         problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes.';
       } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
@@ -2343,6 +2361,10 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
+      const freshAnswers = (parsed.data.replyAnswers ?? []).flatMap(({ id, answer }) => {
+        const owed = owedReplies.get(id)!;
+        return retellsHeard(answer, owed.heard) ? [] : [{ ...owed, answer }];
+      });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
         parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
       for (const { intent, option } of selections.values()) {
@@ -2364,8 +2386,7 @@ export async function planTurn(
         }),
         dispositions: coveredDispositions,
         messageReplies,
-        ...(parsed.data.replyAnswers?.length && { replyAnswers: parsed.data.replyAnswers.map(({ id, answer }) =>
-          ({ ...owedReplies.get(id)!, answer })) }),
+        ...(freshAnswers.length && { replyAnswers: freshAnswers }),
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
@@ -2375,6 +2396,7 @@ export async function planTurn(
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
         ...(parsed.data.entityMoves?.length && { entityMoves: parsed.data.entityMoves }),
         ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
+        ...(parsed.data.showAssetId && { showAssetId: parsed.data.showAssetId }),
         ...(brainContext?.narratorCue && parsed.data.narratorCue && { narratorCue: parsed.data.narratorCue }),
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance

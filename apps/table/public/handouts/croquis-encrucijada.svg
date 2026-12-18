@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 680" role="img" aria-labelledby="title">
+  <title id="title">Croquis de la Encrucijada — Bosques del Sur</title>
+  <defs>
+    <radialGradient id="paper" cx=".48" cy=".45" r=".75">
+      <stop stop-color="#ebd8a9"/><stop offset="1" stop-color="#b48753"/>
+    </radialGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M36 0H0V36" fill="none" stroke="#675033" opacity=".22"/>
+    </pattern>
+    <pattern id="forest" width="49" height="46" patternUnits="userSpaceOnUse">
+      <path d="M11 32l8-14h-4l7-11 7 11h-4l8 14H23v5h-2v-5zM34 39l5-10 5 10z" fill="#556048" opacity=".64"/>
+    </pattern>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h960v680H0z"/>
+  <path opacity=".16" filter="url(#grain)" d="M0 0h960v680H0z"/>
+  <g fill="none" stroke="#674c2f">
+    <rect x="16" y="16" width="928" height="648" rx="3" stroke-width="2"/>
+    <rect x="24" y="24" width="912" height="632" rx="2" opacity=".7"/>
+    <path d="M48 148H912V557H48z" fill="url(#grid)" opacity=".8"/>
+  </g>
+  <g text-anchor="middle" fill="#44301f">
+    <text x="480" y="67" font-size="15" font-family="sans-serif" letter-spacing="6">BOSQUES DEL SUR</text>
+    <text x="480" y="115" font-size="44" font-family="Georgia, serif" font-style="italic">Croquis de la Encrucijada</text>
+    <path d="M76 132h808M76 574h808" stroke="#674c2f"/>
+  </g>
+  <g fill="none" stroke="#7d6346" opacity=".52">
+    <path d="M52 342Q160 284 241 301T429 278Q481 260 540 281T703 276Q790 232 910 262"/>
+    <path d="M53 362Q145 319 248 324T426 307Q485 284 545 306T718 303Q803 259 910 285"/>
+    <path d="M52 530q119-69 224-41t192 17q128-55 234 8t207-16"/>
+    <path d="M107 554q88-45 147-39t156 29q45 4 106-21t154 4"/>
+  </g>
+  <path d="M60 173h322q-14 61-70 84t-134 10l-115 44zM579 163h186q-3 53-67 85t-123 10zM75 388q103-60 168-39t89 82l-9 31q-155 10-248 58zM702 329q98-61 194-11v159q-72 36-149-28z" fill="url(#forest)"/>
+  <path d="M180 175q62 38 66 100t114 39q88-25 129 14t32 98q-4 63 30 123" fill="none" stroke="#876745" stroke-width="14" opacity=".38"/>
+  <path d="M180 175q62 38 66 100t114 39q88-25 129 14t32 98q-4 63 30 123" fill="none" stroke="#644a30" stroke-width="3" stroke-dasharray="5 9" stroke-linecap="round"/>
+  <path d="M485 159q-16 56 15 74t126 13q56 5 44 63t-34 110q-19 71 59 126" fill="none" stroke="#4b6c6c" stroke-width="12" opacity=".84"/>
+  <path d="M485 159q-16 56 15 74t126 13q56 5 44 63t-34 110q-19 71 59 126" fill="none" stroke="#d2c7a1" stroke-width="1.5" opacity=".85"/>
+  <g fill="#514130" stroke="#514130">
+    <circle cx="389" cy="308" r="6"/><path d="M389 303v-37h-35" fill="none"/>
+    <path d="M494 362l29-8m-23 16 14-4" stroke-width="4" stroke-linecap="round"/>
+    <path d="M641 319l40 17m-36-26-9 19m50-2-9 19" stroke-width="4" stroke-linecap="round"/>
+    <path d="M535 521q4-25 20-25t21 25z" fill="none" stroke-width="3"/>
+  </g>
+  <g font-family="Georgia, serif" font-size="23" font-style="italic" fill="#3f2e20">
+    <text x="262" y="262">Encrucijada</text>
+    <text x="400" y="390">Cadena</text>
+    <text x="705" y="321">Compuerta</text>
+    <text x="726" y="505">Canal lateral</text>
+    <text x="402" y="546">Hondonada</text>
+  </g>
+  <g transform="translate(836 212)" fill="#543d2b" stroke="#543d2b">
+    <circle r="33" fill="none"/><path d="M0-26l7 26-7 26-7-26zM-24 0h48" fill="none"/>
+    <path d="M0-26l7 26H0z"/><text y="-43" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="17">N</text>
+  </g>
+  <g fill="#543d2b" font-family="sans-serif" font-size="13" letter-spacing="2">
+    <path d="M80 609h39" stroke="#644a30" stroke-width="2" stroke-dasharray="4 5"/><text x="130" y="614">SENDERO</text>
+    <path d="M249 609h39" stroke="#4b6c6c" stroke-width="5"/><text x="299" y="614">AGUA</text>
+    <text x="880" y="614" text-anchor="end">CROQUIS DE VIAJE · SIN ESCALA</text>
+  </g>
+</svg>

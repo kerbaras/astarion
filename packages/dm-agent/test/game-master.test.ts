@@ -70,11 +70,13 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
     return "done";
   });
   const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
-  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "rules_ruling", "map_overview"]) {
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "detect", "investigate"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
+  assert.ok(!tools.includes("describe"), "describe is narrator-only");
   assert.equal(bundle.narratorCue, true);
   assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_preview"), "the commit gate already adjudicates every intent");
+  assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_ruling"), "act rules and validates free-form actions in one call");
   assert.equal(bundle.maxToolRounds, 2);
   assert.match(bundle.systemAddendum ?? "", /^## Game Master/u);
   assert.match(bundle.systemAddendum ?? "", /Rulekeeper:.*\n[\s\S]*Cartographer:/u);
@@ -94,7 +96,11 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   assert.deepEqual(JSON.parse(cue!), { gameMasterCue: { focus: "Que Ana sienta que la escucharon.", spotlight: ["Ana"], pacing: "linger" } });
   assert.match(bundle.systemAddendum ?? "", /gameMasterCue/u);
   assert.equal(bundle.maxToolRounds, 1);
+  const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
+  assert.ok(tools.includes("describe"), "describe is offered to the narrator");
+  assert.ok(!tools.includes("detect"), "detect is Brain-only");
   assert.ok(!JSON.stringify(bundle.messages).includes("gatedCues"));
+  assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "investigate"));
 
   const stale = await system.buildNarratorContext(narratorRequest(3));
   assert.ok(!JSON.stringify(stale.messages ?? []).includes("gameMasterCue"), "a cue belongs to its own turn");
@@ -123,6 +129,34 @@ test("long Qdrant memory keeps only the newest public history that fits the conf
   const history = context.messages?.flatMap((message) => message.role === "user" ? [JSON.parse(message.text)] : [])
     .find((payload) => payload.publicTableHistory)?.publicTableHistory;
   assert.deepEqual(history, lines.slice(-2).map((text) => ({ speaker: "DM", text })));
+});
+
+test("investigate gets the saved Storyteller gate only on the Brain side", async (t) => {
+  const { state, brainRequest, narratorRequest, knowledge, isPublicText } = setup(t);
+  const secret = "La firma pertenece a una falsificadora.";
+  const savedState: StorytellerState = {
+    version: 1, lastUpdatedSeq: state.seq,
+    gmBrief: { activeGoals: [], openThreads: [], worldMotion: [], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [{ id: "sello_fractal", trigger: "Revisar la firma", secret }] },
+  };
+  const system = createGameMasterContextSystem({ sessionId, model: idle, savedState });
+  const brain = await system.buildBrainContext(brainRequest(2));
+  const tool = brain.tools?.find(({ tool }) => tool.name === "investigate");
+  assert.ok(tool);
+  const traces: TurnTrace[] = [];
+  await new DmTracer((trace) => { traces.push(trace); }).turn(sessionId, "investigate", async () => {
+    const result = await tool.execute({ actor: "ana", target: "sello_fractal" });
+    assert.match(JSON.stringify(result), /"hiddenFromNarrator":true/u);
+    assert.ok(JSON.stringify(result).includes(secret));
+    return "done";
+  });
+  assert.ok(traces[0].observations.some(({ name }) => name === "rulekeeper.investigate"));
+  system.onPlan?.(plan(2, { focus: secret, ambience: [secret] }));
+  const narrator = await system.buildNarratorContext(narratorRequest(2));
+  assert.ok(!narrator.tools?.some(({ tool }) => tool.name === "investigate"));
+  assert.ok(!JSON.stringify(narrator.messages).includes(secret));
+  assert.ok(!JSON.stringify(system.chimeInCues?.({ sessionId, state, knowledge, isPublicText }) ?? {}).includes(secret));
 });
 
 test("long Qdrant memory augments the Game Master, narrator and Storyteller without indexing private text", async (t) => {
@@ -421,6 +455,63 @@ test("only a Brain bundle that reads it is offered narratorCue, and the plan car
   assert.deepEqual(gameMaster.narratorCue, cue);
 });
 
+test("the Game Master can request a local asset by ID, but cannot invent one", async (t) => {
+  const { store, state, events } = setup(t);
+  const picks = ["invented", "crossroads_chart"];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      const parsed = JSON.parse(first.text);
+      assert.deepEqual(parsed.availableAssets.map(({ id }: { id: string }) => id), ["crossroads_chart"]);
+      assert.equal(Object.hasOwn(parsed.availableAssets[0], "src"), false);
+      const showAssetId = picks.shift();
+      assert.ok(showAssetId, "the valid correction should be accepted");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], showAssetId } }] };
+    },
+  };
+  const contextSystem = createGameMasterContextSystem({ sessionId, model: idle });
+  const chosen = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [], contextSystem, canShowAssets: true });
+  assert.equal(chosen.showAssetId, "crossroads_chart");
+  assert.deepEqual(picks, []);
+  const ctx = { sessionId, actor: "dm" };
+  executeTurnPlan(chosen, store, ctx);
+  executeTurnPlan(chosen, store, ctx);
+  assert.equal(store.read().filter(({ type }) => type === "asset_shown").length, 1);
+});
+
+test("showing a handout does not require executing a player's unresolved intent", (t) => {
+  const { store, state } = setup(t);
+  const clarification = { seat: "ana", question: "¿Querés subir o esperar?", readings: ["Subir", "Esperar"] };
+  const result = executeTurnPlan({
+    runId: sessionId, turn: 1, sequence: state.seq, inputs: [], intents: [], clarification, showAssetId: "crossroads_chart",
+  }, store, { sessionId, actor: "dm" });
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(result.plan.clarification, clarification);
+  assert.equal(store.read().at(-1)?.type, "asset_shown");
+  assert.deepEqual(result.committedSeqs, [state.seq + 1]);
+});
+
+test("without a handout-capable client, the Game Master cannot spend a local asset", async (t) => {
+  const { state, events } = setup(t);
+  let calls = 0;
+  const model: DmModel = {
+    async generate(system, messages, tools) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      assert.equal(Object.hasOwn(JSON.parse(first.text), "availableAssets"), false);
+      assert.equal(Object.hasOwn((tools[0].parameters as { properties: object }).properties, "showAssetId"), false);
+      assert.doesNotMatch(system, /showAssetId/);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [], ...(calls++ === 0 && { showAssetId: "crossroads_chart" }),
+      } }] };
+    },
+  };
+  const plan = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [] });
+  assert.equal(calls, 2);
+  assert.equal(plan.showAssetId, undefined);
+});
+
 test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {
   const { brainRequest, hidden } = setup(t);
   const system = createGameMasterContextSystem({ sessionId, model: idle });
@@ -431,12 +522,17 @@ test("the Brain bundle lists each owed ask with its full line beside the answers
     { clueId: "secreto", fact: hidden, gateOpen: true },
   ] }] } } as unknown as PlanContext;
   const players = [{ afterNarration: 0, afterRoll: 0, playerId: "ana", text: "¿Quién recibe el envío? Si no sabés, respondeme al volver." }];
-  const owedReplies = [{ id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." }];
+  const owedReplies = [
+    { id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." },
+    { id: "m7:0:24", messageId: "m7", turn: 4, seat: "ana", span: "¿Quién firmó la carta?", heard: ["La firma está corrida.", hidden] },
+  ];
   const owed: BrainContextRequest = { ...request, planContext, owedReplies, transcript: { ...request.transcript!, players } };
   const bundle: ContextBundle = await system.buildBrainContext(owed);
   const section = (bundle.systemAddendum ?? "").split("## Respuestas pendientes")[1] ?? "";
   assert.match(section, /m6:17:39, de Ana: «¿Quién recibe el envío\? Si no sabés, respondeme al volver\.»/u);
   assert.match(section, /Inés \(destinataria\): La destinataria es Mara del Molino\./u);
+  assert.match(section, /m7:0:24, de Ana: «¿Quién firmó la carta\?» \(la mesa ya escuchó: «La firma está corrida\.»; repetirlo no la salda\)/u);
+  assert.ok(!section.includes(hidden), "a heard line the table could not have heard stays out");
   assert.doesNotMatch(section, /sello/u, "a closed gate is not an answer yet");
   assert.doesNotMatch(section, /secreto/u, "an open gate the table has not heard yet is not an answer either");
   const quiet: ContextBundle = await system.buildBrainContext({ ...request, planContext });

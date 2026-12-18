@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { HostedError } from "../src/sources/hosted";
 import { hostedSeatStore, resolveHostedInvite } from "../src/sources/hosted-seat";
+import { HostedTable } from "../src/ui/HostedTable";
 
 function storage() {
   const values = new Map<string, string>();
@@ -27,6 +30,30 @@ describe("hosted seat storage", () => {
     vi.stubGlobal("sessionStorage", storage());
     expect(hostedSeatStore("first").read()).toEqual(seat);
     expect(hostedSeatStore("second").read()).toBeNull();
+  });
+
+  it("remembers the table password with the credential it unlocked, and forgets only the password", () => {
+    hostedSeatStore("first").write(seat, "private-table");
+    expect(hostedSeatStore("first").read()).toEqual(seat);
+    expect(hostedSeatStore("first").password()).toBe("private-table");
+    hostedSeatStore("first").forgetPassword();
+    expect(hostedSeatStore("first").read()).toEqual(seat);
+    expect(hostedSeatStore("first").password()).toBeNull();
+    hostedSeatStore("first").write({ invite: "seat-link" }, "private-table");
+    expect(hostedSeatStore("first").password()).toBe("private-table");
+    hostedSeatStore("first").clear({ invite: "seat-link" });
+    expect(hostedSeatStore("first").password()).toBeNull();
+  });
+
+  it("returns a reloaded seat to the table instead of asking for the password again", () => {
+    const game = "game_" + "a".repeat(32);
+    vi.stubGlobal("location", { hash: "", pathname: `/play/${game}`, search: "" });
+    const page = () => renderToStaticMarkup(createElement(HostedTable, { gameId: game }));
+    hostedSeatStore(game).write(seat);
+    expect(page()).toContain("Contraseña de la mesa");
+    hostedSeatStore(game).write(seat, "private-table");
+    expect(page()).not.toContain("Contraseña de la mesa");
+    expect(page()).toContain("Volviendo a la mesa");
   });
 
   it.each([new HostedError(401, "Invalid link"), new HostedError(409, "Seat taken", "seat_taken")])(

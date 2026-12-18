@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { parseAdventurePackage } from "@astarion/package-schema";
-import type { CampaignPackageV2 } from "@astarion/package-schema";
+import type { CampaignPackageV2, NpcLoot } from "@astarion/package-schema";
 import { applyLocalMove, authorizeFeatureStunt, clearEngagements, localActions } from "./action-legality.js";
 import type { ActionState } from "./action-legality.js";
+import type { ShownAsset } from "./assets.js";
 import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
@@ -32,6 +34,7 @@ type ClockState = NonNullable<Scene["clocks"]>[number] & {
 type NpcState = Kit["npcs"][number] & {
   disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
+  lootedBy?: (Provenance & { playerId: string })[];
 };
 type Consequence = Kit["complications"][number] & { clockId: string; triggeredBy: Provenance };
 type SceneState = {
@@ -51,6 +54,7 @@ export type SceneWorld = {
   clues: Map<string, { definition: Kit["clues"][number]; discoveries: Discovery[]; handoffs?: Handoff[] }>;
   complications: Map<string, Kit["complications"][number]>;
   visits: Map<string, Visit[]>;
+  assets: Map<string, Map<string, ShownAsset>>;
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
   actions: Map<string, ActionState>;
   director: Map<string, SessionDirector>;
@@ -92,6 +96,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
     complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
     visits: new Map(),
+    assets: new Map(),
     checkHelp: new Map(),
     actions: new Map(),
     director: new Map(),
@@ -210,6 +215,12 @@ export function defeatedNpcInScene(world: SceneWorld, sessionId: string, sceneId
   const npc = npcInScene(world, sessionId, sceneId, npcId);
   return npc?.disposition === DEFEATED_DISPOSITION && npc.changedBy?.sessionId === sessionId
     && npc.changedBy.sceneId === sceneId ? npc : undefined;
+}
+
+/** The authored loot still on a body defeated in this scene; empty once anyone in the session has taken it. */
+export function bodyLoot(world: SceneWorld, sessionId: string, sceneId: string, npcId: string): NpcLoot | [] {
+  const npc = defeatedNpcInScene(world, sessionId, sceneId, npcId);
+  return npc?.loot && !npc.lootedBy?.some((entry) => entry.sessionId === sessionId) ? npc.loot : [];
 }
 
 export function effectiveNpcWant(world: SceneWorld, sessionId: string, npc: NpcState): string {
@@ -541,6 +552,21 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         throw new Error(`Invalid prop handoff for clue ${clueId}`);
       }
       (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, fromId, toId, ...(open && { open }) });
+      break;
+    }
+    case "body_looted": {
+      const { npcId, playerId, loot } = event.payload;
+      const player = state.party.get(playerId);
+      if (!player || session.combat || session.escapePositions?.has(playerId) || session.leftBehind?.has(playerId)
+        || !isDeepStrictEqual(loot, bodyLoot(world, sessionId, sceneId, npcId))) {
+        throw new Error(`Invalid loot of body ${npcId}`);
+      }
+      (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId });
+      for (const entry of loot) {
+        const [itemId, quantity] = entry.kind === "coins" ? ["coins", entry.amount] : [entry.id, entry.quantity];
+        player.inventory.set(itemId, (player.inventory.get(itemId) ?? 0) + quantity);
+      }
+      scene.progressSeq = seq;
       break;
     }
     case "npc_disposition_changed":

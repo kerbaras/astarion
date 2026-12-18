@@ -1,9 +1,15 @@
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Handout } from "../protocol/table";
 
 export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose: () => void }) {
   const [caption, setCaption] = useState(true);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    close.current?.focus();
+    return () => { if (previous instanceof HTMLElement) previous.focus(); };
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -15,14 +21,14 @@ export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose:
       <div className="viewer-image" onClick={() => setCaption((shown) => !shown)}>
         <img src={handout.src} alt={handout.title} />
       </div>
-      <button type="button" className="icon-button viewer-close" onClick={onClose} aria-label="Cerrar">
+      <button ref={close} type="button" className="icon-button viewer-close" onClick={onClose} aria-label="Cerrar">
         <X size={22} />
       </button>
       {caption && (
         <footer className="viewer-caption">
           <span className="eyebrow">{handout.kind === "map" ? "Mapa" : "Imagen"} del DM</span>
           <h2>{handout.title}</h2>
-          <p>{handout.caption}</p>
+          {handout.caption && <p>{handout.caption}</p>}
         </footer>
       )}
     </div>

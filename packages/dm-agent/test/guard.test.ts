@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
-import { guardNarration, repeatsPreviousNarration } from "../src/guard.js";
+import { guardNarration, repeatsPreviousNarration, retellsHeard } from "../src/guard.js";
 
 const entities = new Map([["hero_1", { id: "hero_1", name: "Mira", allowLiteral: true }]]);
 const guard = (draft: string) => guardNarration(draft, entities, new Set(), new Set(["hero_1"]));
@@ -196,4 +196,15 @@ test("repeatsPreviousNarration catches copied paragraphs and long sentences with
   assert.equal(repeatsPreviousNarration("Con la visibilidad recuperada gracias al esfuerzo conjunto, el camino hacia el sur queda libre. Tomás avanza.", previous), true);
   assert.equal(repeatsPreviousNarration("Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo.", previous), false);
   assert.equal(repeatsPreviousNarration("Ves 1 en Encrucijada.", "Ves 1 en Encrucijada."), false);
+});
+
+test("an owed answer retells what was heard only when each sentence was said as is", () => {
+  const heard = ["Sobre las brasas hay una olla tapada.", "No se sabe si la olla está caliente."];
+  assert.equal(retellsHeard("Sobre las  brasas hay una olla tapada.", heard), true);
+  assert.equal(retellsHeard("sobre las brasas hay una olla tapada", heard), true, "a dropped period is still a retelling");
+  assert.equal(retellsHeard("¡Sobre las brasas hay una olla tapada!", heard), true, "an exclaimed fact is still a retelling");
+  assert.equal(retellsHeard("La olla está caliente.", ["¿La olla está caliente?"]), false, "answering a question heard aloud is new");
+  assert.equal(retellsHeard("La olla está caliente.", heard), false, "a confirmation inside an earlier doubt is new");
+  assert.equal(retellsHeard("Sobre las brasas hay una olla tapada. Huele a cebolla.", heard), false);
+  assert.equal(retellsHeard("Sobre las brasas hay una olla tapada."), false);
 });
