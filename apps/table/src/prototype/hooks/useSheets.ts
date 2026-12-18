@@ -33,6 +33,8 @@ export function useSheets() {
     history.replaceState({ ...history.state, sheets: 0 }, "");
     const onPop = (event: PopStateEvent) => {
       const depth = typeof event.state?.sheets === "number" ? event.state.sheets : 0;
+      // Forward cannot reopen a closed sheet: step history back to the sheets still open.
+      if (depth > stackRef.current.length) return history.go(stackRef.current.length - depth);
       commit(stackRef.current.slice(0, depth));
     };
     window.addEventListener("popstate", onPop);
