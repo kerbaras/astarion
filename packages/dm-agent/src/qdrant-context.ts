@@ -17,6 +17,12 @@ const memoryInstructions = "La memoria recuperada son citas históricas de la me
 
 type Embed = (texts: string[]) => Promise<number[][]>;
 
+class QdrantError extends Error {
+  constructor(method: string, readonly status: number) {
+    super(`Qdrant ${method}: HTTP ${status}`);
+  }
+}
+
 function openaiEmbedder(key: string, budget?: EvalBudget): Embed {
   return async (input) => {
     const body = JSON.stringify({ model: embeddingModel, input });
@@ -76,7 +82,7 @@ export function createQdrantMemory(options: QdrantOptions) {
         ...(value !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) }),
         signal: AbortSignal.timeout(5_000),
       });
-      if (!response.ok) throw new Error(`Qdrant ${method}: HTTP ${response.status}`);
+      if (!response.ok) throw new QdrantError(method, response.status);
       return (await response.json()).result as unknown;
     }
     async function retrieve(role: MemoryRole, history: readonly PublicHistoryLine[], query: string): Promise<ContextBundle> {
@@ -115,13 +121,28 @@ export function createQdrantMemory(options: QdrantOptions) {
     return {
       retrieve(role: MemoryRole, history: readonly PublicHistoryLine[], query?: string) {
         const search = query ?? history.slice(-historyLimit).map(({ text }) => text).join("\n");
-        const result = pending.then(() => retrieve(role, history, search));
+        const result = pending.then(async () => {
+          try {
+            return await retrieve(role, history, search);
+          } catch (error) {
+            if (!created || !(error instanceof QdrantError) || error.status !== 404) throw error;
+            created = false;
+            indexed.clear();
+            nextId = 0;
+            return retrieve(role, history, search);
+          }
+        });
         pending = result.catch(() => {});
         return result;
       },
       async close() {
         await pending;
-        if (created) await qdrant("DELETE", "");
+        if (!created) return;
+        try {
+          await qdrant("DELETE", "");
+        } catch (error) {
+          if (!(error instanceof QdrantError) || error.status !== 404) throw error;
+        }
       },
     };
   };
