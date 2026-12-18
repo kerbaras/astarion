@@ -195,7 +195,8 @@ export class MultiplayerGame {
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
-      seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption } = {},
+      seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
+      canShowAssets?: boolean } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -1779,6 +1780,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
+          canShowAssets: this.host.canShowAssets,
           owedReplies: this.#owedReplies(),
           onCritique: (critique) => this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique }),
           ...departure,

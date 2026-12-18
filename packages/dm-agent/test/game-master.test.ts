@@ -189,13 +189,33 @@ test("the Game Master can request a local asset by ID, but cannot invent one", a
     },
   };
   const contextSystem = createGameMasterContextSystem({ sessionId, model: idle });
-  const chosen = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [], contextSystem });
+  const chosen = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [], contextSystem, canShowAssets: true });
   assert.equal(chosen.showAssetId, "crossroads_chart");
   assert.deepEqual(picks, []);
   const ctx = { sessionId, actor: "dm" };
   executeTurnPlan(chosen, store, ctx);
   executeTurnPlan(chosen, store, ctx);
   assert.equal(store.read().filter(({ type }) => type === "asset_shown").length, 1);
+});
+
+test("without a handout-capable client, the Game Master cannot spend a local asset", async (t) => {
+  const { state, events } = setup(t);
+  let calls = 0;
+  const model: DmModel = {
+    async generate(system, messages, tools) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      assert.equal(Object.hasOwn(JSON.parse(first.text), "availableAssets"), false);
+      assert.equal(Object.hasOwn((tools[0].parameters as { properties: object }).properties, "showAssetId"), false);
+      assert.doesNotMatch(system, /showAssetId/);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [], ...(calls++ === 0 && { showAssetId: "crossroads_chart" }),
+      } }] };
+    },
+  };
+  const plan = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [] });
+  assert.equal(calls, 2);
+  assert.equal(plan.showAssetId, undefined);
 });
 
 test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {

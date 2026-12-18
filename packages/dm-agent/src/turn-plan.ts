@@ -429,18 +429,22 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
 const PLAN_TOOL_NAME = "submit_turn_plan";
 
 /** The plan tool; only context systems that read a narrator cue offer the Brain `narratorCue`. */
-function buildPlanTool(narratorCue: boolean): Tool {
+function buildPlanTool(narratorCue: boolean, showAssets = false): Tool {
   const { $schema: _dialect, properties, ...rest } = z.toJSONSchema(turnPlanDraftSchema, { target: "draft-7", io: "input" });
-  const { narratorCue: cueProperty, ...planProperties } = properties ?? {};
+  const { narratorCue: cueProperty, showAssetId: assetProperty, ...planProperties } = properties ?? {};
   return {
     name: PLAN_TOOL_NAME,
     description: "Devolvé el TurnPlan estructurado para las declaraciones de este turno. No ejecuta mutaciones ni tiradas.",
-    parameters: { ...rest, properties: narratorCue ? { ...planProperties, narratorCue: cueProperty } : planProperties },
+    parameters: { ...rest, properties: { ...planProperties,
+      ...(narratorCue && { narratorCue: cueProperty }), ...(showAssets && { showAssetId: assetProperty }),
+    } },
   };
 }
 
 const planTools: readonly Tool[] = [buildPlanTool(false)];
 const cuedPlanTools: readonly Tool[] = [buildPlanTool(true)];
+const assetPlanTools: readonly Tool[] = [buildPlanTool(false, true)];
+const cuedAssetPlanTools: readonly Tool[] = [buildPlanTool(true, true)];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
@@ -2151,6 +2155,7 @@ export async function planTurn(
     stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
+    canShowAssets?: boolean;
     contextSystem?: DmContextSystem;
     transcript?: ContextTranscript;
     brainContext?: ContextBundle;
@@ -2162,7 +2167,9 @@ export async function planTurn(
     params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const owedReplies = new Map(params.owedReplies?.map((reply) => [reply.id, reply]));
-  const assets = availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }));
+  const assets = params.canShowAssets
+    ? availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }))
+    : [];
   const context = {
     ...planContext,
     ...(params.transcript && { tableMemory: tableMemory(params.state, params.sessionId, params.transcript, params.inputs) }),
@@ -2194,7 +2201,8 @@ export async function planTurn(
     ...(brainContext?.messages ?? []),
   ];
   const contextTools = new Map(brainContext?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
-  const baseTools = brainContext?.narratorCue ? cuedPlanTools : planTools;
+  const baseTools = brainContext?.narratorCue ? (assets.length ? cuedAssetPlanTools : cuedPlanTools)
+    : (assets.length ? assetPlanTools : planTools);
   const tools = contextTools.size
     ? [...baseTools, ...brainContext!.tools!.map(({ tool }) => tool)]
     : baseTools;
