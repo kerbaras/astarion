@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Action, TableState } from "../state/table";
-import { currentActor, turnClockRunning } from "../state/table";
+import { currentActor, turnAwaitsYou } from "../state/table";
 
 export const TURN_SECONDS = 30;
 /** How long a sent line travels before Ciro takes it (the dock shows «Enviado»). */
@@ -71,7 +71,7 @@ export function useSimulation(state: TableState, dispatch: (action: Action) => v
   }, [othersTurn, actor, state.round, ended, reconnecting, narration, queue.length, dispatch]);
 
   // Your clock runs only while the floor is yours and nothing else is pending.
-  const clockRunning = turnClockRunning(state);
+  const clockRunning = turnAwaitsYou(state);
   useEffect(() => {
     if (!clockRunning) return;
     return after(TURN_SECONDS * 1000, () => dispatch({ type: "passTurn" }));

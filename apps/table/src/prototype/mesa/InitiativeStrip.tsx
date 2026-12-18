@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { INITIATIVE, actorName } from "../data/party";
 import { clock, useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
-import { isMyTurn } from "../state/table";
+import { isMyTurn, turnAwaitsYou } from "../state/table";
 import { Disc } from "../ui/Disc";
 import { Ribbon } from "../ui/Ribbon";
 
@@ -13,7 +13,7 @@ export function InitiativeStrip() {
   const mine = isMyTurn(state);
   const waited = useTicker(!mine && !state.ended, `${state.round}:${state.turn}`);
   const taken = clock(waited);
-  const canPass = mine && !state.request && !state.sending && state.ptt === "ready" && state.narration === "idle";
+  const canPass = turnAwaitsYou(state);
 
   // Keep the acting slot in view when names are too wide for one screen, without moving the page.
   useEffect(() => {

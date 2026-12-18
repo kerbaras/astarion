@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INITIATIVE } from "../src/prototype/data/party.ts";
-import { type Action, canSpeakInCall, initialState, reducer, rollOutcome, statRequest, turnClockRunning } from "../src/prototype/state/table.ts";
+import { type Action, canSpeakInCall, initialState, reducer, rollOutcome, statRequest, turnAwaitsYou } from "../src/prototype/state/table.ts";
 
 const play = (...actions: Action[]) => actions.reduce(reducer, initialState("brenna"));
 
@@ -94,11 +94,11 @@ describe("prototype open call eligibility", () => {
     }
   });
 
-  it("stops your turn clock while you speak in the call", () => {
+  it("stops your turn clock and offers no pass while you speak in the call", () => {
     const combat = call({ type: "mode", mode: "combate" });
     const mine = { ...combat, turn: INITIATIVE.indexOf("brenna") };
     const ready = { ...mine, narration: "idle" as const, queue: [], request: undefined, sending: undefined };
-    if (!turnClockRunning(ready)) return expect.fail("expected Brenna's clock to run on her idle turn");
-    expect(turnClockRunning(reducer(ready, speak))).toBe(false);
+    if (!turnAwaitsYou(ready)) return expect.fail("expected Brenna's clock to run on her idle turn");
+    expect(turnAwaitsYou(reducer(ready, speak))).toBe(false);
   });
 });

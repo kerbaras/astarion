@@ -162,8 +162,8 @@ export function canSpeakInCall(state: TableState) {
   return state.mic === "llamada" && !state.muted && !state.micDenied && !state.reconnecting && !state.ended && !ciroHasFloor;
 }
 
-/** Your combat turn clock runs only while the turn is waiting on you, not while you speak. */
-export function turnClockRunning(state: TableState) {
+/** Your combat turn is waiting on you (not on Ciro, a roll, or your own speech): its clock runs and you may pass. */
+export function turnAwaitsYou(state: TableState) {
   const { narration, queue, sending, request, ptt, ended, callSpeaking } = state;
   return isMyTurn(state) && narration === "idle" && queue.length === 0 && !sending && !request && ptt === "ready" && !ended && !callSpeaking;
 }
