@@ -1788,7 +1788,7 @@ export function buildSceneOutcome(params: {
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       if (obstacle) obstacle = knowledge.routeText(obstacle);
       const cause = obstacle ?? knowledge.routeText(refusalLine(result.kind, result.rejection));
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: featureNeed?.need,
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: featureNeed?.need && knowledge.routeText(featureNeed.need),
         spent: result.rejection.code === "action_budget_exhausted" };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
