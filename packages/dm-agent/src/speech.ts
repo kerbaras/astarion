@@ -19,6 +19,41 @@ export function audioExtension(contentType: string | undefined) {
   return extensions.get(contentType?.split(";")[0].trim().toLowerCase() ?? "");
 }
 
+const promptLead = "Un jugador le habla al director en una partida de rol en español rioplatense.";
+
+function transcriptionPrompt(names: readonly string[]) {
+  return `${promptLead}${names.length ? ` Personajes: ${names.join(", ")}.` : ""}`;
+}
+
+function words(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function longestSharedRun(a: readonly string[], b: readonly string[]) {
+  let longest = 0;
+  let previous = new Array<number>(b.length + 1).fill(0);
+  for (const word of a) {
+    const current = new Array<number>(b.length + 1).fill(0);
+    b.forEach((other, j) => {
+      if (word === other) longest = Math.max(longest, current[j + 1] = previous[j] + 1);
+    });
+    previous = current;
+  }
+  return longest;
+}
+
+/**
+ * Whether a transcript is the model reading its own prompt back, as it can on a silent clip: no words, only the
+ * prompt's own words (OpenAI marks a read-back with "context:"), or mostly prompt words that repeat five in a row.
+ */
+function echoesPrompt(text: string, prompt: string) {
+  const heard = words(text);
+  const said = words(prompt);
+  const vocabulary = new Set([...said, "context"]);
+  const shared = heard.filter((word) => vocabulary.has(word)).length;
+  return shared === heard.length || (shared / heard.length >= 0.8 && longestSharedRun(heard, said) >= 5);
+}
+
 type Usage = { input_tokens?: number; output_tokens?: number; input_token_details?: { audio_tokens?: number; text_tokens?: number } };
 
 /** What a transcription cost by its reported usage; the full reservation when OpenAI omits it. */
@@ -39,14 +74,15 @@ export function openaiTranscriber(key: string, budget?: EvalBudget, model = tran
     form.set("model", model);
     form.set("language", "es");
     form.set("response_format", "json");
-    form.set("prompt", `Un jugador le habla al director en una partida de rol en español rioplatense.${
-      names.length ? ` Personajes: ${names.join(", ")}.` : ""}`);
+    const prompt = transcriptionPrompt(names);
+    form.set("prompt", prompt);
     const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new ProviderRejection(`OpenAI transcription: HTTP ${response.status}`, `HTTP ${response.status}`);
     const { text, usage } = await response.json() as { text?: unknown; usage?: Usage };
-    return { value: typeof text === "string" ? text.trim() : "", usd: usageCost(model, usage) };
+    const heard = typeof text === "string" ? text.trim() : "";
+    return { value: echoesPrompt(heard, prompt) ? "" : heard, usd: usageCost(model, usage) };
   };
   return async (audio, names) => budget
     ? budget.meter("transcription", model, transcriptionReserveUsd, () => transcribe(audio, names))
