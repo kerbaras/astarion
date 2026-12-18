@@ -115,8 +115,8 @@ const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const dialogueQuotes = /[«»“”"]/gu;
-const speechVerb = "grit(?:o|a|an|é|ó)|dig(?:o|amos)|dic(?:e|en)|dij(?:e|o|eron)|pregunt(?:o|a|an|é|ó)|susurr(?:o|a|an|é|ó)|respond(?:o|e|en|í|ió)|contest(?:o|a|an|é|ó)|exclam(?:o|a|an|é|ó)|murmur(?:o|a|an|é|ó)";
-const speechAttribution = new RegExp(`^(?:\\p{L}+(?:\\s+\\p{L}+){0,2},?\\s+)?(?:(?:le|les|te)\\s+)?(?:${speechVerb})(?:\\s+(?:a|al)\\s+[^:«“"]{1,40}?)?\\s*:\\s*(?=\\S)`, "iu");
+const speechVerb = "(?:grit|pregunt|susurr|contest|exclam|murmur)(?:o|a|an|amos|é|ó)|respond(?:o|e|en|emos|í|ió)|digo|decimos|dic(?:e|en)|dij(?:e|o|imos|eron)";
+const speechAttribution = (speaker: string) => new RegExp(`^(?:${escapeRegex(speaker.split(/\s+/u)[0] ?? speaker)}(?:\\s+\\p{L}+){0,2},?\\s+)?(?:(?:le|les|te)\\s+)?(?:${speechVerb})(?:\\s+(?:a|al)\\s+[^:«“"]{1,40}?)?\\s*:\\s*(?=\\S)`, "iu");
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [
   /\bdesde donde est[aá]s\b/iu,
@@ -1541,8 +1541,8 @@ export function buildSceneOutcome(params: {
       && (intent.kind === "callout" || intent.dialogueKind === "callout"))
       || legacyAllyCallout
       || recoveredCallout(result))) {
-      const span = publicQuestionText(intent.span.replace(speechAttribution, ""));
       const speaker = nameOf(result.actor);
+      const span = publicQuestionText(intent.span.replace(speechAttribution(speaker), ""));
       const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
       const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
       const lead = playerCalloutLead(playerCallout);

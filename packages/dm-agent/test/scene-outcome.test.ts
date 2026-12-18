@@ -604,6 +604,10 @@ for (const { actor, targetId, span, loud, attribution, words } of [
   { actor: "bea", targetId: undefined, span: "Bea dice: Vámonos.", loud: undefined, attribution: "Bea dice:", words: "Vámonos." },
   { actor: "ana", targetId: "bea", span: "Gritale al centinela: no te acerques.", loud: undefined,
     attribution: "Ana le dice a Bea:", words: "Gritale al centinela: no te acerques." },
+  { actor: "ana", targetId: "bea", span: "Mi padre siempre dice: nunca te rindas.", loud: undefined,
+    attribution: "Ana le dice a Bea:", words: "Mi padre siempre dice: nunca te rindas." },
+  { actor: "ana", targetId: "bea", span: "Le preguntamos a Bea: ¿Seguimos?", loud: "ask" as const,
+    attribution: "Ana le pregunta a Bea:", words: "¿Seguimos?" },
 ]) test(`a callout quotes only the spoken words, not the player's attribution: ${span}`, async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [{ id: "shout", kind: "callout", actor, targetId, span, calloutMode: loud }]);
