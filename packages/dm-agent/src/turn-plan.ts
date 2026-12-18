@@ -1711,7 +1711,7 @@ function inputCoverage(
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
-  scene: PlanContext["scene"]) {
+  scene: PlanContext["scene"], party: PlanContext["party"]) {
   if (!scene?.npcs.length) return undefined;
   const asksGaze = (text: string) => /\b(?:(?:hacia )?(?:a )?donde mira|a quien mira|(?:esta|sigue) mirando\p{L}*|(?:en que|a que) tiene (?:puesta )?la (?:vista|mirada|atencion))\b/u.test(declarationWords(text));
   for (const { seat, text } of inputs) {
@@ -1719,8 +1719,12 @@ function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], inte
       if (!asksGaze(clause)) continue;
       const sceneQuestion = intents.some((intent) => intent.actor === seat && intent.kind === "scene_question"
         && asksGaze(intent.span) && clause.includes(intent.span));
-      if (!sceneQuestion && intents.some((intent) => intent.actor === seat && intent.kind === "callout"
-        && intent.calloutMode === "ask" && intent.targetId && declarationContains(intent.span, clause))) continue;
+      const callout = !sceneQuestion && intents.find((intent) => intent.actor === seat && intent.kind === "callout"
+        && intent.calloutMode === "ask" && intent.targetId && declarationContains(intent.span, clause));
+      if (callout) {
+        if (party.some(({ id, leftIn, escapedTo }) => id === callout.targetId && id !== seat && !leftIn && !escapedTo)) continue;
+        return `Para «${clause}» de ${seat}, usá el targetId del otro héroe presente si la pregunta es para él, no el del PNJ observado.`;
+      }
       const valid = intents.some((question, index) => question.actor === seat && question.kind === "scene_question"
         && asksGaze(question.span) && clause.includes(question.span) && (
           question.questionOutcome?.status === "unknown" && !question.targetId && !question.findingFromIntentId
@@ -2270,7 +2274,7 @@ export async function planTurn(
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
-          ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene)
+          ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)

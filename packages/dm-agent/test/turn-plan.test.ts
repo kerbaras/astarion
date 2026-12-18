@@ -3304,6 +3304,23 @@ test("a hero can ask an ally about an NPC's gaze without asking the DM to resolv
   assert.equal(rules("improvise").length, 0);
 });
 
+test("a callout aimed at an NPC cannot satisfy an ally's gaze question", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const span = "Bea, ¿hacia dónde mira el centinela?";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const targetId = attempts++ === 0 ? "guard" : "bea";
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "gaze", actor: "ana", targetId, kind: "callout", calloutMode: "ask", span },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: span }] });
+  assert.equal(attempts, 2);
+  assert.equal(planned.intents[0].targetId, "bea");
+});
+
 test("an absent creature's gaze can be unknown without dropping a separate declared action", async (t) => {
   const { store, ctx, state, rules } = combatTable(t);
   const span = "¿Hacia dónde mira el dragón?";
