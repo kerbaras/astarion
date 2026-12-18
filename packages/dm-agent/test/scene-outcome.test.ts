@@ -913,6 +913,48 @@ function narratorReturning(...drafts: (object | Error)[]) {
   return { model, seen };
 }
 
+test("table talk and stale declarations do not send planner reasons to the narrator", async (t) => {
+  const { store, ctx } = setup(t);
+  const travel = { id: "go", kind: "travel", actor: "ana", span: "Cruzo a la sala.", routeId: "walk" } as const;
+  const aside = { seat: "bea", text: "offroll: ¿estamos por terminar?" };
+  const late = { seat: "cai", text: "Le hago un gesto a la herbolaria.", carriedOver: true };
+  const tablePlan = { ...plan(store, 1, [travel]),
+    inputs: [{ seat: travel.actor, text: travel.span }, aside, late],
+    dispositions: [
+      { seat: aside.seat, span: aside.text, status: "table_talk", reason: "Bea le pregunta a la mesa cuánto falta." },
+      { seat: late.seat, span: late.text, status: "rejected", reason: "La herbolaria quedó atrás y no puede ver a Caio." },
+    ] } satisfies TurnPlan;
+  const execution = executeTurnPlan(tablePlan, store, ctx);
+  const events = store.read();
+  const params = { ...ctx, events, state: replay(events), execution, delivered: [] };
+  const outcome = buildSceneOutcome(params);
+  const { model, seen } = narratorReturning(goodDraft(outcome));
+  const narration = await narrateTurnOutcome(model, params);
+  assert.equal(narration.fallback, false);
+  assert.ok(seen.length);
+  const fallback = renderSceneOutcome(outcome);
+  assert.match(fallback, /Sala de cadenas/iu);
+  const prompts = JSON.stringify(seen.map(({ messages }) => messages));
+  for (const { reason, span } of tablePlan.dispositions) {
+    assert.ok(!prompts.includes(reason), reason);
+    assert.ok(!fallback.includes(reason), reason);
+    assert.ok(!narration.text.includes(reason), reason);
+    assert.ok(!narration.text.includes(span), span);
+  }
+});
+
+test("a question to another hero is voiced in character without answering for them", async (t) => {
+  const { store, ctx } = setup(t);
+  const question = "Bea, ¿escuchás agua del otro lado?";
+  const { outcome, execution } = play(store, ctx, 1, [turnPlanIntentSchema.parse({
+    id: "ask", kind: "callout", actor: "ana", targetId: "bea", span: question, calloutMode: "ask",
+  })]);
+  assert.equal(execution.results[0].spentAction, false);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(`Ana le pregunta a Bea: «${question}»`));
+});
+
 test("delivery cues affect speech alone and don't bleed into adjacent speech or sealed quotes", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, firstTurn);

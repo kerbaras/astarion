@@ -9,6 +9,7 @@ import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { createDefaultContextSystem } from "./context-system.js";
 import { createGameMasterContextSystem } from "./game-master.js";
+import { createLongQdrantGameMasterContextSystem } from "./gm-long-qdrant.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
 import { hasHostBudget, openHostBudget, spendCapNotice } from "./host-budget.js";
@@ -161,14 +162,15 @@ async function main() {
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
     || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))
-    || (values.context !== undefined && (!hosted || !Object.hasOwn(hostedContexts, values.context)))) {
+    || (values.context !== undefined && (!hosted
+      || (values.context !== "gm-long-qdrant" && !Object.hasOwn(hostedContexts, values.context))))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
       + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2] [--seats 2|3|4 | --resume-game <id>]\n"
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
-      + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único y --context gm-storyteller suma solo el Storyteller.\n"
+      + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único, --context gm-storyteller suma solo el Storyteller y --context gm-long-qdrant agrega historial público largo y memoria Qdrant.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
@@ -189,6 +191,10 @@ async function main() {
   const kitOption = values.kit === undefined ? "ASTARION_KIT_PATH" : "--kit";
   if (kitPath !== undefined && values.runtime === "1") {
     throw new Error(`${kitOption} requiere runtime 2; no se puede usar con --runtime 1.`);
+  }
+  const longQdrant = values.context === "gm-long-qdrant";
+  if (longQdrant && values.runtime === "1") {
+    throw new Error("--context gm-long-qdrant requiere runtime 2; no se puede usar con --runtime 1.");
   }
   const kitCampaign = kitPath === undefined ? undefined : loadExternalKit(kitPath, kitOption);
   const manualRolls = values.dados !== "auto";
@@ -278,7 +284,9 @@ async function main() {
         strictNarration: action === "host",
         transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
-        contextSystem: hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
+        contextSystem: longQdrant
+          ? createLongQdrantGameMasterContextSystem({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
+          : hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
       });
     return;
   }

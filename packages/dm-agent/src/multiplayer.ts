@@ -67,9 +67,9 @@ export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
 type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
-  recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[];
+  recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[]; clarification?: true;
 };
-type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech"> & { audioSegments?: number };
+type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech" | "clarification"> & { audioSegments?: number };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
@@ -186,6 +186,7 @@ export class MultiplayerGame {
   #savedContextState?: unknown;
   readonly #contextSystem: DmContextSystem;
   #closing = false;
+  #closeWork?: Promise<void>;
   #released = false;
   #idleCombatTurns = 0;
   #retryFromCanon = false;
@@ -302,7 +303,7 @@ export class MultiplayerGame {
           this.#save();
         }
       }
-      if (this.finished) this.#release();
+      if (this.finished) this.#closeFinishedGame();
     } catch (error) {
       db?.close();
       store?.close();
@@ -654,7 +655,7 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: entries.flatMap<PublicEntry>(({ motifs, recipients, compactionSeq, speech: _speech, ...entry }) =>
+      cursor: this.#entries.length, narration: entries.flatMap<PublicEntry>(({ motifs, recipients, compactionSeq, speech: _speech, clarification: _clarification, ...entry }) =>
         playerId && recipients && !recipients.includes(playerId)
         || entry.seq !== undefined && combatRecaps.has(entry.seq) && motifs?.some((id) => id.startsWith("recap:"))
         || entry.kind === "table" && entry.text.startsWith("No se pudo completar el turno.")
@@ -1056,7 +1057,7 @@ export class MultiplayerGame {
     this.#phase = "finished";
     this.#say("table", "El anfitrión cerró la mesa.");
     this.#save();
-    this.#release();
+    this.#closeFinishedGame();
     return { phase: this.#phase };
   }
 
@@ -1150,16 +1151,26 @@ export class MultiplayerGame {
     return { accepted: true, turn, narrationOnly, retryFromCanon };
   }
 
-  async close() {
+  close() {
+    return this.#closeWork ??= this.#close();
+  }
+
+  #closeFinishedGame() {
+    void this.close().catch((error: unknown) => {
+      this.audit({ event: "game_close_failed", gameId: this.id, error: String(error) });
+    });
+  }
+
+  async #close() {
     this.#closing = true;
     this.#clearTimer();
     try {
       await this.#work;
       await this.#chimeInWork;
       await this.#contextSyncWork;
-      await this.#contextSystem.close?.();
     } finally {
-      this.#release();
+      try { await this.#contextSystem.close?.(); }
+      finally { this.#release(); }
     }
   }
 
@@ -1176,21 +1187,23 @@ export class MultiplayerGame {
       : party.filter(({ hp }) => hp > 0).map(({ id }) => id);
   }
 
-  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
+  #say(kind: Entry["kind"] | "clarification", text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
     recipients?: readonly string[], compactionSeq?: number, speech?: readonly SpokenSegment[]) {
-    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }),
+    const delivered: Omit<Entry, "cursor"> = {
+      turn: this.#turn, seq, kind: kind === "clarification" ? "table" : kind, playerId, text,
+      ...(kind === "clarification" && { clarification: true }), ...(motifs.length && { motifs }), ...(recipients && { recipients }),
       ...(compactionSeq !== undefined && { compactionSeq }), ...(speech?.length && !recipients && { speech }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
-      entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
+      entries.push({ cursor: this.#entries.length + entries.length + 1, ...delivered });
       return;
     }
-    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered };
+    const entry = { cursor: this.#entries.length + 1, ...delivered };
     this.#entries.push(entry);
     this.#auditNarration(entry);
   }
 
-  #auditNarration({ recipients, compactionSeq, speech: _speech, ...entry }: Entry) {
+  #auditNarration({ recipients, compactionSeq, speech: _speech, clarification: _clarification, ...entry }: Entry) {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
@@ -1432,7 +1445,7 @@ export class MultiplayerGame {
     this.#journal = undefined;
     this.#backupRound(journal.turn);
     if (this.#runtimeVersion === 2) this.#scheduleContextSync(state);
-    if (this.finished && !this.#contextSyncWork) this.#release();
+    if (this.finished) this.#closeFinishedGame();
     if (!this.#closing && this.#phase === "waiting"
       && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#resolve();
   }
@@ -1608,7 +1621,6 @@ export class MultiplayerGame {
     if (work instanceof Promise) {
       const tracked = work.catch(onSyncError).finally(() => {
         if (this.#contextSyncWork === tracked) this.#contextSyncWork = undefined;
-        if (this.finished && !this.#contextSyncWork) this.#release();
       });
       this.#contextSyncWork = tracked;
     }
@@ -1646,7 +1658,7 @@ export class MultiplayerGame {
         narration.speech ?? splitSpokenSegments([{ text: narration.text }]));
     }
     if (narration.clarification) {
-      this.#say("table", narration.clarification);
+      this.#say("clarification", narration.clarification);
       journal.clarificationReadings = narration.clarificationReadings;
     }
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);

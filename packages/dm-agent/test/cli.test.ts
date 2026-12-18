@@ -375,3 +375,17 @@ test("host and serve reject external kits with runtime 1 before loading the file
     }
   }
 });
+
+test("host and serve reject gm-long-qdrant with runtime 1 before starting a game", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-context-runtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "host.jsonl");
+  for (const command of ["host", "serve"]) {
+    const result = spawnSync(process.execPath, [cli, command, "--log", log, "--runtime", "1", "--context", "gm-long-qdrant"], {
+      env: { HOME: dir, USERPROFILE: dir }, encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--context gm-long-qdrant requiere runtime 2; no se puede usar con --runtime 1\./u);
+    assert.ok(!existsSync(log) && !existsSync(`${log}.games`));
+  }
+});

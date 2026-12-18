@@ -6,6 +6,7 @@
   "exports": {
     ".": "./dist/src/index.js",
     "./sqlite": "./dist/src/sqlite.js",
+    "./rulesets/d10": "./dist/src/rulesets/d10/index.js",
     "./rulesets/d20": "./dist/src/rulesets/d20/index.js",
     "./rulesets/dnd5e": "./dist/src/rulesets/dnd5e/index.js"
   },

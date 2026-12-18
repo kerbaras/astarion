@@ -5,7 +5,7 @@ import { activeEffects, replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { createGameMasterContextSystem, tableKnowledge } from "../src/context-system.js";
+import { createGameMasterContextSystem, createLongQdrantGameMasterContextSystem, tableKnowledge } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTranscript, NarratorContextRequest, StorytellerState } from "../src/context-system.js";
 import type { DmModel, Tool } from "../src/model.js";
 import { DmTracer, observeGeneration } from "../src/observability.js";
@@ -70,11 +70,12 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
     return "done";
   });
   const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
-  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "rules_ruling", "map_overview", "investigate"]) {
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "investigate"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
   assert.equal(bundle.narratorCue, true);
   assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_preview"), "the commit gate already adjudicates every intent");
+  assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "rules_ruling"), "act rules and validates free-form actions in one call");
   assert.equal(bundle.maxToolRounds, 2);
   assert.match(bundle.systemAddendum ?? "", /^## Game Master/u);
   assert.match(bundle.systemAddendum ?? "", /Rulekeeper:.*\n[\s\S]*Cartographer:/u);
@@ -132,6 +133,104 @@ test("investigate gets the saved Storyteller gate only on the Brain side", async
   assert.ok(!narrator.tools?.some(({ tool }) => tool.name === "investigate"));
   assert.ok(!JSON.stringify(narrator.messages).includes(secret));
   assert.ok(!JSON.stringify(system.chimeInCues?.({ sessionId, state, knowledge, isPublicText }) ?? {}).includes(secret));
+});
+
+test("long Qdrant memory augments the Game Master, narrator and Storyteller without indexing private text", async (t) => {
+  const { brainRequest, narratorRequest, hidden } = setup(t);
+  const collections = new Map<string, number[]>();
+  t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    const path = new URL(url).pathname;
+    const [, collection, points] = path.match(/^(\/collections\/astarion_[\w-]+)(\/points(?:\/search)?)?$/u)!;
+    const body = request.body ? JSON.parse(String(request.body)) : undefined;
+    if (!points && request.method === "PUT") {
+      assert.deepEqual(body, { vectors: { size: 1536, distance: "Cosine" } });
+      assert.ok(!collections.has(collection));
+      collections.set(collection, []);
+    } else if (points === "/points" && request.method === "PUT") {
+      for (const point of body.points) {
+        assert.deepEqual(Object.keys(point), ["id", "vector"]);
+        collections.get(collection)!.push(point.id);
+      }
+    } else if (points === "/points/search" && request.method === "POST") {
+      const ids: number[] = body.filter.must[0].has_id;
+      assert.ok(ids.every((id) => collections.get(collection)!.includes(id)));
+      return Response.json({ result: ids.slice(0, 1).map((id) => ({ id })) });
+    } else if (!points && request.method === "DELETE") {
+      assert.ok(collections.delete(collection));
+    } else {
+      assert.fail(`Unexpected Qdrant request: ${request.method} ${url}`);
+    }
+    return Response.json({ result: true });
+  });
+  const embedded: string[] = [];
+  const retrievals: string[] = [];
+  const prompts: string[] = [];
+  const model: DmModel = { async generate(_system, messages) {
+    prompts.push(JSON.stringify(messages));
+    return { text: "{}" };
+  } };
+  const factory = createLongQdrantGameMasterContextSystem({
+    url: undefined,
+    async embed(texts) {
+      embedded.push(...texts);
+      return texts.map(() => [1, 0]);
+    },
+    onRetrieval(role) { retrievals.push(role); },
+  });
+  const system = factory({ sessionId, model });
+  assert.equal(system.id, "gm-long-qdrant");
+  const brain = brainRequest(9);
+  const transcript: ContextTranscript = {
+    enteredAt: 12, names: brain.transcript!.names,
+    narration: [
+      { cursor: 1, seq: 1, text: "El farol de mica quedó en el muelle." },
+      { cursor: 2, seq: 3, text: "¿Te referís al farol?", kind: "table", clarification: true },
+      { cursor: 3, seq: 4, text: "Mensaje privado", recipients: ["ana"] },
+      { cursor: 4, seq: 5, text: `Un secreto: ${hidden}` },
+      { cursor: 5, seq: 6, text: "Diagnóstico interno", kind: "table" },
+      { cursor: 6, seq: 12, text: "El mar sigue agitado." },
+      { cursor: 7, seq: 13, text: "La lluvia no afloja." },
+    ],
+    players: [
+      { playerId: "ana", afterNarration: 1, afterRoll: 1, text: "Voy a guardar el farol." },
+      { playerId: "ana", afterNarration: 7, afterRoll: 13, text: "¿Dónde quedó el farol?" },
+    ],
+    rolls: [{ seq: 2, text: "Percepción: 17." }],
+  };
+  system.onPlan?.(plan(9, { focus: "El farol", pacing: "linger" }));
+  const [planContext, voice] = await Promise.all([
+    system.buildBrainContext({ ...brain, transcript, inputs: [{ seat: "ana", text: "¿Dónde quedó el farol?" }],
+      owedReplies: [{ id: "owed-lantern", messageId: "m1", turn: 1, seat: "ana", span: "¿Dónde quedó el farol?" }] }),
+    system.buildNarratorContext({ ...narratorRequest(9), transcript, isPublicText: (text) => !text.includes("lluvia") }),
+  ]);
+  const payloads = (result: ContextBundle) => result.messages?.flatMap((message) => message.role === "user" ? [JSON.parse(message.text)] : []) ?? [];
+  const history = payloads(planContext).find((payload) => payload.publicTableHistory).publicTableHistory;
+  assert.deepEqual(history.slice(0, 4), [
+    { speaker: "DM", text: "El farol de mica quedó en el muelle." },
+    { speaker: "Ana", text: "Voy a guardar el farol." },
+    { speaker: "Mesa (tirada)", text: "Percepción: 17." },
+    { speaker: "Mesa", text: "¿Te referís al farol?" },
+  ]);
+  assert.ok(payloads(planContext).some((payload) => payload.storytellerBrief));
+  assert.match(planContext.systemAddendum!, /owed-lantern/u);
+  assert.equal(payloads(voice).some((payload) => payload.gameMasterCue), true);
+  assert.doesNotMatch(JSON.stringify(voice.messages), /lluvia/u);
+  for (const bundle of [planContext, voice]) {
+    const quotes = payloads(bundle).find((payload) => payload.memoriaPublica).memoriaPublica;
+    assert.deepEqual(quotes, [{ speaker: "DM", text: "El farol de mica quedó en el muelle." }]);
+    const memory = JSON.stringify(payloads(bundle).filter((payload) => payload.publicTableHistory || payload.memoriaPublica));
+    assert.ok(!memory.includes(hidden));
+    assert.doesNotMatch(memory, /Mensaje privado|Diagnóstico interno/u);
+  }
+  await planContext.tools?.find(({ tool }) => tool.name === "consult_storyteller")?.execute({ question: "¿Cómo retomar el farol?" });
+  await system.onTurnEnd?.({ ...brain, model, transcript });
+  assert.equal(prompts.filter((prompt) => prompt.includes("publicTableHistory") && prompt.includes("memoriaPublica")).length, 2);
+  assert.deepEqual(retrievals.sort(), ["brain", "narrator", "storyteller", "storyteller"]);
+  assert.ok(!embedded.some((input) => input.includes(hidden) || /Mensaje privado|Diagnóstico interno/u.test(input)));
+  assert.equal(embedded.filter((input) => input.includes("El farol de mica quedó en el muelle.")).length, 1);
+  assert.equal(collections.size, 1);
+  await system.close?.();
+  assert.equal(collections.size, 0);
 });
 
 test("apply previews engine legality and commits timed effects without disclosing hidden targets", async (t) => {

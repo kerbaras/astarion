@@ -20,6 +20,7 @@ import type {
   SceneCompaction,
   TableKnowledge,
 } from "./context-system.js";
+import type { GameMasterMemory } from "./gm-long-qdrant.js";
 import type { DmModel } from "./model.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm } from "./table-knowledge.js";
@@ -604,7 +605,7 @@ function makeTableKnowledgeTool(
  * - Narrator (System 1) receives ONLY public `narratorBrief` + `freeCues` (never `gatedCues`) plus public `remember_story` and `get_table_knowledge` tools.
  * - All Storyteller LLM calls are traced under the `"storyteller"` role for Langfuse observability.
  */
-export function createGmStorytellerContextSystem(init: DmContextSystemInit): Omit<DmContextSystem, "exportState"> & {
+export function createGmStorytellerContextSystem(init: DmContextSystemInit, memory?: GameMasterMemory): Omit<DmContextSystem, "exportState"> & {
   exportState(): StorytellerState | undefined;
 } {
   const initialSaved = parseSavedState(init.savedState);
@@ -663,17 +664,21 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): Omi
           const storytellerModel: Pick<DmModel, "generate"> = init.model.narrator ?? init.model;
           const recent = collectPublicTranscriptEntries(request.transcript, isPublic).slice(-10);
           const world = buildStorytellerWorldSnapshot(request.state, request.sessionId, request.knowledge);
+          const extra = await memory?.context("storyteller", request.transcript, request.knowledge);
           const reply = await withModelRole("storyteller", () =>
-            storytellerModel.generate(CONSULT_STORYTELLER_SYSTEM, [{
-              role: "user",
-              text: JSON.stringify({
-                question,
-                currentBrief: active.gmBrief,
-                cueSheet: active.cueSheet,
-                recentTranscript: recent,
-                world,
-              }),
-            }], []));
+            storytellerModel.generate([CONSULT_STORYTELLER_SYSTEM, extra?.systemAddendum].filter(Boolean).join("\n\n"), [
+              ...extra?.messages ?? [],
+              {
+                role: "user",
+                text: JSON.stringify({
+                  question,
+                  currentBrief: active.gmBrief,
+                  cueSheet: active.cueSheet,
+                  recentTranscript: recent,
+                  world,
+                }),
+              },
+            ], []));
           return {
             guidance: reply.text?.trim() || "Mantené el foco en la escena actual y respondé a las intenciones inmediatas del grupo.",
           };
@@ -784,20 +789,24 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): Omi
         const world = buildStorytellerWorldSnapshot(snapshot.state, request.sessionId, snapshot.knowledge);
         const storytellerModel: Pick<DmModel, "generate"> = request.model.narrator ?? request.model;
         const rawSummary = snapshot.transcript.publishedSummary ?? compactedSummaryText();
+        const extra = await memory?.context("storyteller", snapshot.transcript, snapshot.knowledge);
         const reply = await withModelRole("storyteller", () =>
-          storytellerModel.generate(STORYTELLER_UPDATE_SYSTEM, [{
-            role: "user",
-            text: JSON.stringify({
-              previous: {
-                gmBrief: prior.gmBrief,
-                narratorBrief: prior.narratorBrief,
-                cueSheet: prior.cueSheet,
-              },
-              previousScenesSummary: rawSummary && isPublic(rawSummary) ? rawSummary : undefined,
-              recentTranscript: recentEntries,
-              world,
-            }),
-          }], []));
+          storytellerModel.generate([STORYTELLER_UPDATE_SYSTEM, extra?.systemAddendum].filter(Boolean).join("\n\n"), [
+            ...extra?.messages ?? [],
+            {
+              role: "user",
+              text: JSON.stringify({
+                previous: {
+                  gmBrief: prior.gmBrief,
+                  narratorBrief: prior.narratorBrief,
+                  cueSheet: prior.cueSheet,
+                },
+                previousScenesSummary: rawSummary && isPublic(rawSummary) ? rawSummary : undefined,
+                recentTranscript: recentEntries,
+                world,
+              }),
+            },
+          ], []));
         const raw = extractJsonObject(reply.text);
         const parsed = storytellerUpdateSchema.safeParse(raw);
         if (!parsed.success) {

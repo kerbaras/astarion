@@ -20,8 +20,8 @@ export type { RuleEntry, RuleEntryKind } from "./rules-manual.js";
 
 
 const rulingSchema = z.strictObject({
-  roll: z.enum(["none", "authored_check", "recall", "check", "attack"])
-    .describe("none: sin tirada; authored_check: una prueba de sceneChecks; recall: un recuerdo de recalls; check: Prueba improvisada; attack: ataque contra DEF."),
+  roll: z.enum(["none", "impossible", "authored_check", "recall", "check", "attack"])
+    .describe("none: sin tirada; impossible: la acción no puede lograrse; authored_check: una prueba de sceneChecks; recall: un recuerdo de recalls; check: Prueba improvisada; attack: ataque contra DEF."),
   checkId: z.string().optional().describe("Para authored_check: id de sceneChecks."),
   recallId: z.string().optional().describe("Para recall: id de recalls."),
   stat: statIdSchema.optional().describe("Para check: el atributo que se prueba."),
@@ -46,7 +46,7 @@ const RULING_TOOL: Tool = {
 
 export const RULEKEEPER_SYSTEM = `Sos el Rulekeeper de una mesa de rol con un d20 propio. Decidís qué tirada exige una acción declarada usando solo el manual y la escena que recibís; no narrás ni inventás reglas.
 - Si una prueba de sceneChecks cubre la acción, usá roll:"authored_check" con su checkId. Si el héroe intenta recordar algo de recalls, usá roll:"recall" con su recallId.
-- Pedí tirada solo si hay riesgo real y el resultado es incierto. Si es trivial, imposible o pura conversación, usá roll:"none" y explicá por qué.
+- Pedí tirada solo si hay riesgo real y el resultado es incierto. Si es trivial o pura conversación, usá roll:"none"; si es imposible, roll:"impossible". En ambos casos explicá por qué.
 - Para una Prueba improvisada (roll:"check") elegí stat, skill si una habilidad entrenable aplica, y difficulty según la tabla del manual.
 - En combate, golpear a un enemigo es roll:"attack".
 - Marcá edge (ventaja o desventaja) solo cuando una regla citada lo otorga: Ayuda, condiciones, armadura pesada en Sigilo.
@@ -94,6 +94,7 @@ export function settleRuling(
     case "attack":
       return { ok: true, ruling: base, intent: { kind: "attack" } };
     case "none":
+    case "impossible":
       return { ok: true, ruling: base, intent: null };
   }
 }
@@ -112,13 +113,52 @@ const previewArgs = z.strictObject({
 });
 
 /** The Rulekeeper as a consultant: cited rule answers and rulings, no dry runs. */
-export const RULEKEEPER_CONSULT_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
-- rules_lookup cita el manual (docs/v2/rules.md), hechizos, objetos y criaturas del kit, y las pruebas autorizadas de la escena. Ante una pregunta de reglas, consultalo y, si la respuesta no es sobre la propia ficha, agregá al intent query un ruleAnswer: text en castellano rioplatense, sustentado solo por lo citado, y citations con los id de entradas rule, spell o item del manual. Las criaturas del kit y las pruebas de la escena son solo para vos: no las cites ante los jugadores. Sin cita no hay respuesta.
+export const RULEKEEPER_LOOKUP_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
+- rules_lookup cita el manual (docs/v2/rules.md), hechizos, objetos y criaturas del kit, y las pruebas autorizadas de la escena. Ante una pregunta de reglas, consultalo y, si la respuesta no es sobre la propia ficha, agregá al intent query un ruleAnswer: text en castellano rioplatense, sustentado solo por lo citado, y citations con los id de entradas rule, spell o item del manual. Las criaturas del kit y las pruebas de la escena son solo para vos: no las cites ante los jugadores. Sin cita no hay respuesta.`;
+
+export const RULEKEEPER_APPLY_ADDENDUM = `- apply valida un efecto temporal sin escribir canon. Si devuelve proposal, copiala a tableActions.applyEffects para confirmarlo; no lo des por hecho hasta el commit.`;
+
+export const RULEKEEPER_CONSULT_ADDENDUM = `${RULEKEEPER_LOOKUP_ADDENDUM}
 - rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.
-- apply valida un efecto temporal sin escribir canon. Si devuelve proposal, copiala a tableActions.applyEffects para confirmarlo; no lo des por hecho hasta el commit.`;
+${RULEKEEPER_APPLY_ADDENDUM}`;
 
 export const RULEKEEPER_ADDENDUM = `${RULEKEEPER_CONSULT_ADDENDUM}
 - rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
+
+export type RulingRequest = Pick<BrainContextRequest, "sessionId" | "state">;
+
+/** Asks the Rulekeeper model which roll a declared action needs, then settles its answer against canon. */
+export async function requestRuling(
+  model: Pick<DmModel, "generate">, { state, sessionId }: RulingRequest, entries: readonly RuleEntry[], actorId: string, action: string,
+): Promise<{ error: string } | { actor: CharacterSheet; ruling: Record<string, unknown>; intent: Record<string, unknown> | null }> {
+  const actor = projectCharacterSheets(state).get(actorId);
+  if (!actor) return { error: `Héroe desconocido: ${actorId}` };
+  const scene = currentScene(state, sessionId);
+  const offered = [
+    ...entries.filter(({ source }) => source === `${RULES_SOURCE}#core-roll`),
+    ...searchRules(entries.filter(({ kind }) => kind !== "check"), action, { limit: 8 }),
+  ].filter((entry, i, all) => all.findIndex(({ id }) => id === entry.id) === i);
+  const brief = {
+    action,
+    actor: {
+      id: actor.id, name: actor.name, job: actor.job, level: actor.level, stats: actor.stats, armor: actor.armor,
+      trainedSkills: actor.trainedSkills, jobSkills: actor.jobSkills, conditions: actor.conditions.map(({ kind }) => kind),
+    },
+    inCombat: Boolean(state.sessions.get(sessionId)?.combat),
+    sceneChecks: (scene?.checks ?? []).map(({ id, stat, skill, dc, reason }) => ({ id, stat, skill, dc, reason })),
+    recalls: (scene?.recalls ?? []).map(({ id, subject, stat, skill, difficulty }) => ({ id, subject, stat, skill, difficulty })),
+    manual: offered.map(({ id, text }) => ({ id, text })),
+  };
+  const reply = await withModelRole("rulekeeper", () =>
+    model.generate(RULEKEEPER_SYSTEM, [{ role: "user", text: JSON.stringify(brief) }], [RULING_TOOL]));
+  const call = reply.calls?.find(({ name }) => name === RULING_TOOL.name);
+  if (!call) return { error: "El Rulekeeper no entregó un fallo." };
+  const ruling = rulingSchema.safeParse(call.args);
+  if (!ruling.success) return { error: z.prettifyError(ruling.error) };
+  const settled = settleRuling(ruling.data, state, sessionId, actor,
+    new Set([...offered.map(({ id }) => id), ...sceneRuleEntries(state, sessionId).map(({ id }) => id)]));
+  return settled.ok ? { actor, ruling: settled.ruling, intent: settled.intent } : { error: settled.error };
+}
 
 /** The Rulekeeper's Brain tools for one planning request. */
 export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool[] {
@@ -156,34 +196,8 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       execute: (args) => traced("ruling", args, async () => {
         const parsed = rulingArgs.safeParse(args);
         if (!parsed.success) return invalid(parsed.error);
-        const actor = projectCharacterSheets(state).get(parsed.data.actor);
-        if (!actor) return { error: `Héroe desconocido: ${parsed.data.actor}` };
-        const scene = currentScene(state, sessionId);
-        const entries = entriesForTurn();
-        const offered = [
-          ...entries.filter(({ source }) => source === `${RULES_SOURCE}#core-roll`),
-          ...searchRules(entries.filter(({ kind }) => kind !== "check"), parsed.data.action, { limit: 8 }),
-        ].filter((entry, i, all) => all.findIndex(({ id }) => id === entry.id) === i);
-        const brief = {
-          action: parsed.data.action,
-          actor: {
-            id: actor.id, name: actor.name, job: actor.job, level: actor.level, stats: actor.stats, armor: actor.armor,
-            trainedSkills: actor.trainedSkills, jobSkills: actor.jobSkills, conditions: actor.conditions.map(({ kind }) => kind),
-          },
-          inCombat: Boolean(state.sessions.get(sessionId)?.combat),
-          sceneChecks: (scene?.checks ?? []).map(({ id, stat, skill, dc, reason }) => ({ id, stat, skill, dc, reason })),
-          recalls: (scene?.recalls ?? []).map(({ id, subject, stat, skill, difficulty }) => ({ id, subject, stat, skill, difficulty })),
-          manual: offered.map(({ id, text }) => ({ id, text })),
-        };
-        const reply = await withModelRole("rulekeeper", () =>
-          model.generate(RULEKEEPER_SYSTEM, [{ role: "user", text: JSON.stringify(brief) }], [RULING_TOOL]));
-        const call = reply.calls?.find(({ name }) => name === RULING_TOOL.name);
-        if (!call) return { error: "El Rulekeeper no entregó un fallo." };
-        const ruling = rulingSchema.safeParse(call.args);
-        if (!ruling.success) return invalid(ruling.error);
-        const settled = settleRuling(ruling.data, state, sessionId, actor,
-          new Set([...offered.map(({ id }) => id), ...sceneRuleEntries(state, sessionId).map(({ id }) => id)]));
-        return settled.ok ? { ruling: settled.ruling, intent: settled.intent } : { error: settled.error };
+        const ruled = await requestRuling(model, request, entriesForTurn(), parsed.data.actor, parsed.data.action);
+        return "error" in ruled ? ruled : { ruling: ruled.ruling, intent: ruled.intent };
       }),
     },
     {
