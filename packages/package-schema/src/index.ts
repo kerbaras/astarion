@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lintAdventureKit } from "./kit-lint.js";
 import { campaignPackageV2Schema } from "./kit.js";
-import { idSchema, text, rulesetRefSchema } from "./primitives.js";
+import { idSchema, text, packageRulesetSchema } from "./primitives.js";
 
 export { idSchema, rulesetRefSchema } from "./primitives.js";
 export { D20_SKILLS, D20_STATS } from "./d20-checks.js";
@@ -68,7 +68,7 @@ export const campaignPackageSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id: idSchema,
   title: text,
-  ruleset: rulesetRefSchema,
+  ruleset: packageRulesetSchema,
   language: text,
   toneNotes: z.array(text),
   contentToAvoid: z.array(text),

@@ -105,7 +105,7 @@ test("withRulekeeper adds Brain tools over kit creatures and the active scene's 
   const { store } = setupSceneGame(t);
   const { system, bundle, tool } = await brainTools(rulingModel({}), store);
   assert.equal(system.id, "default+rulekeeper");
-  assert.deepEqual(bundle.tools!.map(({ tool }) => tool.name), ["rules_lookup", "rules_ruling", "rules_preview"]);
+  assert.deepEqual(bundle.tools!.map(({ tool }) => tool.name), ["apply", "rules_lookup", "rules_ruling", "rules_preview"]);
   assert.equal(bundle.maxToolRounds, 3);
   assert.match(bundle.systemAddendum!, /única vía de tus propuestas al motor/);
 

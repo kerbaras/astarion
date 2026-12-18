@@ -13,10 +13,11 @@ import type {
   NarratorContextRequest,
   NarratorContextResult,
 } from "./context-system.js";
+import { DESCRIBE_ADDENDUM, describeTool } from "./describe.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { joinNarratorDirection } from "./narrator.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
+import { RULEKEEPER_APPLY_ADDENDUM, RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
 
@@ -102,7 +103,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     .addNode("storyteller", node("storyteller", "game-master.storyteller", async ({ request }: BrainState) =>
       ({ story: await storyteller.buildBrainContext(request) })))
     .addNode("rulekeeper", node("rulekeeper", "game-master.rulekeeper", ({ request }: BrainState) =>
-      ({ rules: [...rulekeeperTools(init.model, request).filter(({ tool }) => tool.name === "rules_lookup"), actTool(init.model, request)] })))
+      ({ rules: [...rulekeeperTools(init.model, request).filter(({ tool }) => tool.name !== "rules_ruling" && tool.name !== "rules_preview"), actTool(init.model, request)] })))
     .addNode("cartographer", node("cartographer", "game-master.cartographer", ({ request }: BrainState) => {
       if (!request.state.sceneWorld?.atlas) return { map: undefined };
       const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
@@ -118,7 +119,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
         : "";
       return { bundle: {
         ...story,
-        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}\n${ACT_ADDENDUM}`,
+        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
@@ -137,7 +138,11 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
       ({ direction: await storyteller.buildNarratorContext(request) })))
     .addNode("gameMaster", node("narrator", "game-master.cue", ({ request }: NarratorState) =>
       ({ gameMasterCue: cue?.turn === request.turn ? publicCue(cue.cue, request) : undefined })))
-    .addNode("voice", ({ direction, gameMasterCue }) => ({ bundle: joinNarratorDirection(direction, gameMasterCue) }))
+    .addNode("voice", ({ request, direction, gameMasterCue }) => ({ bundle: joinNarratorDirection({
+      ...direction,
+      systemAddendum: [direction.systemAddendum, DESCRIBE_ADDENDUM].filter(Boolean).join("\n\n"),
+      tools: [...direction.tools ?? [], describeTool(request)],
+    }, gameMasterCue) }))
     .addEdge(START, "storyteller")
     .addEdge(START, "gameMaster")
     .addEdge(["storyteller", "gameMaster"], "voice")

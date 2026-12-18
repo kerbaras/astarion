@@ -11,6 +11,6 @@ export const DEFAULT_CHECK_OPTIONS: CheckOptions = { natural20Passes: true, insp
 /** Runs recorded before check options were pinned keep the natural 20 baseline and have no Inspiración. */
 const UNPINNED_CHECK_OPTIONS: CheckOptions = { natural20Passes: true, inspirationCap: 0 };
 
-export function pinnedCheckOptions(run: RunStarted["payload"]): CheckOptions {
-  return "checkOptions" in run && run.checkOptions ? run.checkOptions : UNPINNED_CHECK_OPTIONS;
+export function pinnedCheckOptions(run: RunStarted["payload"], fallback = UNPINNED_CHECK_OPTIONS): CheckOptions {
+  return "checkOptions" in run && run.checkOptions ? run.checkOptions : fallback;
 }
