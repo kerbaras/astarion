@@ -1271,6 +1271,12 @@ function adjudicateIntent(
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       if (!spec || !Object.hasOwn(table.actions, spec.action)) throw new Error("Falta una acción válida del sistema.");
+      const feature = intent.featureId ? scene?.features.get(intent.featureId) : undefined;
+      const transition = feature?.transitions?.find(({ id }) => id === intent.transitionId);
+      if (feature && transition && feature.state === transition.to && !recordIdempotent.previous(intent.id, "system-action")) {
+        return { result: reject(intent, "already_resolved", `${feature.name} ya está en estado ${transition.to}.`, state, sessionId,
+          `esa maniobra en ${feature.name} ya quedó hecha`) };
+      }
       const args = { ...spec.args, actorId, ...(intent.targetId && { targetId: intent.targetId }) };
       const request: Extract<Command, { type: "resolve_rule" }> = { type: "resolve_rule", action: spec.action,
         args: table.prepare?.(state, actorId, spec.action, args) ?? args };
