@@ -11,12 +11,20 @@ export function lootLabel(entry: LootEntry): string {
 
 const bare = (text: string) => declarationWords(text).replace(/^(?:el|la|los|las|un|una|unos|unas) /u, "");
 
-/** Whether the item a player named ("la llave", "la llave de la compuerta") is one of the body's authored loot entries. */
+/**
+ * Whether the item a player named ("la llave", "la llave de hierro") is one of the body's authored loot entries: the
+ * named words appear in the authored name and the first of them before any "de" complement, so "la espada" is not
+ * "Funda de espada".
+ */
 export function lootNamed(loot: readonly LootEntry[], itemSpan: string): boolean {
   const named = bare(itemSpan);
-  return loot.some((entry) => entry.kind === "coins"
-    ? declarationContains(itemSpan, "moneda") || declarationContains(itemSpan, "monedas")
-    : declarationContains(itemSpan, entry.name) || Boolean(named) && `${bare(entry.name)} `.startsWith(`${named} `));
+  return loot.some((entry) => {
+    if (entry.kind === "coins") return declarationContains(itemSpan, "moneda") || declarationContains(itemSpan, "monedas");
+    if (declarationContains(itemSpan, entry.name)) return true;
+    const name = bare(entry.name);
+    const head = name.split(/ del? /u)[0];
+    return Boolean(named) && ` ${name} `.includes(` ${named} `) && ` ${head} `.includes(` ${named.split(" ")[0]} `);
+  });
 }
 
 /** Display names for the kit items NPCs carry, by item id. */

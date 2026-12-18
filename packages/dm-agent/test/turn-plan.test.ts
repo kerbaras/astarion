@@ -5281,6 +5281,10 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   const scabbard = [{ kind: "item" as const, id: "funda", name: "Funda de espada", quantity: 1 }];
   assert.equal(lootNamed(scabbard, "la espada"), false);
   assert.equal(lootNamed(scabbard, "la funda"), true);
+  const oldKey = [{ kind: "item" as const, id: "llave_vieja", name: "Vieja llave de hierro", quantity: 1 }];
+  assert.equal(lootNamed(oldKey, "la llave"), true);
+  assert.equal(lootNamed(oldKey, "la llave de hierro"), true);
+  assert.equal(lootNamed(oldKey, "el hierro"), false);
   const span = "Me llevo la llave";
   const named = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave" }, span);
   assert.equal(named.results[0].status, "applied", JSON.stringify(named.results[0].rejection));
