@@ -1320,7 +1320,8 @@ export function buildSceneOutcome(params: {
   const clauseBeat = (ref: string, seat: string, response: string) => {
     const actor = nameOf(seat);
     const safeResponse = publicAnswer(response) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
-    const fact = sentence(mentionsPhrase(safeResponse, actor) ? safeResponse : `${actor}: ${safeResponse}`);
+    const fact = sentence(namesHero(safeResponse, actor, knowledge.publicNames)
+      ? safeResponse : addressing(actor, safeResponse, knowledge.publicNames));
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -1497,8 +1498,8 @@ export function buildSceneOutcome(params: {
       || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
-      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }),
-        ...(intent.calloutMode && { mode: intent.calloutMode }) };
+      const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
+      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
       const lead = playerCalloutLead(playerCallout);
       const fact = sentence(span ? `${lead}: «${span}»` : lead);
       beats.push({ ref, ...eventBeat(fact, span
@@ -1996,7 +1997,7 @@ const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playe
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
 const playerCalloutLead = ({ speaker, target, mode }: NonNullable<OutcomeBeat["playerCallout"]>) => {
-  const verb = mode === "ask" ? "pregunta" : mode === "say" ? "dice" : "grita";
+  const verb = mode === "ask" ? "pregunta" : mode === "shout" ? "grita" : "dice";
   return target ? `${speaker} le ${verb} a ${target}` : `${speaker} ${verb}`;
 };
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
@@ -2688,6 +2689,20 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
   return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
+}
+
+function namesHero(text: string, name: string, publicNames: readonly string[]): boolean {
+  const shared = new Set(publicNames.filter((other) => other !== name).flatMap((other) => other.split(/\s+/u)));
+  return mentionsPhrase(text, name) || name.split(/\s+/u).some((part) => /^\p{Lu}\p{L}{2,}$/u.test(part)
+    && !shared.has(part) && new RegExp(`(?<!\\p{L})${part}(?!\\p{L})`, "u").test(text));
+}
+
+function addressing(name: string, text: string, properNames: readonly string[]): string {
+  const first = text.match(/^\p{L}+/u)?.[0] ?? "";
+  const namesOther = properNames.some((known) => known !== name && text.startsWith(known) && !/\p{L}/u.test(text[known.length] ?? ""));
+  if (!namesOther && /^\p{Lu}\p{L}{2,}$/u.test(first) && name.split(/\s+/u).includes(first)) return name + text.slice(first.length);
+  const proper = properNames.some((known) => known.split(/\s+/u).includes(first));
+  return `${name}, ${proper ? text : text[0].toLowerCase() + text.slice(1)}`;
 }
 
 function mentionsPhrase(text: string, phrase: string): boolean {

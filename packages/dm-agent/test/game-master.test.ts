@@ -502,12 +502,17 @@ test("the Brain bundle lists each owed ask with its full line beside the answers
     { clueId: "secreto", fact: hidden, gateOpen: true },
   ] }] } } as unknown as PlanContext;
   const players = [{ afterNarration: 0, afterRoll: 0, playerId: "ana", text: "¿Quién recibe el envío? Si no sabés, respondeme al volver." }];
-  const owedReplies = [{ id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." }];
+  const owedReplies = [
+    { id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." },
+    { id: "m7:0:24", messageId: "m7", turn: 4, seat: "ana", span: "¿Quién firmó la carta?", heard: ["La firma está corrida.", hidden] },
+  ];
   const owed: BrainContextRequest = { ...request, planContext, owedReplies, transcript: { ...request.transcript!, players } };
   const bundle: ContextBundle = await system.buildBrainContext(owed);
   const section = (bundle.systemAddendum ?? "").split("## Respuestas pendientes")[1] ?? "";
   assert.match(section, /m6:17:39, de Ana: «¿Quién recibe el envío\? Si no sabés, respondeme al volver\.»/u);
   assert.match(section, /Inés \(destinataria\): La destinataria es Mara del Molino\./u);
+  assert.match(section, /m7:0:24, de Ana: «¿Quién firmó la carta\?» \(la mesa ya escuchó: «La firma está corrida\.»; repetirlo no la salda\)/u);
+  assert.ok(!section.includes(hidden), "a heard line the table could not have heard stays out");
   assert.doesNotMatch(section, /sello/u, "a closed gate is not an answer yet");
   assert.doesNotMatch(section, /secreto/u, "an open gate the table has not heard yet is not an answer either");
   const quiet: ContextBundle = await system.buildBrainContext({ ...request, planContext });

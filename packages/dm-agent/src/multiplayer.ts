@@ -35,7 +35,7 @@ import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { commitTurnPlan } from "./rulekeeper.js";
-import { completedConditionalDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { completedConditionalDepartures, heldTripTime, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { rewardText, terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -474,8 +474,11 @@ export class MultiplayerGame {
     `).iterate(this.#turn);
     for (const { ledger } of rows) {
       for (const { status, intentIds: _intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
-        if (status === "held") owed.set(reply.id, reply);
-        else owed.delete(reply.id);
+        if (status !== "held") owed.delete(reply.id);
+        else {
+          const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
+          owed.set(reply.id, { ...reply, ...(heard.length && { heard }) });
+        }
       }
     }
     return [...owed.values()];
@@ -936,7 +939,8 @@ export class MultiplayerGame {
     }
     const priorInbox = this.#inbox;
     const priorLedger = journal.replyLedger;
-    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId
+    const planning = new Set(journal.inboxInputs?.map(({ id }) => id));
+    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId || planning.has(message.id)
       || (!message.carriedOver && (message.turn ?? this.#turn) === this.#turn));
     const kept = new Set(this.#inbox.map(({ id }) => id));
     this.#recordUnplannedReplies(journal, priorInbox.filter(({ id }) => !kept.has(id)));
@@ -1671,15 +1675,23 @@ export class MultiplayerGame {
     const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
       answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
-    const partialAnswers = new Set(execution.plan.intents.filter(({ questionOutcome }) =>
-      questionOutcome?.status === "partially_answered").map(({ id }) => id));
+    const bySeq = new Map(events.map((event) => [event.seq, event]));
+    const spoken = (seqs: readonly number[]) => seqs.flatMap((seq) => {
+      const event = bySeq.get(seq);
+      return event?.type === "npc_utterance" ? [event.payload.gist] : [];
+    });
+    const partialAnswers = new Map(execution.plan.intents.flatMap(({ id, questionOutcome }) =>
+      questionOutcome?.status === "partially_answered"
+        ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]] as const : []));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
       if (reply.clarification) return answered.has(reply.id) ? [{ ...reply, status: "answered_by" }] : [];
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
-      if (unanswered) return [{ ...reply, status: "held" }];
+      const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
+        ? [...spoken(result.eventSeqs), ...partialAnswers.get(result.intentId)!] : []);
+      if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];
       }
@@ -1962,11 +1974,13 @@ export class MultiplayerGame {
         const state = replay(events);
         const pendingDepartures = this.#pendingDeparturePlans(events, state);
         const standing = this.#readyConditionalDeparture(events, state, false, undefined, pendingDepartures);
+        let carriedTripTime;
         if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
           const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
           if (carry.length) {
             const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
               ? [{ seat: actor, text: span, carriedOver: true }] : []);
+            carriedTripTime = heldTripTime(state, this.id, pendingDepartures, carry);
             plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
           }
         }
@@ -1980,6 +1994,7 @@ export class MultiplayerGame {
           waitForHeldConfirmation: true,
           confirmHeld: this.#heldConfirmation(journal, plan.inputs),
           pendingDepartures,
+          ...(carriedTripTime && { carriedTripTime }),
           ...(resumedRoll && { resumedRoll }),
         });
         if (this.host.terminalReward) {

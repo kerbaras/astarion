@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
+import { retellsHeard } from "./guard.js";
 import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -139,7 +140,7 @@ export const turnPlanIntentSchema = z.strictObject({
   bodyAction: z.enum(["inspect", "search", "take"]).optional(),
   itemSpan: z.string().trim().min(1).max(160).optional(),
   dialogueKind: dialogueKindSchema.optional(),
-  calloutMode: z.enum(["say", "ask"]).optional(),
+  calloutMode: z.enum(["say", "ask", "shout"]).optional(),
   answerId: idSchema.optional(),
   clueId: idSchema.optional(),
   fromId: idSchema.optional(),
@@ -365,6 +366,7 @@ const planInputSchema = z.strictObject({
 const replySourceSchema = z.strictObject({
   id: z.string().min(1), messageId: z.string().min(1), turn: z.int().positive(),
   seat: idSchema, span: dispositionSchema.shape.span,
+  heard: z.array(z.string().trim().min(1)).optional(),
 });
 
 const messageReplySchema = replySourceSchema.extend({
@@ -486,7 +488,7 @@ Reglas estrictas:
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
-- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. No uses esas citas como fuente de intents.
+- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. No uses esas citas como fuente de intents.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
@@ -519,7 +521,7 @@ Reglas estrictas:
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: clasificá por el efecto declarado, no por las palabras. Mantenerse donde ya está, seguir pegado a un aliado o no moverse de su lado es kind:"support", supportAction:"position": no mueve, no cambia alcance ni gasta acción. «Me quedo al lado de Bea para cubrirla», «la protejo» o «cubro a Bea sin moverme» sí declara protección: usá supportAction:"cover" o la Ayuda aplicable, aunque no haya movimiento. Si se pone junto a un aliado o avanza, usá kind:"move_local", moveAction:"step" y targetId como referencia; solo usá "engage" si busca trabarse.
 - En exploración, si un paso para ponerse al lado de un aliado en la misma zona incluye un gesto sin efecto mecánico, conservá toda la declaración en span y copiá solo el gesto literal en gestureSpan: «Me coloco junto a Bea y levanto el escudo» lleva gestureSpan:"levanto el escudo". Omitilo si solo declara el paso.
-- El habla onroll dirigida a otro héroe o al grupo es kind:"callout": targetId del héroe si es individual y span textual con sus palabras. Usá calloutMode:"ask" para una pregunta y "say" para hablar sin gritar; omitilo si es un grito. Es habla libre: no uses talk, npcId ni questionOutcome, no contestes por el otro héroe ni le atribuyas un efecto de juego.
+- El habla onroll dirigida a otro héroe o al grupo es kind:"callout": targetId del héroe si es individual y span textual con sus palabras. Usá calloutMode:"ask" para una pregunta y "shout" solo si el jugador dice que grita; omitilo si habla sin gritar. Es habla libre: no uses talk, npcId ni questionOutcome, no contestes por el otro héroe ni le atribuyas un efecto de juego.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
@@ -1478,7 +1480,7 @@ function normalizeAllyCallout(intent: TurnPlanIntent, party: PlanContext["party"
   if (intent.kind !== "talk" || intent.dialogueKind !== "callout"
     || (target && !party.some(({ id }) => id === target && id !== intent.actor))) return intent;
   const { id, actor, span, dependsOn, fallbackFor } = intent;
-  return { kind: "callout", id, actor, span, targetId: target, dependsOn, fallbackFor };
+  return { kind: "callout", id, actor, span, targetId: target, calloutMode: "shout", dependsOn, fallbackFor };
 }
 
 export function attackCallout(span: string, text: string): boolean {
@@ -2359,6 +2361,10 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
+      const freshAnswers = (parsed.data.replyAnswers ?? []).flatMap(({ id, answer }) => {
+        const owed = owedReplies.get(id)!;
+        return retellsHeard(answer, owed.heard) ? [] : [{ ...owed, answer }];
+      });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
         parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
       for (const { intent, option } of selections.values()) {
@@ -2380,8 +2386,7 @@ export async function planTurn(
         }),
         dispositions: coveredDispositions,
         messageReplies,
-        ...(parsed.data.replyAnswers?.length && { replyAnswers: parsed.data.replyAnswers.map(({ id, answer }) =>
-          ({ ...owedReplies.get(id)!, answer })) }),
+        ...(freshAnswers.length && { replyAnswers: freshAnswers }),
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),

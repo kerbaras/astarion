@@ -70,9 +70,11 @@ function parseSaved(raw: unknown): SavedGameMaster | undefined {
 /** The reply ledger's owed asks beside every answer an NPC here may now give, so the Brain pays each once it can. */
 function owedRepliesBrief({ owedReplies, planContext, transcript, knowledge }: BrainContextRequest): string | undefined {
   if (!owedReplies?.length) return undefined;
-  const asks = owedReplies.map(({ id, seat, span }) => {
+  const asks = owedReplies.map(({ id, seat, span, heard }) => {
     const sources = transcript?.players.filter(({ playerId, text }) => playerId === seat && text.includes(span)) ?? [];
-    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${sources.length === 1 ? sources[0].text : span}»`;
+    const told = heard?.filter(knowledge.isPublicTranscriptText) ?? [];
+    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${sources.length === 1 ? sources[0].text : span}»${
+      told.length ? ` (la mesa ya escuchó: «${told.join(" ")}»; repetirlo no la salda)` : ""}`;
   });
   const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name, askClues }) => askClues
     .filter(({ gateOpen, fact }) => gateOpen && knowledge.isPublicTranscriptText(fact))
