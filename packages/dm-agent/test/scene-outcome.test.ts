@@ -459,6 +459,23 @@ for (const { actor, targetId, shout, refusal, attribution } of [
   assert.ok(!narration.text.includes(refusal), narration.text);
 });
 
+test("a reply owed from an earlier turn is told before this turn's later actions", (t) => {
+  const { store, ctx } = setup(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", kind: "move_local", actor: "ana", span: "Me acerco al centinela", targetId: "guard" },
+  ];
+  const owed = { id: "m1:0:26", messageId: "m1", turn: 1, seat: "ana", span: "Miro el patio con cuidado." };
+  const execution = executeTurnPlan({
+    ...plan(store, 2, intents),
+    inputs: [{ id: "m2", seat: "ana", text: "Me acerco al centinela" }],
+    replyAnswers: [{ ...owed, answer: "Ana, en tu primera mirada al patio no viste nada raro." }],
+  }, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
+  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
+});
+
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [

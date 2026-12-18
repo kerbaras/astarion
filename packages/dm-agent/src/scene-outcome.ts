@@ -1423,6 +1423,16 @@ export function buildSceneOutcome(params: {
   const farewells = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
+  // Owed replies answer lines from earlier turns, so they come before this turn's actions.
+  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
+    const safeAnswer = publicAnswer(answer);
+    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
+      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
+      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
+    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
+    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
+    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
+  }
   let currentVisit = execution.plan.sequence;
   let currentSeq = execution.plan.sequence;
   for (const result of execution.results) {
@@ -1902,15 +1912,6 @@ export function buildSceneOutcome(params: {
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
-  }
-  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
-    const safeAnswer = publicAnswer(answer);
-    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
-      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
-      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
-    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
-    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
-    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
