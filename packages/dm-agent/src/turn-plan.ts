@@ -593,7 +593,7 @@ Reglas estrictas:
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
   - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si un héroe declara acercarse y luego hacer la prueba o ayudar, ordená su move_local hacia el feature antes de su check o help. Si declara la prueba o la ayuda sin acercarse, conservá el intento para que el motor explique el alcance; no inventes el movimiento.
-- Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
+- Combate: para atacar con el arma usá kind:"attack" con targetId, aunque el jugador nombre un arma que su héroe no lleva («uso mi daga»): el motor resuelve con el arma que tiene; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - En combate y al abrirlo, una exclamación, aviso o demanda breve gritada durante otra acción, sin negociar ni pedir una prueba social, es talk con dialogueKind:"callout" y sin questionOutcome. Un «¡Decinos qué querés!» durante un ataque se oye sin forzar respuesta ni gastar acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
 - Si hay varias acciones primarias de un héroe en combate, ordená primero la que el jugador priorizó. Si no priorizó ninguna, respetá el orden en que las escribió. Conservá las demás para explicar cuáles no ejecuta y por qué. Conservá los movimientos previos requeridos y colocá cada pregunta vinculada después de su prueba.
 - Si el jugador describe cómo se acerca como parte de un ataque o habilidad, conservá ambas partes en un solo span del ataque o habilidad; no conviertas el acercamiento en una segunda acción primaria. Si es un movimiento local distinto, separalo como move_local. No reemplaces el ataque declarado con una improvisación de acercamiento.
@@ -1765,6 +1765,16 @@ export function holdUnresolvedInputs(inputs: readonly { seat: string; text: stri
   return inputs.map(({ seat, text: span }) => holdUncovered({ seat, span }));
 }
 
+/** Seats whose fresh declarations the plan turns down whole: no intent, no clarification, every disposition a rejection. */
+export function refusedSeats(plan: Pick<TurnPlan, "inputs" | "intents" | "dispositions" | "clarification">): string[] {
+  const seats = new Set(plan.inputs.flatMap(({ seat, carriedOver }) => carriedOver ? [] : [seat]));
+  return [...seats].filter((seat) => {
+    const dispositions = plan.dispositions?.filter((entry) => entry.seat === seat) ?? [];
+    return dispositions.length > 0 && dispositions.every(({ status }) => status === "rejected" || status === "refused")
+      && !plan.intents.some(({ actor }) => actor === seat) && plan.clarification?.seat !== seat;
+  });
+}
+
 function holdUncovered({ seat, span }: Pick<UncoveredSpan, "seat" | "span">): Disposition {
   return { seat, span, status: "held", reason: "Quedó sin un plan válido." };
 }
@@ -2383,6 +2393,7 @@ export async function planTurn(
   const rejections: string[] = [];
   let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; intentWords: number; coveredWords: number } | undefined;
   const nudgedCritiques = new Set<string>();
+  let refusalRetry: { plan: TurnPlan; seats: string[] } | undefined;
   let fallbackPlan: TurnPlan | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     let reply = await withModelRole("brain", () =>
@@ -2523,6 +2534,9 @@ export async function planTurn(
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {
+        const refused = refusedSeats(candidatePlan);
+        const retried = refusalRetry;
+        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
           const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
@@ -2541,6 +2555,17 @@ export async function planTurn(
             });
             continue;
           }
+        }
+        if (refused.length && !retried && attempt < 2) {
+          fallbackPlan = candidatePlan;
+          refusalRetry = { plan: candidatePlan, seats: refused };
+          const attack = system ? "un ataque con systemAction de system.actions y targetId" : "kind:\"attack\" con targetId";
+          messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): rechazaste todo lo que declaró ${refused.join(", ")}. `
+            + "No descartes la declaración entera de un jugador por un detalle: resolvé la acción más cercana que el motor pueda ejecutar. "
+            + `En combate, atacar con un arma que no figura en su equipo («uso mi daga») sigue siendo ${attack}: el motor usa el arma que tiene. `
+            + "No cambies el blanco que nombró: si es alguien derrotado o ausente y nada de lo que declaró es ejecutable, dejá la disposición en rejected. "
+            + `Conservá sin cambios los intents de los demás héroes. Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
+          continue;
         }
         return candidatePlan;
       }

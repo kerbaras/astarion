@@ -5921,3 +5921,73 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   assert.equal(state().party.get("bea")?.inventory.size, 0);
   assert.equal(replay(store.read(), d20Ruleset).seq, state().seq);
 });
+
+test("a combat attack naming a weapon the hero lacks is retried as an attack instead of refused whole", async (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  play("bea", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const text = "Uso mi daga contra el centinela";
+  let attempts = 0;
+  let review = "";
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const last = messages.at(-1);
+        review = last?.role === "user" ? last.text : "";
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: attempts === 1
+        ? { consumedInputIds: ["m1"], intents: [], dispositions: [{ input: 0, span: text, status: "rejected", reason: "No lleva daga." }] }
+        : { consumedInputIds: ["m1"], intents: [{ id: "stab", actor, kind: "attack", targetId: "guard", span: text }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ id: "m1", seat: actor, text }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.match(review, /rechazaste todo lo que declaró .*kind:"attack"/u);
+  assert.deepEqual(plan.intents.map(({ kind, targetId }) => [kind, targetId]), [["attack", "guard"]]);
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.ok(rules("act").some(({ seq, payload }) => seq > plan.sequence && payload.args.actorId === actor));
+});
+
+test("a declaration the Brain keeps refusing whole asks that hero what they do instead", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const text = "Apuñalo al centinela";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["m1"], intents: [],
+        dispositions: [{ input: 0, span: text, status: "rejected", reason: "No corresponde." }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(store.read()), events: store.read(),
+    inputs: [{ id: "m1", seat: "ana", text }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents, []);
+  const execution = executeTurnPlan(plan, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact === "Ana, eso no llega a pasar así. ¿Qué hacés en cambio?"),
+    JSON.stringify(outcome.beats.map(({ fact }) => fact)));
+  const carried = { ...plan, inputs: plan.inputs.map((input) => ({ ...input, carriedOver: true })) };
+  assert.equal(buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId,
+    execution: { ...execution, plan: carried }, delivered: [] }).beats.some(({ ref }) => ref.startsWith("refused:")), false);
+});
+
+test("a refusal retry that drops another hero's action keeps the original plan", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const stab = "Apuñalo al centinela";
+  const ask = "¿Y por qué entrarías vos?";
+  const why = { id: "why", kind: "talk", actor: "bea", npcId: "guard", span: ask, dialogueKind: "agenda",
+    questionOutcome: { status: "unknown", reason: "Prefiero guardarme mis motivos." } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const first = ++attempts === 1;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["m1", "m2"], intents: first ? [why] : [],
+        dispositions: [{ input: 0, span: stab, status: "rejected", reason: "No corresponde." },
+          ...first ? [] : [{ input: 1, span: ask, status: "rejected", reason: "No corresponde." }]] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(store.read()), events: store.read(),
+    inputs: [{ id: "m1", seat: "ana", text: stab }, { id: "m2", seat: "bea", text: ask }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents.map(({ id, actor }) => [id, actor]), [["why", "bea"]]);
+});
