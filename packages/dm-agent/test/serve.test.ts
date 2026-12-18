@@ -205,6 +205,12 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   await request(game + "/messages", 202, { kind: "action", turn: checked.turn, text: "Ataco a la rata.", inputId: "attack" }, ada.token);
   const fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
   assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
+  const ask = (text: string) =>
+    request(game + "/messages", 200, { kind: "query", turn: fighting.turn, text }, ada.token);
+  assert.equal((await ask("¿Cuál es mi defensa?")).answer, "Ada: DEF: 12.");
+  const creature = fighting.combat.monsters[0];
+  assert.doesNotMatch((await ask(`¿Qué defensa tiene ${creature.name}?`)).answer, /\b(?:10|12)\b/);
+  assert.doesNotMatch((await ask("¿Cuál es la defensa de la rata gigante?")).answer, /\b(?:10|12)\b/);
 });
 
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {

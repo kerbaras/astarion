@@ -146,12 +146,13 @@ export function answerQuery(sheet: QuerySheet, question: string, otherNames: rea
   return [...own, ...rules].join(" ");
 }
 
-export function answerSystemQuery(sheet: SystemSheet, question: string, otherNames: readonly string[], rules: readonly RuleEntry[]): string {
+export function answerSystemQuery(sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[]): string {
   const text = words(question);
-  const answers = statusAnswers(sheet, question, otherNames);
+  const answers = statusAnswers(sheet, question, otherSubjects);
   if (answers.some((answer) => answer.startsWith("No puedo"))) return answers.join(" ");
-  if (otherNames.some((name) => mentions(text, name)) || anotherCharacter.test(text)) return "";
+  if (otherSubjects.some((name) => mentions(text, name)) || anotherCharacter.test(text)) return "";
   if (mentions(text, sheet.defenseLabel) || /\b(?:defensa|clase de armadura|como estoy|estado)\b/.test(text)) {
+    if (!mentions(text, sheet.name) && /\b(?:defensa|clase de armadura|def|ca) (?:del? (?!mi\b|mis\b)|tiene\b)/.test(text)) return "";
     answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
   }
   const attributes = /\b(?:atributos|caracteristicas)\b/.test(text);
@@ -166,6 +167,6 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherNam
     if (resources || mentions(text, label)) answers.push(`${label}: ${remaining}/${max}.`);
   }
   if (/\b(?:acciones|habilidades)\b/.test(text) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
-  if (answers.length) return answers.join(" ");
+  if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   return searchRules(rules, question, { limit: 1 }).map(({ title, text }) => `${title}: ${text}`).join(" ");
 }

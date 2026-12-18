@@ -883,7 +883,8 @@ export class MultiplayerGame {
     if (input.kind === "query") {
       const otherNames = view.party.filter(({ id }) => id !== player.id).map(({ name }) => name);
       return { kind: "query", turn: this.#turn, answer: "systemLabel" in player
-        ? answerSystemQuery(player, input.text, otherNames, systemTable(state.run.ruleset)?.rules ?? [])
+        ? answerSystemQuery(player, input.text, [...otherNames, ...view.npcs.map(({ name }) => name),
+          ...view.combat.monsters.map(({ name }) => name)], systemTable(state.run.ruleset)?.rules ?? [])
           || "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones."
         : answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }
