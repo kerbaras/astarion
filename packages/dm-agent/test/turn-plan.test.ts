@@ -1863,7 +1863,7 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   assert.ok(input.text.includes(plan.intents[1].span));
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId,
     execution: { ...exec2, plan }, delivered: [] });
-  assert.match(renderSceneOutcome(outcome), /Alternativa no usada: la acción principal ya se ejecutó/);
+  assert.match(renderSceneOutcome(outcome), /Ana, alternativa no usada: la acción principal ya se ejecutó/);
   assert.doesNotMatch(renderSceneOutcome(outcome), /si no responde, entro/);
 });
 
@@ -3062,7 +3062,7 @@ test("a shout to an ally alongside an attack never enters NPC dialogue", async (
   assert.deepEqual(result && [result.status, result.spentAction, result.eventSeqs], ["applied", false, []]);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   const beat = outcome.beats.find(({ quote }) => quote === shout);
-  assert.deepEqual(beat?.playerCallout, { speaker: "Ana", target: "Bea" });
+  assert.deepEqual(beat?.playerCallout, { speaker: "Ana", target: "Bea", shouted: true });
   assert.ok(renderSceneOutcome(outcome).includes(`«${shout}»`));
 });
 
@@ -5166,7 +5166,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     const shape = [29, 31, 44][group];
     pay = false;
     const held = await play(turn, asks[group].join(" "));
-    assert.ok(held.includes(group === 0 ? "Me quedó algo pendiente con vos." : "Lo retomamos en un momento."));
+    assert.ok(held.includes(group === 0 ? "me quedó algo pendiente con vos." : "lo retomamos en un momento."));
     if (group === 0) {
       await game.close();
       game = new MultiplayerGame(model, "reply-replay", path, () => {});
@@ -5181,7 +5181,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     assert.deepEqual(paid.map(({ id }) => id).sort(), opened.map(({ id }) => id).sort());
     for (const { id, span } of opened) {
       const answer = answers[group][asks[group].indexOf(span)];
-      assert.equal(answered.split(answer).length - 1, 1, answer);
+      assert.equal(answered.split(`Ana, ${answer[0].toLowerCase()}${answer.slice(1)}`).length - 1, 1, answer);
       t.diagnostic(`T${shape} shape | ${id} | beat ${turn} held: ${span} | beat ${turn + 1} answered_by: ${answer}`);
     }
   }

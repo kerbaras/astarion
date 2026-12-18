@@ -35,7 +35,7 @@ export type OutcomeBeat = {
   crossingQuote?: { trailingPunctuation: string };
   quoteParts?: string[];
   handoffLead?: string;
-  playerCallout?: { speaker: string; target?: string };
+  playerCallout?: { speaker: string; target?: string; shouted?: true };
   introduces?: string[];
   revealsInFinding?: string[];
   /** What the NPC asks in return when the line proposes one of their authored offers. */
@@ -1299,7 +1299,7 @@ export function buildSceneOutcome(params: {
   const clauseBeat = (ref: string, seat: string, reason: string) => {
     const actor = nameOf(seat);
     const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
-    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason : `${actor}: ${safeReason}`);
+    const fact = sentence(namesHero(safeReason, actor) ? safeReason : addressing(actor, safeReason, knowledge.publicNames));
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -1466,7 +1466,8 @@ export function buildSceneOutcome(params: {
       || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
-      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }) };
+      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }),
+        ...((intent.kind !== "callout" || intent.shout) && { shouted: true as const }) };
       const lead = playerCalloutLead(playerCallout);
       const fact = sentence(span ? `${lead}: «${span}»` : lead);
       beats.push({ ref, ...eventBeat(fact, span
@@ -1971,8 +1972,9 @@ export const replyAnswerRef = (id: string) => `owed:${id}`;
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
-const playerCalloutLead = ({ speaker, target }: NonNullable<OutcomeBeat["playerCallout"]>) =>
-  target ? `${speaker} le grita a ${target}` : `${speaker} grita`;
+const playerCalloutLead = ({ speaker, target, shouted }: NonNullable<OutcomeBeat["playerCallout"]>) =>
+  shouted ? target ? `${speaker} le grita a ${target}` : `${speaker} grita`
+    : target ? `${speaker} le dice a ${target}` : `${speaker} dice`;
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
   && !beat.handoffLead && !beat.introduces?.length && !beat.settled && !beat.price);
 
@@ -2184,6 +2186,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
         ...(quote && { quote: introduces.length ? visibleText(quote) : text(quote) }),
         ...(beat.playerCallout && { playerCallout: {
           speaker: text(beat.playerCallout.speaker), ...(beat.playerCallout.target && { target: text(beat.playerCallout.target) }),
+          ...(beat.playerCallout.shouted && { shouted: true as const }),
         } }),
         ...(introduces.length && { introduces }),
         ...(finding.length && { revealsInFinding: finding }),
@@ -2612,6 +2615,17 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
   return { text: prose.join(" "), speech };
+}
+
+function namesHero(text: string, name: string): boolean {
+  return mentionsPhrase(text, name) || name.split(/\s+/u).some((part) => /^\p{Lu}\p{L}{2,}$/u.test(part)
+    && new RegExp(`(?<!\\p{L})${part}(?!\\p{L})`, "u").test(text));
+}
+
+function addressing(name: string, text: string, properNames: readonly string[]): string {
+  const first = text.match(/^\p{L}+/u)?.[0] ?? "";
+  const proper = properNames.some((known) => known.split(/\s+/u).includes(first));
+  return `${name}, ${proper ? text : text[0].toLowerCase() + text.slice(1)}`;
 }
 
 function mentionsPhrase(text: string, phrase: string): boolean {

@@ -439,17 +439,17 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
 });
 
-for (const { actor, targetId, shout, refusal, attribution } of [
-  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", refusal: "Ana no alcanza a alentar a Bea.",
+for (const { actor, targetId, shout, loud, refusal, attribution } of [
+  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", loud: true as const, refusal: "Ana no alcanza a alentar a Bea.",
     attribution: "Ana le grita a Bea:" },
-  { actor: "bea", shout: "¡Vamos, equipo!", refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
+  { actor: "bea", shout: "¡Vamos, equipo!", loud: true as const, refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
     attribution: "Bea grita:" },
-  { actor: "cai", targetId: "ana", shout: "¡Dale, Ana!", refusal: "Caio no alcanza a alentar a Ana.",
-    attribution: "Caio le grita a Ana:" },
+  { actor: "cai", targetId: "ana", shout: "Dale, Ana.", loud: undefined, refusal: "Caio no alcanza a alentar a Ana.",
+    attribution: "Caio le dice a Ana:" },
 ]) test(`the narrator cannot turn a resolved callout into a failed attempt: ${shout}`, async (t) => {
   const { store, ctx } = setup(t);
   const { outcome, execution } = play(store, ctx, 1, [
-    { id: "shout", kind: "callout", actor, targetId, span: shout },
+    { id: "shout", kind: "callout", actor, targetId, span: shout, shout: loud },
   ]);
   assert.equal(execution.results[0].spentAction, false);
   const draft = goodDraft(outcome);
@@ -457,6 +457,29 @@ for (const { actor, targetId, shout, refusal, attribution } of [
   const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.ok(narration.text.includes(`${attribution} «${shout}»`), narration.text);
   assert.ok(!narration.text.includes(refusal), narration.text);
+});
+
+test("a callout keeps the player's delivery and a reply owed to a hero is not put in their mouth", async (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana Robles") }, ctx);
+  const asked = "Che, ¿alguien huele ese guiso o soy yo?";
+  const teasing = "Che Ana, más despacito con el hacha que los vas a asustar jaja.";
+  const answer = "Ana, por ahora sos la única que mencionó el olor.";
+  const intents: TurnPlanIntent[] = [{ id: "tease", kind: "callout", actor: "bea", targetId: "ana", span: teasing }];
+  const execution = executeTurnPlan({
+    ...plan(store, 2, intents),
+    dispositions: [{ seat: "bea", span: "Se los ve cansados", status: "acknowledged", reason: "Te escucho." }],
+    replyAnswers: [{ id: "m1:0:38", messageId: "m1", turn: 1, seat: "ana", span: asked, answer }],
+  }, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact);
+  assert.ok(facts.includes(answer), facts.join(" | "));
+  assert.ok(facts.includes("Bea, te escucho."), facts.join(" | "));
+  assert.ok(!facts.some((fact) => /^(?:Ana|Bea|Caio):/u.test(fact)), facts.join(" | "));
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.ok(narration.text.includes(`Bea le dice a Ana Robles: «${teasing}»`), narration.text);
+  assert.doesNotMatch(narration.text, /grit/u);
 });
 
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
@@ -3469,7 +3492,7 @@ test("a quoted public answer pays its debt without publishing a quoted private f
   table.submit(ana, "Sigo escuchando.", "answer");
   await table.until(({ turn }) => turn === 3);
   const narration = table.state().narration.map(({ text }) => text).join(" ");
-  assert.match(narration, /El cartel dice Entrada\./);
+  assert.match(narration, /Ana, el cartel dice Entrada\./);
   assert.ok(!narration.includes(secret));
   table.submit(ana, "Espero.", "next");
   await table.until(({ turn }) => turn === 4);
