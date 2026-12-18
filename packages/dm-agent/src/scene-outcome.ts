@@ -1504,10 +1504,15 @@ export function buildSceneOutcome(params: {
       const speaker = nameOf(intent.npcId);
       const asker = nameOf(result.actor);
       const reason = plannedQuestion?.status === "partially_answered" && publicAnswer(plannedQuestion.unresolved);
+      const person = result.guidancePersonId;
       const opening = intent.dialogueKind === "lead" ? `Fíjense en ${place ?? "el lugar del que les hablé"}.`
-        : !place ? "Preguntá en un comercio del pueblo."
-          : `Vayan a ${place}.`;
-      const key = `${intent.npcId}:${destination ?? ""}`;
+        : person === intent.npcId ? "Soy yo."
+          : person && !result.guidanceDestinationId
+            ? knowledge.knowsName(person) ? `${nameOf(person)} está acá mismo.` : `Está acá mismo: es ${nameOf(person)}.`
+            : !place ? "Preguntá en un comercio del pueblo."
+              : person ? knowledge.knowsName(person) ? `Busquen a ${nameOf(person)} en ${place}.` : `Está en ${place}.`
+                : `Vayan a ${place}.`;
+      const key = `${intent.npcId}:${person ?? ""}:${destination ?? ""}`;
       const direction = directions.get(key) ?? { ref, index: beats.length, opening, reasons: [], askers: [], answeredIntentIds: [] };
       if (!reason) direction.answeredIntentIds.push(result.intentId);
       if (reason && !direction.reasons.includes(sentence(reason))) direction.reasons.push(sentence(reason));

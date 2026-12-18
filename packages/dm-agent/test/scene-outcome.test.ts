@@ -327,6 +327,56 @@ test("an NPC can point the way to a known place outside the locality on an open 
   assert.equal(closed.results[0].rejection?.code, "invalid_source");
 });
 
+test("an NPC asked where someone is points to them here or to the open route that reaches them", (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes.push({
+    id: "throne", name: "Salón de ceniza", regionId: "south", x: 1, y: 0,
+    sensoryFrame: "Brasas tibias bajo un trono vacío.", question: "¿Qué hacen?", npcIds: ["queen"], features: [], terminal: true,
+  });
+  campaign.kit.topologies[0].routes.push({ id: "throne_road", from: "yard", to: "throne", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign);
+  const where: TurnPlanIntent = {
+    id: "where", kind: "talk", actor: "ana", span: "Le pregunto al Sereno: «¿Dónde está Ilse?»", npcId: "guard",
+    dialogueKind: "local_guidance", targetId: "herbalist", questionOutcome: { status: "answered" },
+  };
+  const { execution, outcome } = play(store, ctx, 1, [where, { ...where, id: "where_too", actor: "bea" }]);
+  assert.deepEqual(execution.results.map(({ status, guidancePersonId }) => ({ status, guidancePersonId })),
+    [{ status: "applied", guidancePersonId: "herbalist" }, { status: "applied", guidancePersonId: "herbalist" }]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /«Está acá mismo: es herbolaria\.» —les dice centinela a Ana y Bea\./u);
+  assert.doesNotMatch(text, /ruta abierta|no tiene con qué/u);
+  assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["where", "where_too"]);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+  play(store, ctx, 2, [{ id: "name", kind: "talk", actor: "cai", span: "¿Cómo te llamás?", npcId: "herbalist", dialogueKind: "identity" }]);
+  const { outcome: named } = play(store, ctx, 3, [{ ...where, id: "named" }]);
+  assert.match(renderSceneOutcome(named), /«Ilse está acá mismo\.» —le dice centinela a Ana\./u);
+  const { outcome: self } = play(store, ctx, 4, [{ ...where, id: "self", npcId: "herbalist" }]);
+  assert.match(renderSceneOutcome(self), /«Soy yo\.» —le dice Ilse a Ana\./u);
+  const { execution: away, outcome: elsewhere } = play(store, ctx, 5, [{ ...where, id: "queen", targetId: "queen",
+    span: "¿Dónde encuentro a la Reina Ceniza?" }]);
+  assert.equal(away.results[0].guidanceDestinationId, "throne");
+  assert.match(renderSceneOutcome(elsewhere), /«Está en Salón de ceniza\.»/u);
+  const { execution: place } = play(store, ctx, 6, [{ ...where, id: "place", targetId: undefined, destinationId: "throne" }]);
+  assert.equal(place.results[0].guidanceDestinationId, "throne");
+});
+
+test("an NPC asked where someone is without a reachable whereabouts still refuses", (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes.find(({ id }) => id === "inside")!.npcIds.push("herbalist");
+  const { store, ctx } = setup(t, campaign);
+  const where: TurnPlanIntent = {
+    id: "where", kind: "talk", actor: "ana", span: "¿Dónde está la Reina Ceniza?", npcId: "guard",
+    dialogueKind: "local_guidance", targetId: "queen",
+  };
+  const { execution } = play(store, ctx, 1, [where]);
+  assert.equal(execution.results[0].rejection?.code, "invalid_source");
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "herbalist", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const { execution: fallen } = play(store, ctx, 2, [{ ...where, id: "fallen", span: "¿Dónde está Ilse?", targetId: "herbalist" }]);
+  assert.deepEqual(fallen.results.map(({ status, guidanceDestinationId }) => ({ status, guidanceDestinationId })),
+    [{ status: "rejected", guidanceDestinationId: undefined }]);
+});
+
 test("an NPC who raised a lead points the party to where it can follow it without revealing the clue", (t) => {
   const campaign = kit();
   const inside = campaign.kit.topologies[0].scenes.find(({ id }) => id === "inside")!;
