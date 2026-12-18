@@ -1811,13 +1811,14 @@ export class MultiplayerGame {
         ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]] as const : []));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
-      if (reply.clarification) return answered.has(reply.id) ? [{ ...reply, status: "answered_by" }] : [];
+      if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
       const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
         ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...partialAnswers.get(result.intentId)!] : []);
       if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
+      if (reply.clarification) return [];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];
       }
