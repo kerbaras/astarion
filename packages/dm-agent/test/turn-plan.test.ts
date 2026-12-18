@@ -1355,8 +1355,8 @@ test("a search for someone not in the scene is a real check whose success finds 
   const finding = "La silueta coronada entre los árboles del patio es una rama torcida.";
   const drafts = [
     [search],
-    [{ ...search, involves: [{ kind: "person", name: "Reina Druida" }] }],
-    [{ ...search, involves: [{ kind: "person", name: "Reina Druida" }], improvisation: { ...improvisation, finding } }],
+    [{ ...search, involves: [{ kind: "sought_person", name: "Reina Druida" }] }],
+    [{ ...search, involves: [{ kind: "sought_person", name: "Reina Druida" }], improvisation: { ...improvisation, finding } }],
   ];
   const repairs: string[] = [];
   const critiques: PlanCritique[] = [];
@@ -1405,6 +1405,25 @@ test("an improvisation cannot call or affect someone who is not in the scene", a
   assert.equal(repairs.length, 1);
   assert.match(repairs[0], /«Reina Druida» no está en la escena/u);
   assert.deepEqual(plan.intents.map(({ kind }) => kind), ["scene_question"]);
+
+  const draft = (involves: unknown[]) => planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, span: "Busco la trampilla con Lucho", involves,
+        improvisation: { id: "buscar_trampilla", name: "Buscar la trampilla", target: "self", roll: "check", stat: "INT",
+          skill: "investigar", difficulty: "media", finding: "Hay una argolla bajo la paja." } }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Busco la trampilla con Lucho" }] });
+  await assert.rejects(draft([{ kind: "person", name: "Lucho" }]), /«Lucho» no está en la escena/u,
+    "a search may not lean on an absent helper");
+  await assert.rejects(draft([{ kind: "sought_person", name: "Lucho" }, { kind: "person", name: "Lucho" }]),
+    /«Lucho» no está en la escena/u);
+  await assert.rejects(planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, involves: [{ kind: "sought_person", name: "Reina Druida" }] }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs }),
+  /Solo una prueba de Percibir o Investigar busca a «Reina Druida»/u);
 });
 
 test("improvised item use is checked against the actor's inventory", async (t) => {
