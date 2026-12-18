@@ -135,8 +135,7 @@ export class TablePacer {
     const spoken = new Set([...burst.seats, ...waiting]);
     const allSpoken = active.length > 0 && active.every((id) => spoken.has(id));
     const heard = Math.min(burst.startedAt + tablePacing.maxListeningMs, Math.max(this.#heardAt,
-      ...[...this.#listening].flatMap(([playerId, { state, until }]) =>
-        state === "playing" && until > at && active.includes(playerId) ? [until] : [])));
+      ...[...this.#listening.values()].flatMap(({ state, until }) => state === "playing" && until > at ? [until] : [])));
     const quietFrom = Math.max(burst.lastAt, heard);
     const quiet = allSpoken && !composing.length ? tablePacing.allSpokenQuietMs : this.quietMs();
     const held = Math.max(quietFrom + (quietFrom > burst.lastAt ? Math.max(quiet, tablePacing.heardQuietMs) : quiet), ...composing.map(({ playerId }) => this.#composing.get(playerId)!.until));

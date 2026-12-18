@@ -97,12 +97,13 @@ test("a narration restarts the quiet of messages waiting on it and holds for eve
   assert.equal(reader.closeAt(seats, 9_000), 9_000 + tablePacing.defaultQuietMs, "a table reading the text still gets the quiet");
 });
 
-test("a seat that stopped answering narrations, or left the table, is not waited on", () => {
+test("a seat that stopped answering narrations is not waited on, while one that cannot act still is", () => {
   const pacer = new TablePacer();
   pacer.listening("bea", "heard", 0);
   pacer.message("ana", 1_000);
   pacer.narrated(9_000);
-  assert.equal(pacer.closeAt(["ana", "cai"], 9_000), 9_000 + tablePacing.defaultQuietMs, "a seat that left holds nothing");
+  assert.equal(pacer.closeAt(["ana", "cai"], 9_000), 9_000 + tablePacing.listeningTtlMs + tablePacing.heardQuietMs,
+    "a downed seat's player still hears the story");
   pacer.close();
   pacer.message("ana", 30_000);
   pacer.narrated(40_000);
