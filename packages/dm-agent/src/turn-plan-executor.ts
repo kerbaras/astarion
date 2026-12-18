@@ -1728,8 +1728,9 @@ function adjudicateIntent(
           const person = intent.targetId && world?.npcs.has(intent.targetId) ? intent.targetId : undefined;
           const applied = { intentId: intent.id, kind: "talk" as const, actor: intent.actor, status: "applied" as const, eventSeqs: [],
             spentAction: inCombat, ...(person && { guidancePersonId: person }) };
-          if (person && scene.npcs.get(person) && scene.npcs.get(person)!.disposition !== DEFEATED) return { result: applied };
-          const route = person
+          const here = person && scene.npcs.get(person);
+          if (here && here.disposition !== DEFEATED) return { result: applied };
+          const route = here ? undefined : person
             ? scene.reachableExits.find((exit) => npcInScene(world!, sessionId, arrivalSceneId(world!, exit.to), person)
               && openTravelRoute(state, sessionId, { ...intent, routeId: exit.id }))
             : openTravelRoute(state, sessionId, intent);
@@ -1737,7 +1738,7 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_source", person
               ? "No hay una ruta abierta hacia donde está esa persona." : "No hay una ruta abierta hacia ese lugar.", state, sessionId) };
           }
-          return { result: { ...applied, guidanceDestinationId: route.to } };
+          return { result: { ...applied, guidanceDestinationId: person ? arrivalSceneId(world!, route.to) : route.to } };
         }
         if (mode === "lead") {
           const lead = npcLeads(state, sessionId, npc.id)

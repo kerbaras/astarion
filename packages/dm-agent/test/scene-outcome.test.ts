@@ -361,12 +361,20 @@ test("an NPC asked where someone is points to them here or to the open route tha
 });
 
 test("an NPC asked where someone is without a reachable whereabouts still refuses", (t) => {
-  const { store, ctx } = setup(t);
-  const { execution } = play(store, ctx, 1, [{
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes.find(({ id }) => id === "inside")!.npcIds.push("herbalist");
+  const { store, ctx } = setup(t, campaign);
+  const where: TurnPlanIntent = {
     id: "where", kind: "talk", actor: "ana", span: "¿Dónde está la Reina Ceniza?", npcId: "guard",
     dialogueKind: "local_guidance", targetId: "queen",
-  }]);
+  };
+  const { execution } = play(store, ctx, 1, [where]);
   assert.equal(execution.results[0].rejection?.code, "invalid_source");
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "herbalist", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const { execution: fallen } = play(store, ctx, 2, [{ ...where, id: "fallen", span: "¿Dónde está Ilse?", targetId: "herbalist" }]);
+  assert.deepEqual(fallen.results.map(({ status, guidanceDestinationId }) => ({ status, guidanceDestinationId })),
+    [{ status: "rejected", guidanceDestinationId: undefined }]);
 });
 
 test("an NPC who raised a lead points the party to where it can follow it without revealing the clue", (t) => {
