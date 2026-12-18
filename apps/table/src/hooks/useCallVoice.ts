@@ -52,13 +52,14 @@ export function useCallVoice(options: Options) {
   }, [close]);
 
   useLayoutEffect(() => {
-    const turn = options.allowed ? options.turnWindow.turn : undefined;
-    const keepRecording = callWindowCurrent(latest.current.turnWindow, turn);
+    const previous = latest.current.turnWindow;
+    const current = options.allowed ? options.turnWindow : undefined;
     latest.current = options;
     const capture = active.current;
-    if (capture && !keepRecording) {
-      capture.queue = capture.queue.filter((clip) => callWindowCurrent(clip, turn));
-      capture.segmenter.reset();
+    if (capture && !callWindowCurrent(previous, current)) {
+      capture.queue = capture.queue.filter((clip) => callWindowCurrent(clip, current));
+      if (previous.kind === "aside" && current?.kind === "action") capture.segmenter.discardSpeech();
+      else capture.segmenter.reset();
       if (capture.hearing) {
         capture.hearing = false;
         setHearing(false);
@@ -91,7 +92,7 @@ export function useCallVoice(options: Options) {
         const { transcribe, allowed } = latest.current;
         if (!clip || !allowed || !transcribe) break;
         await transcribeCallClip(clip, transcribe,
-          () => active.current === capture && callWindowOpen(latest.current.turnWindow) ? latest.current.turnWindow.turn : undefined,
+          () => active.current === capture ? latest.current.turnWindow : undefined,
           async (text) => {
             if (!latest.current.allowed) throw new Error("La mesa ya no puede recibir este mensaje de voz.");
             await latest.current.send(text);

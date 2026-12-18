@@ -5,24 +5,25 @@ const MIN_VOICED_MS = 180;
 const END_SILENCE_MS = 650;
 const MAX_CLIP_MS = 12_000;
 
-export type CallWindow = { turn: number; deadline: number | null };
+export type CallWindow = { kind: "free-flow" | "aside" | "action"; turn: number; deadline: number | null };
 export type CallClip = CallWindow & { audio: Blob };
 
 export function callWindowOpen({ deadline }: CallWindow) {
   return deadline === null || Date.now() < deadline;
 }
 
-export function callWindowCurrent(window: CallWindow, turn: number | undefined) {
-  return turn !== undefined && (window.deadline === null || (turn === window.turn && callWindowOpen(window)));
+export function callWindowCurrent(captured: CallWindow, current: CallWindow | undefined) {
+  return current !== undefined && captured.kind === current.kind && callWindowOpen(current) &&
+    (captured.kind !== "action" || (captured.turn === current.turn && callWindowOpen(captured)));
 }
 
 export async function transcribeCallClip(
   clip: CallClip,
   transcribe: (audio: Blob) => Promise<string>,
-  currentTurn: () => number | undefined,
+  currentWindow: () => CallWindow | undefined,
   send: (text: string) => Promise<void>,
 ) {
-  const current = () => callWindowCurrent(clip, currentTurn());
+  const current = () => callWindowCurrent(clip, currentWindow());
   if (!current()) return;
   const text = (await transcribe(clip.audio)).trim();
   if (text && current()) await send(text);
@@ -35,6 +36,7 @@ export class SpeechSegmenter {
   #samples = 0;
   #voiced = 0;
   #quiet = 0;
+  #discarding = false;
 
   constructor(readonly sampleRate: number) {}
 
@@ -50,10 +52,24 @@ export class SpeechSegmenter {
     this.#lead = [];
     this.#clip = null;
     this.#leadSamples = this.#samples = this.#voiced = this.#quiet = 0;
+    this.#discarding = false;
+  }
+
+  discardSpeech() {
+    const discarding = this.#discarding || this.#clip !== null || this.#voiced > 0;
+    const quiet = this.#quiet;
+    this.reset();
+    this.#discarding = discarding;
+    this.#quiet = quiet;
   }
 
   push(frame: Float32Array): Float32Array[] | undefined {
     const loud = frame.reduce((sum, sample) => sum + sample * sample, 0) >= frame.length * SPEECH_RMS ** 2;
+    if (this.#discarding) {
+      this.#quiet = loud ? 0 : this.#quiet + frame.length;
+      if (this.#ms(this.#quiet) >= END_SILENCE_MS) this.reset();
+      return;
+    }
     if (!this.#clip) {
       this.#lead.push(frame);
       this.#leadSamples += frame.length;

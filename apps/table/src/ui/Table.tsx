@@ -191,7 +191,11 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const call = useCallVoice({
     transcribe: callAvailable ? transcribe : undefined,
     allowed: callAllowed,
-    turnWindow: { turn: state.turn, deadline: hosted?.freeFlow || hosted?.canAside ? null : state.deadline },
+    turnWindow: {
+      kind: hosted?.freeFlow ? "free-flow" : hosted?.canAside ? "aside" : "action",
+      turn: state.turn,
+      deadline: hosted?.freeFlow || hosted?.canAside ? null : state.deadline,
+    },
     blocksMic: narrationAudio.blocksMic,
     send: async (text) => {
       if (!(await hostedInput.submit({ kind: "action", text }))) throw new Error("No se pudo enviar tu mensaje de voz.");
