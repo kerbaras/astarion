@@ -140,7 +140,7 @@ export const turnPlanIntentSchema = z.strictObject({
   bodyAction: z.enum(["inspect", "search", "take"]).optional(),
   itemSpan: z.string().trim().min(1).max(160).optional(),
   dialogueKind: dialogueKindSchema.optional(),
-  calloutMode: z.enum(["say", "ask"]).optional(),
+  calloutMode: z.enum(["say", "ask", "shout"]).optional(),
   answerId: idSchema.optional(),
   clueId: idSchema.optional(),
   fromId: idSchema.optional(),
@@ -521,7 +521,7 @@ Reglas estrictas:
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: clasificá por el efecto declarado, no por las palabras. Mantenerse donde ya está, seguir pegado a un aliado o no moverse de su lado es kind:"support", supportAction:"position": no mueve, no cambia alcance ni gasta acción. «Me quedo al lado de Bea para cubrirla», «la protejo» o «cubro a Bea sin moverme» sí declara protección: usá supportAction:"cover" o la Ayuda aplicable, aunque no haya movimiento. Si se pone junto a un aliado o avanza, usá kind:"move_local", moveAction:"step" y targetId como referencia; solo usá "engage" si busca trabarse.
 - En exploración, si un paso para ponerse al lado de un aliado en la misma zona incluye un gesto sin efecto mecánico, conservá toda la declaración en span y copiá solo el gesto literal en gestureSpan: «Me coloco junto a Bea y levanto el escudo» lleva gestureSpan:"levanto el escudo". Omitilo si solo declara el paso.
-- El habla onroll dirigida a otro héroe o al grupo es kind:"callout": targetId del héroe si es individual y span textual con sus palabras. Usá calloutMode:"ask" para una pregunta y "say" para hablar sin gritar; omitilo si es un grito. Es habla libre: no uses talk, npcId ni questionOutcome, no contestes por el otro héroe ni le atribuyas un efecto de juego.
+- El habla onroll dirigida a otro héroe o al grupo es kind:"callout": targetId del héroe si es individual y span textual con sus palabras. Usá calloutMode:"ask" para una pregunta y "shout" solo si el jugador dice que grita; omitilo si habla sin gritar. Es habla libre: no uses talk, npcId ni questionOutcome, no contestes por el otro héroe ni le atribuyas un efecto de juego.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
@@ -1480,7 +1480,7 @@ function normalizeAllyCallout(intent: TurnPlanIntent, party: PlanContext["party"
   if (intent.kind !== "talk" || intent.dialogueKind !== "callout"
     || (target && !party.some(({ id }) => id === target && id !== intent.actor))) return intent;
   const { id, actor, span, dependsOn, fallbackFor } = intent;
-  return { kind: "callout", id, actor, span, targetId: target, dependsOn, fallbackFor };
+  return { kind: "callout", id, actor, span, targetId: target, calloutMode: "shout", dependsOn, fallbackFor };
 }
 
 export function attackCallout(span: string, text: string): boolean {
