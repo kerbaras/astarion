@@ -46,7 +46,12 @@ export function Mesa({ seatId }: { seatId: string }) {
           <VoiceDock clockRunning={clockRunning} />
         </div>
         <SheetHost stack={stack} currentScene={scene?.scene ?? 1} onJump={jumpTo} />
-        {state.ended ? <Ending onBack={() => dispatch({ type: "ended", on: false })} /> : null}
+        {state.ended ? <Ending
+            onBack={() => {
+              reset();
+              dispatch({ type: "ended", on: false });
+            }}
+          /> : null}
         <p className="visually-hidden" aria-live="assertive">
           {announcement}
         </p>
