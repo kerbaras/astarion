@@ -307,6 +307,25 @@ test("navigate commits party and roaming movement through the Game Master and re
     .map(({ seq, type }) => `#${seq} ${type}`).join("; ") + " — party: town → road; dragon: ridge → temple; retry: no new events");
 });
 
+test("navigate requires the chosen scene exit when several open exits share a destination", async (t) => {
+  const { store, travel } = table(t);
+  travel("square", "walk_out");
+  const model: DmModel = { async generate() { throw new Error("navigate should not call a model"); } };
+  const system = createGameMasterContextSystem({ sessionId, model });
+  const navigate = async (args: object) => (await system.buildBrainContext(brainRequest(store, 1)))
+    .tools!.find(({ tool }) => tool.name === "navigate")!.execute(args);
+
+  assert.deepEqual(await navigate({ routeId: "search" }), { error: "No hay una salida de escena habilitada con ese id." });
+  store.record({ type: "reveal_clue", sceneId: "path", clueId: "key", method: "inspect", sourceId: "gate",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, { sessionId, actor: "dm" });
+  assert.deepEqual(await navigate({ toLocationId: "temple" }), {
+    error: "Hay más de una salida habilitada; indicá la routeId que eligió el grupo.", routeIds: ["walk_on", "search"],
+  });
+  assert.deepEqual(await navigate({ routeId: "search" }), {
+    travel: { kind: "travel", routeId: "search", navigation: { fromLocationId: "road", connectionIds: ["road_temple"] } },
+  });
+});
+
 test("navigate rejects unknown and unreachable destinations and never exposes an undiscovered passage", async (t) => {
   const { store, state, travel } = table(t);
   const model: DmModel = { async generate() { throw new Error("navigate should not call a model"); } };

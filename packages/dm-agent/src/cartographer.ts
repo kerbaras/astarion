@@ -269,13 +269,21 @@ const routeArgs = z.strictObject({
   routeId: z.string().min(1).optional().describe("O una salida de reachableExits que el grupo quiere tomar."),
 }).refine(({ toLocationId, routeId }) => Boolean(toLocationId) !== Boolean(routeId), "Indicá toLocationId o routeId, no ambos.");
 const navigateArgs = z.strictObject({
-  toLocationId: idSchema.describe("Locación de destino."),
+  toLocationId: idSchema.optional().describe("Locación de destino."),
+  routeId: idSchema.optional().describe("Salida de reachableExits elegida por el grupo, en vez de toLocationId."),
   entityId: idSchema.optional().describe("Entidad errante que se mueve. Omitilo para el grupo."),
-});
+}).refine(({ toLocationId, routeId, entityId }) => Boolean(toLocationId) !== Boolean(routeId) && !(routeId && entityId),
+  "Indicá toLocationId o, solo para el grupo, routeId.");
 
-function proposeNavigation(state: Projection, sessionId: string, { toLocationId, entityId }: z.infer<typeof navigateArgs>) {
+function proposeNavigation(state: Projection, sessionId: string, args: z.infer<typeof navigateArgs>) {
+  const { entityId, routeId } = args;
   const world = state.sceneWorld;
-  if (!world?.atlas.locations.has(toLocationId)) return { error: "Locación de destino desconocida." };
+  if (!world) return { error: "Locación de destino desconocida." };
+  const exits = entityId ? [] : projectScene(state, sessionId)?.reachableExits.filter((route) => !routeBlocker(world, sessionId, route)) ?? [];
+  const chosen = routeId ? exits.find(({ id }) => id === routeId) : undefined;
+  if (routeId && !chosen) return { error: "No hay una salida de escena habilitada con ese id." };
+  const toLocationId = chosen ? world.atlas.sceneLocation.get(chosen.to) : args.toLocationId;
+  if (!toLocationId || !world.atlas.locations.has(toLocationId)) return { error: "Locación de destino desconocida." };
   const fromLocationId = entityId ? world.atlas.entities.get(entityId)?.locationId : partyLocationId(state, sessionId);
   if (!fromLocationId) return { error: entityId ? "Entidad errante desconocida." : "El grupo todavía no está en el mapa." };
   if (fromLocationId === toLocationId) return { error: "Ya está en esa locación." };
@@ -285,10 +293,12 @@ function proposeNavigation(state: Projection, sessionId: string, { toLocationId,
   const navigation = { fromLocationId, connectionIds: path.legs.map(({ connectionId }) => connectionId) };
   if (entityId) return { entityMove: { entityId, locationId: toLocationId, navigation } };
 
-  const exit = projectScene(state, sessionId)?.reachableExits.find((route) =>
-    world.atlas.sceneLocation.get(route.to) === toLocationId && !routeBlocker(world, sessionId, route));
-  if (!exit) return { error: "No hay una salida de escena habilitada a ese destino." };
-  return { travel: { kind: "travel", routeId: exit.id, navigation } };
+  const candidates = chosen ? [chosen] : exits.filter((route) => world.atlas.sceneLocation.get(route.to) === toLocationId);
+  if (candidates.length > 1) {
+    return { error: "Hay más de una salida habilitada; indicá la routeId que eligió el grupo.", routeIds: candidates.map(({ id }) => id) };
+  }
+  if (!candidates.length) return { error: "No hay una salida de escena habilitada a ese destino." };
+  return { travel: { kind: "travel", routeId: candidates[0].id, navigation } };
 }
 
 const askArgs = z.strictObject({
@@ -315,7 +325,7 @@ export const CARTOGRAPHER_SYSTEM = `Sos el Cartographer de una mesa de rol: cono
 export const CARTOGRAPHER_ADDENDUM = `Cartographer: conoce el mapa completo, los pasajes ocultos y dónde está cada entidad errante; es solo para vos, nunca para la mesa.
 - map_overview: dónde está el grupo, las salidas desde acá (open, hidden, requires) y a cuántas horas está cada entidad.
 - map_route: antes de proponer un travel, consultá la ruta a una locación o por una routeId: si está abierta, qué tramo falta y qué entidades encontraría o pasaría cerca. Si cruza una entidad, decidí vos cómo reacciona el mundo.
-- navigate: propone mover al grupo o a una entidad errante por el mapa. Copiá travel en el intent de viaje que corresponda a la declaración del jugador, o entityMove en entityMoves con un reason breve. No mueve nada por sí solo; el motor valida al confirmar el plan. No copies los datos del mapa al narrador.
+- navigate: propone mover al grupo o a una entidad errante por el mapa. Si el grupo eligió una salida, usá su routeId en vez de toLocationId. Copiá travel en el intent de viaje que corresponda a la declaración del jugador, o entityMove en entityMoves con un reason breve. No mueve nada por sí solo; el motor valida al confirmar el plan. No copies los datos del mapa al narrador.
 - ask_cartographer: preguntas libres sobre el mapa; responde con hechos, no narra.
 Un pasaje o una entidad hidden no se nombra ante la mesa hasta que la ficción lo revele.`;
 
