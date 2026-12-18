@@ -278,6 +278,7 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
   await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
   await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
   const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  assert.deepEqual(bodies, [], "a table nobody has listened to synthesizes nothing ahead of publication");
   const entry = state.narration.at(-1);
   assert.equal(entry.text, `${text} ${followup} ${invitation}`);
   assert.equal(entry.speech, undefined);
