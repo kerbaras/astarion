@@ -3683,14 +3683,14 @@ async function plannerFailureReply(t: TestContext, held: (input: string) => stri
 }
 
 test("a planner failure restates each seat's ask in the DM's words with one question", async (t) => {
-  const { text, heldInputs } = await plannerFailureReply(t, () => JSON.stringify({
+  const { text, heldInputs } = await plannerFailureReply(t, () => "```json\n" + JSON.stringify({
     lines: [
       { seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
       { seat: "hero_2", text: "Bea, querés que el guardia te diga quién abrió el túnel" },
       { seat: "hero_3", text: "Cata, buscás rastros frescos por donde siguió alguien" },
     ],
     question: "¿Me lo cuentan de otra forma?",
-  }));
+  }) + "\n```");
   assert.equal(heldInputs.length, 1);
   assert.doesNotMatch(heldInputs[0], /Sala de cadenas|puerta secreta|nadie/);
   assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés que el guardia te diga quién abrió el túnel\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);

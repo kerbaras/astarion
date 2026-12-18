@@ -16,6 +16,7 @@ import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { narrateSceneOutcome } from "./narrator.js";
+import { proseJson } from "./prose-gate.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { citesPublicRules } from "./rules-manual.js";
@@ -2433,7 +2434,7 @@ async function heldAcknowledgment(model: DmModel, inputs: readonly { seat: strin
   try {
     const reply = await (model.narrator ?? model).generate(heldInstructions,
       [{ role: "user", text: JSON.stringify({ heroes: heroes.map(({ seat, name, said }) => ({ seat, name, said })) }) }], []);
-    const { lines, question } = JSON.parse(reply.text ?? "") as { lines?: { seat?: unknown; text?: unknown }[]; question?: unknown };
+    const { lines, question } = proseJson(reply.text) as { lines?: { seat?: unknown; text?: unknown }[]; question?: unknown };
     const spoken = heroes.map(({ seat, name }) => {
       const text = lines?.find((line) => line.seat === seat)?.text;
       const line = typeof text === "string" ? `${text.trim().replace(/[.;,]+$/u, "")}.` : undefined;
