@@ -141,6 +141,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   assert.equal(first.panels.character.job, "Mago");
   assert.deepEqual(first.panels.character.attributes.map(({ detail }: { detail: string }) => detail), ["+0", "+2", "+2", "+3", "+1", "−1"]);
   assert.deepEqual(first.panels.character.resources, [{ label: "Conjuro · Nivel 1", max: 2, remaining: 2 }]);
+  const healing = await request(game + "/messages", 200,
+    { kind: "query", turn: first.turn, text: "¿Cuántos puntos de golpe recupera Cure Wounds?" }, ada.token);
+  assert.match(healing.answer, /^Cure Wounds: .*1d8 \+ your spellcasting ability modifier/);
   await send(ada.token, first.turn, "Miro entre los juncos.");
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
@@ -215,7 +218,13 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   assert.equal((await ask(`¿Cuántos PG me quedan después del ataque de ${creature.name}?`)).answer,
     `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
   assert.doesNotMatch((await ask(`¿Qué defensa tiene ${creature.name}?`)).answer, /\b(?:10|12)\b/);
-  assert.doesNotMatch((await ask("¿Cuál es la defensa de la rata gigante?")).answer, /\b(?:10|12)\b/);
+  assert.equal((await ask("¿Cuál es la defensa de la rata gigante?")).answer,
+    (await ask("¿Cuál es la defensa de la quimera desconocida?")).answer);
+  assert.equal((await ask("¿Cuántos PG me quedan después del ataque del Goblin?")).answer,
+    `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
+  assert.equal((await ask("¿Cuántos PG tengo yo y cuántos Bea?")).answer,
+    `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
+  assert.equal((await ask("¿Cuál es mi defensa y cuál es la defensa de Bea?")).answer, "Ada: DEF: 12.");
 });
 
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {

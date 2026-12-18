@@ -148,36 +148,43 @@ export function answerQuery(sheet: QuerySheet, question: string, otherNames: rea
 
 export function answerSystemQuery(sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[]): string {
   const text = words(question);
-  const health = "pv|pg|hp|vida|puntos de golpe";
-  const defense = `defensa|clase de armadura|${words(sheet.defenseLabel)}`;
-  const fields = [health, defense, "estado|atributos|caracteristicas|recursos|espacios|slots|acciones|habilidades",
-    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => words(label))].filter(Boolean).join("|");
-  const own = words(sheet.name);
-  const names = otherSubjects.map(words).filter((name) => name && name !== own)
-    .map((name) => name.replace(/^(?:el|la|los|las) /, ""));
-  if (names.length && new RegExp(`\\b(?:${fields}) (?:del?|tiene|le quedan? a) (?:(?:el|la|los|las) )?(?:${names.join("|")})\\b`).test(text)) {
-    return "";
-  }
+  const namedRule = rules.filter(({ kind }) => kind !== "creature")
+    .flatMap((entry) => [entry.title, entry.id, ...entry.aliases ?? []].map((label) => ({ entry, label: words(label) })))
+    .filter(({ label }) => label && mentions(text, label)).sort((a, b) => b.label.length - a.label.length)[0]?.entry;
+  const formatRule = ({ title, text }: RuleEntry) => `${title}: ${text}`;
+  if (namedRule) return formatRule(namedRule);
+
+  const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
+  const names = new Set(otherSubjects.map(bare).filter((name) => name && name !== bare(sheet.name)));
+  const another = names.size ? new RegExp(`^ (?:del?|tiene|le quedan? a) (?:(?:el|la|los|las) )?(?:${[...names].join("|")})(?: |$)`) : undefined;
+  let askedForStat = false;
+  const asks = (...labels: string[]) => {
+    const terms = labels.map(words).filter(Boolean).sort((a, b) => b.length - a.length);
+    if (!terms.length) return false;
+    const matches = [...text.matchAll(new RegExp(`(?<!\\S)(?:${terms.join("|")})(?!\\S)`, "gu"))];
+    askedForStat ||= matches.length > 0;
+    return matches.some((match) => !another?.test(text.slice(match.index + match[0].length)));
+  };
   const answers: string[] = [];
-  const status = /\b(?:como estoy|estado)\b/.test(text);
-  if (status || new RegExp(`\\b(?:${health})\\b`).test(text)) {
+  const status = asks("como estoy", "estado");
+  if (status || asks("pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida")) {
     answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
   }
-  if (status || new RegExp(`\\b(?:${defense})\\b`).test(text)) {
+  if (status || asks("defensa", "clase de armadura", sheet.defenseLabel)) {
     answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
   }
-  const attributes = /\b(?:atributos|caracteristicas)\b/.test(text);
+  const attributes = asks("atributos", "caracteristicas");
   for (const { label, value, detail } of sheet.attributes) {
-    if (attributes || mentions(text, label)) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+    if (attributes || asks(label)) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
   }
   for (const { label, value } of sheet.facts) {
-    if (mentions(text, label)) answers.push(`${label}: ${value}.`);
+    if (asks(label)) answers.push(`${label}: ${value}.`);
   }
-  const resources = /\b(?:recursos|espacios|slots)\b/.test(text);
+  const resources = asks("recursos", "espacios", "slots");
   for (const { label, remaining, max } of sheet.resources) {
-    if (resources || mentions(text, label)) answers.push(`${label}: ${remaining}/${max}.`);
+    if (resources || asks(label)) answers.push(`${label}: ${remaining}/${max}.`);
   }
-  if (/\b(?:acciones|habilidades)\b/.test(text) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+  if (asks("acciones", "habilidades") && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
   if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
-  return searchRules(rules, question, { limit: 1 }).map(({ title, text }) => `${title}: ${text}`).join(" ");
+  return askedForStat ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
 }
