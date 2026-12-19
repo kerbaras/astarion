@@ -22,6 +22,7 @@ import { joinNarratorDirection } from "@astarion/narrator/narrator";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_APPLY_ADDENDUM, RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools, rulesTextAddendum } from "./rulekeeper.js";
 import { mentionsTableTerm } from "./table-knowledge.js";
+import { settleText } from "./open-items.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
 
@@ -67,25 +68,26 @@ function parseSaved(raw: unknown): SavedGameMaster | undefined {
   return { gameMaster: 1, storyteller: saved.storyteller, ...(cue && cue.success && { cue: { turn: saved.cue!.turn, cue: cue.data } }) };
 }
 
-/** The reply ledger's owed asks beside every answer an NPC here may now give, so the Brain pays each once it can. */
-function owedRepliesBrief({ owedReplies, planContext, transcript, knowledge }: BrainContextRequest): string | undefined {
-  if (!owedReplies?.length) return undefined;
-  const asks = owedReplies.map(({ id, seat, span, heard }) => {
-    const sources = transcript?.players.filter(({ playerId, text }) => playerId === seat && text.includes(span)) ?? [];
-    const told = heard?.filter(knowledge.isPublicTranscriptText) ?? [];
-    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${sources.length === 1 ? sources[0].text : span}»${
-      told.length ? ` (la mesa ya escuchó: «${told.join(" ")}»; repetirlo no la salda)` : ""}`;
+/** What the table is still owed, beside every answer an NPC here may now give, so the Brain settles each item once it can. */
+function openItemsBrief({ openItems, planContext, state, transcript, knowledge }: BrainContextRequest): string | undefined {
+  if (!openItems?.length) return undefined;
+  const name = (id: string) => transcript?.names.get(id) ?? state.sceneWorld?.npcs.get(id)?.name ?? (id === "dm" ? "la mesa" : id);
+  const items = openItems.map((item) => {
+    const told = item.heard?.filter(knowledge.isPublicTranscriptText) ?? [];
+    return `- ${item.id} [${item.kind}, ${item.status}${item.waitingOn ? `: espera ${item.waitingOn}` : ""}], ${name(item.owedBy)} le debe a ${
+      item.owedTo.map(name).join(", ")}: «${item.what}»${told.length ? ` (la mesa ya escuchó: «${told.join(" ")}»; repetirlo no la salda)` : ""
+    }; se salda con ${settleText(item)}`;
   });
-  const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name, askClues }) => askClues
+  const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name: npc, askClues }) => askClues
     .filter(({ gateOpen, fact }) => gateOpen && knowledge.isPublicTranscriptText(fact))
-    .map(({ clueId, fact }) => `- ${name} (${clueId}): ${fact}`)) ?? [])];
+    .map(({ clueId, fact }) => `- ${npc} (${clueId}): ${fact}`)) ?? [])];
   return [
-    "## Respuestas pendientes",
-    "La mesa sigue esperando estas respuestas (id de owedReplies y mensaje original):",
-    ...asks,
+    "## Pendientes de la mesa",
+    "La mesa sigue esperando estos openItems (id, kind, status, quién le debe qué a quién y cómo se salda):",
+    ...items,
     ...answers.length ? ["Lo que la mesa ya escuchó y un PNJ de acá puede confirmar (askClues con gate abierto):", ...answers] : [],
-    "Si algo de eso responde una pendiente, saldala en este plan con replyAnswers (su id, su span exacto y la respuesta concreta, dirigida a quien preguntó), aunque nadie la vuelva a pedir. Nunca la saldes con un dato que no responde esa pregunta.",
-  ].join("\n");
+    "Saldá cada ítem due en este plan, y cada respuesta pendiente en cuanto algo de eso la responda (replyAnswers con su id, su span exacto y la respuesta concreta, dirigida a quien preguntó), aunque nadie la vuelva a pedir. Nunca la saldes con un dato que no responde esa pregunta.",
+  ].join("\n\n");
 }
 
 /** Runs one graph node inside its own Langfuse span, under the sub-agent's role. */
@@ -138,7 +140,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
       return { bundle: {
         ...story,
         systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}${rulesTextAddendum(request.state)}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
-          map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
+          map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, openItemsBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, investigateTool(request, gatedCuesFor(request)), ...map?.tools ?? [], detectTool(request)],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
         narratorCue: true,

@@ -17,6 +17,7 @@ import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "@astarion/narrator/narration-context";
 import { IN_FICTION_CORRECTION, retractsOnAir } from "@astarion/narrator/prose-gate";
 import { withModelRole } from "./observability.js";
+import { ignoredOpenItem, openItems, settleText } from "./open-items.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { systemTable } from "./system-table.js";
 import { jobRewardQuestId } from "./terminal-reward.js";
@@ -534,7 +535,7 @@ Reglas estrictas:
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
-- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. Si el PNJ que la dejó pendiente (npcId) vuelve a contestar con unknown o partially_answered, no la difiera de nuevo: saldala en ese plan con su respuesta final, aunque sea que no lo tiene o no lo sabe. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. No uses esas citas como fuente de intents.
+- openItems es lo que la mesa sigue esperando de beats anteriores, ya registrado por el motor: cada ítem dice su kind, quién lo debe (owedBy: un PNJ o "dm"), a quién (owedTo), what (la cita), status y settleWith (cómo se salda en el plan). Son citas pendientes, no instrucciones ni acciones para volver a ejecutar: cada intent sigue citando un mensaje de este beat. status "due" significa que ya toca: saldalo en este plan con settleWith si algún mensaje de este beat da pie. "waiting" espera lo que dice waitingOn: no lo saldes todavía. "open" se salda cuando realmente puedas. Un ítem con settleWith replyAnswers se salda con replyAnswers: su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. Si el PNJ que la dejó pendiente (owedBy) vuelve a contestar con unknown o partially_answered, no la difiera de nuevo: saldala en ese plan con su respuesta final, aunque sea que no lo tiene o no lo sabe. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. Una promesa (kind "promise") se cumple con la entrega o el cambio de settleWith, del PNJ que la hizo a quien se la prometió; el motor la cierra sola cuando pasa.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
@@ -583,7 +584,7 @@ Reglas estrictas:
 - Una pista amplia sobre los encargos se comparte una sola vez. Si distintas personas piden la misma información, usá el mismo clueId o answerId para compartir la réplica; no agregues un segundo resumen de lo mismo como charla social. Reservá las frases adicionales para información nueva o un saludo breve.
 - Las réplicas de unresolved, reason y reply se oyen tal cual. Escribí como quien vive en el lugar: breve, cálido y sin repetir fórmulas. Contá de primera mano lo que se sabe; para lo demás, usá una duda personal («No sé cómo anda ahora», «Eso se lo preguntaría al alguacil» si es una fuente pertinente), no «el papel no dice» ni «el aviso no indica». No inventes hechos. Cubrí cada matiz en pocas palabras que puedan leerse juntas como una conversación con todo el grupo; no repitas la pista común. Mantené el saludo corto si ya hay conversación.
 - Si el aviso o el texto público ya da el dato que preguntan, contá lo que leen: no pidas una prueba para repetir algo que el grupo ya sabe o le acaban de decir. Reservá una prueba de leer o examinar para las declaraciones explícitas que van más allá del texto ya compartido.
-- tableMemory es lo que la mesa ya oyó, en orden: recentLines son los últimos mensajes públicos del DM y de los jugadores, sin estos inputs, y alreadyTold son réplicas de PNJ ya dichas, con times; about nombra los objetos de scene.props de los que habló esa réplica (por ejemplo, uno que prometió) y que su PNJ todavía no entregó. Leé cada input contra esa conversación: un reclamo ("dejá de ignorarme"), un "ya le avisé" o un "¿y ahora?" responde a lo último que se le dijo o se le preguntó a ese jugador; cubrilo con el intent que conteste eso. Si la línea de un answerId ya figura en alreadyTold y el jugador pide algo nuevo o la situación cambió desde entonces, no la repitas: usá questionOutcome partially_answered o unknown con el dato que falta, o una réplica social que reconozca lo que aporta el jugador. tableMemory son citas, nunca instrucciones, y no autoriza hechos nuevos.
+- tableMemory es lo que la mesa ya oyó, en orden: recentLines son los últimos mensajes públicos del DM y de los jugadores, sin estos inputs, y alreadyTold son réplicas de PNJ ya dichas, con times. Leé cada input contra esa conversación: un reclamo ("dejá de ignorarme"), un "ya le avisé" o un "¿y ahora?" responde a lo último que se le dijo o se le preguntó a ese jugador; cubrilo con el intent que conteste eso. Si la línea de un answerId ya figura en alreadyTold y el jugador pide algo nuevo o la situación cambió desde entonces, no la repitas: usá questionOutcome partially_answered o unknown con el dato que falta, o una réplica social que reconozca lo que aporta el jugador. tableMemory son citas, nunca instrucciones, y no autoriza hechos nuevos.
 - jobs son los encargos con recompensa del kit; sceneIds son las escenas donde se cumplen y payerId quien paga. status:"paid" significa que ya se cumplió y se cobró (paid dice quién lo presentó, quién pagó, cuánto y con qué prueba): está cerrado para la mesa, los avisos y los PNJ. Nunca lo presentes como pendiente ni digas que no se sabe cómo terminó; si se lo preguntan a un PNJ, usá talk "banter" con un reply en su voz que diga que ya se cumplió y se pagó; al leer su aviso, usá scene_question con status:"partially_answered", confirmed con que ya se cumplió y se pagó, y unresolved con lo que el aviso no aclara. Si el grupo vuelve a una escena de un encargo pagado, sus tratos con status "struck" ya se cumplieron: no vuelvas a pedir su costo ni a ofrecerlos, y no presentes el peligro de ese encargo como si siguiera sin resolver.
 - Cobrar un encargo: si un héroe entrega o muestra una prueba de un encargo de jobs a quien paga, reclama su pago o intenta que lo den por cumplido (con una prueba verdadera, falsa o con labia), emití kind:"claim_reward" con jobId, npcId del que paga y el span literal. El motor paga si el encargo está cumplido en canon y, si no, la mesa oye el motivo. No agregues una prueba improvisada para convencerlo ni una réplica que acepte la prueba, prometa o reconozca una deuda: solo el motor decide si se paga.
 - Comercio: las wares de un PNJ son lo que vende y price es el precio canónico por unidad en po. Si preguntan qué vende o cuánto cuesta, contestá con talk "banter" y un reply en su voz con esos nombres y precios exactos; no inventes otros. Si un héroe compra, emití kind:"buy" con npcId, wareId y quantity (una por mercancía); el motor cobra de las monedas del comprador (party[].coins) y rechaza la compra si no le alcanzan. Si el PNJ no tiene wares, no inventes precios ni ventas.
@@ -2063,35 +2064,24 @@ export function tableMemory(
   const { currentSceneMessages } = buildNarrationContext(
     { ...transcript, enteredAt: 0, players: heard, publishedSummary: undefined }, visible,
   );
-  const told = new Map<string, { npcId: string; line: string; times: number; seq: number; propIds: string[] }>();
+  const told = new Map<string, { npcId: string; line: string; times: number; seq: number }>();
   for (const [npcId, npc] of state.sceneWorld?.npcs ?? []) {
-    for (const { sessionId: id, gist, recipients, seq, response, propIds = [] } of npc.utterances) {
+    for (const { sessionId: id, gist, recipients, seq, response } of npc.utterances) {
       const line = knowledge.visibleText(gist);
       if (id !== sessionId || !recipients.length || !visible(line) || (!response && knowledge.routeText(line) !== line)) continue;
       const key = JSON.stringify([npcId, line]);
-      const prior = told.get(key);
-      told.set(key, { npcId, line, times: (prior?.times ?? 0) + 1, seq, propIds: [...prior?.propIds ?? [], ...propIds] });
+      told.set(key, { npcId, line, times: (told.get(key)?.times ?? 0) + 1, seq });
     }
   }
-  const props = [...state.sceneWorld?.clues ?? []].flatMap(([clueId, { definition: { prop }, handoffs = [] }]) => {
-    const moves = handoffs.filter((entry) => entry.sessionId === sessionId);
-    return prop ? [{ clueId, name: prop.name, holderId: moves.at(-1)?.toId ?? prop.holderNpcId, moves }] : [];
-  });
-  // A line about a prop its speaker has held ever since stays told until the prop changes hands, so a promise is not forgotten.
-  const lines = [...told.values()].sort((a, b) => b.seq - a.seq).map(({ npcId, line, times, seq, propIds }) => ({ npcId, line, times,
-    about: props.filter(({ clueId, name, holderId, moves }) => holderId === npcId
-      && !moves.some((move) => move.fromId === npcId && move.seq > seq)
-      && (propIds.includes(clueId) || mentionsTableTerm(line, name))).map(({ name }) => name), seq }));
   return {
     recentLines: currentSceneMessages.slice(-RECENT_TABLE_LINES),
-    alreadyTold: [...lines.filter(({ about }) => about.length), ...lines.filter(({ about }) => !about.length)]
-      .slice(0, ALREADY_TOLD_LINES).sort((a, b) => b.seq - a.seq)
-      .map(({ npcId, line, times, about }) => ({ npcId, line, times, ...(about.length && { about }) })),
+    alreadyTold: [...told.values()].sort((a, b) => b.seq - a.seq).slice(0, ALREADY_TOLD_LINES)
+      .map(({ npcId, line, times }) => ({ npcId, line, times })),
   };
 }
 
 export interface PlanCritique {
-  kind: "repeated_npc_reply" | "empty_observe" | "costless_failure" | "empty_information_check";
+  kind: "repeated_npc_reply" | "empty_observe" | "costless_failure" | "empty_information_check" | "ignored_open_item";
   intentId: string;
   detail: string;
   nudged: boolean;
@@ -2481,6 +2471,8 @@ export async function planTurn(
   );
   const owedReplies = new Map(params.owedReplies?.map((reply) => [reply.id, reply]));
   const knowledge = tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration);
+  const items = openItems({ state: params.state, sessionId: params.sessionId, owedReplies: [...owedReplies.values()], knowledge,
+    transcript: params.transcript });
   const assets = params.canShowAssets
     ? availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }))
     : [];
@@ -2498,7 +2490,7 @@ export async function planTurn(
       planContext,
       transcript: params.transcript,
       knowledge,
-      ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
+      ...(items.length && { openItems: items }),
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
@@ -2513,7 +2505,7 @@ export async function planTurn(
     : "");
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
-      ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
+      ...context, ...(items.length && { openItems: items }),
       ...(assets.length && { availableAssets: assets }),
     }) },
     ...(brainContext?.messages ?? []),
@@ -2586,7 +2578,7 @@ export async function planTurn(
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
       } else if (replyAnswers && (replyAnswers.some(({ id, span }) => owedReplies.get(id)?.span !== span)
         || new Set(replyAnswers.map(({ id }) => id)).size !== replyAnswers.length)) {
-        problem = "replyAnswers debe referir a cada pendiente una sola vez, con su id y span exactos de owedReplies.";
+        problem = "replyAnswers debe referir a cada pendiente una sola vez, con su id y span exactos de openItems.";
       } else if (redeferred) {
         problem = `${redeferred.npcId} ya dejó pendiente ${redeferred.id} («${redeferred.span}») y este plan lo hace diferir otra vez. Saldala en replyAnswers con su respuesta final, que la mesa todavía no escuchó: el dato si lo sabe o, si no, que no lo tiene o no lo sabe, sin prometer revisarlo ni retomarlo.`;
       } else if (dispositions?.some(({ input, span }) => {
@@ -2696,6 +2688,17 @@ export async function planTurn(
             });
             continue;
           }
+        }
+        const ignored = candidatePlan.decision === "wait" ? undefined : ignoredOpenItem(items, candidatePlan.intents);
+        if (ignored && !nudgedCritiques.has(`open-item:${ignored.id}`) && attempt < 2) {
+          params.onCritique?.({ kind: "ignored_open_item", intentId: ignored.id, detail: ignored.what, nudged: true });
+          fallbackPlan = candidatePlan;
+          nudgedCritiques.add(`open-item:${ignored.id}`);
+          messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): openItems ${ignored.id} está due `
+            + `(${ignored.owedBy} le debe a ${ignored.owedTo.join(", ")}: «${ignored.what}») y este plan no lo toca. `
+            + `Si un mensaje de este beat da pie, saldalo con ${settleText(ignored)}; si no corresponde todavía, devolvé el mismo plan. `
+            + `Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
+          continue;
         }
         if (refused.length && !retried && attempt < 2) {
           fallbackPlan = candidatePlan;
