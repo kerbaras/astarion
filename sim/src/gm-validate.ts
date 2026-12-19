@@ -1,0 +1,80 @@
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import type { DmModel, Message } from "@astarion/dm-agent";
+import { loadExternalKit } from "@astarion/dm-agent/kit";
+import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { longCampaign } from "./eval-long-scene.js";
+import { playTable } from "./eval-table.js";
+import { readTranscript } from "./gm-table.js";
+import type { GmLine } from "./gm-table.js";
+
+/**
+ * Replays a GM-table transcript through the real hosted game with derived plans standing in for the Brain:
+ * each turn's player lines are submitted as written, the planner receives that turn's derived plan, and the
+ * validator, critiques and executor decide whether it holds. No model is called.
+ */
+
+type DerivedPlan = { turn: number; plan: unknown };
+
+function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[]>): DmModel {
+  let current = 0;
+  const unavailable = async () => ({ text: "" });
+  return {
+    async generate(_system: string, messages: readonly Message[], tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      const context = JSON.stringify(messages);
+      const turn = [...inputs.keys()].filter((turn) => turn >= current)
+        .find((turn) => inputs.get(turn)!.every((text) => context.includes(JSON.stringify(text).slice(1, -1))));
+      if (turn === undefined || !plans.has(turn)) return { text: "" };
+      current = turn;
+      return { calls: [{ id: `derived-${turn}`, name: "submit_turn_plan", args: plans.get(turn) }] };
+    },
+    narrator: { generate: unavailable },
+  };
+}
+
+async function main() {
+  const [dir, ...rest] = process.argv.slice(2);
+  const { values } = parseArgs({ args: rest, options: { plans: { type: "string" }, out: { type: "string" } } });
+  if (!dir || !values.plans) throw new Error("Usage: pnpm sim:gm-validate <gm dir> --plans <plans.jsonl> [--out <report.json>]");
+  const game = JSON.parse(readFileSync(join(dir, "game.json"), "utf8"));
+  const lines = readTranscript(dir);
+  const inputs = new Map<number, string[]>();
+  for (const line of lines) if (line.kind === "player") inputs.set(line.turn, [...inputs.get(line.turn) ?? [], line.text]);
+  const derived: DerivedPlan[] = readFileSync(values.plans, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const plans = new Map(derived.map(({ turn, plan }) => [turn, plan]));
+  const turns = Math.max(0, ...[...plans.keys()].filter((turn) => inputs.has(turn)));
+  const scripted = Array.from({ length: turns }, (_, i) => game.seats.map(({ id }: { id: string }) =>
+    lines.find((line): line is Extract<GmLine, { kind: "player" }> => line.kind === "player" && line.turn === i + 1 && line.seat === id)
+      ?.text ?? "Paso."));
+  const path = join(dir, `validate-${Date.now()}.sqlite`);
+  const refuse: DmModel = { generate: () => Promise.reject(new Error("Players are scripted from the GM transcript")) };
+  const kitCampaign = game.kit.path ? loadExternalKit(game.kit.path, "kit") : longCampaign;
+  if (kitCampaign.schemaVersion !== 2) throw new Error("The GM table needs a runtime 2 kit");
+  const table = await playTable({ dm: brainFromPlans(plans, inputs), player: refuse }, new EvalBudget(0.000001), {
+    path, seed: game.seed, turns, personas: game.seats.map(({ persona }: { persona: string }) => persona),
+    timeoutMs: 120_000, kitCampaign, topologyId: game.topologyId, scripted,
+  });
+  const db = new DatabaseSync(path, { readOnly: true });
+  const journals = db.prepare("SELECT turn, journal FROM turn_journal ORDER BY turn").all()
+    .map(({ journal }) => JSON.parse(String(journal)));
+  db.close();
+  const report = derived.map(({ turn }) => {
+    const journal = journals.find((entry) => entry.turn === turn);
+    const results = (journal?.planResults ?? []) as { kind: string; status: string; rejection?: { code: string } }[];
+    const accepted = Boolean(journal?.plan) && !journal?.plannerFallback && !journal?.plan?.clarification;
+    return { turn, accepted, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
+      results: results.map(({ kind, status, rejection }) => ({ kind, status, ...(rejection && { code: rejection.code }) })) };
+  });
+  const out = values.out ?? join(dir, "validate-report.json");
+  writeFileSync(out, JSON.stringify({ outcome: table.outcome, issues: table.issues, turns: report }, null, 2) + "\n");
+  console.log(`${report.filter(({ accepted }) => accepted).length}/${report.length} derived plans accepted; ${table.outcome}; report ${out}`);
+  for (const issue of table.issues) console.log(`  issue turn ${issue.turn}: ${issue.message}`);
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});
