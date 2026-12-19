@@ -10,7 +10,7 @@ import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { DmModel, Reply } from "@astarion/brain/model";
-import { MultiplayerGame } from "@astarion/brain/multiplayer";
+import { MultiplayerGame } from "@astarion/chatroom/multiplayer";
 import { createGameServer } from "../src/serve.js";
 import { textSnapshot } from "@astarion/brain/text-session";
 import { combatTable, makeSheet, sluiceKit } from "@astarion/brain/test/sluice-fixtures";
