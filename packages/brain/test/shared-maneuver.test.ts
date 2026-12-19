@@ -88,3 +88,24 @@ test("saved turn 14: two heroes wedging the same latch make one attempt, one lea
   assert.equal(status.cruzar_si_no_funca, "not_chosen");
   assert.equal(projectScene(store.project(), sessionId)?.features.get("baldosa_umbral")?.state, "desactivada");
 });
+
+test("saved turn 14: the hero who helps may have declared the latch check outright", async (t) => {
+  const { store, inputs: [lucia] } = savedTurn14(t);
+  const span = "Calzo el pasador izquierdo para dejar muda la campana.";
+  const inputs = [lucia, { id: "b", seat: "hero_2", text: span }];
+  const events = store.read();
+  const feedback: string[] = [];
+  const [question, dagger, buckle] = draft.intents;
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      if (messages.length > 1 && last?.role === "user") feedback.push(last.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [question, dagger, { ...buckle, span }] } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: sessionId, turn: 14, sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(feedback, []);
+  assert.deepEqual(planned.intents.slice(1).map(({ kind, actor, helpedPlayerId }) => [kind, actor, helpedPlayerId]), [
+    ["help", "hero_2", "hero_1"], ["stunt", "hero_1", undefined],
+  ]);
+});
