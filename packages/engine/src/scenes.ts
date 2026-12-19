@@ -23,7 +23,7 @@ type Provenance = Pick<SceneEvent, "seq" | "sessionId" | "actor"> & { cause: Sce
 type Visit = { sceneId: string; routeId?: string; entered: Provenance; exited?: Provenance };
 type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"], "method" | "sourceId" | "recipients">
   & Provenance & { sceneId: string };
-type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response" | "narrativeHandoff">
+type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response" | "narrativeHandoff" | "propIds">
   & Provenance & { sceneId: string };
 type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "fromId" | "toId" | "open"> & Provenance;
 type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
@@ -640,7 +640,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
         for (const discoveries of records) recordDiscovery(discoveries, discovery, scene);
         npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }),
-          ...(narrativeHandoff && { narrativeHandoff }) });
+          ...(narrativeHandoff && { narrativeHandoff }), ...(event.payload.propIds && { propIds: event.payload.propIds }) });
         if (response?.kind === "escort"
           || (response?.kind === "deal" && response.escort && npcLocation(npc, sessionId)?.kind !== "party")) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "party" } });

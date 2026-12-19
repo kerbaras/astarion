@@ -2268,7 +2268,7 @@ test("a promise voiced as banter stays in the Brain's table memory until its pro
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
   const { store, ctx } = setup(t, campaign);
-  const promise = "Te lo prometo, Ana: cuando vuelvas, la llave de hierro será tuya.";
+  const promise = "Te lo presto, Ana, y te lo traigo yo misma al volver.";
   const { outcome } = play(store, ctx, 1, [{ id: "ask", kind: "talk", actor: "ana", span: "Prometeme prestarme la llave al volver",
     npcId: "herbalist", dialogueKind: "banter", questionOutcome: { status: "social", reply: promise } }]);
   assert.deepEqual(outcome.beats.map(({ quote }) => quote), [promise]);
@@ -2278,7 +2278,7 @@ test("a promise voiced as banter stays in the Brain's table memory until its pro
   }
   const transcript = { enteredAt: 0, narration: [], players: [], rolls: [], names: new Map<string, string>() };
   const told = () => tableMemory(replay(store.read(), d20Ruleset), ctx.sessionId, transcript, []).alreadyTold;
-  assert.deepEqual(told().find(({ line }) => line === promise), { npcId: "herbalist", line: promise, times: 1 });
+  assert.deepEqual(told().find(({ line }) => line === promise), { npcId: "herbalist", line: promise, times: 1, about: ["la llave de hierro"] });
   assert.equal(told().length, 8);
   play(store, ctx, 11, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
   assert.ok(!told().some(({ line }) => line === promise), "a kept promise leaves room for newer lines");

@@ -157,6 +157,7 @@ const recordNpcUtterance = z.strictObject({
   ...sceneScope, npcId: idSchema, gist: z.string().trim().min(1),
   disclosures: z.array(idSchema).refine((ids) => new Set(ids).size === ids.length, "Duplicate disclosure"), recipients,
   narrativeHandoff: z.strictObject({ answerId: idSchema, lead: z.string().min(1) }).optional(),
+  propIds: z.array(idSchema).min(1).optional(),
 });
 const advanceClock = z.strictObject({ ...sceneScope, clockId: idSchema, amount: z.int().positive() });
 const useBossTactic = z.strictObject({ actorId: idSchema });
