@@ -23,7 +23,9 @@
                 "finding": "Los primeros siete enfermos anotados son estibadores del muelle viejo, todos caídos la misma semana." }] },
             { "id": "postigos_hospicio", "name": "Postigos del Hospicio", "zone": "cerca", "approach": "cruzar la sala hasta la pared de las ventanas", "initialState": "cerrados", "states": ["cerrados", "abiertos"],
               "transitions": [{ "id": "abrir_postigos", "from": "cerrados", "to": "abiertos", "action": "Destrabar los postigos y abrirlos para ventilar la sala" }] },
-            { "id": "caldero_yuyos", "name": "Caldero de Yuyos", "zone": "cerca", "approach": "acercarse al fogón del fondo", "initialState": "hirviendo", "states": ["hirviendo"] }
+            { "id": "caldero_yuyos", "name": "Caldero de Yuyos", "zone": "cerca", "approach": "acercarse al fogón del fondo", "initialState": "hirviendo", "states": ["hirviendo"] },
+            { "id": "catres_graves", "name": "Catres de los Graves", "zone": "cerca", "approach": "pasar entre los catres hasta los del fondo", "initialState": "afiebrados", "states": ["afiebrados", "aliviados"],
+              "transitions": [{ "id": "bajar_fiebre", "from": "afiebrados", "to": "aliviados", "action": "Bajarles la fiebre a los enfermos más graves con paños fríos" }] }
           ],
           "clocks": [{ "id": "fiebre_sala", "name": "La Fiebre en la Sala", "segments": 3, "signal": "Otro enfermo empieza a delirar y Brígida mira el estante vacío con los labios apretados.", "onFillComplicationId": "recaida_en_sala" }],
           "pressureAfterTurns": 3,
@@ -43,7 +45,7 @@
               "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }] },
             { "id": "atender_catres", "target": { "type": "clock", "clockId": "fiebre_sala" }, "stat": "INT", "skill": "medicina", "dc": 11,
               "reason": "Bajar la fiebre de los catres más graves con paños fríos y agua hervida", "help": "Le paso los paños y el agua del caldero",
-              "success": [{ "type": "npc", "npcId": "curandera", "from": "neutral", "disposition": "helpful" }],
+              "success": [{ "type": "feature", "featureId": "catres_graves", "transitionId": "bajar_fiebre" }],
               "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [],
               "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 2 }] }
           ],
