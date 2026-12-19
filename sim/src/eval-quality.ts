@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { loadExternalKit } from "@astarion/brain/kit";
-import { openai, openaiCompatible, openaiResponses } from "@astarion/brain/providers";
+import { llamaCppQwen, openai, openaiCompatible, openaiResponses } from "@astarion/brain/providers";
 import { EvalBudget } from "@astarion/brain/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
@@ -22,8 +22,11 @@ export async function runQuality(
   dir: string, options: {
     arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number;
     sessions?: boolean; longContextTokens?: number;
-    /** Self-hosted brain and/or narrator served by an OpenAI-compatible endpoint (e.g. Ollama) at `localUrl`. */
-    local?: { url: string; brain?: string; narrator?: string };
+    /**
+     * Self-hosted brain and/or narrator served by an OpenAI-compatible endpoint (e.g. Ollama) at `url`. With
+     * `brainCompletion`, the brain is a Qwen3 fine-tune on llama-server, prompted through its raw `/completion`.
+     */
+    local?: { url: string; brain?: string; narrator?: string; brainCompletion?: boolean };
     /** Directory where an outside agent answers each play's turn plans (see `externalBrain`). */
     externalBrain?: string;
   },
@@ -63,9 +66,11 @@ export async function runQuality(
   const kitSha256 = createHash("sha256").update(longHorizon ? JSON.stringify(kitCampaign) : readFileSync(kit!)).digest("hex");
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   mkdirSync(dir, { mode: 0o700 });
-  const dmModel = (role: "brain" | "narrator", localModel: string | undefined, model: string) => localModel
-    ? openaiCompatible(local!.url, localModel, "medium", budget.local(role, localModel), timeoutMs)
-    : openai(key, model, "medium", budget.intercept(role, model));
+  const dmModel = (role: "brain" | "narrator", localModel: string | undefined, model: string) => !localModel
+    ? openai(key, model, "medium", budget.intercept(role, model))
+    : role === "brain" && local!.brainCompletion
+      ? llamaCppQwen(local!.url, localModel, budget.local(role, localModel), timeoutMs)
+      : openaiCompatible(local!.url, localModel, "medium", budget.local(role, localModel), timeoutMs);
   const models = {
     dm: {
       ...dmModel("brain", local?.brain, brain),
@@ -142,7 +147,7 @@ export async function runQuality(
   const spend = budget.report();
   const modelPolicy = { brain: externalBrainDir ? `external agent (${brain} for intent checks)` : local?.brain ?? brain, narrator: local?.narrator ?? terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier",
-    ...((local?.brain || local?.narrator) && { localProvider: `OpenAI-compatible server at ${local.url}` }), judgeSampling: "Reasoning API defaults; no temperature or seed control" };
+    ...((local?.brain || local?.narrator) && { localProvider: `OpenAI-compatible server at ${local.url}${local.brainCompletion ? " (brain on raw /completion)" : ""}` }), judgeSampling: "Reasoning API defaults; no temperature or seed control" };
   const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name,
     ...(sessions && { sessionBreaks }), ...(longContextTokens !== undefined && { longContextTokens }), results, spend };
   save(join(dir, "summary.json"), summary);
