@@ -1,3 +1,5 @@
+import { sanitizePublicValue } from "@astarion/sdk/context";
+import type { ContextBundle } from "@astarion/sdk/context";
 import type { DmModel } from "@astarion/sdk/model";
 import { withModelRole } from "@astarion/sdk/observability";
 
@@ -83,5 +85,50 @@ export function buildNarrationContext(
       .sort(chronological).map(({ line }) => line),
     currentSceneRolls: transcript.rolls.filter(({ seq, text }) => seq >= enteredAt && seq < before && visible(text))
       .map(({ text }) => text),
+  };
+}
+
+export type NarratorContextResult = ContextBundle & {
+  narrationContext?: NarrationContext;
+};
+
+/** Filters extra narrator context messages and system addendum through the public-visibility boundary. */
+export function sanitizeNarratorBundle(
+  bundle: NarratorContextResult,
+  isPublicText: (text: string) => boolean,
+  isPublicTranscriptText: (text: string) => boolean,
+): NarratorContextResult {
+  const narrationContext = bundle.narrationContext && {
+    previousScenesSummary: typeof bundle.narrationContext.previousScenesSummary === "string"
+      ? (isPublicTranscriptText(bundle.narrationContext.previousScenesSummary)
+        ? bundle.narrationContext.previousScenesSummary
+        : [])
+      : bundle.narrationContext.previousScenesSummary.filter(({ speaker, text }) =>
+        isPublicTranscriptText(speaker) && isPublicTranscriptText(text)),
+    currentSceneMessages: bundle.narrationContext.currentSceneMessages.filter(({ speaker, text }) =>
+      isPublicTranscriptText(speaker) && isPublicTranscriptText(text)),
+    currentSceneRolls: bundle.narrationContext.currentSceneRolls.filter((text) => isPublicTranscriptText(text)),
+  };
+  const messages = bundle.messages?.filter((message) => {
+    if (message.role === "user") return isPublicText(message.text);
+    if (message.role === "assistant") return !message.reply.text || isPublicText(message.reply.text);
+    return true;
+  });
+  const systemAddendum = bundle.systemAddendum && isPublicText(bundle.systemAddendum)
+    ? bundle.systemAddendum
+    : undefined;
+  const tools = bundle.tools?.map(({ tool, execute }) => ({
+    tool,
+    async execute(args: unknown) {
+      const result = await execute(args);
+      return sanitizePublicValue(result, isPublicText);
+    },
+  }));
+  return {
+    ...(narrationContext && { narrationContext }),
+    ...(messages?.length && { messages }),
+    ...(systemAddendum && { systemAddendum }),
+    ...(tools?.length && { tools }),
+    ...(bundle.maxToolRounds !== undefined && { maxToolRounds: bundle.maxToolRounds }),
   };
 }

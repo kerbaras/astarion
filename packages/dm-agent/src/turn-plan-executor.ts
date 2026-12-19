@@ -19,7 +19,7 @@ import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel, Message } from "./model.js";
 import { lootLabel, lootNamed } from "./loot.js";
-import { narrateSceneOutcome } from "./narrator.js";
+import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { proseJson } from "@astarion/narrator/prose-gate";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";

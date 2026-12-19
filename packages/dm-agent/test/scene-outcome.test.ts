@@ -23,7 +23,7 @@ import { tablePacing } from "../src/table-pacing.js";
 import { ProviderRejection } from "../src/providers.js";
 import { readGroupSpeech, reviewProse } from "@astarion/narrator/prose-gate";
 import { buildNarrationContext } from "@astarion/narrator/narration-context";
-import { narrateSceneOutcome } from "../src/narrator.js";
+import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
