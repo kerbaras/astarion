@@ -20,7 +20,7 @@ import { players } from "./session.js";
 
 const terra = "gpt-6.1-terra";
 const usage = `Usage:
-  pnpm sim:gm start <new dir> (--long-horizon | --kit <absolute path> --topology <id> --personas a,b[,c,d])
+  pnpm sim:gm start <new dir> (--long-horizon [--personas a,b] | --kit <absolute path> --topology <id> --personas a,b[,c,d])
                     [--turns N] [--seed N] [--cap-usd 0.5]
   pnpm sim:gm roll <dir> --actor <seat id> --check "<stat/skill>" --bonus=N --dc N [--why "<reason>"]   (--bonus=-1 for negatives)
   pnpm sim:gm narrate <dir> --file <beat.json>   (beat: {"narration": "...", "notes": "...", "end"?: true})
@@ -72,7 +72,8 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   if (table && table.die !== 20) throw new Error(`The GM table rolls d20s; ${table.label} rolls d${table.die}.`);
   const topologyId = long ? longScene.topologyId : String(values.topology ?? "");
   if (!campaign.kit.topologies.some(({ id }) => id === topologyId)) throw new Error(`Unknown topology ${topologyId}\n${usage}`);
-  const personas = (long ? longScene.personas : String(values.personas ?? "").split(",")) as Persona[];
+  const scripted = long && values.personas === undefined;
+  const personas = (scripted ? longScene.personas : String(values.personas ?? "").split(",")) as Persona[];
   if (personas.length < 2 || personas.length > players.length || personas.some((name) => !Object.hasOwn(personaStyles, name))) {
     throw new Error(`--personas takes 2–${players.length} of ${Object.keys(personaStyles).join(", ")}`);
   }
@@ -92,7 +93,7 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
     kit: { id: campaign.id, title: campaign.title, path: kitPath ?? null,
       sha256: createHash("sha256").update(kitPath ? readFileSync(kitPath) : JSON.stringify(campaign)).digest("hex") },
     topologyId, seed: values.seed === undefined ? longScene.seed : integer(values.seed as string, "seed", 0, 2 ** 31),
-    turns, sessionBreaks: long ? [...sessionBreaks] : [], scripted: long, capUsd, spentUsd: 0,
+    turns, sessionBreaks: long ? [...sessionBreaks] : [], scripted, capUsd, spentUsd: 0,
     seats, turn: 0, rolls: 0, pending: [], finished: false,
   };
   save(files(dir).game, game);
@@ -100,6 +101,9 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   writeFileSync(files(dir).transcript, "", { mode: 0o600 });
   console.log(`Table ready in ${dir}. Module: ${files(dir).module} (topology ${topologyId}). Seats:`);
   for (const seat of seats) console.log(`  ${seat.id} ${seat.name} (${seat.job}, ${seat.persona}) ${JSON.stringify(seat.sheet)}`);
+  const topology = campaign.kit.topologies.find(({ id }) => id === topologyId)!;
+  const endings = topology.scenes.filter(({ terminal }) => terminal).map(({ id }) => id);
+  console.log(`The adventure ends when the party enters ${endings.join(" or ")}: narrate that beat with "end": true.`);
   console.log("Turn 0: no player has spoken yet. Narrate the opening with `narrate`.");
 }
 
@@ -168,6 +172,7 @@ async function narrate(dir: string, values: Record<string, string | boolean | un
   if (end) {
     append(dir, told[0]);
     game.finished = true;
+    game.pending = [];
     save(files(dir).game, game);
     console.log(`Game over after ${game.turn} turns. Transcript: ${files(dir).transcript}`);
     return;
