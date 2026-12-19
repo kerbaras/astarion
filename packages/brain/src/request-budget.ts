@@ -23,10 +23,12 @@ function tokens(value: unknown): value is number {
 
 function readUsage(value: unknown): Usage | undefined {
   const usage = (value as { usage?: Record<string, unknown> } | null)?.usage;
-  const input = usage?.input_tokens ?? usage?.prompt_tokens;
-  const output = usage?.output_tokens ?? usage?.completion_tokens;
+  // llama.cpp's native /completion reports tokens beside the content, not in `usage`.
+  const native = value as { tokens_evaluated?: unknown; tokens_predicted?: unknown; timings?: { cache_n?: unknown } } | null;
+  const input = usage?.input_tokens ?? usage?.prompt_tokens ?? native?.tokens_evaluated;
+  const output = usage?.output_tokens ?? usage?.completion_tokens ?? native?.tokens_predicted;
   const details = usage?.input_tokens_details ?? usage?.prompt_tokens_details;
-  const cached = (details as { cached_tokens?: unknown } | undefined)?.cached_tokens ?? 0;
+  const cached = (details as { cached_tokens?: unknown } | undefined)?.cached_tokens ?? (usage ? undefined : native?.timings?.cache_n) ?? 0;
   if (tokens(input) && tokens(output) && tokens(cached) && cached <= input) return { input, output, cached };
 }
 
