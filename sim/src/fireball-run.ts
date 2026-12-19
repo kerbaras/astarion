@@ -86,10 +86,11 @@ if (stage === "translate") {
         const reply = await translator.generate(translationSystem, [{ role: "user", text: translationPrompt(candidate) }], []);
         const translation = JSON.parse(reply.text ?? "") as Translation;
         appendFileSync(translationsPath, JSON.stringify({ id: candidate.id, ...translation }) + "\n");
-        writeReport();
       } catch (error) {
         if (error instanceof EvalStop) stopped = error.message;
         else console.error(`${candidate.id}: ${error instanceof Error ? error.message : error}`);
+      } finally {
+        writeReport();
       }
     }
   };
