@@ -2325,10 +2325,12 @@ test("an NPC line that only discloses a clue about a prop it holds, or refuses i
     dialogueKind: "answer", clueId: "latch" }]);
   play(store, ctx, 2, [{ id: "beg", kind: "talk", actor: "ana", span: "¿Me prestás la llave de hierro al volver?", npcId: "herbalist",
     dialogueKind: "banter", questionOutcome: { status: "social", reply: "No te presto la llave de hierro ni al volver." } }]);
+  play(store, ctx, 3, [{ id: "loan", kind: "talk", actor: "ana", span: "¿Y la llave de hierro?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "No te presto la llave de hierro; al volver te explico cómo se usa." } }]);
   const state = replay(store.read(), d20Ruleset);
   assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), [],
-    "neither a disclosure nor a refusal that names the return is a promise");
-  play(store, ctx, 3, [{ id: "later", kind: "talk", actor: "ana", span: "¿Y si volvemos?", npcId: "herbalist",
+    "neither a disclosure, a refusal that names the return, nor a later explanation after a refusal is a promise");
+  play(store, ctx, 4, [{ id: "later", kind: "talk", actor: "ana", span: "¿Y si volvemos?", npcId: "herbalist",
     dialogueKind: "banter", questionOutcome: { status: "social", reply: "Ahora no; te presto la llave de hierro al volver." } }]);
   const later = replay(store.read(), d20Ruleset);
   assert.deepEqual(openItems({ state: later, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(later, ctx.sessionId) })
