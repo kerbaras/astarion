@@ -7,6 +7,7 @@ import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "./eval-fixture.js";
 import { runQuality } from "./eval-quality.js";
+import { externalBrain } from "./external-brain.js";
 import { markdown } from "./eval-report.js";
 import type { EvalReport } from "./eval-report.js";
 import { reviewTable } from "./eval-review.js";
@@ -32,11 +33,11 @@ async function main() {
   const runtime = values.runtime === "1" ? 1 : 2;
   const seed = values.seed === undefined ? (live ? randomInt(2 ** 48 - 1) : runtime === 1 ? 42 : 43) : Number(values.seed);
   const timeoutMs = Number(values["timeout-ms"] ?? "180000");
+  // An outside agent may take many minutes per plan, and the round deadline must outlast it.
+  const maxTimeoutMs = values["external-brain"] ? 7_200_000 : 600_000;
   if (values.quality) {
     const kit = values.kit ?? process.env.ASTARION_KIT_PATH;
     const externalBrain = values["external-brain"];
-    // An outside agent may take many minutes per plan, and the round deadline must outlast it.
-    const maxTimeoutMs = externalBrain ? 7_200_000 : 600_000;
     if (!live || !dir || (!kit && !values["long-horizon"]) || (values["long-horizon"] && values.kit !== undefined)
       || values.runtime !== "2" || values.turns !== undefined
       || values.personas !== undefined || values.seed !== undefined
@@ -56,30 +57,32 @@ async function main() {
   }
   if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]
     || values.sessions || values["long-context-tokens"] !== undefined
-    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined
-    || values["external-brain"] !== undefined) {
-    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens, --local-* and --external-brain require --quality");
+    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined) {
+    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens and --local-* require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30
-    || !Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000
+    || !Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
     || personas.length < 2 || personas.length > 4 || personas.some((name) => !Object.hasOwn(personaStyles, name))
     || (!live && (values.personas !== undefined || values.turns !== undefined || values.seed !== undefined))) {
-    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--runtime 1|2] [--live [--kit <absolute path>] [--cap-usd 10] [--turns 6] [--seed N] [--personas cautious,social,beginner] [--timeout-ms 180000]]");
+    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--runtime 1|2] [--live [--kit <absolute path>] [--cap-usd 10] [--turns 6] [--seed N] [--personas cautious,social,beginner] [--timeout-ms 180000] [--external-brain <dir>]]");
   }
   if (values.kit !== undefined && (!live || runtime !== 2)) throw new Error("--kit requires --live and runtime 2.");
+  const externalBrainDir = values["external-brain"];
+  if (externalBrainDir !== undefined && (!live || runtime !== 2 || !externalBrainDir)) throw new Error("--external-brain requires --live and runtime 2.");
   const kitCampaign = values.kit === undefined ? undefined : loadExternalKit(values.kit, "--kit");
   const budget = new EvalBudget(Number(values["cap-usd"]));
   const key = process.env.OPENAI_API_KEY;
   if (live && !key) throw new Error("Missing OPENAI_API_KEY");
   const modelPolicy: EvalReport["modelPolicy"] = live
-    ? { brain: `OpenAI ${brain} medium`, narrator: `OpenAI ${terra} medium`, player: `OpenAI ${terra} medium`, judge: `OpenAI ${terra} medium` }
+    ? { brain: externalBrainDir ? `external agent (OpenAI ${brain} medium for intent checks)` : `OpenAI ${brain} medium`, narrator: `OpenAI ${terra} medium`, player: `OpenAI ${terra} medium`, judge: `OpenAI ${terra} medium` }
     : { all: "offline recorded responses" };
+  const dm = live ? {
+    ...openai(key!, brain, "medium", budget.intercept("brain", brain)),
+    narrator: openai(key!, terra, "medium", budget.intercept("narrator", terra)),
+  } : undefined;
   const models = live ? {
-    dm: {
-      ...openai(key!, brain, "medium", budget.intercept("brain", brain)),
-      narrator: openai(key!, terra, "medium", budget.intercept("narrator", terra)),
-    },
+    dm: externalBrainDir ? externalBrain(externalBrainDir, dm!, { timeoutMs }) : dm!,
     player: openai(key!, terra, "medium", budget.intercept("player", terra)),
     judge: openai(key!, terra, "medium", budget.intercept("judge", terra)),
   } : fixtureModels(runtime);

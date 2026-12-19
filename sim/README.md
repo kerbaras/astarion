@@ -43,6 +43,7 @@ To have an outside agent (for example a Devin session) play the Brain, add `--ex
 distinct content. The agent answers with the `submit_turn_plan` arguments as `NNNN.reply.json`; a
 plan the validator rejects comes back as the next request with the reason appended. Intent checks,
 narration and players still use OpenAI. `log.jsonl` records when each request was asked and answered.
+The single-game `--live` mode below takes the same flag, with plan files directly in `<dir>`.
 
 The OpenAI direct judge runs independently at medium reasoning with a strict JSON schema and
 checks every player line for asks, citing later evidence for each response. It sees the hidden facts
