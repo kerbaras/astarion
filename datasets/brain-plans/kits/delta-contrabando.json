@@ -34,7 +34,7 @@
             "x": 0,
             "y": 0,
             "question": "¿Quién mueve la carga prohibida por los canales sin que la aduana la vea?",
-            "sensoryFrame": "Casas de madera paradas sobre pilotes negros, unidas por pasarelas que crujen. Huele a barro, a junco mojado y a pescado frito. Una balsera joven saca agua de su bote con una lata, y desde la pulpería colgada sobre el río llega una radio de música vieja. Río abajo, la lancha de la aduana está amarrada con el farol prendido.",
+            "sensoryFrame": "Casas de madera paradas sobre pilotes negros, unidas por pasarelas que crujen. Huele a barro, a junco mojado y a pescado frito. Una balsera joven saca agua de su bote con una lata, y desde la pulpería colgada sobre el río llega un acordeón desafinado. Río abajo, la lancha de la aduana está amarrada con el farol prendido.",
             "npcIds": [
               "balsera",
               "pulpera"
@@ -1174,7 +1174,8 @@
             "topologyId": "contrabando_del_delta",
             "sceneId": "muelle_palafitos",
             "method": "ask",
-            "npcId": "balsera"
+            "npcId": "balsera",
+            "answer": "—Es mi carta, la pinté yo en un pedazo de lona: todos los canales, las boyas y los bancos de barro que asoman con la marea baja."
           }
         ]
       }
