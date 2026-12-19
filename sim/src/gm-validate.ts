@@ -90,8 +90,10 @@ async function main() {
     const results = (journal?.planResults ?? []) as { kind: string; status: string; rejection?: { code: string } }[];
     const draft = plans.get(turn) as { intents?: unknown[]; replyAnswers?: unknown[]; dispositions?: unknown[]; declarations?: unknown[] } | undefined;
     const empty = !(draft?.intents?.length || draft?.replyAnswers?.length || draft?.dispositions?.length || draft?.declarations?.length);
-    const accepted = Boolean(journal?.plan) && !empty && !journal?.plannerFallback && !journal?.plan?.clarification;
-    return { turn, accepted, empty, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
+    // The stub resubmits the same draft, so any planner feedback means it failed and the plan was repaired or held.
+    const repaired = rejections.some((rejection) => rejection.turn === turn);
+    const accepted = Boolean(journal?.plan) && !empty && !repaired && !journal?.plannerFallback && !journal?.plan?.clarification;
+    return { turn, accepted, empty, repaired, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
       results: results.map(({ kind, status, rejection }) => ({ kind, status, ...(rejection && { code: rejection.code }) })) };
   });
   const out = values.out ?? join(dir, "validate-report.json");
