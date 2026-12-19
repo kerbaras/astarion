@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 2,
+  "id": "puerto_gris",
+  "title": "El Libro del Puerto Gris",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Aventura urbana de puerto: tabernas, mercado y contrabando, con humor de mesa y peligro real.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica."],
+  "kit": {
+    "regions": [{ "id": "puerto", "name": "Puerto Gris" }],
+    "topologies": [{
+      "id": "libro_robado",
+      "entrySceneId": "taberna_ancla",
+      "scenes": [
+        {
+          "id": "taberna_ancla", "name": "Taberna del Ancla Rota", "regionId": "puerto", "x": 0, "y": 0,
+          "question": "¿Quién se llevó el libro de cuentas de la capitanía y adónde lo llevaron?",
+          "sensoryFrame": "La Taberna del Ancla Rota huele a pescado frito y a cerveza agria. Un fuego bajo calienta la sala, un tablón de avisos cuelga junto a la puerta y la escalera del sótano baja detrás de la barra.",
+          "npcIds": ["tabernera", "marinero"],
+          "features": [
+            { "id": "tablon_avisos", "name": "Tablón de Avisos", "initialState": "cubierto", "states": ["cubierto", "leido"],
+              "transitions": [{ "id": "leer_avisos", "from": "cubierto", "to": "leido", "action": "Leer los avisos clavados en el tablón", "observation": true,
+                "finding": "Un aviso de la capitanía ofrece veinte monedas por el libro de cuentas robado y pide discreción." }] },
+            { "id": "puerta_sotano", "name": "Puerta del Sótano", "zone": "cerca", "approach": "rodear la barra hasta la escalera del sótano",
+              "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_sotano", "from": "cerrada", "to": "abierta", "action": "Destrabar el pestillo y abrir la puerta del sótano" }] },
+            { "id": "mesa_dados", "name": "Mesa de Dados", "zone": "cerca", "approach": "cruzar la sala hasta la mesa del fondo", "initialState": "en_juego", "states": ["en_juego"] }
+          ],
+          "clocks": [{ "id": "sospecha_taberna", "name": "Sospecha en la Taberna", "segments": 3, "signal": "Las charlas bajan de tono y un par de cabezas giran hacia ustedes.", "onFillComplicationId": "pelea_de_taberna" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "dados_ruidosos", "kind": "cue", "cue": "Estalla una carcajada en la mesa de dados y alguien golpea la madera con el puño." },
+            { "id": "miradas_barra", "kind": "advance_clock", "clockId": "sospecha_taberna", "cue": "Un estibador deja de beber y los mira por encima del jarro." }
+          ],
+          "checks": [
+            { "id": "convencer_marinero", "target": { "type": "npc", "npcId": "marinero" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse la confianza de Bruno para que hable del callejón", "help": "Le pago otra vuelta y me siento a su lado",
+              "success": [{ "type": "npc", "npcId": "marinero", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_taberna", "amount": 1 }], "natural20": [{ "type": "clue", "clueId": "marca_de_brea", "method": "ask", "sourceId": "marinero" }],
+              "natural1": [{ "type": "npc", "npcId": "marinero", "from": "neutral", "disposition": "guarded" }] },
+            { "id": "revisar_sotano", "observation": true, "target": { "type": "clue", "clueId": "marca_de_brea" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar los barriles del sótano en busca de lo que dejaron los ladrones", "help": "Sostengo el farol sobre los barriles",
+              "success": [{ "type": "clue", "clueId": "marca_de_brea", "method": "inspect", "sourceId": "puerta_sotano" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_taberna", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "sospecha_taberna", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "brea_negra", "subject": "Recordar para qué usan la brea en el puerto", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "La brea negra se usa para calafatear los botes del muelle viejo, no los barcos grandes." }]
+        },
+        {
+          "id": "mercado_redes", "name": "Mercado de las Redes", "regionId": "puerto", "x": 1, "y": 0,
+          "question": "¿Qué pueden comprar o averiguar antes de meterse en el callejón?",
+          "sensoryFrame": "Entre redes colgadas y cajones de sal, los puestos del Mercado de las Redes gritan precios. Una herrera martilla anzuelos y un boticario acomoda frascos verdes bajo un toldo.",
+          "npcIds": ["herrera", "boticario"],
+          "features": [
+            { "id": "pila_cajones", "name": "Pila de Cajones de Sal", "zone": "cerca", "approach": "abrirse paso entre los puestos hasta los cajones", "initialState": "apilada", "states": ["apilada"] }
+          ],
+          "checks": [
+            { "id": "regatear_herrera", "target": { "type": "npc", "npcId": "herrera" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer a Olga de que les cuente quién le compró ganzúas", "help": "Elogio su trabajo y le muestro las monedas",
+              "success": [{ "type": "npc", "npcId": "herrera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "herrera", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "herrera", "from": "neutral", "disposition": "guarded" }] }
+          ]
+        },
+        {
+          "id": "callejon_brea", "name": "Callejón de la Brea", "regionId": "puerto", "x": 1, "y": 1,
+          "question": "¿Cómo recuperan el libro sin que Vito lo tire al agua?",
+          "sensoryFrame": "El Callejón de la Brea es angosto y huele a alquitrán caliente. Al fondo, junto a una pila de redes, Vito el contrabandista cuida un bote amarrado; una escalera de soga sube a los techos.",
+          "npcIds": ["contrabandista"],
+          "features": [
+            { "id": "escalera_soga", "name": "Escalera de Soga", "zone": "cerca", "approach": "trepar por la pared húmeda hasta la escalera de soga",
+              "passageTo": "muelle_alba", "initialState": "colgando", "states": ["colgando"] },
+            { "id": "bote_amarrado", "name": "Bote Amarrado", "zone": "lejos", "approach": "avanzar por el callejón hasta el borde del agua", "initialState": "amarrado", "states": ["amarrado", "suelto"],
+              "transitions": [{ "id": "cortar_amarra", "from": "amarrado", "to": "suelto", "action": "Cortar la amarra del bote" }] }
+          ],
+          "checks": [
+            { "id": "intimidar_vito", "target": { "type": "npc", "npcId": "contrabandista" }, "stat": "FUE", "skill": "intimidar", "dc": 14,
+              "reason": "Asustar a Vito para que suelte el libro", "help": "Me paro detrás con el arma a la vista",
+              "success": [{ "type": "npc", "npcId": "contrabandista", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "npc", "npcId": "contrabandista", "from": "neutral", "disposition": "hostile" }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "contrabandista", "from": "neutral", "disposition": "hostile" }] }
+          ]
+        },
+        {
+          "id": "muelle_alba", "name": "Muelle del Alba", "regionId": "puerto", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué hacen con el libro ahora que lo tienen?",
+          "sensoryFrame": "El Muelle del Alba se tiñe de rosado. Las gaviotas gritan sobre la capitanía y el libro de cuentas pesa en las manos del grupo.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_mercado", "from": "taberna_ancla", "to": "mercado_redes", "method": "travel", "requires": [] },
+        { "id": "volver_taberna", "from": "mercado_redes", "to": "taberna_ancla", "method": "travel", "requires": [] },
+        { "id": "seguir_brea", "from": "taberna_ancla", "to": "callejon_brea", "method": "investigation", "clueId": "marca_de_brea", "requires": [] },
+        { "id": "bajar_al_callejon", "from": "mercado_redes", "to": "callejon_brea", "method": "travel", "requires": [] },
+        { "id": "salir_callejon", "from": "callejon_brea", "to": "mercado_redes", "method": "travel", "requires": [] },
+        { "id": "derrotar_vito", "from": "callejon_brea", "to": "muelle_alba", "method": "combat", "npcId": "contrabandista", "requires": [] },
+        { "id": "trato_vito", "from": "callejon_brea", "to": "muelle_alba", "method": "social", "npcId": "contrabandista", "offerId": "libro_por_silencio", "requires": [] },
+        { "id": "por_los_techos", "from": "callejon_brea", "to": "muelle_alba", "method": "stealth", "featureId": "escalera_soga", "requires": [],
+          "crossing": "Suben de a uno por la soga y cruzan los techos hasta el muelle mientras Vito mira el agua." }
+      ]
+    }],
+    "npcs": [
+      { "id": "tabernera", "name": "Doña Rufina", "archetype": "Tabernera que todo lo oye", "want": "Que nadie rompa nada en su salón.", "fear": "Que la capitanía le cierre la taberna por esconder contrabando.",
+        "boundary": "No delata a un cliente sin una buena razón.", "voice": "Rápida, maternal y mandona; trata a todos de «querido».",
+        "answers": [
+          { "id": "sobre_libro", "topic": "El libro de cuentas robado o quién lo busca", "line": "La capitanía anda como loca, querido: se les voló el libro de cuentas anoche y pegaron un aviso en el tablón." },
+          { "id": "sobre_bruno", "topic": "El marinero borracho de la barra", "line": "Ese es Bruno. Anoche volvió con las manos negras de brea y no paró de pedir." }
+        ],
+        "offers": [], "wares": [ { "id": "guiso", "name": "Plato de guiso", "price": 1 }, { "id": "jarra", "name": "Jarra de cerveza", "price": 1 }, { "id": "cuarto", "name": "Cuarto por la noche", "price": 3 } ] },
+      { "id": "marinero", "name": "Bruno", "archetype": "Marinero borracho y charlatán", "want": "Que alguien le pague la cuenta.", "fear": "Que Vito sepa que habló.",
+        "boundary": "No dice nada a cambio de nada.", "voice": "Arrastra las palabras y se ríe de sus propios chistes.",
+        "answers": [ { "id": "callejon", "topic": "Dónde estuvo anoche o de dónde viene la brea", "line": "¿La brea? Del callejón, donde Vito calafatea su bote. Pero yo no te dije nada, ¿eh?" } ],
+        "offers": [] },
+      { "id": "herrera", "name": "Olga", "archetype": "Herrera de anzuelos y cerraduras", "want": "Vender todo antes de que cierre el mercado.", "fear": "Que la acusen de armar ladrones.",
+        "boundary": "No regala su trabajo.", "voice": "Seca y directa; habla sin dejar de martillar.",
+        "offers": [], "wares": [ { "id": "ganzuas", "name": "Juego de ganzúas", "price": 5 }, { "id": "soga", "name": "Soga de cáñamo", "price": 1 }, { "id": "daga", "name": "Daga", "price": 2 } ] },
+      { "id": "boticario", "name": "Fermín", "archetype": "Boticario nervioso", "want": "Que le compren los remedios viejos.", "fear": "Las peleas cerca de sus frascos.",
+        "boundary": "No vende venenos.", "voice": "Habla bajito y se acomoda los anteojos.",
+        "offers": [], "wares": [ { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 } ] },
+      { "id": "contrabandista", "name": "Vito", "archetype": "Contrabandista acorralado", "want": "Irse del puerto con algo de plata.", "fear": "Terminar en la cárcel de la capitanía.",
+        "boundary": "Tira el libro al agua antes que entregarlo bajo amenaza de muerte.", "voice": "Sobrador, rápido, siempre con una salida a mano.",
+        "answers": [ { "id": "para_quien", "topic": "Para quién robó el libro", "line": "Me lo encargó un socio que no conocés. Paga bien y no hace preguntas." } ],
+        "offers": [ { "id": "libro_por_silencio", "terms": "Les doy el libro si me dejan zarpar y no dicen mi nombre en la capitanía.", "cost": "Dejar ir a Vito y callar quién robó el libro." } ],
+        "loot": [ { "kind": "coins", "amount": 6 } ] }
+    ],
+    "clues": [
+      { "id": "marca_de_brea", "fact": "Las huellas de brea del sótano llevan al Callejón de la Brea, donde Vito calafatea su bote.",
+        "discoveries": [
+          { "topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "inspect", "featureId": "puerta_sotano", "stakes": "Revolver el sótano hace ruido en la sala." },
+          { "topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "ask", "npcId": "marinero", "stakes": "Bruno solo habla si le pagan o le caen bien.",
+            "answer": "—Las manchas de brea son del callejón, donde Vito arregla el bote. Ahí se metió anoche con un paquete bajo el brazo." }
+        ] }
+    ],
+    "objectives": [ { "id": "recuperar_libro", "topologyId": "libro_robado", "goal": "Recuperar el libro de cuentas de la capitanía.", "routeIds": ["derrotar_vito", "trato_vito", "por_los_techos"] } ],
+    "complications": [ { "id": "pelea_de_taberna", "topologyId": "libro_robado", "sceneId": "taberna_ancla", "cue": "Un estibador tumba una mesa y grita que ustedes son espías de la capitanía." } ],
+    "twists": [],
+    "bosses": [ { "id": "vito_jefe", "npcId": "contrabandista", "motive": "Escapar con el libro y venderlo.",
+      "stats": { "rank": "D", "hp": 14, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1 },
+      "tactics": [ { "cue": "Vito patea un balde de brea hacia el grupo.", "tactic": "Ensucia el piso y retrocede hacia el bote.", "effect": { "kind": "push" } } ] } ],
+    "palettes": [ { "id": "niebla_puerto", "regionId": "puerto", "details": ["Niebla salada que se pega a la ropa.", "Gaviotas que pelean por restos de pescado.", "Campanas de los botes que golpean con la marea."] } ]
+  }
+}
