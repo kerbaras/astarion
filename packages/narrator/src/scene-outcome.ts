@@ -87,7 +87,7 @@ export type SceneOutcome = {
   visibleCombatDescriptors?: string[];
 };
 export interface RepetitionAudit {
-  kind: "repeated_scene_frame";
+  kind: "repeated_scene_frame" | "repeated_npc_line" | "stale_npc_line";
   detail: string;
 }
 
