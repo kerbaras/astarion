@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 2,
+  "id": "estancia_aparecida",
+  "title": "La Estancia Aparecida",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Estancia ganadera en la pampa, de noche: una viuda que oye al capataz muerto, un galpón quemado, una libreta de deudas enterrada, un peón que miente y un aparecido que quiere que le cumplan una promesa; misterio de campo, inquietante y sin sangre.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Muertes descritas en detalle: el capataz murió una noche de helada, y eso basta."],
+  "kit": {
+    "regions": [{ "id": "pago_sauce", "name": "Pago del Sauce Viejo" }],
+    "topologies": [{
+      "id": "palabra_del_capataz",
+      "entrySceneId": "casco_estancia",
+      "scenes": [
+        {
+          "id": "casco_estancia", "name": "Casco de la Estancia", "regionId": "pago_sauce", "x": 0, "y": 0,
+          "question": "¿Qué oye la viuda cada noche en la galería y qué le debe la estancia a quién?",
+          "sensoryFrame": "El casco de la estancia La Aparecida es una casa baja de adobe encalado, con galería de columnas y un aljibe en el patio. Adentro, la viuda de luto ceba mate junto al fuego sin dejar de mirar la puerta, la cocinera revuelve un puchero que nadie toca, un escritorio de cedro cerrado con llave junta polvo en un rincón y, sobre la chimenea, un retrato de hombre a caballo tiene un paño negro encima.",
+          "npcIds": ["viuda", "cocinera"],
+          "features": [
+            { "id": "escritorio_finado", "name": "Escritorio de Cedro", "zone": "cerca", "approach": "cruzar la sala hasta el escritorio del rincón", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_escritorio", "from": "cerrado", "to": "abierto", "action": "Abrir el escritorio de cedro y revisar los papeles del finado", "observation": true,
+                "finding": "Entre los papeles hay recibos de la Pulpería del Cruce: las sumas viejas están raspadas y vueltas a escribir, siempre más altas, con otra tinta." }] },
+            { "id": "retrato_tapado", "name": "Retrato Tapado", "zone": "cerca", "approach": "acercarse a la chimenea", "initialState": "tapado", "states": ["tapado", "descubierto"],
+              "transitions": [{ "id": "destapar_retrato", "from": "tapado", "to": "descubierto", "action": "Levantar el paño negro del retrato", "observation": true,
+                "finding": "Es el capataz de la estancia, poncho a rayas y sombrero de ala ancha; abajo, en una chapita de bronce, dice «A nuestro capataz, que nunca faltó a su palabra»." }] },
+            { "id": "aljibe", "name": "Aljibe del Patio", "zone": "lejos", "approach": "salir a la galería y cruzar el patio", "initialState": "tapado", "states": ["tapado"] }
+          ],
+          "clocks": [{ "id": "pasos_galeria", "name": "Pasos en la Galería", "segments": 3, "signal": "Se oyen espuelas en la galería, lentas, y afuera no hay nadie.", "onFillComplicationId": "voz_en_la_galeria" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "perros_aullan", "kind": "cue", "cue": "Los perros del casco se ponen a aullar todos juntos mirando hacia el campo." },
+            { "id": "espuelas", "kind": "advance_clock", "clockId": "pasos_galeria", "cue": "Un tintineo de espuelas cruza la galería y la viuda deja caer el mate." }
+          ],
+          "checks": [
+            { "id": "calmar_viuda", "target": { "type": "npc", "npcId": "viuda" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Calmar a la viuda para que cuente lo que oye de noche", "help": "Le cebo yo el mate y le hablo despacio",
+              "success": [{ "type": "npc", "npcId": "viuda", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "viuda", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "palabra_empenada", "method": "ask", "sourceId": "viuda" }],
+              "natural1": [{ "type": "clock", "clockId": "pasos_galeria", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "luces_malas", "subject": "Recordar qué se dice de las luces malas del campo", "stat": "INT", "skill": "saber_arcano", "difficulty": "facil",
+            "finding": "En el campo se dice que la luz mala aparece donde hay algo enterrado, y que un ánima vuelve a su pago cuando dejó una palabra sin cumplir." }]
+        },
+        {
+          "id": "galpon_quemado", "name": "Galpón Quemado", "regionId": "pago_sauce", "x": 1, "y": 0,
+          "question": "¿Qué pasó de verdad la noche que ardió el galpón de esquila?",
+          "sensoryFrame": "Del galpón de esquila quedan cuatro paredes negras y un techo de chapas torcidas que golpean con el viento. Huele a lana chamuscada y a humo viejo. Un peón joven acomoda una pila de cueros contra la pared del fondo y, al verlos, se seca las manos en la bombacha demasiado rápido. Al costado hay un catre y, más allá, la tranquera abre al campo.",
+          "npcIds": ["peon"],
+          "features": [
+            { "id": "pila_cueros", "name": "Pila de Cueros", "zone": "cerca", "approach": "pasar entre las vigas caídas hasta la pared del fondo", "initialState": "apilada", "states": ["apilada", "revuelta"],
+              "transitions": [{ "id": "revolver_cueros", "from": "apilada", "to": "revuelta", "action": "Correr los cueros apilados contra la pared del fondo", "observation": true,
+                "finding": "Debajo de los cueros hay una lata de querosén vacía con el sello pintado de la Pulpería del Cruce." }] },
+            { "id": "catre_peon", "name": "Catre del Peón", "zone": "cerca", "approach": "rodear las chapas caídas hasta el catre", "initialState": "tendido", "states": ["tendido"] },
+            { "id": "tranquera_campo", "name": "Tranquera del Campo", "zone": "lejos", "approach": "salir del galpón y caminar hasta la tranquera", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_tranquera", "from": "cerrada", "to": "abierta", "action": "Destrabar la tranquera que da al campo" }] }
+          ],
+          "clocks": [{ "id": "nervios_peon", "name": "Nervios del Peón", "segments": 3, "signal": "El peón mira de reojo hacia el corral donde está ensillado su caballo.", "onFillComplicationId": "peon_escapa" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "chapa_suelta", "kind": "cue", "cue": "Una chapa suelta golpea con el viento y el olor a quemado vuelve como si fuera ayer." },
+            { "id": "mirada_corral", "kind": "advance_clock", "clockId": "nervios_peon", "cue": "El peón se acerca a la puerta como quien no quiere la cosa." }
+          ],
+          "checks": [
+            { "id": "apretar_peon", "target": { "type": "npc", "npcId": "peon" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Hacerle ver al peón que su cuento del farol no cierra", "help": "Me paro entre él y la puerta, sin decir nada",
+              "success": [{ "type": "npc", "npcId": "peon", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "peon", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "nervios_peon", "amount": 1 }] },
+            { "id": "revisar_galpon", "observation": true, "target": { "type": "clue", "clueId": "incendio_provocado" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Buscar entre los restos dónde empezó el fuego", "help": "Le alumbro las vigas con el farol",
+              "success": [{ "type": "clue", "clueId": "incendio_provocado", "method": "inspect", "sourceId": "pila_cueros" }],
+              "failure": [{ "type": "clock", "clockId": "nervios_peon", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "nervios_peon", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "fuego_de_galpon", "subject": "Recordar cómo arde un galpón de esquila", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Un farol caído quema despacio y desde un rincón; un galpón que arde entero en minutos tuvo ayuda de algo que no es lana." }]
+        },
+        {
+          "id": "pulperia_cruce", "name": "Pulpería del Cruce", "regionId": "pago_sauce", "x": 0, "y": 1,
+          "question": "¿Quién cobra las deudas de la estancia y quién canta lo que nadie dice?",
+          "sensoryFrame": "La Pulpería del Cruce es un rancho de ladrillo con una reja de hierro sobre el mostrador. Detrás de la reja, un pulpero de chaleco atiende sonriendo y anota en un libro grueso, unos troperos juegan al truco en un rincón y, junto al fogón, un payador ciego afina la guitarra sin apuro.",
+          "npcIds": ["pulpero", "payador"],
+          "features": [
+            { "id": "libro_fiado", "name": "Libro del Fiado", "zone": "cerca", "approach": "arrimarse al mostrador hasta la reja", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_fiado", "from": "cerrado", "to": "leido", "action": "Espiar el libro del fiado abierto detrás de la reja", "observation": true,
+                "finding": "En la hoja de la estancia, las sumas viejas están raspadas y reescritas con otra tinta: la deuda creció al doble en un solo invierno." }] },
+            { "id": "mesa_truco", "name": "Mesa del Truco", "zone": "cerca", "approach": "acercarse a la mesa de los troperos", "initialState": "en_juego", "states": ["en_juego"] },
+            { "id": "fogon_payador", "name": "Fogón del Payador", "zone": "cerca", "approach": "sentarse junto al fogón", "initialState": "encendido", "states": ["encendido"] }
+          ],
+          "clocks": [{ "id": "ojo_pulpero", "name": "El Pulpero Desconfía", "segments": 3, "signal": "El pulpero deja de sonreír y cierra el libro con la palma abierta encima.", "onFillComplicationId": "pulpero_avisa" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "copla_suelta", "kind": "cue", "cue": "El payador rasguea y canta una copla sobre un ombú que guarda lo que no se paga." },
+            { "id": "chico_mandado", "kind": "advance_clock", "clockId": "ojo_pulpero", "cue": "El pulpero le dice algo al oído a un chico, que sale corriendo hacia los caballos." }
+          ],
+          "checks": [
+            { "id": "ganarse_payador", "target": { "type": "npc", "npcId": "payador" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse al payador para que cante la copla entera", "help": "Le convido una ginebra y le pido la de siempre",
+              "success": [{ "type": "npc", "npcId": "payador", "from": "neutral", "disposition": "helpful" }, { "type": "clue", "clueId": "libreta_enterrada", "method": "ask", "sourceId": "payador" }],
+              "failure": [{ "type": "npc", "npcId": "payador", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "ojo_pulpero", "amount": 1 }] },
+            { "id": "espiar_fiado", "observation": true, "target": { "type": "feature", "featureId": "libro_fiado" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Leer el libro del fiado sin que el pulpero lo note", "help": "Le pido una ginebra para que se dé vuelta",
+              "success": [{ "type": "feature", "featureId": "libro_fiado", "transitionId": "leer_fiado" }],
+              "failure": [{ "type": "clock", "clockId": "ojo_pulpero", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "ojo_pulpero", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "ombu_tapera", "name": "Ombú de la Tapera", "regionId": "pago_sauce", "x": 1, "y": 1,
+          "question": "¿Cumplen la palabra del capataz, desentierran lo que guarda el ombú o se lo disputan al forastero?",
+          "sensoryFrame": "En medio del campo abierto, un ombú enorme da sombra a una tapera sin techo. Al pie del árbol hay una cruz de palo con una vela encendida y la tierra entre las raíces parece removida. Una lucecita verde flota sobre el pasto, una figura de poncho espera inmóvil bajo las ramas y, apoyado en la tapera, un forastero de sombrero gacho fuma mirando la tierra.",
+          "npcIds": ["aparecido", "forastero"],
+          "features": [
+            { "id": "raices_ombu", "name": "Raíces del Ombú", "zone": "cerca", "approach": "caminar hasta el pie del ombú", "initialState": "removidas", "states": ["removidas", "cavadas"],
+              "transitions": [{ "id": "cavar_raices", "from": "removidas", "to": "cavadas", "action": "Cavar entre las raíces del ombú donde la tierra está floja", "observation": true,
+                "finding": "Entre las raíces, envuelta en un cuero de potro, hay una libreta de tapas negras con las cuentas de la estancia firmadas por el finado." }] },
+            { "id": "cruz_de_palo", "name": "Cruz de Palo", "zone": "cerca", "approach": "agacharse junto a la vela", "initialState": "con_vela", "states": ["con_vela", "leida"],
+              "transitions": [{ "id": "leer_cruz", "from": "con_vela", "to": "leida", "action": "Acercar la vela y leer lo tallado en la cruz", "observation": true,
+                "finding": "La cruz dice «C. L.» y una fecha del invierno pasado; alguien le deja una vela nueva cada noche." }] },
+            { "id": "tapera", "name": "Tapera sin Techo", "zone": "lejos", "approach": "cruzar el pasto alto hasta la tapera", "initialState": "en_ruinas", "states": ["en_ruinas"] }
+          ],
+          "clocks": [{ "id": "luz_mala", "name": "La Luz Mala se Acerca", "segments": 4, "signal": "La lucecita verde se arrima y el pasto alrededor se escarcha.", "onFillComplicationId": "remolino_de_pampero" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "lechuza", "kind": "cue", "cue": "Una lechuza chilla desde la tapera y la vela de la cruz se inclina sin viento." },
+            { "id": "luz_arrima", "kind": "advance_clock", "clockId": "luz_mala", "cue": "La luz mala da una vuelta alrededor del grupo y el frío sube por las botas." }
+          ],
+          "checks": [
+            { "id": "buscar_libreta", "observation": true, "target": { "type": "clue", "clueId": "libreta_enterrada" }, "stat": "PER", "skill": "percibir", "dc": 13,
+              "reason": "Encontrar dónde está floja la tierra entre las raíces", "help": "Le acerco la vela de la cruz",
+              "success": [{ "type": "clue", "clueId": "libreta_enterrada", "method": "inspect", "sourceId": "raices_ombu" }],
+              "failure": [{ "type": "clock", "clockId": "luz_mala", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "luz_mala", "amount": 2 }] },
+            { "id": "aguantar_escarcha", "target": { "type": "clock", "clockId": "luz_mala" }, "stat": "VIT", "dc": 12,
+              "reason": "Aguantar el frío de la luz mala sin retroceder", "help": "Le paso mi poncho por los hombros",
+              "success": [{ "type": "feature", "featureId": "cruz_de_palo", "transitionId": "leer_cruz" }],
+              "failure": [{ "type": "clock", "clockId": "luz_mala", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "luz_mala", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "animas_del_campo", "subject": "Recordar qué calma a un ánima del campo", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Un ánima que vuelve por una palabra empeñada no se va con rezos ni con sal: se va cuando alguien le jura cumplir esa palabra y la cumple." }]
+        },
+        {
+          "id": "tranquera_alba", "name": "Tranquera al Amanecer", "regionId": "pago_sauce", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué le cuentan a la viuda cuando por primera vez en un año nadie camina por la galería?",
+          "sensoryFrame": "Clarea sobre la pampa. La tranquera de la estancia cruje al abrirse, los teros gritan en el bajo y la luz mala ya no está; bajo el ombú, la vela de la cruz se apagó sola.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_galpon", "from": "casco_estancia", "to": "galpon_quemado", "method": "travel", "requires": [] },
+        { "id": "volver_casco_galpon", "from": "galpon_quemado", "to": "casco_estancia", "method": "travel", "requires": [] },
+        { "id": "ir_pulperia", "from": "casco_estancia", "to": "pulperia_cruce", "method": "travel", "requires": [] },
+        { "id": "volver_casco_pulperia", "from": "pulperia_cruce", "to": "casco_estancia", "method": "travel", "requires": [] },
+        { "id": "salir_al_campo", "from": "galpon_quemado", "to": "ombu_tapera", "method": "travel", "requires": [] },
+        { "id": "camino_del_cruce", "from": "pulperia_cruce", "to": "ombu_tapera", "method": "travel", "requires": [] },
+        { "id": "volver_galpon", "from": "ombu_tapera", "to": "galpon_quemado", "method": "travel", "requires": [] },
+        { "id": "vencer_forastero", "from": "ombu_tapera", "to": "tranquera_alba", "method": "combat", "npcId": "forastero", "requires": [] },
+        { "id": "jurar_al_capataz", "from": "ombu_tapera", "to": "tranquera_alba", "method": "social", "npcId": "aparecido", "offerId": "palabra_cumplida", "requires": [] },
+        { "id": "desenterrar_libreta", "from": "ombu_tapera", "to": "tranquera_alba", "method": "investigation", "clueId": "libreta_enterrada", "requires": [],
+          "crossing": "Desentierran la libreta envuelta en cuero, la luz mala se apaga como una vela soplada y el grupo vuelve por el campo hasta la tranquera mientras clarea." }
+      ]
+    }],
+    "npcs": [
+      { "id": "viuda", "name": "Doña Celina Arrieta", "archetype": "Viuda de luto, dueña de la estancia", "want": "Dormir una noche entera sin oír espuelas en la galería.", "fear": "Perder la estancia por deudas que no entiende.",
+        "boundary": "No sale de la casa después de que se pone el sol.", "voice": "Bajita y firme; se persigna antes de nombrar a un muerto y trata a todos de «m'hijo».",
+        "answers": [
+          { "id": "sobre_los_pasos", "topic": "Lo que oye de noche o los pasos en la galería", "line": "Todas las noches, m'hijo, a las tres: espuelas en la galería, y la voz de Crisanto que dice «ya va, patrón, ya la llevo». Y cuando abro, no hay nadie." },
+          { "id": "sobre_crisanto", "topic": "El capataz o cómo murió", "line": "Crisanto fue capataz de esta casa treinta años. La noche que ardió el galpón salió al campo y lo encontraron al alba al pie del ombú, helado. Que Dios lo tenga." },
+          { "id": "sobre_deudas", "topic": "La estancia o sus problemas de plata", "line": "Mi marido dejó cuentas en la pulpería, eso lo sé. Lo que no entiendo es cómo una deuda de un invierno se volvió la estancia entera." },
+          { "id": "promesa_poncho", "topic": "El poncho del capataz", "line": "Les prometo el poncho de Crisanto para que los reconozca en el campo, en cuanto me digan que van al ombú esta noche." }
+        ],
+        "offers": [ { "id": "pago_de_la_viuda", "terms": "Si esta casa vuelve a dormir tranquila, les doy veinte monedas y un caballo para cada uno.", "cost": "Hacer que el aparecido deje de caminar por la galería." } ] },
+      { "id": "cocinera", "name": "Ña Benigna", "archetype": "Cocinera vieja de la estancia, que lo ve todo desde la cocina", "want": "Que alguien coma el puchero y que la patrona vuelva a dormir.", "fear": "Que el aparecido entre a la cocina.",
+        "boundary": "No habla mal de un muerto delante de la patrona.", "voice": "Rezongona y tierna; habla con refranes y llama «criatura» a todos.",
+        "answers": [
+          { "id": "sobre_aparecido", "topic": "El aparecido o la luz mala", "line": "Yo lo vi desde la ventana, criatura: una luz verde que va y viene del ombú de la tapera. Donde hay luz mala, hay algo enterrado." },
+          { "id": "sobre_fermin", "topic": "El peón del galpón", "line": "Fermín era un buen muchacho hasta el invierno pasado. Desde el incendio no come, no duerme y no mira a nadie a los ojos." },
+          { "id": "sobre_pulperia", "topic": "La pulpería o el pulpero", "line": "El del cruce sonríe mucho y anota más. Perro que ladra no muerde, pero el que sonríe, criatura, ese sí." },
+          { "id": "promesa_velas", "topic": "Velas para la noche", "line": "Les prometo un atado de velas de sebo para el campo, en cuanto alguien me pruebe el puchero." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "puchero", "name": "Plato de puchero", "price": 1 }, { "id": "mate_cocido", "name": "Jarro de mate cocido", "price": 1 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 } ] },
+      { "id": "peon", "name": "Fermín Alzaga", "archetype": "Peón joven de la estancia, de manos inquietas", "want": "Que nadie vuelva a preguntar por el incendio.", "fear": "Que el aparecido venga por él.",
+        "boundary": "No pisa el campo del ombú de noche.", "voice": "Atropellado; contesta antes de que terminen la pregunta y se ríe sin ganas.",
+        "answers": [
+          { "id": "version_farol", "topic": "El incendio del galpón o cómo empezó", "line": "Fue un farol, nomás. Se cayó un farol entre la lana y en un ratito ardía todo. Yo traté de apagarlo, ¿eh? Traté." },
+          { "id": "sobre_capataz", "topic": "El capataz o esa noche", "line": "Don Crisanto entró al galpón cuando ya ardía y salió con algo abajo del poncho. Se fue para el campo sin decir nada." },
+          { "id": "sobre_caballos", "topic": "El trabajo o los caballos", "line": "Yo cuido la caballada y arreglo alambrados. Desde que no hay capataz, hago lo que puedo." }
+        ],
+        "offers": [ { "id": "silencio_del_peon", "terms": "Les cuento quién me dio la lata si no se lo dicen a la patrona.", "cost": "Callarle a la viuda lo que hizo Fermín." } ],
+        "loot": [ { "kind": "coins", "amount": 2 } ] },
+      { "id": "pulpero", "name": "Don Evaristo Lugones", "archetype": "Pulpero del cruce, de chaleco y sonrisa fácil", "want": "Quedarse con la estancia a cuenta de las deudas.", "fear": "Que alguien lleve las cuentas verdaderas al juez de paz.",
+        "boundary": "Nunca sale de atrás de la reja del mostrador.", "voice": "Amable y untuoso; dice «amigo» y se frota las manos al hablar de plata.",
+        "answers": [
+          { "id": "sobre_cuentas", "topic": "Las deudas de la estancia", "line": "La viuda me debe, amigo, y yo soy paciente. Pero la paciencia también se anota en el libro." },
+          { "id": "sobre_aparecido_pulpero", "topic": "El aparecido o la luz mala", "line": "Cuentos de peones, amigo. Los muertos no cobran ni pagan. ¿Les sirvo una ginebra?" },
+          { "id": "sobre_forastero", "topic": "El forastero del ombú o quién anda por el campo", "line": "Por el cruce pasa mucha gente, amigo. Yo no pregunto a quién le vendo." }
+        ],
+        "offers": [ { "id": "cuentas_perdonadas", "terms": "Les perdono la mitad de lo que debe la viuda si me traen la libreta del capataz sin leerla.", "cost": "Entregarle al pulpero la prueba de sus trampas." } ],
+        "wares": [ { "id": "ginebra", "name": "Vaso de ginebra", "price": 1 }, { "id": "pala", "name": "Pala de punta", "price": 2 }, { "id": "farol", "name": "Farol de querosén", "price": 2 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ],
+        "loot": [ { "kind": "coins", "amount": 10 } ] },
+      { "id": "payador", "name": "Nicanor Funes", "archetype": "Payador ciego que canta junto al fogón", "want": "Que alguien escuche la copla entera antes de que se le olvide.", "fear": "Que el pulpero lo eche del fogón.",
+        "boundary": "No canta por plata delante del pulpero.", "voice": "Pausado y cantor; contesta en versos cortos y golpea la caja de la guitarra.",
+        "answers": [
+          { "id": "sobre_copla", "topic": "La copla del ombú", "line": "La copla es vieja como el miedo: «bajo el ombú de la tapera duerme la cuenta que no se paga». Más no les canto, que hay oídos." },
+          { "id": "sobre_ceguera", "topic": "Cómo sabe las cosas sin ver", "line": "Los ojos se me fueron, pero las orejas no. En una pulpería se oye todo, hasta lo que se dice bajito." },
+          { "id": "sobre_crisanto_payador", "topic": "El capataz", "line": "Crisanto me pagaba la ginebra y me pedía una milonga. Era hombre de una sola palabra, y esa la dio." }
+        ],
+        "offers": [] },
+      { "id": "forastero", "name": "Bautista Ledesma", "archetype": "Forastero de sombrero gacho", "want": "Llevarse lo que hay enterrado al pie del ombú antes del alba.", "fear": "La luz mala y el aparecido.",
+        "boundary": "No pelea delante del aparecido si puede evitarlo.", "voice": "Seco, de pocas palabras; escupe a un costado antes de contestar.",
+        "answers": [
+          { "id": "sobre_que_hace", "topic": "Qué hace en el ombú", "line": "Tomo fresco. El campo es grande y la noche es de todos." },
+          { "id": "sobre_quien_manda", "topic": "Quién lo mandó o para quién trabaja", "line": "Yo trabajo para el que paga, y el que paga no da nombres." },
+          { "id": "sobre_luz", "topic": "La luz mala", "line": "No me la nombren. Que se quede de su lado del ombú y yo del mío." }
+        ],
+        "offers": [ { "id": "paso_libre", "terms": "Me voy por donde vine si me dejan llevar lo que está enterrado.", "cost": "Dejar que el forastero se lleve la libreta." } ],
+        "loot": [ { "kind": "coins", "amount": 6 }, { "kind": "item", "id": "boleadoras", "name": "Boleadoras de tres piedras", "quantity": 1 } ] },
+      { "id": "aparecido", "name": "Crisanto Leiva", "archetype": "Figura de poncho a rayas bajo el ombú, que no proyecta sombra", "want": "Que alguien cumpla la palabra que él dio y no llegó a cumplir.", "fear": "Que la libreta caiga en manos de quien la quiere quemar.",
+        "boundary": "No deja que nadie se lleve lo enterrado sin jurar antes adónde lo lleva.", "voice": "Voz ronca y lejana, como gritada desde el otro lado del campo; dice «patrón» a cualquiera.",
+        "introduction": "—Ya va, patrón... ya la llevo...",
+        "answers": [
+          { "id": "sobre_palabra", "topic": "Qué quiere o por qué vuelve", "line": "Di mi palabra, patrón. La di y no llegué. Mientras no se cumpla, camino." },
+          { "id": "sobre_noche", "topic": "La noche del incendio", "line": "Ardía el galpón y yo saqué lo que importaba. Lo guardé donde la tierra es buena... y el frío llegó antes que el alba." },
+          { "id": "sobre_viuda_aparecido", "topic": "La patrona o la casa", "line": "Díganle a la patrona que no camino para asustarla. Camino porque le debo." }
+        ],
+        "offers": [ { "id": "palabra_cumplida", "terms": "Les dejo llevar lo que enterré si me juran ponerlo en manos del juez de paz y en ninguna otra.", "cost": "Jurar ante el aparecido y cargar con su promesa." } ] }
+    ],
+    "clues": [
+      { "id": "incendio_provocado", "fact": "El galpón no ardió por un farol caído: lo prendieron con querosén de la Pulpería del Cruce.",
+        "discoveries": [
+          { "topologyId": "palabra_del_capataz", "sceneId": "galpon_quemado", "method": "inspect", "featureId": "pila_cueros", "stakes": "Revolver los restos pone nervioso al peón." },
+          { "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "method": "ask", "npcId": "cocinera", "stakes": "Ña Benigna no habla de eso delante de la patrona.",
+            "answer": "—Esa noche, criatura, el muchacho del galpón volvió de la pulpería con las manos oliendo a querosén. Y al rato ardía todo. Yo no digo nada, pero la nariz no miente." }
+        ] },
+      { "id": "quien_pago_fuego", "fact": "El pulpero le dio la lata de querosén y dos pesos al peón para que el galpón ardiera con la libreta de deudas adentro.",
+        "discoveries": [
+          { "topologyId": "palabra_del_capataz", "sceneId": "galpon_quemado", "method": "ask", "npcId": "peon",
+            "answer": "—Está bien, está bien... La lata me la dio el pulpero, con dos pesos. Me dijo que adentro del galpón había unos papeles que tenían que arder. Yo no sabía que Don Crisanto iba a entrar a buscarlos.",
+            "gate": { "featureId": "pila_cueros", "state": "revuelta", "refusal": "—Ya les dije que fue un farol. ¿Qué andan buscando? Ahí atrás no hay nada más que cueros." } }
+        ] },
+      { "id": "deuda_inflada", "fact": "El pulpero raspó las cuentas del fiado de la estancia y cobra el doble de lo que firmó el finado.",
+        "discoveries": [
+          { "topologyId": "palabra_del_capataz", "sceneId": "pulperia_cruce", "method": "inspect", "featureId": "libro_fiado", "stakes": "El pulpero no quita el ojo de su libro." },
+          { "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "method": "ask", "npcId": "viuda",
+            "answer": "—Ya lo vieron ustedes, m'hijo: raspadas, y escritas de nuevo con otra tinta. Mi marido firmaba la mitad de eso. Nos está robando la estancia.",
+            "gate": { "featureId": "escritorio_finado", "state": "abierto", "refusal": "—De las cuentas de mi marido no hablo de memoria. Están en el escritorio; ábranlo y léanlas ustedes." } }
+        ] },
+      { "id": "libreta_enterrada", "fact": "El capataz enterró la libreta con las cuentas verdaderas al pie del ombú de la tapera, envuelta en un cuero de potro.",
+        "discoveries": [
+          { "topologyId": "palabra_del_capataz", "sceneId": "ombu_tapera", "method": "inspect", "featureId": "raices_ombu", "stakes": "Cavar al pie del ombú enoja a la luz mala." },
+          { "topologyId": "palabra_del_capataz", "sceneId": "pulperia_cruce", "method": "ask", "npcId": "payador", "stakes": "El payador solo canta la copla entera para quien lo escucha de verdad.",
+            "answer": "—La copla entera dice así: «Crisanto salió del fuego con la cuenta bajo el poncho, y al pie del ombú la puso, envuelta en cuero de potro»." }
+        ] },
+      { "id": "palabra_empenada", "fact": "El capataz le juró al patrón, en su lecho, que llevaría la libreta de las cuentas al juez de paz; vuelve cada noche porque no llegó.",
+        "discoveries": [
+          { "topologyId": "palabra_del_capataz", "sceneId": "ombu_tapera", "method": "ask", "npcId": "aparecido", "stakes": "El aparecido solo habla con quien no le tiene miedo.",
+            "answer": "—Se lo juré al patrón con su mano en la mía: las cuentas, al juez de paz. Llevenlas ustedes, y dejo de caminar." },
+          { "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "method": "ask", "npcId": "viuda", "stakes": "La viuda solo lo cuenta a quien la escucha con calma.",
+            "answer": "—Mi marido, antes de irse, le hizo jurar a Crisanto que llevaría unas cuentas al juez de paz. Yo nunca supe qué cuentas. Eso es lo que dice de noche: «ya la llevo»." }
+        ] },
+      { "id": "poncho_capataz", "fact": "El poncho de Crisanto es de lana cruda a rayas marrones, con un remiendo en el hombro y olor a humo.",
+        "prop": { "name": "Poncho del capataz", "holderNpcId": "viuda", "releases": [{ "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia" }] },
+        "discoveries": [{ "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "method": "ask", "npcId": "viuda" }] },
+      { "id": "velas_de_sebo", "fact": "Las velas de Ña Benigna son de sebo, gruesas, atadas con un hilo rojo para que no se apaguen con el viento.",
+        "prop": { "name": "Atado de velas de sebo", "holderNpcId": "cocinera", "releases": [{ "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia" }] },
+        "discoveries": [{ "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "method": "ask", "npcId": "cocinera" }] }
+    ],
+    "objectives": [ { "id": "cumplir_la_palabra", "topologyId": "palabra_del_capataz", "goal": "Que el capataz descanse y la estancia no se pierda por deudas falsas antes del alba.", "routeIds": ["vencer_forastero", "jurar_al_capataz", "desenterrar_libreta"] } ],
+    "complications": [
+      { "id": "voz_en_la_galeria", "topologyId": "palabra_del_capataz", "sceneId": "casco_estancia", "cue": "Todas las velas del casco se apagan a la vez y desde la galería una voz ronca dice «ya va, patrón»; la viuda se encierra en su cuarto." },
+      { "id": "peon_escapa", "topologyId": "palabra_del_capataz", "sceneId": "galpon_quemado", "cue": "El peón salta al caballo ensillado y sale al galope hacia el cruce, dejando la tranquera abierta." },
+      { "id": "pulpero_avisa", "topologyId": "palabra_del_capataz", "sceneId": "pulperia_cruce", "cue": "Un chico sale a caballo hacia el ombú con un recado del pulpero, y los troperos se paran entre el grupo y la puerta." },
+      { "id": "remolino_de_pampero", "topologyId": "palabra_del_capataz", "sceneId": "ombu_tapera", "cue": "Un remolino de pampero levanta tierra y escarcha, apaga la vela de la cruz y la luz mala se planta entre el grupo y las raíces." }
+    ],
+    "twists": [
+      { "id": "el_pulpero_pago", "topologyId": "palabra_del_capataz", "clueId": "quien_pago_fuego", "description": "El incendio no fue un accidente: el pulpero le pagó al peón para que ardiera la libreta de las cuentas verdaderas." }
+    ],
+    "bosses": [
+      { "id": "forastero_pelea", "npcId": "forastero", "motive": "Llevarse la libreta enterrada para cobrar su paga.",
+        "stats": { "rank": "D", "hp": 16, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 50, "agi": 2,
+          "traits": ["Conoce el campo de noche."], "telegraphedSpecial": "Revoleo de boleadoras" },
+        "tactics": [
+          { "cue": "El forastero hace girar las boleadoras por encima del sombrero.", "tactic": "Tira las boleadoras a las piernas del héroe más rápido para dejarlo trabado.", "effect": { "kind": "entangle" } },
+          { "cue": "El forastero patea tierra y se corre hacia las raíces.", "tactic": "Se pone entre el grupo y la tierra removida.", "effect": { "kind": "push" } }
+        ] },
+      { "id": "aparecido_ira", "npcId": "aparecido", "motive": "Proteger la libreta de quien no jura llevarla adonde debe.",
+        "stats": { "rank": "C", "hp": 20, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cerca", "actionsPerRound": 1, "xp": 75, "agi": 1,
+          "traits": ["Atraviesa el pasto y la tapera sin ruido.", "El acero lo atraviesa como a la niebla."], "telegraphedSpecial": "Escarcha del aparecido" },
+        "tactics": [
+          { "cue": "El aparecido abre el poncho y un frío de helada barre el pasto.", "tactic": "Asusta al héroe más cercano a las raíces.", "effect": { "kind": "frighten" } },
+          { "cue": "La luz mala gira alrededor de la figura de poncho.", "tactic": "Hace crecer la luz mala mientras los héroes dudan.", "effect": { "kind": "advance_clock", "clockId": "luz_mala" } }
+        ] },
+      { "id": "peon_desesperado", "npcId": "peon", "motive": "Escaparse antes de que lo entreguen.",
+        "stats": { "rank": "E", "hp": 9, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 2 },
+        "tactics": [ { "cue": "El peón agarra un rebenque del clavo de la pared.", "tactic": "Revolea el rebenque para abrirse paso hasta la puerta.", "effect": { "kind": "push" } } ] },
+      { "id": "pulpero_acorralado", "npcId": "pulpero", "motive": "Que no salga nadie de la pulpería con lo que vio.",
+        "stats": { "rank": "E", "hp": 11, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 1 },
+        "tactics": [ { "cue": "El pulpero golpea la reja con un facón y grita a los troperos.", "tactic": "Se queda detrás de la reja y llama a los troperos para que hagan el trabajo.", "effect": { "kind": "frighten" } } ] }
+    ],
+    "palettes": [ { "id": "noche_de_pampa", "regionId": "pago_sauce", "details": ["Viento pampero que trae olor a pasto mojado y a humo viejo.", "Chillido de lechuzas y grito de teros en el bajo.", "Una lucecita verde que se apaga cuando la miran de frente."] } ]
+  }
+}
