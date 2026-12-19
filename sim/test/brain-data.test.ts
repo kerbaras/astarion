@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { EvalBudget } from "@astarion/brain/request-budget";
 import { brainPrompt, checkDraft, replayLivePlan, savedTurns } from "../src/brain-data.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { playTable } from "../src/eval-table.js";

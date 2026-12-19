@@ -36,7 +36,7 @@ Spell entries include descriptions and upcasting text, structured save and attac
 
 ### SRD rules text
 
-The Rulekeeper can also check the rules text itself. [`srd/dnd5e-5.1.md`](srd/dnd5e-5.1.md) holds the SRD 5.1 rules chapters (combat, ability scores, adventuring, spellcasting, equipment), the conditions and the weapon properties; the lore appendix is left out. `node packages/dm-agent/scripts/srd-rules.mjs <5e-database checkout>` regenerates it. Each heading down to `####` starts one citable entry, such as `srd.conditions.prone` or `srd.combat.making-an-attack.melee-attacks.grappling`.
+The Rulekeeper can also check the rules text itself. [`srd/dnd5e-5.1.md`](srd/dnd5e-5.1.md) holds the SRD 5.1 rules chapters (combat, ability scores, adventuring, spellcasting, equipment), the conditions and the weapon properties; the lore appendix is left out. `node packages/brain/scripts/srd-rules.mjs <5e-database checkout>` regenerates it. Each heading down to `####` starts one citable entry, such as `srd.conditions.prone` or `srd.combat.making-an-attack.melee-attacks.grappling`.
 
 On a 5e game the Brain gets `rules_search` next to `rules_lookup`. It returns up to three sections, each with its id and its place in the SRD (`SRD 5.1 › Conditions › Prone`). A `ruleAnswer` may cite those ids; the executor accepts citations to the system's rules, spells, items and SRD sections, never its creatures. The text only informs the answer: rolls, damage and conditions still go through the engine.
 

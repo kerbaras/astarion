@@ -5,14 +5,14 @@ import { DatabaseSync } from "node:sqlite";
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import type { DmModel, Message, Tool } from "@astarion/dm-agent";
-import { createDefaultContextSystem } from "@astarion/dm-agent/context";
-import type { ContextTranscript } from "@astarion/dm-agent/context";
-import { buildSceneOutcome, renderSceneOutcome } from "@astarion/dm-agent/scene-outcome";
+import type { DmModel, Message, Tool } from "@astarion/brain";
+import { createDefaultContextSystem } from "@astarion/brain/context";
+import type { ContextTranscript } from "@astarion/brain/context";
+import { buildSceneOutcome, renderSceneOutcome } from "@astarion/brain/scene-outcome";
 import { departureStayVetoes, heldDepartures, owedReplies, pendingClarification, planTurn, TurnPlanRejectedError }
-  from "@astarion/dm-agent/turn-plan";
-import type { IntentResult, MessageReply, TurnPlan } from "@astarion/dm-agent/turn-plan";
-import { executeTurnPlan, type PlanExecutionResult } from "@astarion/dm-agent/turn-plan-executor";
+  from "@astarion/brain/turn-plan";
+import type { IntentResult, MessageReply, TurnPlan } from "@astarion/brain/turn-plan";
+import { executeTurnPlan, type PlanExecutionResult } from "@astarion/brain/turn-plan-executor";
 
 /** Version tag on every exported Brain sample, so sources produced by different pipelines merge into one dataset. */
 export const BRAIN_SAMPLE_SCHEMA = "astarion.brain-sample.v1";

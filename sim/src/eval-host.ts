@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
-import type { DmModel } from "@astarion/dm-agent";
-import type { DmContextSystemOption } from "@astarion/dm-agent/context";
-import type { Audit, MultiplayerGame } from "@astarion/dm-agent/multiplayer";
-import { createGameServer } from "@astarion/dm-agent/serve";
+import type { DmModel } from "@astarion/brain";
+import type { DmContextSystemOption } from "@astarion/brain/context";
+import type { Audit, MultiplayerGame } from "@astarion/brain/multiplayer";
+import { createGameServer } from "@astarion/brain/serve";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 
 type State = ReturnType<MultiplayerGame["state"]>;

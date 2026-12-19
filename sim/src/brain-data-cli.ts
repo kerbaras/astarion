@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { openai, openaiResponses } from "@astarion/dm-agent/providers";
-import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { openai, openaiResponses } from "@astarion/brain/providers";
+import { EvalBudget } from "@astarion/brain/request-budget";
 import { BRAIN_SAMPLE_SCHEMA, brainPrompt, checkDraft, replanTurn, replayLivePlan, savedTurns } from "./brain-data.js";
 import type { BrainPrompt, DraftCheck } from "./brain-data.js";
 import { comparePlans, judgePlan, planCompareFormat, planJudgeFormat } from "./brain-judge.js";
