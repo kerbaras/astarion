@@ -1,0 +1,955 @@
+{
+  "schemaVersion": 2,
+  "id": "monasterio_ecos",
+  "title": "El Monasterio de los Ecos",
+  "ruleset": {"id": "astarion-d20", "version": "0.3.0"},
+  "language": "es-AR",
+  "toneNotes": [
+    "Monasterio colgado de un acantilado bajo voto de silencio: alguien cambió la reliquia de la casa por una copia de vidrio, los monjes contestan solo con señas y tiza, un peregrino demasiado devoto espera que levante la niebla y un campanario de tres campanas guarda un acertijo; misterio callado con humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Burlas sobre la fe o la vida religiosa de los monjes."],
+  "kit": {
+    "regions": [{"id": "penaeco", "name": "Peñaeco"}],
+    "topologies": [
+      {
+        "id": "lagrima_robada",
+        "entrySceneId": "claustro",
+        "scenes": [
+          {
+            "id": "claustro",
+            "name": "Claustro de los Ecos",
+            "regionId": "penaeco",
+            "x": 0,
+            "y": 0,
+            "question": "¿Quién cambió la Lágrima de Sal por una copia y dónde quedó la verdadera?",
+            "sensoryFrame": "El Claustro de los Ecos es un patio de piedra colgado del acantilado, con arcos gastados por el viento y una niebla que entra entre las columnas. Los monjes cruzan sin decir palabra, con tablillas de cera colgadas del cinto; en el centro, sobre un pedestal, brilla el relicario de la Lágrima de Sal, y junto a la puerta hay una pizarra llena de avisos escritos con tiza. Un peregrino de capa parda reza de rodillas frente al relicario.",
+            "npcIds": ["portera", "novicia", "peregrino"],
+            "features": [
+              {
+                "id": "relicario",
+                "name": "Relicario de la Lágrima",
+                "zone": "cerca",
+                "approach": "cruzar el patio hasta el pedestal del centro",
+                "initialState": "cerrado",
+                "states": ["cerrado", "examinado"],
+                "transitions": [
+                  {
+                    "id": "examinar_lagrima",
+                    "from": "cerrado",
+                    "to": "examinado",
+                    "action": "Mirar la Lágrima de Sal a contraluz a través del cristal del relicario",
+                    "observation": true,
+                    "finding": "Contra la luz, la Lágrima tiene adentro una burbuja de aire chiquita, como el vidrio soplado, y el sello de plomo de la tapa está rayado de nuevo."
+                  }
+                ]
+              },
+              {
+                "id": "pizarra_avisos",
+                "name": "Pizarra de los Avisos",
+                "zone": "cerca",
+                "approach": "ir hasta la puerta del claustro",
+                "initialState": "llena",
+                "states": ["llena", "leida"],
+                "transitions": [
+                  {
+                    "id": "leer_avisos",
+                    "from": "llena",
+                    "to": "leida",
+                    "action": "Leer los avisos de tiza de la pizarra, del más nuevo al más viejo",
+                    "observation": true,
+                    "finding": "El aviso más nuevo, con la letra cuadrada de la portera, dice: «Con niebla no baja el canasto. Toda alforja se revisa antes de bajar». Abajo, con otra tiza, alguien agregó: «Maitines: solo el campanero»."
+                  }
+                ]
+              },
+              {"id": "aljibe_claustro", "name": "Aljibe del Claustro", "zone": "cerca", "approach": "caminar hasta el brocal de piedra del rincón", "initialState": "tapado", "states": ["tapado"]}
+            ],
+            "clocks": [
+              {
+                "id": "partida_peregrino",
+                "name": "El Peregrino se Prepara",
+                "segments": 3,
+                "signal": "El peregrino ata su alforja, mira la niebla por encima del muro y vuelve a rezar, cada vez más apurado.",
+                "onFillComplicationId": "peregrino_pide_canasto"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {"id": "campanilla_oracion", "kind": "cue", "cue": "Un monje cruza el claustro agitando una campanilla de mano: es la hora de la oración callada y todos se arrodillan donde están."},
+              {"id": "niebla_se_afina", "kind": "advance_clock", "clockId": "partida_peregrino", "cue": "La niebla se afina sobre el muro y el peregrino se pone de pie con la alforja al hombro."}
+            ],
+            "checks": [
+              {
+                "id": "examinar_relicario",
+                "target": {"type": "feature", "featureId": "relicario"},
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar el relicario de cerca para ver si la Lágrima es la de siempre",
+                "help": "Le sostengo un farol detrás del cristal",
+                "success": [{"type": "feature", "featureId": "relicario", "transitionId": "examinar_lagrima"}, {"type": "clue", "clueId": "lagrima_falsa", "method": "inspect", "sourceId": "relicario"}],
+                "failure": [{"type": "clock", "clockId": "partida_peregrino", "amount": 1}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "partida_peregrino", "amount": 2}]
+              },
+              {
+                "id": "ganarse_portera",
+                "target": {"type": "npc", "npcId": "portera"},
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Hacerse entender con la portera por señas para que les tenga confianza",
+                "help": "Le dibujo en la tablilla lo que mi compañero dice con las manos",
+                "success": [{"type": "npc", "npcId": "portera", "from": "neutral", "disposition": "helpful"}],
+                "failure": [{"type": "npc", "npcId": "portera", "from": "neutral", "disposition": "guarded"}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "partida_peregrino", "amount": 1}]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "voto_de_silencio",
+                "subject": "Recordar qué permite un voto de silencio",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "facil",
+                "finding": "Un voto de silencio no prohíbe escribir ni hacer señas: un monje puede contestar cualquier cosa con tiza y con las manos, pero hablar en voz alta es una falta que se confiesa ante el prior."
+              }
+            ]
+          },
+          {
+            "id": "escritorio",
+            "name": "Escritorio de los Copistas",
+            "regionId": "penaeco",
+            "x": -1,
+            "y": -1,
+            "question": "¿Qué dejó escrito el peregrino en el libro de huéspedes y quién lo ayudó sin saberlo?",
+            "sensoryFrame": "El Escritorio de los Copistas es una sala larga y fría con pupitres inclinados bajo ventanas angostas. Huele a tinta de agalla y a cera de vela; un monje flaco copia un libro de horas con la nariz pegada al pergamino. En un atril junto a la ventana descansa el libro de huéspedes y, contra la pared, hay un cajón de madera con una cerradura de bronce.",
+            "npcIds": ["copista"],
+            "features": [
+              {
+                "id": "libro_huespedes",
+                "name": "Libro de Huéspedes",
+                "zone": "cerca",
+                "approach": "caminar entre los pupitres hasta el atril de la ventana",
+                "initialState": "cerrado",
+                "states": ["cerrado", "leido"],
+                "transitions": [
+                  {
+                    "id": "leer_libro",
+                    "from": "cerrado",
+                    "to": "leido",
+                    "action": "Buscar en el libro de huéspedes la firma del peregrino y compararla con las de años anteriores",
+                    "observation": true,
+                    "finding": "El peregrino firmó hace cinco días como Teodoro Valdeluz. Doce hojas atrás, hace justo un año, la misma letra inclinada firma como Abel Sarracín, otro peregrino que subió a ver la Lágrima."
+                  }
+                ]
+              },
+              {
+                "id": "cajon_sellos",
+                "name": "Cajón de los Sellos",
+                "zone": "cerca",
+                "approach": "agacharse junto al cajón de la pared",
+                "initialState": "cerrado",
+                "states": ["cerrado", "abierto"],
+                "transitions": [
+                  {
+                    "id": "abrir_cajon",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Abrir el cajón de los sellos de plomo y revisar los moldes",
+                    "observation": true,
+                    "finding": "Los moldes de plomo están en orden, pero entre ellos hay un papel de seda viejo con el contorno del sello del relicario calcado a lápiz."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "ronda_prior",
+                "name": "La Ronda del Prior",
+                "segments": 3,
+                "signal": "Se oyen sandalias en el pasillo: el prior hace su ronda y cada vez está más cerca del escritorio.",
+                "onFillComplicationId": "prior_cierra_escritorio"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {"id": "dedo_en_los_labios", "kind": "cue", "cue": "Un copista viejo levanta la vista del pergamino y se lleva un dedo a los labios, mirando fijo al grupo."},
+              {"id": "pasos_del_prior", "kind": "advance_clock", "clockId": "ronda_prior", "cue": "Una puerta se cierra al fondo del pasillo y los pasos del prior suenan más cerca."}
+            ],
+            "checks": [
+              {
+                "id": "comparar_firmas",
+                "observation": true,
+                "target": {"type": "clue", "clueId": "firma_repetida"},
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Comparar la letra del peregrino con las firmas de años anteriores del libro de huéspedes",
+                "help": "Le paso las hojas mientras busca",
+                "success": [{"type": "clue", "clueId": "firma_repetida", "method": "inspect", "sourceId": "libro_huespedes"}],
+                "failure": [{"type": "clock", "clockId": "ronda_prior", "amount": 1}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "ronda_prior", "amount": 2}]
+              },
+              {
+                "id": "calmar_copista",
+                "target": {"type": "npc", "npcId": "copista"},
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Tranquilizar al copista para que se anime a escribir lo que sabe",
+                "help": "Le acomodo los papelitos y le alcanzo la pluma",
+                "success": [{"type": "npc", "npcId": "copista", "from": "neutral", "disposition": "helpful"}],
+                "failure": [{"type": "npc", "npcId": "copista", "from": "neutral", "disposition": "guarded"}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "ronda_prior", "amount": 1}]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "tinta_de_agalla",
+                "subject": "Recordar cómo envejece la tinta de agalla",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "La tinta de agalla sale grisácea y se oscurece con las semanas: una firma de hace un año está negra como el carbón, una de esta semana todavía tira a gris."
+              }
+            ]
+          },
+          {
+            "id": "campanario",
+            "name": "Campanario de las Tres Voces",
+            "regionId": "penaeco",
+            "x": 1,
+            "y": -1,
+            "question": "¿Qué esconde el campanario y en qué orden hay que tocar las tres campanas?",
+            "sensoryFrame": "Una escalera de caracol termina en una plataforma de tablas abierta al viento, con tres campanas de bronce de distinto tamaño colgadas de una viga negra. Las sogas gastadas bajan hasta el piso, cada paso hace eco sobre el abismo y en el muro de piedra hay una inscripción tallada, medio tapada por el musgo. Un monje viejo, sentado en un banquito, engrasa una polea.",
+            "npcIds": ["campanero"],
+            "features": [
+              {
+                "id": "inscripcion",
+                "name": "Inscripción del Muro",
+                "zone": "cerca",
+                "approach": "cruzar las tablas hasta el muro de piedra",
+                "initialState": "tapada",
+                "states": ["tapada", "leida"],
+                "transitions": [
+                  {
+                    "id": "limpiar_inscripcion",
+                    "from": "tapada",
+                    "to": "leida",
+                    "action": "Raspar el musgo de la inscripción y leerla entera",
+                    "observation": true,
+                    "finding": "La inscripción dice: «Primero llora, después ríe, al final habla la que calla, y la casa devuelve lo que guarda»."
+                  }
+                ]
+              },
+              {
+                "id": "campanas",
+                "name": "Las Tres Campanas",
+                "zone": "cerca",
+                "approach": "pararse debajo de la viga, entre las tres sogas",
+                "initialState": "quietas",
+                "states": ["quietas", "en_orden"],
+                "transitions": [
+                  {
+                    "id": "tocar_en_orden",
+                    "from": "quietas",
+                    "to": "en_orden",
+                    "action": "Tocar las tres campanas en el orden de la inscripción",
+                    "finding": "Cuando se apaga el eco de la tercera campana, una tabla del piso se levanta sola: el contrapeso de la campana mayor destrabó un cajoncito escondido bajo el entablado."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "hora_maitines",
+                "name": "Se Acercan los Maitines",
+                "segments": 3,
+                "signal": "El campanero mira el cielo y cuenta con los dedos: falta poco para los maitines y alguien va a subir a tocar.",
+                "onFillComplicationId": "peregrino_sube_campanario"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {"id": "rafaga_en_bronce", "kind": "cue", "cue": "Una ráfaga hace zumbar las tres campanas a la vez, sin que nadie las toque, y el eco tarda en irse."},
+              {"id": "baja_la_luz", "kind": "advance_clock", "clockId": "hora_maitines", "cue": "La luz se apaga sobre el acantilado y el campanero se levanta del banquito, sacudiéndose las manos."}
+            ],
+            "checks": [
+              {
+                "id": "tocar_las_voces",
+                "target": {"type": "feature", "featureId": "campanas"},
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 13,
+                "reason": "Tocar las tres campanas en el orden justo para que suene la frase de la inscripción",
+                "help": "Tiro de la soga de la grave mientras mi compañero cuenta",
+                "success": [{"type": "feature", "featureId": "campanas", "transitionId": "tocar_en_orden"}, {"type": "clue", "clueId": "reliquia_escondida", "method": "inspect", "sourceId": "campanas"}],
+                "failure": [{"type": "clock", "clockId": "hora_maitines", "amount": 1}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "hora_maitines", "amount": 2}]
+              },
+              {
+                "id": "ganarse_campanero",
+                "target": {"type": "npc", "npcId": "campanero"},
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Ganarse al campanero ayudándolo con las poleas y las sogas",
+                "help": "Le sostengo la polea mientras la engrasa",
+                "success": [{"type": "npc", "npcId": "campanero", "from": "neutral", "disposition": "helpful"}],
+                "failure": [{"type": "npc", "npcId": "campanero", "from": "neutral", "disposition": "guarded"}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "hora_maitines", "amount": 1}]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "bronce_de_campana",
+                "subject": "Recordar por qué se raja una campana de bronce",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Una campana se raja cuando el badajo la golpea en frío y siempre en el mismo punto: por eso los campaneros viejos usan mazos forrados de cuero y giran la campana un poco cada año."
+              }
+            ]
+          },
+          {
+            "id": "celda_prior",
+            "name": "Celda del Prior",
+            "regionId": "penaeco",
+            "x": 0,
+            "y": -2,
+            "question": "¿Les va a creer el prior antes de que el peregrino se vaya?",
+            "sensoryFrame": "La Celda del Prior es un cuarto encalado con un catre, un reclinatorio y una ventana angosta que da al vacío. Sobre la mesa hay una tablilla de cera y un tintero; en un estante se apilan las crónicas del monasterio. El prior, flaco y de barba blanca, escribe sin levantar la vista y señala el banco con la pluma para que se sienten. Del cinto le cuelga una llave de hierro.",
+            "npcIds": ["prior"],
+            "features": [
+              {
+                "id": "ventana_celda",
+                "name": "Ventana del Vacío",
+                "zone": "cerca",
+                "approach": "acercarse a la ventana angosta",
+                "initialState": "cerrada",
+                "states": ["cerrada", "abierta"],
+                "transitions": [
+                  {
+                    "id": "abrir_ventana",
+                    "from": "cerrada",
+                    "to": "abierta",
+                    "action": "Abrir el postigo de la ventana y mirar hacia el pie del acantilado",
+                    "observation": true,
+                    "finding": "Abajo, entre jirones de niebla, se ve la caleta: hay un bote amarrado a una piedra, con un farol tapado, en un día en que ningún pescador sale al mar."
+                  }
+                ]
+              },
+              {
+                "id": "estante_cronicas",
+                "name": "Estante de las Crónicas",
+                "zone": "cerca",
+                "approach": "ir hasta el estante del rincón",
+                "initialState": "ordenado",
+                "states": ["ordenado", "revisado"],
+                "transitions": [
+                  {
+                    "id": "buscar_cronica",
+                    "from": "ordenado",
+                    "to": "revisado",
+                    "action": "Buscar en las crónicas la descripción de la Lágrima de Sal",
+                    "observation": true,
+                    "finding": "La crónica de la fundación cuenta que la Lágrima verdadera tiene adentro una veta rojiza, como un hilo de óxido, que ningún vidriero pudo imitar."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "paciencia_prior",
+                "name": "La Paciencia del Prior",
+                "segments": 3,
+                "signal": "El prior golpea la tablilla con la punta de la pluma, cada vez más seco.",
+                "onFillComplicationId": "prior_los_echa"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {"id": "vela_que_chisporrotea", "kind": "cue", "cue": "La vela de la mesa chisporrotea y el prior la despabila con dos dedos, sin dejar de mirar al grupo."},
+              {"id": "tablilla_borrada", "kind": "advance_clock", "clockId": "paciencia_prior", "cue": "El prior borra la tablilla de un golpe con la palma y escribe una sola palabra: «Pruebas»."}
+            ],
+            "checks": [
+              {
+                "id": "convencer_prior",
+                "target": {"type": "npc", "npcId": "prior"},
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer al prior por escrito de que la Lágrima del claustro no es la verdadera",
+                "help": "Le escribo en la tablilla lo que mi compañero va diciendo",
+                "success": [{"type": "npc", "npcId": "prior", "from": "neutral", "disposition": "helpful"}],
+                "failure": [{"type": "npc", "npcId": "prior", "from": "neutral", "disposition": "guarded"}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "paciencia_prior", "amount": 1}]
+              },
+              {
+                "id": "buscar_en_cronicas",
+                "observation": true,
+                "target": {"type": "clue", "clueId": "veta_rojiza"},
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 11,
+                "reason": "Encontrar en las crónicas cómo se reconoce la Lágrima verdadera",
+                "help": "Le bajo los tomos del estante de a uno",
+                "success": [{"type": "clue", "clueId": "veta_rojiza", "method": "inspect", "sourceId": "estante_cronicas"}],
+                "failure": [{"type": "clock", "clockId": "paciencia_prior", "amount": 1}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "paciencia_prior", "amount": 2}]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "hospitalidad_monastica",
+                "subject": "Recordar qué puede hacer un prior con un huésped sospechoso",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "Dentro de los muros manda el prior: puede retener a un huésped hasta el alba, pero entregarlo a la gente del valle rompe la hospitalidad de la casa, y eso no lo hace sin una prueba que se pueda tocar."
+              }
+            ]
+          },
+          {
+            "id": "torno_canasto",
+            "name": "Torno del Canasto",
+            "regionId": "penaeco",
+            "x": 0,
+            "y": 1,
+            "question": "¿Quién espera abajo y para quién está listo el canasto?",
+            "sensoryFrame": "En la punta del acantilado, una plataforma de tablas sostiene el torno de madera que sube y baja el canasto de red, la única forma de entrar o salir del monasterio. La soga se pierde en la niebla, el viento sacude el canasto vacío y un hermano lego de brazos gruesos masca una pipa apagada junto a la manivela.",
+            "npcIds": ["canastero"],
+            "features": [
+              {
+                "id": "torno",
+                "name": "Torno del Canasto",
+                "zone": "cerca",
+                "approach": "cruzar la plataforma hasta la manivela",
+                "initialState": "suelto",
+                "states": ["suelto", "trabado"],
+                "transitions": [{"id": "trabar_torno", "from": "suelto", "to": "trabado", "action": "Trabar la manivela del torno con una cuña para que el canasto no baje"}]
+              },
+              {
+                "id": "soga_canasto",
+                "name": "Soga del Canasto",
+                "zone": "cerca",
+                "approach": "asomarse al borde, donde la soga sale del torno",
+                "initialState": "enrollada",
+                "states": ["enrollada", "revisada"],
+                "transitions": [
+                  {
+                    "id": "revisar_soga",
+                    "from": "enrollada",
+                    "to": "revisada",
+                    "action": "Revisar la soga del canasto palmo a palmo",
+                    "observation": true,
+                    "finding": "En la soga hay un nudo nuevo, prolijo, de marinero, justo debajo del canasto: sirve para colgar una alforja que no se vea desde la plataforma."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "niebla_levanta",
+                "name": "La Niebla Levanta",
+                "segments": 3,
+                "signal": "La niebla se abre por momentos y abajo ya se ve el mar, gris y quieto.",
+                "onFillComplicationId": "canasto_listo"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {"id": "gaviota_en_el_torno", "kind": "cue", "cue": "Una gaviota se posa en el torno y grita; el acantilado le devuelve tres gritos más."},
+              {"id": "viento_del_mar", "kind": "advance_clock", "clockId": "niebla_levanta", "cue": "El viento cambia y se lleva un jirón grande de niebla hacia el mar."}
+            ],
+            "checks": [
+              {
+                "id": "trabar_canasto",
+                "target": {"type": "feature", "featureId": "torno"},
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Clavar una cuña en el engranaje del torno para que nadie pueda bajar el canasto",
+                "help": "Empujo la manivela al revés mientras clava la cuña",
+                "success": [{"type": "feature", "featureId": "torno", "transitionId": "trabar_torno"}],
+                "failure": [{"type": "clock", "clockId": "niebla_levanta", "amount": 1}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "niebla_levanta", "amount": 2}]
+              },
+              {
+                "id": "sonsacar_canastero",
+                "target": {"type": "clue", "clueId": "bote_en_caleta"},
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Sacarle al canastero a quién está esperando el bote de la caleta",
+                "help": "Le convido tabaco para la pipa mientras habla",
+                "success": [{"type": "clue", "clueId": "bote_en_caleta", "method": "ask", "sourceId": "canastero"}],
+                "failure": [{"type": "npc", "npcId": "canastero", "from": "neutral", "disposition": "guarded"}],
+                "natural20": [],
+                "natural1": [{"type": "clock", "clockId": "niebla_levanta", "amount": 1}]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "canastos_de_acantilado",
+                "subject": "Recordar cómo funcionan los canastos de acantilado",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "Un canasto de red baja con un solo hombre en el torno, pero para subir hacen falta dos: por eso el canastero siempre sabe quién se va y quién llega."
+              }
+            ]
+          },
+          {
+            "id": "lagrima_restituida",
+            "name": "La Lágrima en su Altar",
+            "regionId": "penaeco",
+            "x": 1,
+            "y": 1,
+            "terminal": true,
+            "question": "¿Qué le cuentan al monasterio cuando la Lágrima verdadera vuelve al relicario?",
+            "sensoryFrame": "Al alba, todos los monjes se juntan en el claustro sin decir palabra. El prior pone la Lágrima de Sal verdadera en el relicario, la veta rojiza le brilla adentro con la primera luz, y desde el campanario suenan las tres campanas en el orden de la inscripción.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {"id": "ir_escritorio", "from": "claustro", "to": "escritorio", "method": "travel", "requires": []},
+          {"id": "volver_del_escritorio", "from": "escritorio", "to": "claustro", "method": "travel", "requires": []},
+          {
+            "id": "subir_campanario",
+            "from": "claustro",
+            "to": "campanario",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Suben la escalera de caracol, escalón por escalón, con el viento silbando por las troneras y el eco de sus propios pasos persiguiéndolos."
+          },
+          {"id": "bajar_campanario", "from": "campanario", "to": "claustro", "method": "travel", "requires": []},
+          {"id": "ir_celda", "from": "claustro", "to": "celda_prior", "method": "travel", "requires": []},
+          {"id": "salir_celda", "from": "celda_prior", "to": "claustro", "method": "travel", "requires": []},
+          {
+            "id": "pasillo_copistas",
+            "from": "escritorio",
+            "to": "celda_prior",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Siguen el pasillo de los copistas, entre puertas cerradas y monjes que se pegan a la pared para dejarlos pasar."
+          },
+          {"id": "ir_torno", "from": "claustro", "to": "torno_canasto", "method": "travel", "requires": []},
+          {"id": "volver_del_torno", "from": "torno_canasto", "to": "claustro", "method": "travel", "requires": []},
+          {"id": "vencer_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "combat", "npcId": "peregrino", "requires": []},
+          {"id": "trato_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "social", "npcId": "peregrino", "offerId": "devolver_y_bajar", "requires": []},
+          {"id": "rescatar_lagrima", "from": "campanario", "to": "lagrima_restituida", "method": "investigation", "clueId": "reliquia_escondida", "requires": []}
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "portera",
+        "name": "Sor Remedios",
+        "archetype": "Hermana portera del monasterio, severa y atenta",
+        "want": "Que nadie salga del monasterio con algo que no trajo.",
+        "fear": "Haber dejado entrar al ladrón con sus propias manos.",
+        "boundary": "No rompe el voto de silencio: contesta solo por señas o con tiza, aunque se le caiga el techo encima.",
+        "voice": "No habla: escribe con tiza en una pizarrita, letra grande y cuadrada, y subraya dos veces lo importante.",
+        "answers": [
+          {"id": "sobre_monasterio", "topic": "El monasterio o el voto de silencio", "line": "Acá se habla con Dios, no con la boca. Pregunten despacio, que yo contesto con tiza."},
+          {
+            "id": "sobre_lagrima",
+            "topic": "La Lágrima de Sal o el relicario",
+            "line": "La Lágrima la trajo el fundador hace trescientos años. No se toca, no se saca, no se vende. Está en el relicario, como siempre."
+          },
+          {"id": "sobre_canasto", "topic": "El canasto o cómo salir del monasterio", "line": "Con niebla, el canasto no baja. Y antes de bajar, yo reviso cada alforja. Siempre. Sin excepción."},
+          {"id": "sobre_peregrino", "topic": "El peregrino de capa parda", "line": "Llegó hace cinco días. Reza mucho, come poco y todas las mañanas pregunta si ya levantó la niebla."}
+        ],
+        "offers": [
+          {
+            "id": "revisar_alforja",
+            "terms": "Les revisa la alforja al peregrino delante de todos si le muestran algo que pruebe que la Lágrima del relicario es falsa.",
+            "cost": "Mostrarle a Sor Remedios una prueba de que cambiaron la Lágrima."
+          }
+        ]
+      },
+      {
+        "id": "novicia",
+        "name": "Paloma",
+        "archetype": "Novicia joven, curiosa y charlatana",
+        "want": "Tomar los votos en primavera aunque le cueste horrores callarse.",
+        "fear": "Que la manden de vuelta al valle por hablar de más.",
+        "boundary": "No acusa a nadie de algo que no vio con sus propios ojos.",
+        "voice": "Susurra rapidísimo, mirando para todos lados, y se tapa la boca cada vez que se da cuenta de que habló fuerte.",
+        "answers": [
+          {
+            "id": "sobre_novicia",
+            "topic": "Por qué ella habla si los demás no",
+            "line": "Yo todavía no tomé los votos, así que puedo hablar. Bajito, eso sí, que Sor Remedios me mira con cara de tiza."
+          },
+          {
+            "id": "sobre_noche",
+            "topic": "Qué pasó anoche o si vio algo raro",
+            "line": "Anoche no podía dormir y desde mi ventana vi un farol subiendo por la escalera del campanario. Era tardísimo, mucho después de completas."
+          },
+          {
+            "id": "sobre_campanero",
+            "topic": "El campanero o las campanas",
+            "line": "El hermano Fermín no oye bien de un oído, pero se sabe el tono de cada campana de memoria. Si alguien las toca mal, se da cuenta desde la cocina."
+          }
+        ],
+        "offers": [
+          {
+            "id": "atajo_de_la_cocina",
+            "terms": "Los lleva por la escalera de la cocina hasta el campanario sin pasar por el claustro.",
+            "cost": "No contarle a la portera que Paloma anduvo hablando con forasteros."
+          }
+        ]
+      },
+      {
+        "id": "copista",
+        "name": "Hermano Celestino",
+        "archetype": "Monje copista, minucioso y asustadizo",
+        "want": "Terminar de copiar el libro de horas antes de que llegue el invierno.",
+        "fear": "Que se sepa que le hizo un favor a quien no debía.",
+        "boundary": "No acusa a un huésped por escrito sin tener una prueba delante.",
+        "voice": "Escribe en papelitos con letra diminuta y perfecta, los dobla en cuatro antes de pasarlos y se seca las manos en el hábito.",
+        "answers": [
+          {"id": "sobre_escritorio", "topic": "El escritorio o su trabajo", "line": "Copio el libro de horas, hoja por hoja. Llevo tres años. Me faltan cuarenta hojas y el invierno."},
+          {"id": "sobre_libro", "topic": "El libro de huéspedes", "line": "Todo el que sube en el canasto firma el libro: nombre, pueblo y fecha. Lo cuido yo, en el atril de la ventana."},
+          {"id": "sobre_sellos", "topic": "Los sellos de plomo o el cajón", "line": "Los sellos de plomo cierran el relicario y las cartas del prior. Los moldes se guardan en ese cajón, con llave."}
+        ],
+        "offers": []
+      },
+      {
+        "id": "campanero",
+        "name": "Hermano Fermín",
+        "archetype": "Campanero viejo, de manos gruesas y oído fino",
+        "want": "Que las campanas suenen a horario y afinadas, como hace cuarenta años.",
+        "fear": "Que alguien golpee mal la campana mayor y se raje el bronce.",
+        "boundary": "No deja que nadie toque las campanas sin saber el orden.",
+        "voice": "Contesta con señas amplias y lentas; cuando las manos no le alcanzan, golpea el bronce con un nudillo para que el tono diga el resto.",
+        "answers": [
+          {"id": "sobre_campanas", "topic": "Las tres campanas", "line": "Tres campanas, tres voces. Mal tocadas, gritan. Bien tocadas, rezan."},
+          {"id": "sobre_maitines", "topic": "Los maitines o quién sube a tocar", "line": "Antes del alba, maitines. Subo yo solo, como hace cuarenta años. A esa hora no sube nadie más."},
+          {"id": "sobre_la_soga", "topic": "Si alguien subió al campanario", "line": "Esta mañana la soga de la grave estaba atada con otro nudo. Yo no ato así. Alguien subió de noche."},
+          {"id": "promesa_mazo", "topic": "Su mazo forrado de cuero", "line": "Les presto mi mazo forrado cuando hayan leído la piedra del muro. Con el mazo, el bronce no se raja."}
+        ],
+        "offers": []
+      },
+      {
+        "id": "prior",
+        "name": "Prior Abundio",
+        "archetype": "Prior del monasterio, anciano y de pocas señas",
+        "want": "Que la Lágrima vuelva al relicario sin que el valle se entere de la vergüenza.",
+        "fear": "Ser el prior que perdió lo que trescientos años de monjes cuidaron.",
+        "boundary": "No acusa ni retiene a un huésped sin una prueba que pueda tocar con la mano.",
+        "voice": "Escribe frases cortísimas en una tablilla de cera y la gira hacia el grupo; cuando se enoja, borra todo de un golpe con la palma.",
+        "answers": [
+          {"id": "sobre_prior", "topic": "Quién es o qué hace en el monasterio", "line": "Treinta años de prior. Pocas palabras. Con cera, menos todavía."},
+          {"id": "sobre_lagrima_prior", "topic": "La Lágrima de Sal", "line": "La Lágrima no es una piedra: es la promesa del fundador. Mientras esté acá, esta casa no se cae al mar."},
+          {"id": "sobre_huespedes", "topic": "Los huéspedes o el peregrino", "line": "El que sube, es huésped, y el huésped es sagrado. Para echarlo necesito pruebas, no sospechas."},
+          {"id": "promesa_llave", "topic": "La llave del relicario", "line": "Les prometo la llave del relicario si me traen una prueba de que la Lágrima es falsa."}
+        ],
+        "offers": [
+          {
+            "id": "trabar_hasta_el_alba",
+            "terms": "Ordena que el canasto no baje hasta el alba si le prueban que el peregrino mintió en el libro de huéspedes.",
+            "cost": "Traerle al prior una prueba escrita contra el peregrino."
+          }
+        ]
+      },
+      {
+        "id": "peregrino",
+        "name": "Teodoro Valdeluz",
+        "archetype": "Peregrino de capa parda, muy devoto y amable",
+        "want": "Bajar del monasterio con la Lágrima verdadera antes de que alguien note el cambio.",
+        "fear": "Que la portera le revise la alforja delante del canasto.",
+        "boundary": "No levanta la mano contra un monje: si lo rodean los hábitos, se rinde antes que pelear con ellos.",
+        "voice": "Habla bajito y meloso, empieza citas piadosas que nunca termina y se persigna cada vez que le hacen una pregunta incómoda.",
+        "answers": [
+          {"id": "sobre_peregrinaje", "topic": "De dónde viene o por qué peregrina", "line": "Vengo del valle de abajo, hermanos. Prometí ver la Lágrima antes de morirme, y el cielo me dio el gusto."},
+          {"id": "sobre_niebla", "topic": "La niebla o cuándo se va", "line": "Apenas levante la niebla me bajo en el canasto. No quiero ser una carga para esta santa casa."},
+          {"id": "sobre_alforja", "topic": "Su alforja o qué lleva", "line": "¿Mi alforja? Pan duro, un rosario y una muda de ropa. Miren, si quieren: no tengo nada que esconder."}
+        ],
+        "offers": [
+          {
+            "id": "devolver_y_bajar",
+            "terms": "Les dice dónde está la Lágrima verdadera si lo dejan bajar en el canasto antes del alba sin avisarle a nadie del valle.",
+            "cost": "Dejar que Teodoro baje libre por el canasto y callarse su nombre.",
+            "seal": "Teodoro dibuja con la punta del cayado, en el polvo del patio, el piso del campanario y marca una sola tabla.",
+            "sealAction": "Teodoro marca en el polvo dónde escondió la Lágrima verdadera."
+          }
+        ]
+      },
+      {
+        "id": "canastero",
+        "name": "Jacinto Olmedo",
+        "archetype": "Hermano lego que maneja el torno del canasto",
+        "want": "Juntar plata suficiente para irse del monasterio y casarse en el valle.",
+        "fear": "Que el prior se entere de lo que cobró por mirar para otro lado.",
+        "boundary": "No suelta el canasto con alguien adentro si la soga no aguanta.",
+        "voice": "Habla fuerte y llano, como quien no hizo voto de nada, y masca la boquilla de una pipa apagada entre frase y frase.",
+        "answers": [
+          {"id": "sobre_torno", "topic": "El torno o el canasto", "line": "El canasto baja con uno solo en el torno; para subir hacen falta dos. Así de simple y así de pesado."},
+          {"id": "sobre_niebla_canastero", "topic": "La niebla o cuándo baja el canasto", "line": "Con niebla no bajo a nadie. Cuando levanta, bajo al que mande la portera. Y a nadie más, ¿eh?"},
+          {"id": "sobre_votos_lego", "topic": "Por qué habla si es del monasterio", "line": "Yo soy lego, no hice voto de silencio. Alguien tiene que gritarle al de abajo cuándo tirar de la soga."}
+        ],
+        "offers": [
+          {
+            "id": "callar_lo_cobrado",
+            "terms": "Les cuenta para quién está el bote de la caleta si no le dicen al prior lo que le pagaron.",
+            "cost": "Guardarle a Jacinto el secreto de la plata ante el prior."
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "lagrima_falsa",
+        "fact": "La Lágrima del relicario es vidrio soplado: tiene adentro una burbuja de aire, le falta la veta rojiza de la verdadera y el sello de plomo de la tapa fue abierto y vuelto a cerrar.",
+        "discoveries": [
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "claustro",
+            "method": "inspect",
+            "featureId": "relicario",
+            "stakes": "Si se demoran con el relicario, la portera los ve tocando lo intocable y el peregrino se pone nervioso."
+          }
+        ]
+      },
+      {
+        "id": "firma_repetida",
+        "fact": "El peregrino firmó el libro de huéspedes como Teodoro Valdeluz, pero hace un año la misma letra firmó como Abel Sarracín, otro peregrino que vino a ver la Lágrima.",
+        "discoveries": [
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "escritorio",
+            "method": "inspect",
+            "featureId": "libro_huespedes",
+            "stakes": "Si tardan en encontrar la firma, el prior los sorprende hojeando el libro."
+          }
+        ]
+      },
+      {
+        "id": "sello_copiado",
+        "fact": "Hace un año, el hombre que hoy firma como Teodoro le pidió al copista un calco del sello de plomo del relicario, con la excusa de hacer estampitas.",
+        "discoveries": [
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "escritorio",
+            "method": "ask",
+            "npcId": "copista",
+            "answer": "Esa letra es la del hombre que el año pasado me pidió calcar el sello de plomo del relicario, para unas estampitas. Le hice el calco. Que Dios me perdone.",
+            "gate": {"featureId": "libro_huespedes", "state": "leido", "refusal": "No acuso a un huésped de palabra. Lean ustedes el libro de huéspedes y después pregunten."}
+          }
+        ]
+      },
+      {
+        "id": "orden_de_las_voces",
+        "fact": "Las tres campanas se llaman la que llora, que es la grave; la que ríe, que es la chica; y la que calla, que es la mediana: ese es el orden de la inscripción.",
+        "discoveries": [
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "campanario",
+            "method": "ask",
+            "npcId": "campanero",
+            "answer": "La que llora es la grave, la del rincón. La que ríe, la chiquita. La que calla es la del medio: casi no suena, hay que darle con ganas.",
+            "gate": {"featureId": "inscripcion", "state": "leida", "refusal": "El orden no lo digo yo: lo dice la piedra. Lean la inscripción del muro y vuelvan."}
+          }
+        ]
+      },
+      {
+        "id": "reliquia_escondida",
+        "fact": "La Lágrima verdadera está en un cajoncito escondido bajo el entablado del campanario, que solo se destraba cuando las tres campanas suenan en el orden de la inscripción.",
+        "discoveries": [
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "campanario",
+            "method": "inspect",
+            "featureId": "campanas",
+            "stakes": "Si tocan mal las campanas, el bronce desafina y todo el monasterio se entera de que alguien anda en el campanario."
+          }
+        ]
+      },
+      {
+        "id": "bote_en_caleta",
+        "fact": "Un bote espera amarrado en la caleta, al pie del acantilado: lo pagó el peregrino para que lo recoja apenas baje en el canasto.",
+        "discoveries": [
+          {"topologyId": "lagrima_robada", "sceneId": "torno_canasto", "method": "ask", "npcId": "canastero", "stakes": "Si lo aprietan de más, Jacinto se ofende y deja de hablar."},
+          {"topologyId": "lagrima_robada", "sceneId": "celda_prior", "method": "inspect", "featureId": "ventana_celda"}
+        ]
+      },
+      {
+        "id": "veta_rojiza",
+        "fact": "La Lágrima verdadera tiene adentro una veta rojiza, como un hilo de óxido, que ninguna copia pudo imitar.",
+        "discoveries": [
+          {"topologyId": "lagrima_robada", "sceneId": "celda_prior", "method": "inspect", "featureId": "estante_cronicas"},
+          {
+            "topologyId": "lagrima_robada",
+            "sceneId": "celda_prior",
+            "method": "ask",
+            "npcId": "prior",
+            "answer": "La verdadera tiene una veta rojiza adentro, como un hilito de óxido. Ninguna copia la tiene."
+          }
+        ]
+      },
+      {
+        "id": "llave_relicario",
+        "fact": "La llave del relicario es de hierro negro, larga como una mano, y el prior la lleva colgada del cinto.",
+        "prop": {"name": "Llave del relicario", "holderNpcId": "prior", "releases": [{"topologyId": "lagrima_robada", "sceneId": "celda_prior"}]},
+        "discoveries": [{"topologyId": "lagrima_robada", "sceneId": "celda_prior", "method": "ask", "npcId": "prior"}]
+      },
+      {
+        "id": "mazo_forrado",
+        "fact": "El mazo del campanero es de madera de olivo forrada en cuero de oveja, para golpear el bronce sin rajarlo.",
+        "prop": {"name": "Mazo forrado del campanero", "holderNpcId": "campanero", "releases": [{"topologyId": "lagrima_robada", "sceneId": "campanario"}]},
+        "discoveries": [{"topologyId": "lagrima_robada", "sceneId": "campanario", "method": "ask", "npcId": "campanero"}]
+      },
+      {
+        "id": "bolsa_de_plata",
+        "fact": "La bolsa de Jacinto tiene doce monedas de plata del valle y está cerrada con un cordón trenzado igual al que cuelga del cayado del peregrino.",
+        "prop": {"name": "Bolsa de cuero del canastero", "holderNpcId": "canastero", "releases": [{"topologyId": "lagrima_robada", "sceneId": "torno_canasto"}], "openable": true},
+        "discoveries": [{"topologyId": "lagrima_robada", "sceneId": "torno_canasto", "method": "ask", "npcId": "canastero"}]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "devolver_la_lagrima",
+        "topologyId": "lagrima_robada",
+        "goal": "Devolver la Lágrima de Sal verdadera al relicario antes de que el peregrino baje del monasterio.",
+        "routeIds": ["vencer_peregrino", "trato_peregrino", "rescatar_lagrima"]
+      }
+    ],
+    "complications": [
+      {
+        "id": "peregrino_pide_canasto",
+        "topologyId": "lagrima_robada",
+        "sceneId": "claustro",
+        "cue": "La niebla se abre sobre el muro y el peregrino le escribe a la portera en su tablilla, con letra temblorosa: «Ya puedo bajar. Que preparen el canasto»."
+      },
+      {
+        "id": "prior_cierra_escritorio",
+        "topologyId": "lagrima_robada",
+        "sceneId": "escritorio",
+        "cue": "El prior entra al escritorio y, sin una palabra, señala la puerta: a esta hora los huéspedes no tienen nada que hacer entre los libros."
+      },
+      {
+        "id": "peregrino_sube_campanario",
+        "topologyId": "lagrima_robada",
+        "sceneId": "campanario",
+        "cue": "El peregrino aparece en lo alto de la escalera de caracol, se ofrece a ayudar con los maitines y no le saca los ojos de encima al entablado."
+      },
+      {
+        "id": "prior_los_echa",
+        "topologyId": "lagrima_robada",
+        "sceneId": "celda_prior",
+        "cue": "El prior se pone de pie, abre la puerta de la celda y señala el pasillo: la audiencia terminó hasta después de maitines."
+      },
+      {
+        "id": "canasto_listo",
+        "topologyId": "lagrima_robada",
+        "sceneId": "torno_canasto",
+        "cue": "La niebla se levanta del todo: Jacinto suelta el freno del torno y el canasto queda colgando en el borde, listo para el primero que quiera irse."
+      }
+    ],
+    "twists": [
+      {
+        "id": "el_peregrino_volvio",
+        "topologyId": "lagrima_robada",
+        "clueId": "firma_repetida",
+        "description": "Teodoro Valdeluz no es un peregrino: es el mismo hombre que hace un año subió como Abel Sarracín, se llevó un calco del sello del relicario y volvió con una copia de vidrio para hacer el cambio."
+      },
+      {
+        "id": "plata_del_canastero",
+        "topologyId": "lagrima_robada",
+        "clueId": "bolsa_de_plata",
+        "description": "Jacinto cobró doce monedas de plata por bajar al peregrino sin que la portera le revise la alforja: no sabe qué lleva, y prefiere no saberlo."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "peregrino_acorralado",
+        "npcId": "peregrino",
+        "motive": "Escaparse por el canasto con la Lágrima o, por lo menos, con su libertad.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {"count": 1, "sides": 6},
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 40,
+          "agi": 3,
+          "traits": ["Pelea con el cayado y siempre busca la salida hacia el torno.", "Nunca levanta la mano contra un monje."],
+          "telegraphedSpecial": "Teodoro levanta el cayado con las dos manos y apunta a las piernas del que tiene más cerca."
+        },
+        "tactics": [
+          {
+            "cue": "Teodoro grita «¡Socorro, hermanos, me quieren robar!» hacia los arcos del claustro.",
+            "tactic": "Pone a los monjes en contra del grupo y gana tiempo para irse.",
+            "effect": {"kind": "advance_clock", "clockId": "partida_peregrino"}
+          },
+          {"cue": "Teodoro barre el piso con el cayado a la altura de los tobillos.", "tactic": "Aleja al héroe más cercano para abrirse paso hacia la salida.", "effect": {"kind": "push"}}
+        ]
+      },
+      {
+        "id": "canastero_en_el_torno",
+        "npcId": "canastero",
+        "motive": "Que nadie se entere de la plata que cobró y que el canasto baje igual.",
+        "stats": {
+          "rank": "D",
+          "hp": 18,
+          "def": 11,
+          "attackBonus": 3,
+          "damageDice": {"count": 1, "sides": 6},
+          "damageBonus": 2,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 35,
+          "agi": 1,
+          "traits": ["Fuerte como un buey: pelea a empujones, no a golpes.", "Jamás suelta la soga del canasto."],
+          "telegraphedSpecial": null
+        },
+        "tactics": [
+          {"cue": "Jacinto revolea un rollo de soga y lo tira sobre el héroe más cercano.", "tactic": "Enreda al que viene a trabar el torno.", "effect": {"kind": "entangle"}},
+          {
+            "cue": "Jacinto patea el freno del torno y el canasto empieza a crujir.",
+            "tactic": "Apura la bajada del canasto mientras el grupo pelea.",
+            "effect": {"kind": "advance_clock", "clockId": "niebla_levanta"}
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "piedra_y_niebla",
+        "regionId": "penaeco",
+        "details": [
+          "Niebla que entra entre las columnas y se deshace en los dedos.",
+          "El eco de cada paso, devuelto tres veces por el acantilado.",
+          "Tablillas de cera y tizas gastadas colgando del cinto de los monjes.",
+          "Gaviotas que gritan en el vacío, muy abajo."
+        ]
+      },
+      {
+        "id": "rezo_callado",
+        "regionId": "penaeco",
+        "details": [
+          "Olor a cera de vela y a tinta de agalla.",
+          "Sandalias que rozan la piedra sin apuro.",
+          "Un dedo sobre los labios cada vez que alguien levanta la voz.",
+          "El zumbido grave de una campana que nadie tocó."
+        ]
+      }
+    ]
+  }
+}
