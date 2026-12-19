@@ -20,6 +20,7 @@ def main() -> None:
     def turns(episode: str) -> list[dict]:
         return json.loads((args.crd3 / f"{episode}.json").read_text())["TURNS"]
 
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w") as out:
         for path in args.cases:
             for line in path.read_text().splitlines():
