@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 2,
+  "id": "astillero_quemado",
+  "title": "El Astillero Quemado",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Astillero de ribera la víspera de una botadura: un casco a medio hacer chamuscado por un incendio, un perito de la aseguradora que hace preguntas, una maestra del gremio que necesita el barco a flote con la marea de mañana y un polizón chico que vio todo; intriga de sospechosos con apuro de marea y humor de taller.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones crudas de quemaduras o de heridos por el fuego."],
+  "kit": {
+    "regions": [{ "id": "ensenada_chica", "name": "Ensenada Chica" }],
+    "topologies": [{
+      "id": "incendio_de_la_garza",
+      "entrySceneId": "grada_quemada",
+      "scenes": [
+        {
+          "id": "grada_quemada", "name": "Grada del Casco Quemado", "regionId": "ensenada_chica", "x": 0, "y": 0,
+          "question": "¿Quién prendió fuego el casco y cómo llega a flote con la marea de mañana?",
+          "sensoryFrame": "La Grada del Casco Quemado huele a madera mojada y a brea caliente. Sobre la rampa de troncos descansa un casco a medio hacer, con la proa negra de hollín y las cuadernas al aire como costillas. Una maestra de delantal de cuero da órdenes a los gritos, un calafate de manos negras acarrea baldes de agua sin que nadie se los pida, y al pie de la rampa las cuñas de botadura siguen clavadas entre los troncos.",
+          "npcIds": ["maestra", "calafate"],
+          "features": [
+            { "id": "proa_quemada", "name": "Proa Quemada", "zone": "cerca", "approach": "subir por el andamio hasta la proa chamuscada", "initialState": "sin_revisar", "states": ["sin_revisar", "revisada"],
+              "transitions": [{ "id": "revisar_proa", "from": "sin_revisar", "to": "revisada", "action": "Meterse en la proa y revisar el hollín entre las cuadernas", "observation": true,
+                "finding": "Entre las cuadernas de la proa quedan restos de trapos que huelen a aceite de linaza, amontonados donde nunca se cuelgan faroles." }] },
+            { "id": "bomba_agua", "name": "Bomba de Agua", "zone": "cerca", "approach": "ir hasta la bomba de mano junto a la rampa", "initialState": "quieta", "states": ["quieta", "bombeando"],
+              "transitions": [{ "id": "bombear_agua", "from": "quieta", "to": "bombeando", "action": "Darle a la palanca de la bomba y mojar las maderas que todavía humean" }] },
+            { "id": "cunas_grada", "name": "Cuñas de Botadura", "zone": "lejos", "approach": "bajar por la rampa de troncos hasta el agua", "passageTo": "marea_botadura", "initialState": "clavadas", "states": ["clavadas", "flojas"],
+              "transitions": [{ "id": "aflojar_cunas", "from": "clavadas", "to": "flojas", "action": "Aflojar a mazazos las cuñas que sostienen el casco en la rampa" }] },
+            { "id": "fragua_grada", "name": "Fragua del Astillero", "zone": "lejos", "approach": "cruzar el patio hasta la fragua apagada", "initialState": "fria", "states": ["fria"] }
+          ],
+          "clocks": [{ "id": "rescoldo_casco", "name": "El Rescoldo del Casco", "segments": 3, "signal": "Un hilo de humo sale otra vez de entre las tablas de la proa y la maestra grita que traigan agua.", "onFillComplicationId": "rebrote_proa" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "marea_subiendo", "kind": "cue", "cue": "El agua de la ensenada lame un tronco más de la rampa: la marea de mañana no va a esperar a nadie." },
+            { "id": "viento_de_tierra", "kind": "advance_clock", "clockId": "rescoldo_casco", "cue": "Sopla viento de tierra y las brasas escondidas en la proa se avivan con un crujido." }
+          ],
+          "checks": [
+            { "id": "rastrear_foco", "observation": true, "target": { "type": "clue", "clueId": "foco_en_la_proa" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Seguir las marcas del fuego en la madera hasta el lugar donde empezó", "help": "Le alumbro las cuadernas con un farol mientras rasca el hollín",
+              "success": [{ "type": "clue", "clueId": "foco_en_la_proa", "method": "inspect", "sourceId": "proa_quemada" }],
+              "failure": [{ "type": "clock", "clockId": "rescoldo_casco", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "rescoldo_casco", "amount": 2 }] },
+            { "id": "ganarse_maestra", "target": { "type": "npc", "npcId": "maestra" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a la maestra de que el grupo viene a salvar la botadura y no a culpar al gremio", "help": "Me pongo a acarrear tablones a su lado mientras hablan",
+              "success": [{ "type": "npc", "npcId": "maestra", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "maestra", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "foco_en_la_proa", "method": "ask", "sourceId": "maestra" }],
+              "natural1": [{ "type": "clock", "clockId": "rescoldo_casco", "amount": 1 }] },
+            { "id": "zafar_cunas", "requiresReach": true, "target": { "type": "feature", "featureId": "cunas_grada" }, "stat": "FUE", "skill": "atletismo", "dc": 14,
+              "reason": "Sacar las cuñas a mazazos sin que el casco se tuerza en la rampa", "help": "Sostengo la cuña con una palanca mientras golpea",
+              "success": [{ "type": "feature", "featureId": "cunas_grada", "transitionId": "aflojar_cunas" }],
+              "failure": [{ "type": "clock", "clockId": "rescoldo_casco", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "rescoldo_casco", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "fuegos_de_astillero", "subject": "Recordar cómo empiezan los incendios en un astillero", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Un fuego de chispa empieza abajo, en la viruta del piso; uno que empieza arriba y adentro de un casco casi siempre lo prendió alguien a propósito." }]
+        },
+        {
+          "id": "galpon_velas", "name": "Galpón de las Velas", "regionId": "ensenada_chica", "x": 1, "y": 0,
+          "question": "¿Qué sospecha el perito de la aseguradora y qué anotó el sereno la noche del fuego?",
+          "sensoryFrame": "El Galpón de las Velas es largo y fresco, con lonas dobladas hasta el techo y olor a cáñamo. En una mesa de caballetes, un perito de guantes grises ordena papeles con un tintero al lado; junto a la puerta, una sereno de poncho cabecea en un banquito con el libro de guardia sobre las rodillas, y de un clavo cuelga el manojo de llaves del astillero.",
+          "npcIds": ["perito", "sereno"],
+          "features": [
+            { "id": "mesa_perito", "name": "Mesa del Perito", "zone": "cerca", "approach": "acercarse a la mesa de caballetes sin tirar el tintero", "initialState": "ordenada", "states": ["ordenada", "revisada"],
+              "transitions": [{ "id": "mirar_papeles", "from": "ordenada", "to": "revisada", "action": "Mirar de reojo los papeles que el perito tiene sobre la mesa", "observation": true,
+                "finding": "Entre los papeles del perito hay una póliza nueva sobre el casco, firmada hace dos semanas, por tres veces lo que vale la madera." }] },
+            { "id": "libro_guardia", "name": "Libro de Guardia", "zone": "cerca", "approach": "agacharse junto al banquito de la puerta", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_guardia", "from": "cerrado", "to": "leido", "action": "Abrir el libro de guardia en la página de la noche del incendio", "observation": true,
+                "finding": "En la página de la noche del incendio, con letra temblona, dice «llave del portón prestada, dos y media» y no figura a quién." }] },
+            { "id": "manojo_llaves", "name": "Manojo de Llaves", "zone": "cerca", "approach": "ir hasta el clavo junto a la puerta", "initialState": "colgado", "states": ["colgado"] }
+          ],
+          "clocks": [{ "id": "paciencia_perito", "name": "La Paciencia del Perito", "segments": 3, "signal": "El perito moja la pluma y empieza a escribir «sospecha de fraude» con letra muy prolija.", "onFillComplicationId": "perito_suspende" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "reloj_del_perito", "kind": "cue", "cue": "El perito abre su reloj de bolsillo, lo mira y lo cierra con un clic seco." },
+            { "id": "pregunta_al_gremio", "kind": "advance_clock", "clockId": "paciencia_perito", "cue": "El perito pregunta en voz alta quién del gremio cobraría si el casco no se bota." }
+          ],
+          "checks": [
+            { "id": "leer_poliza", "observation": true, "target": { "type": "clue", "clueId": "poliza_triple" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Leer la póliza del perito al revés, desde el otro lado de la mesa, sin que se dé cuenta", "help": "Le pregunto al perito por su viaje para que mire para otro lado",
+              "success": [{ "type": "clue", "clueId": "poliza_triple", "method": "inspect", "sourceId": "mesa_perito" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_perito", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_perito", "amount": 2 }] },
+            { "id": "convencer_perito", "target": { "type": "npc", "npcId": "perito" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer al perito de que el gremio no gana nada con el incendio", "help": "Le muestro los jornales que el gremio pierde si no hay botadura",
+              "success": [{ "type": "npc", "npcId": "perito", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "perito", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_perito", "amount": 1 }] },
+            { "id": "despabilar_sereno", "target": { "type": "npc", "npcId": "sereno" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+              "reason": "Despabilar a la sereno con un mate y conseguir que hable de su guardia", "help": "Le cebo un mate bien caliente",
+              "success": [{ "type": "npc", "npcId": "sereno", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_perito", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "sereno", "from": "neutral", "disposition": "guarded" }] }
+          ],
+          "recalls": [{ "id": "seguros_de_casco", "subject": "Recordar cómo paga una aseguradora un casco quemado", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Una aseguradora paga un casco quemado al que firmó la póliza, no al que lo construyó; si el perito firma el acta de accidente, el seguro paga también la reparación." }]
+        },
+        {
+          "id": "deposito_maderas", "name": "Depósito de Maderas", "regionId": "ensenada_chica", "x": -1, "y": 0,
+          "question": "¿Qué vio el polizón la noche del incendio y a quién le tiene miedo?",
+          "sensoryFrame": "El Depósito de Maderas es un laberinto de tablones apilados que huelen a resina. La luz entra en rayas por las rendijas del techo y el portón grande está abierto de par en par hacia el patio. Entre dos pilas de quebracho asoma una cara flaca tiznada de hollín que se esconde apenas alguien la mira.",
+          "npcIds": ["polizon"],
+          "features": [
+            { "id": "porton_deposito", "name": "Portón del Depósito", "zone": "cerca", "approach": "volver hasta la entrada del depósito", "initialState": "abierto", "states": ["abierto", "cerrado"],
+              "transitions": [{ "id": "cerrar_porton", "from": "abierto", "to": "cerrado", "action": "Empujar las dos hojas del portón y pasarles el pasador" }] },
+            { "id": "escondite_polizon", "name": "Escondite entre los Tablones", "zone": "cerca", "approach": "meterse entre las pilas de quebracho", "initialState": "tapado", "states": ["tapado", "descubierto"],
+              "transitions": [{ "id": "mirar_escondite", "from": "tapado", "to": "descubierto", "action": "Correr una tabla floja y mirar el escondite entre las pilas", "observation": true,
+                "finding": "En el hueco entre las pilas hay una manta vieja, cáscaras de pan y una lata con hollín: alguien duerme acá desde hace días." }] },
+            { "id": "pila_quebracho", "name": "Pila de Quebracho", "zone": "lejos", "approach": "trepar por las tablas hasta lo alto de la pila", "initialState": "firme", "states": ["firme"] }
+          ],
+          "clocks": [{ "id": "susto_polizon", "name": "El Susto del Polizón", "segments": 3, "signal": "El chico se aprieta contra los tablones y mira hacia la salida de atrás.", "onFillComplicationId": "polizon_escapa" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "pasos_en_el_patio", "kind": "cue", "cue": "Se oyen pasos pesados en el patio, y el chico contiene la respiración hasta que se alejan." },
+            { "id": "tablon_cae", "kind": "advance_clock", "clockId": "susto_polizon", "cue": "Un tablón se resbala de una pila y cae con un golpe que hace saltar al chico." }
+          ],
+          "checks": [
+            { "id": "calmar_polizon", "target": { "type": "npc", "npcId": "polizon" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+              "reason": "Calmar al chico y convencerlo de que nadie lo va a echar del astillero", "help": "Le convido un pedazo de pan desde lejos, sin acercarme",
+              "success": [{ "type": "npc", "npcId": "polizon", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "polizon", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "susto_polizon", "amount": 2 }] },
+            { "id": "seguir_huellas_hollin", "observation": true, "target": { "type": "clue", "clueId": "huellas_al_agua" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Seguir las huellas de hollín que salen del depósito hasta la orilla", "help": "Corro los tablones que tapan el piso para que se vean las huellas",
+              "success": [{ "type": "clue", "clueId": "huellas_al_agua", "method": "inspect", "sourceId": "escondite_polizon" }],
+              "failure": [{ "type": "clock", "clockId": "susto_polizon", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "susto_polizon", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "polizones_de_ribera", "subject": "Recordar qué hacen con un polizón en un astillero", "stat": "PER", "skill": "percibir", "difficulty": "facil",
+            "finding": "En los astilleros de ribera, al polizón que agarran lo entregan al primer barco que zarpa como grumete sin paga; por eso se esconden hasta de quien los quiere ayudar." }]
+        },
+        {
+          "id": "muelle_chata", "name": "Muelle de la Chata", "regionId": "ensenada_chica", "x": 1, "y": 1,
+          "question": "¿Qué guarda el armador en su chata y quién trabaja para él?",
+          "sensoryFrame": "El Muelle de la Chata es un muelle corto de tablas nuevas donde está amarrada una chata pintada de verde con toldo a rayas. Un armador de chaleco de seda come uvas a la sombra del toldo, un patrón grandote enrolla cabos sin sacarle los ojos de encima al grupo, y en la cubierta hay dos bidones tapados con lona y un cajón con candado.",
+          "npcIds": ["armador", "patron"],
+          "features": [
+            { "id": "bidones_linaza", "name": "Bidones Tapados", "zone": "cerca", "approach": "subir por la planchada hasta la cubierta", "initialState": "tapados", "states": ["tapados", "destapados"],
+              "transitions": [{ "id": "destapar_bidones", "from": "tapados", "to": "destapados", "action": "Levantar la lona y destapar los bidones de la cubierta", "observation": true,
+                "finding": "Los dos bidones son de aceite de linaza del astillero, con la marca raspada a cuchillo; uno está vacío y todavía chorrea." }] },
+            { "id": "cajon_cuentas", "name": "Cajón con Candado", "zone": "cerca", "approach": "rodear el toldo hasta el cajón de popa", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_cajon_cuentas", "from": "cerrado", "to": "abierto", "action": "Forzar el candado del cajón de popa" }] },
+            { "id": "amarras_chata", "name": "Amarras de la Chata", "zone": "cerca", "approach": "ir hasta las bitas del muelle", "initialState": "firmes", "states": ["firmes"] }
+          ],
+          "clocks": [{ "id": "chata_zarpa", "name": "La Chata Larga Amarras", "segments": 3, "signal": "El patrón suelta un cabo de la bita y mira el cielo como quien calcula el viento.", "onFillComplicationId": "chata_se_va" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "uvas_del_armador", "kind": "cue", "cue": "El armador escupe una semilla de uva al agua y pregunta, sonriendo, si el grupo vino a comprar o a molestar." },
+            { "id": "patron_suelta_cabo", "kind": "advance_clock", "clockId": "chata_zarpa", "cue": "El patrón suelta otro cabo y la chata se aparta un palmo del muelle." }
+          ],
+          "checks": [
+            { "id": "revisar_cuentas", "observation": true, "target": { "type": "clue", "clueId": "pago_al_calafate" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Revisar los papeles del cajón de popa sin que el patrón lo vea", "help": "Le pido al patrón que me muestre cómo se hace un nudo marinero",
+              "success": [{ "type": "clue", "clueId": "pago_al_calafate", "method": "inspect", "sourceId": "cajon_cuentas" }],
+              "failure": [{ "type": "clock", "clockId": "chata_zarpa", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "chata_zarpa", "amount": 2 }] },
+            { "id": "plantarse_patron", "target": { "type": "npc", "npcId": "patron" }, "stat": "FUE", "skill": "intimidar", "dc": 13,
+              "reason": "Plantarse frente al patrón para que deje de soltar amarras", "help": "Me paro al lado con la mano sobre el cabo",
+              "success": [{ "type": "npc", "npcId": "patron", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "chata_zarpa", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "patron", "from": "neutral", "disposition": "hostile" }] }
+          ],
+          "recalls": [{ "id": "aceite_de_linaza", "subject": "Recordar para qué usa un astillero el aceite de linaza", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Los calafates usan aceite de linaza para la madera, pero los trapos empapados se guardan siempre afuera, en lata: amontonados y encerrados arden lento y muy fuerte." }]
+        },
+        {
+          "id": "marea_botadura", "name": "La Marea de la Botadura", "regionId": "ensenada_chica", "x": 0, "y": 1, "terminal": true,
+          "question": "¿Qué le cuentan al gremio cuando el casco toca el agua?",
+          "sensoryFrame": "La Marea de la Botadura llena la ensenada hasta el último tronco de la rampa. El casco chamuscado se desliza despacio, cruje, toca el agua y se queda flotando derecho mientras los carpinteros tiran las gorras al aire.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_galpon", "from": "grada_quemada", "to": "galpon_velas", "method": "travel", "requires": [] },
+        { "id": "volver_grada_galpon", "from": "galpon_velas", "to": "grada_quemada", "method": "travel", "requires": [] },
+        { "id": "ir_deposito", "from": "grada_quemada", "to": "deposito_maderas", "method": "travel", "requires": [] },
+        { "id": "volver_grada_deposito", "from": "deposito_maderas", "to": "grada_quemada", "method": "travel", "requires": [] },
+        { "id": "ir_muelle", "from": "galpon_velas", "to": "muelle_chata", "method": "travel", "requires": [],
+          "crossing": "Bordean la ensenada por la playa de canto rodado, entre botes dados vuelta y redes tendidas, hasta el muelle de tablas nuevas." },
+        { "id": "volver_galpon", "from": "muelle_chata", "to": "galpon_velas", "method": "travel", "requires": [] },
+        { "id": "seguir_huellas", "from": "deposito_maderas", "to": "muelle_chata", "method": "investigation", "clueId": "huellas_al_agua", "requires": [],
+          "crossing": "Siguen las manchas de hollín por la orilla, entre los juncos, hasta que se pierden en la planchada de una chata verde." },
+        { "id": "volver_grada_muelle", "from": "muelle_chata", "to": "grada_quemada", "method": "travel", "requires": [] },
+        { "id": "acta_del_perito", "from": "galpon_velas", "to": "marea_botadura", "method": "social", "npcId": "perito", "offerId": "acta_de_accidente", "requires": [] },
+        { "id": "atrapar_calafate", "from": "grada_quemada", "to": "marea_botadura", "method": "combat", "npcId": "calafate", "requires": [] },
+        { "id": "botar_a_mano", "from": "grada_quemada", "to": "marea_botadura", "method": "stealth", "featureId": "cunas_grada", "requires": [],
+          "crossing": "Con las cuñas flojas y el astillero a oscuras, empujan el casco entre todos; la rampa cruje y la marea lo recibe antes de que nadie pueda impedirlo." }
+      ]
+    }],
+    "npcs": [
+      { "id": "maestra", "name": "Ofelia Arrieta", "archetype": "Maestra del gremio de carpinteros de ribera, ronca y orgullosa", "want": "Botar el casco con la marea de mañana y pagar los jornales del gremio.", "fear": "Que el gremio pierda la grada por un casco que nadie quiere pagar.",
+        "boundary": "No deja que nadie toque el casco sin pedirle permiso a ella.", "voice": "Ronca y de pocas vueltas; golpea la madera con los nudillos antes de contestar y llama «aprendiz» a todos.",
+        "answers": [
+          { "id": "sobre_casco", "topic": "El casco o el barco", "line": "Es la Garza Mora, aprendiz: cuarenta varas de quebracho y lapacho. Tiene que tocar el agua mañana con la marea alta o el gremio no cobra un peso." },
+          { "id": "sobre_incendio", "topic": "El incendio o cuándo empezó", "line": "Lo vieron arder pasadas las tres, cuando ya no quedaba nadie. Si no fuera por los baldes de la cuadrilla, hoy era ceniza." },
+          { "id": "sobre_perito", "topic": "El perito de la aseguradora", "line": "Ese de los guantes grises anda preguntando quién cobra si el casco no se bota. Como si al gremio le sobrara la plata." },
+          { "id": "promesa_mazo", "topic": "Su mazo de botadura", "line": "Te prometo el mazo de botadura del gremio en cuanto el perito deje de meter las narices en mi grada." }
+        ],
+        "offers": [ { "id": "jornal_de_gremio", "terms": "Les pago un jornal de carpintero a cada uno si me traen al que prendió el fuego antes de la marea.", "cost": "Traerle a la maestra al culpable, o una prueba que lo nombre." } ] },
+      { "id": "calafate", "name": "Bruno Ojeda", "archetype": "Calafate del astillero, con las manos negras de brea", "want": "Que nadie revise la proa hasta que el casco esté en el agua.", "fear": "Que el chico que duerme en el depósito abra la boca.",
+        "boundary": "No sube a la chata del muelle delante de testigos.", "voice": "Amable y servicial; contesta antes de que terminen la pregunta y se ríe nervioso al final.",
+        "answers": [
+          { "id": "sobre_su_oficio", "topic": "Qué hace en el astillero", "line": "Calafateo, jefe: estopa entre las tablas y brea encima. Sin mí este casco hace agua como un colador." },
+          { "id": "sobre_la_noche", "topic": "Dónde estuvo la noche del fuego", "line": "¿Yo? Durmiendo en el rancho, jefe, como todo cristiano. Me despertaron los gritos, igual que a todos." },
+          { "id": "sobre_la_fragua", "topic": "Cómo cree que empezó el fuego", "line": "Seguro una chispa de la fragua, jefe. Con este viento de tierra, una brasa vuela lejos." }
+        ],
+        "offers": [ { "id": "ayuda_del_calafate", "terms": "Les ayudo a parchar la proa esta noche si dejan de preguntar por el rancho.", "cost": "Dejar de preguntarle al calafate dónde pasó la noche del incendio." } ],
+        "loot": [ { "kind": "coins", "amount": 40 }, { "kind": "item", "id": "bolsa_sellada", "name": "Bolsa de cuero con un sello de cera verde", "quantity": 1 } ] },
+      { "id": "perito", "name": "Leandro Ibarguren", "archetype": "Perito de la aseguradora, prolijo y de guantes grises", "want": "Saber si el incendio fue accidente o fraude antes de firmar nada.", "fear": "Firmar un acta de accidente y que después aparezca la mano de alguien.",
+        "boundary": "No firma un acta sin una prueba que pueda adjuntar.", "voice": "Pausado y exacto; habla en números y se saca un guante para anotar cada respuesta.",
+        "answers": [
+          { "id": "sobre_su_trabajo", "topic": "Qué hace en el astillero", "line": "La compañía me manda a ver si el fuego fue mala suerte o mala fe. Las dos cosas tienen tarifa distinta." },
+          { "id": "sobre_sospecha", "topic": "De quién sospecha", "line": "De todos, con perdón. Del gremio, que necesita el barco, y de quien firmó la póliza, que lo necesita quemado." },
+          { "id": "sobre_acta", "topic": "El acta o qué necesita para firmar", "line": "Un acta de accidente libera la plata de la reparación. Para firmarla necesito un nombre y algo que lo pruebe." }
+        ],
+        "offers": [ { "id": "acta_de_accidente", "terms": "Si me traen una prueba de quién prendió el fuego y por encargo de quién, firmo el acta: la compañía paga la reparación y el casco se bota con la marea.", "cost": "Mostrarle al perito una prueba del incendio intencional y declarar como testigos." } ] },
+      { "id": "sereno", "name": "Rufina Vidal", "archetype": "Sereno del astillero, vieja, dormilona y de poncho", "want": "Que no la echen por haberse dormido en la guardia.", "fear": "Quedarse sin el rancho y el jornal a su edad.",
+        "boundary": "No cambia ni una letra de lo que anotó en su libro.", "voice": "Lenta y bostezando; arranca cada frase con «mire, m'hijo» y pierde el hilo a la mitad.",
+        "answers": [
+          { "id": "sobre_guardia", "topic": "Su guardia o qué hace de noche", "line": "Mire, m'hijo, yo cierro el portón a las diez, doy dos vueltas con el farol y anoto todo en el libro. Todo." },
+          { "id": "sobre_llaves", "topic": "Las llaves del astillero", "line": "Las llaves cuelgan de ese clavo y no salen sin que yo lo anote. El que quiere una, me la pide a mí." },
+          { "id": "sobre_dormirse", "topic": "Si se durmió esa noche", "line": "Mire, m'hijo... un ratito, puede ser. A mi edad los ojos se cierran solos, pero el libro no miente." }
+        ],
+        "offers": [] },
+      { "id": "polizon", "name": "Pulga", "archetype": "Chico flaco escondido entre los tablones, tiznado de hollín", "want": "Que no lo entreguen como grumete al primer barco que zarpe.", "fear": "Que el hombre que vio en la proa sepa que lo vio.",
+        "boundary": "No sale del depósito mientras sea de día.", "voice": "Rápido y en susurros; se come la mitad de las palabras y pregunta todo dos veces.",
+        "answers": [
+          { "id": "sobre_quien_es", "topic": "Quién es o de dónde vino", "line": "Me dicen Pulga. Me colé en una barcaza de leña hace una semana. ¿No me van a entregar, no? ¿No?" },
+          { "id": "sobre_dormir_casco", "topic": "Dónde dormía", "line": "Dormía adentro del barco grande, en la punta, que es calentito. Hasta esa noche, que me tuve que tirar al agua." },
+          { "id": "sobre_hambre", "topic": "Si tiene hambre o qué necesita", "line": "Hambre siempre. Si me traen pan, les cuido lo que quieran. Lo que quieran." },
+          { "id": "promesa_yesquero", "topic": "Lo que encontró en la proa", "line": "Te prometo el yesquero que encontré esa noche en cuanto me saquen de acá sin que me vea nadie." }
+        ],
+        "offers": [ { "id": "pan_por_silencio", "terms": "Les cuento por dónde se fue el hombre si me prometen que no le dicen a nadie que estoy acá.", "cost": "No decirle a nadie del astillero dónde se esconde el chico." } ] },
+      { "id": "armador", "name": "Cornelio Saravia", "archetype": "Armador dueño del encargo, perfumado y de chaleco de seda", "want": "Cobrar la póliza del casco sin que nadie haga preguntas.", "fear": "Que el perito encuentre el recibo del pago.",
+        "boundary": "Nunca pone un pie en el astillero mientras esté el perito.", "voice": "Meloso y despectivo; trata a todos de «querido» y habla con la boca llena de uvas.",
+        "answers": [
+          { "id": "sobre_encargo", "topic": "El barco o su encargo", "line": "La Garza es mía, querido: yo la pagué, yo la encargué. Si el gremio no sabe cuidar una fogata, no es mi culpa." },
+          { "id": "sobre_botadura", "topic": "Si quiere que se bote mañana", "line": "Un casco quemado no navega, querido. Que lo boten si quieren, pero yo no subo ni a palos." },
+          { "id": "sobre_bidones", "topic": "Los bidones de la cubierta", "line": "¿Esos? Aceite para la madera de la chata. ¿Ahora el gremio me va a contar los bidones también?" }
+        ],
+        "offers": [ { "id": "bolsa_por_irse", "terms": "Les doy treinta monedas y un pasaje río arriba si se van hoy y le dicen al perito que fue la fragua.", "cost": "Mentirle al perito y dejar al gremio sin botadura." } ] },
+      { "id": "patron", "name": "Gaspar Quiroga", "archetype": "Patrón de la chata, grandote y callado", "want": "Zarpar con la chata antes de que alguien suba a revisarla.", "fear": "Volver a la cárcel del puerto por un trabajo ajeno.",
+        "boundary": "No le levanta la mano a nadie mientras el armador no se lo pida.", "voice": "Grave y de monosílabos; contesta mirando el cabo que enrolla.",
+        "answers": [
+          { "id": "sobre_la_chata", "topic": "La chata o adónde va", "line": "Río arriba. Mañana temprano. Sin carga." },
+          { "id": "sobre_el_armador", "topic": "El armador o para quién trabaja", "line": "Él paga. Yo manejo la chata. No pregunto." },
+          { "id": "sobre_visitas", "topic": "Quién sube a la chata", "line": "Nadie sube sin permiso. Anoche subió uno solo, y tenía permiso." }
+        ],
+        "offers": [],
+        "loot": [ { "kind": "coins", "amount": 12 }, { "kind": "item", "id": "llave_candado_chata", "name": "Llave del candado de la chata", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "foco_en_la_proa", "fact": "El fuego empezó adentro del casco, en la proa, con trapos empapados en aceite de linaza: no fue una chispa de la fragua.",
+        "discoveries": [
+          { "topologyId": "incendio_de_la_garza", "sceneId": "grada_quemada", "method": "inspect", "featureId": "proa_quemada", "stakes": "Mientras revisan la proa, el rescoldo puede volver a prender." },
+          { "topologyId": "incendio_de_la_garza", "sceneId": "grada_quemada", "method": "ask", "npcId": "maestra", "stakes": "La maestra solo lo admite si cree que el grupo está de parte del gremio.",
+            "answer": "Te lo digo a vos, aprendiz: la fragua estaba fría. Ese fuego nació adentro, en la proa, y olía a linaza. Alguien lo prendió con trapos." }
+        ] },
+      { "id": "poliza_triple", "fact": "Dos semanas antes del incendio, el armador aseguró el casco por tres veces lo que vale, y la póliza solo le paga a él si el barco no se bota.",
+        "discoveries": [
+          { "topologyId": "incendio_de_la_garza", "sceneId": "galpon_velas", "method": "inspect", "featureId": "mesa_perito", "stakes": "El perito no quiere a nadie leyendo sus papeles." },
+          { "topologyId": "incendio_de_la_garza", "sceneId": "galpon_velas", "method": "ask", "npcId": "perito", "stakes": "El perito solo habla de pólizas con quien le parece de fiar.",
+            "answer": "Ya que preguntan con números: el armador aseguró el casco hace dos semanas por el triple de lo que vale. Y solo cobra si no se bota." }
+        ] },
+      { "id": "huellas_al_agua", "fact": "Desde la grada sale un rastro de huellas tiznadas de hollín que bordea la orilla y termina en la planchada de la chata del armador.",
+        "discoveries": [
+          { "topologyId": "incendio_de_la_garza", "sceneId": "deposito_maderas", "method": "inspect", "featureId": "escondite_polizon", "stakes": "Si el chico ve que lo buscan, se escapa por atrás." }
+        ] },
+      { "id": "lo_que_vio_pulga", "fact": "El polizón vio al calafate entrar en la proa esa noche con un atado de trapos y un farol tapado, y salir por el agua hacia la chata del armador.",
+        "discoveries": [{ "topologyId": "incendio_de_la_garza", "sceneId": "deposito_maderas", "method": "ask", "npcId": "polizon",
+          "answer": "Fue el de las manos negras, el que tapa las tablas con brea. Entró en la punta con un atado de trapos y un farol tapado, y se fue nadando hasta la chata verde.",
+          "gate": { "featureId": "porton_deposito", "state": "cerrado", "refusal": "Con el portón abierto no digo nada, no. Si me ve hablando, me tira al agua. Cierren y les cuento, ¿sí?" } }] },
+      { "id": "llave_de_noche", "fact": "La noche del incendio, la sereno le prestó la llave del portón al calafate a las dos y media, porque dijo que se había olvidado la estopa.",
+        "discoveries": [{ "topologyId": "incendio_de_la_garza", "sceneId": "galpon_velas", "method": "ask", "npcId": "sereno",
+          "answer": "Mire, m'hijo, ya que lo leyeron: la llave se la presté al calafate, a las dos y media. Dijo que se había olvidado la estopa. No anoté el nombre porque... lo conozco de toda la vida.",
+          "gate": { "featureId": "libro_guardia", "state": "leido", "refusal": "Mire, m'hijo, lo que pasó esa noche está en el libro. Léanlo primero y después pregunten, que yo de memoria me pierdo." } }] },
+      { "id": "pago_al_calafate", "fact": "En el cajón de la chata hay un recibo: el armador le pagó cuarenta monedas al calafate la víspera del incendio, «por trabajo en la proa».",
+        "discoveries": [
+          { "topologyId": "incendio_de_la_garza", "sceneId": "muelle_chata", "method": "inspect", "featureId": "cajon_cuentas", "stakes": "El patrón vigila el cajón de popa." }
+        ] },
+      { "id": "yesquero_bronce", "fact": "El yesquero que guarda el polizón es de bronce, gastado, y tiene grabadas las iniciales B. O. en la tapa.", "prop": { "name": "Yesquero de bronce", "holderNpcId": "polizon", "releases": [{ "topologyId": "incendio_de_la_garza", "sceneId": "deposito_maderas" }] },
+        "discoveries": [{ "topologyId": "incendio_de_la_garza", "sceneId": "deposito_maderas", "method": "ask", "npcId": "polizon" }] },
+      { "id": "mazo_botadura", "fact": "El mazo de botadura del gremio es de algarrobo con zunchos de hierro, y solo la maestra lo usa para sacar la primera cuña.", "prop": { "name": "Mazo de botadura", "holderNpcId": "maestra", "releases": [{ "topologyId": "incendio_de_la_garza", "sceneId": "grada_quemada" }] },
+        "discoveries": [{ "topologyId": "incendio_de_la_garza", "sceneId": "grada_quemada", "method": "ask", "npcId": "maestra" }] }
+    ],
+    "objectives": [ { "id": "botar_la_garza", "topologyId": "incendio_de_la_garza", "goal": "Que el casco toque el agua con la marea de mañana: con el acta del perito, con el culpable atrapado o botándolo a mano.", "routeIds": ["acta_del_perito", "atrapar_calafate", "botar_a_mano"] } ],
+    "complications": [
+      { "id": "rebrote_proa", "topologyId": "incendio_de_la_garza", "sceneId": "grada_quemada", "cue": "La proa vuelve a prender con una llamarada y la maestra le pide al grupo que forme cadena de baldes hasta apagarla." },
+      { "id": "perito_suspende", "topologyId": "incendio_de_la_garza", "sceneId": "galpon_velas", "cue": "El perito cierra la carpeta: suspende el pago, escribe «fraude probable» y manda a avisarle al gremio que no habrá reparación." },
+      { "id": "polizon_escapa", "topologyId": "incendio_de_la_garza", "sceneId": "deposito_maderas", "cue": "El chico sale disparado por la rendija de atrás y se pierde entre las pilas del patio." },
+      { "id": "chata_se_va", "topologyId": "incendio_de_la_garza", "sceneId": "muelle_chata", "cue": "El patrón suelta la última amarra y la chata se aparta del muelle con el armador saludando desde el toldo." }
+    ],
+    "twists": [ { "id": "encargo_del_armador", "topologyId": "incendio_de_la_garza", "clueId": "pago_al_calafate", "description": "El incendio no fue culpa del gremio: el armador le pagó al calafate para quemar el casco y cobrar una póliza por el triple de su valor." } ],
+    "bosses": [
+      { "id": "calafate_acorralado", "npcId": "calafate", "motive": "Escaparse por el agua antes de que lo nombren delante del perito.",
+        "stats": { "rank": "D", "hp": 16, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 40, "agi": 3, "traits": ["Pelea con el pote de brea y busca siempre el agua."], "telegraphedSpecial": "Brea al voleo" },
+        "tactics": [
+          { "cue": "El calafate revolea el pote de brea tibia hacia los pies del grupo.", "tactic": "Deja pegado al héroe más cercano y corre hacia la rampa.", "effect": { "kind": "entangle" } },
+          { "cue": "El calafate patea un balde contra las tablas que todavía humean.", "tactic": "Aviva el rescoldo para que el grupo tenga que elegir entre él y el casco.", "effect": { "kind": "advance_clock", "clockId": "rescoldo_casco" } }
+        ] },
+      { "id": "patron_en_cubierta", "npcId": "patron", "motive": "Que nadie suba a la chata antes de zarpar.",
+        "stats": { "rank": "C", "hp": 22, "def": 14, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 2, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 60, "agi": 1, "traits": ["Pelea con un bichero y empuja para tirar al agua, no para lastimar."] },
+        "tactics": [
+          { "cue": "El patrón apoya el bichero en el pecho del más cercano y empuja hacia el borde del muelle.", "tactic": "Intenta tirar a un héroe al agua.", "effect": { "kind": "push" } },
+          { "cue": "El patrón suelta otra amarra con una mano sin dejar de vigilar al grupo.", "tactic": "Gana tiempo para zarpar.", "effect": { "kind": "advance_clock", "clockId": "chata_zarpa" } }
+        ] }
+    ],
+    "palettes": [
+      { "id": "ribera_y_brea", "regionId": "ensenada_chica", "details": ["Olor a brea caliente y a madera recién cepillada.", "Gaviotas peleándose por las sobras sobre los botes dados vuelta.", "El golpeteo lejano de mazos sobre clavos de cobre.", "Virutas rizadas que el viento arrastra por la playa."] },
+      { "id": "despues_del_fuego", "regionId": "ensenada_chica", "details": ["Hollín pegado en todas las manos y en todas las caras.", "Baldes abollados tirados donde cayeron.", "Un humito terco que no termina de irse de la proa.", "Carpinteros que hablan bajito y miran de reojo a los de afuera."] }
+    ]
+  }
+}
