@@ -352,6 +352,70 @@ test("an NPC who left a reply owed settles it instead of deferring it again", as
   assert.equal(repairs.filter((repair) => repair.includes("diferir otra vez")).length, 1);
 });
 
+test("a rejected plan gets its correction round when a reply brought no plan (playtest turns 2 and 8)", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-repair-"));
+  const path = join(dir, "game.sqlite");
+  const ask = "¿Y de quién estás escapando?";
+  const insist = "Dale, ¿de quién?";
+  const offroll = "¿Ves algo raro en la compuerta?";
+  const answer = "De nadie que conozcas; no sé cómo se llaman.";
+  const audit: { event: string; turn?: number }[] = [];
+  const replies = new Map<string, number>();
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const [input] = payload.inputs as { seat: string; text: string }[];
+        const reply = replies.get(input.text) ?? 0;
+        replies.set(input.text, reply + 1);
+        const owed: { id: string; span: string }[] = payload.openItems ?? [];
+        const talk = { id: "t", kind: "talk", actor: input.seat, span: input.text, npcId: "vigia" };
+        const plan = (args: object) => ({ calls: [{ id: "plan", name: "submit_turn_plan", args }] });
+        if (input.text === ask) return plan({ intents: [{ ...talk, dialogueKind: "known", answerId: "buscar_a_tomas",
+          questionOutcome: { status: "partially_answered", unresolved: "No sé de quién escapo." } }] });
+        if (reply === 0) return { text: "", calls: [] };
+        if (input.text === insist) return plan([
+          { intents: [{ ...talk, dialogueKind: "refusal_unknown", questionOutcome: { status: "partially_answered", unresolved: answer } }] },
+          { intents: [{ ...talk, dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: "Prefiero no decirlo." } }] },
+          { intents: [], dispositions: [{ input: 0, span: input.text, status: "answered_by", reason: "Lo contesta la respuesta pendiente." }],
+            replyAnswers: owed.map(({ id, span }) => ({ id, span, answer })) },
+        ][reply - 1]);
+        return plan(reply < 3
+          ? { intents: [{ ...talk, dialogueKind: "known", answerId: "buscar_a_tomas", questionOutcome: { status: "visible", description: "La compuerta." } }] }
+          : { intents: [], dispositions: [{ input: 0, span: input.text, status: "table_talk", reason: "Nada raro en la compuerta." }] });
+      }
+      const segments = (payload.beats ?? []).map(({ ref, confirmedResult, requiredText }: {
+        ref: string; confirmedResult?: string; requiredText?: string;
+      }) => ({ kind: "narration", ref, text: requiredText ?? confirmedResult ?? "La escena responde." }));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: null, segments }) };
+    },
+  };
+  const game = new MultiplayerGame(model, "repair-round", path, (entry) => audit.push(entry as { event: string; turn?: number }), {
+    size: 1, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "mago", "femenino");
+  const play = async (turn: number, line: string) => {
+    game.submit(ana.token, turn, line);
+    for (let i = 0; i < 400; i++) {
+      const state = game.state(0, 0, 0, null);
+      if (state.phase === "waiting" && state.turn === turn + 1) return state.narration.map(({ text }) => text).join(" ");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return assert.fail(`Turn ${turn} did not finish`);
+  };
+  await play(1, ask);
+  const settled = await play(2, insist);
+  const looked = await play(3, offroll);
+  assert.deepEqual(audit.filter(({ event }) => event === "turn_error"), []);
+  assert.match(settled, /no sé cómo se llaman/u);
+  assert.doesNotMatch(`${settled} ${looked}`, /de otra forma/u);
+  assert.deepEqual([...replies.values()].slice(1), [4, 4]);
+});
+
 test("a held opening attack appears in the prompt and resolves on confirmation in round 1", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-held-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

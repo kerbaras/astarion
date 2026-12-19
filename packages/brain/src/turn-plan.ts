@@ -519,6 +519,9 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
 ]);
 
 const PLAN_TOOL_NAME = "submit_turn_plan";
+/** Drafts the validator reviews per turn; a reply that carries no draft gets a retry outside this budget. */
+const PLAN_DRAFTS = 3;
+const MISSED_DRAFT_RETRIES = 2;
 
 /** The plan tool; only context systems that read a narrator cue offer the Brain `narratorCue`. */
 function buildPlanTool(narratorCue: boolean, showAssets = false): Tool {
@@ -2554,7 +2557,9 @@ export async function planTurn(
   const nudgedCritiques = new Set<string>();
   let refusalRetry: { plan: TurnPlan; seats: string[] } | undefined;
   let fallbackPlan: TurnPlan | undefined;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let drafts = 0;
+  let missedDrafts = 0;
+  while (drafts < PLAN_DRAFTS && missedDrafts <= MISSED_DRAFT_RETRIES) {
     let reply = await withModelRole("brain", () =>
       model.generate(instructions, messages, tools));
     for (let round = 0; contextTools.size > 0 && round < maxToolRounds; round++) {
@@ -2579,6 +2584,7 @@ export async function planTurn(
     try {
       raw = extractDraftFromReply(reply);
     } catch (error) {
+      drafts++;
       const reason = error instanceof Error ? error.message : "JSON inválido en TurnPlan";
       rejections.push(reason);
       messages.push({
@@ -2587,6 +2593,16 @@ export async function planTurn(
       });
       continue;
     }
+    if (raw === undefined) {
+      missedDrafts++;
+      rejections.push(`La respuesta no trajo un TurnPlan: no llamó a ${PLAN_TOOL_NAME}.`);
+      messages.push({
+        role: "user",
+        text: `Tu respuesta no trajo un TurnPlan. Con lo que ya consultaste, llamá ahora a ${PLAN_TOOL_NAME} con el plan de este turno.`,
+      });
+      continue;
+    }
+    const attempt = drafts++;
     const parsed = turnPlanDraftSchema.safeParse(raw);
     const consumedIds = parsed.data?.consumedInputIds;
     const consumedInputs = params.inputs.filter(({ id }) => id === undefined || consumedIds === undefined || consumedIds.includes(id));
@@ -2702,7 +2718,7 @@ export async function planTurn(
         if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
-          const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
+          const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < PLAN_DRAFTS - 1;
           params.onCritique?.({
             kind: critique.kind,
             intentId: critique.intentId,
@@ -2720,7 +2736,7 @@ export async function planTurn(
           }
         }
         const ignored = candidatePlan.decision === "wait" ? undefined : ignoredOpenItem(items, candidatePlan.intents);
-        if (ignored && !nudgedCritiques.has(`open-item:${ignored.id}`) && attempt < 2) {
+        if (ignored && !nudgedCritiques.has(`open-item:${ignored.id}`) && attempt < PLAN_DRAFTS - 1) {
           params.onCritique?.({ kind: "ignored_open_item", intentId: ignored.id, detail: ignored.what, nudged: true });
           fallbackPlan = candidatePlan;
           nudgedCritiques.add(`open-item:${ignored.id}`);
@@ -2730,7 +2746,7 @@ export async function planTurn(
             + `Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
           continue;
         }
-        if (refused.length && !retried && attempt < 2) {
+        if (refused.length && !retried && attempt < PLAN_DRAFTS - 1) {
           fallbackPlan = candidatePlan;
           refusalRetry = { plan: candidatePlan, seats: refused };
           const attack = system ? "un ataque con systemAction de system.actions y targetId" : "kind:\"attack\" con targetId";
