@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 2,
+  "id": "paso_del_lobo",
+  "title": "El Paso del Lobo",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Viaje por la montaña: campamento, emboscada en el sendero y un puente viejo sobre el barranco.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica."],
+  "kit": {
+    "regions": [{ "id": "sierra", "name": "Sierra del Lobo" }],
+    "topologies": [{
+      "id": "cruce_de_la_sierra",
+      "entrySceneId": "campamento",
+      "scenes": [
+        {
+          "id": "campamento", "name": "Campamento del Pino Quemado", "regionId": "sierra", "x": 0, "y": 0,
+          "question": "¿Cómo cruzan la sierra antes de que la nevada cierre el paso?",
+          "sensoryFrame": "Al pie de un pino quemado arde un fuego chico. La guía Nahuel ata los fardos de la mula, el viento baja helado desde el paso y unas huellas grandes rodean el campamento.",
+          "npcIds": ["guia"],
+          "features": [
+            { "id": "fogata", "name": "Fogata", "zone": "cerca", "approach": "acercarse al círculo de piedras", "initialState": "encendida", "states": ["encendida", "apagada"],
+              "transitions": [{ "id": "apagar_fogata", "from": "encendida", "to": "apagada", "action": "Tapar la fogata con tierra" }] },
+            { "id": "huellas", "name": "Huellas en la Escarcha", "zone": "cerca", "approach": "caminar hasta el borde del claro", "initialState": "frescas", "states": ["frescas"] }
+          ],
+          "checks": [
+            { "id": "leer_huellas", "observation": true, "target": { "type": "clue", "clueId": "manada_hambrienta" }, "stat": "PER", "skill": "supervivencia", "dc": 12,
+              "reason": "Leer las huellas que rodean el campamento", "help": "Le marco con la antorcha dónde se cortan las huellas",
+              "success": [{ "type": "clue", "clueId": "manada_hambrienta", "method": "inspect", "sourceId": "huellas" }],
+              "failure": [{ "type": "clock", "clockId": "nevada", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "nevada", "amount": 1 }] }
+          ],
+          "clocks": [{ "id": "nevada", "name": "Nevada en el Paso", "segments": 4, "signal": "Caen los primeros copos y el viento silba más fuerte entre las piedras.", "onFillComplicationId": "paso_cerrado" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "aullido", "kind": "cue", "cue": "Un aullido largo baja desde la ladera y la mula tira de la soga." },
+            { "id": "copos", "kind": "advance_clock", "clockId": "nevada", "cue": "La nieve empieza a cubrir las brasas." }
+          ],
+          "recalls": [{ "id": "lobos_sierra", "subject": "Recordar cómo cazan los lobos de la sierra", "stat": "INT", "skill": "supervivencia", "difficulty": "media",
+            "finding": "Los lobos de la sierra rodean a la presa y atacan al más rezagado; el fuego los mantiene lejos." }]
+        },
+        {
+          "id": "sendero_pinos", "name": "Sendero de los Pinos", "regionId": "sierra", "x": 1, "y": 0,
+          "question": "¿Pasan entre los pinos sin que la manada los acorrale?",
+          "sensoryFrame": "El sendero sube entre pinos apretados. La nieve vieja cruje bajo las botas y, entre los troncos, unos ojos amarillos siguen al grupo. Un lobo gris enorme les cierra el paso.",
+          "npcIds": ["lobo_gris"],
+          "features": [
+            { "id": "tronco_caido", "name": "Tronco Caído", "zone": "cerca", "approach": "trepar la ladera hasta el tronco atravesado", "initialState": "atravesado", "states": ["atravesado"] },
+            { "id": "rocas_sueltas", "name": "Rocas Sueltas", "zone": "lejos", "approach": "subir por el pedregal", "initialState": "firmes", "states": ["firmes", "derrumbadas"],
+              "transitions": [{ "id": "derrumbar_rocas", "from": "firmes", "to": "derrumbadas", "action": "Empujar las rocas sueltas ladera abajo" }] }
+          ],
+          "checks": [
+            { "id": "espantar_lobo", "target": { "type": "npc", "npcId": "lobo_gris" }, "stat": "FUE", "skill": "intimidar", "dc": 13,
+              "reason": "Espantar al lobo gris con fuego y gritos", "help": "Agito la antorcha detrás",
+              "success": [{ "type": "npc", "npcId": "lobo_gris", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "npc", "npcId": "lobo_gris", "from": "neutral", "disposition": "hostile" }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "lobo_gris", "from": "neutral", "disposition": "hostile" }] }
+          ]
+        },
+        {
+          "id": "puente_barranco", "name": "Puente del Barranco", "regionId": "sierra", "x": 2, "y": 0,
+          "question": "¿Cruzan el puente colgante viejo o buscan otra bajada?",
+          "sensoryFrame": "Un puente colgante de tablas grises cruza un barranco profundo. El viento lo hamaca y abajo ruge un río helado. Del otro lado se ve el refugio de piedra.",
+          "npcIds": [],
+          "features": [
+            { "id": "puente_colgante", "name": "Puente Colgante", "zone": "cerca", "approach": "bajar hasta el estribo del puente", "passageTo": "refugio", "initialState": "flojo", "states": ["flojo", "asegurado"],
+              "transitions": [{ "id": "asegurar_puente", "from": "flojo", "to": "asegurado", "action": "Tensar y atar las sogas del puente a las rocas" }] }
+          ],
+          "checks": [
+            { "id": "revisar_puente", "observation": true, "target": { "type": "clue", "clueId": "tablas_podridas" }, "stat": "INT", "skill": "investigar", "dc": 11,
+              "reason": "Revisar las tablas y sogas del puente", "help": "Sostengo la soga mientras se asoma",
+              "success": [{ "type": "clue", "clueId": "tablas_podridas", "method": "inspect", "sourceId": "puente_colgante" }],
+              "failure": [{ "type": "clock", "clockId": "viento", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "viento", "amount": 1 }] }
+          ],
+          "clocks": [{ "id": "viento", "name": "Ráfagas en el Barranco", "segments": 3, "signal": "Una ráfaga sacude el puente y una tabla cae al río.", "onFillComplicationId": "tabla_rota" }]
+        },
+        {
+          "id": "refugio", "name": "Refugio de Piedra", "regionId": "sierra", "x": 3, "y": 0, "terminal": true,
+          "question": "¿Qué los espera del otro lado del paso?",
+          "sensoryFrame": "El refugio de piedra está seco y en silencio. Desde la ventana se ve el valle verde del otro lado de la sierra.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "subir_sendero", "from": "campamento", "to": "sendero_pinos", "method": "travel", "requires": [] },
+        { "id": "volver_campamento", "from": "sendero_pinos", "to": "campamento", "method": "travel", "requires": [] },
+        { "id": "vencer_lobo", "from": "sendero_pinos", "to": "puente_barranco", "method": "combat", "npcId": "lobo_gris", "requires": [] },
+        { "id": "rodear_manada", "from": "campamento", "to": "puente_barranco", "method": "investigation", "clueId": "manada_hambrienta", "requires": [] },
+        { "id": "escolta_guia", "from": "campamento", "to": "puente_barranco", "method": "social", "npcId": "guia", "offerId": "atajo_de_la_guia", "requires": [] },
+        { "id": "retroceder_pinos", "from": "puente_barranco", "to": "sendero_pinos", "method": "travel", "requires": [] },
+        { "id": "cruzar_puente", "from": "puente_barranco", "to": "refugio", "method": "stealth", "featureId": "puente_colgante", "requires": [],
+          "crossing": "Cruzan de a uno, agarrados de las sogas, mientras el puente cruje bajo sus botas." },
+        { "id": "bajar_barranco", "from": "puente_barranco", "to": "refugio", "method": "investigation", "clueId": "tablas_podridas", "requires": [] },
+        { "id": "cruce_forzado", "from": "puente_barranco", "to": "refugio", "method": "fail_forward", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "guia", "name": "Nahuel", "archetype": "Guía de montaña de pocas palabras", "want": "Cruzar a los viajeros y cobrar su paga antes de la nevada.", "fear": "Perder otra mula en el barranco.",
+        "boundary": "No guía a nadie que cruce el puente de noche.", "voice": "Pausado, seco; mira el cielo antes de contestar.",
+        "answers": [
+          { "id": "el_paso", "topic": "Cómo se cruza la sierra o cuánto falta", "line": "Medio día hasta el puente, si los lobos nos dejan. Después del puente está el refugio." },
+          { "id": "los_lobos", "topic": "Los lobos o las huellas", "line": "Es la manada del lobo gris. Bajó porque arriba no queda caza." }
+        ],
+        "offers": [ { "id": "atajo_de_la_guia", "terms": "Los llevo por la senda de las cabras hasta el puente si me pagan diez monedas y cargan los fardos.", "cost": "Diez monedas y cargar los fardos de la mula." } ],
+        "wares": [ { "id": "manta", "name": "Manta de lana", "price": 1 }, { "id": "raciones", "name": "Raciones para tres días", "price": 2 } ] },
+      { "id": "lobo_gris", "name": "Lobo Gris", "archetype": "Jefe de la manada, flaco y hambriento", "want": "Comer antes de que llegue el invierno.", "fear": "El fuego y los gritos.",
+        "boundary": "Huye si lo hieren de gravedad.", "voice": "Gruñidos graves y un aullido largo.", "offers": [] }
+    ],
+    "clues": [
+      { "id": "manada_hambrienta", "fact": "La manada caza en el sendero de los pinos; un atajo por el pedregal la esquiva.",
+        "discoveries": [
+          { "topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "inspect", "featureId": "huellas", "stakes": "Perder tiempo leyendo huellas deja avanzar la nevada." },
+          { "topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia", "stakes": "Nahuel solo comparte el atajo si confía en el grupo.",
+            "answer": "—Los lobos esperan en los pinos. Si suben por el pedregal, los esquivan, pero cuidado con las piedras." }
+        ] },
+      { "id": "tablas_podridas", "fact": "Las tablas del centro del puente están podridas; un sendero de cabras baja al río y sube del otro lado.",
+        "discoveries": [ { "topologyId": "cruce_de_la_sierra", "sceneId": "puente_barranco", "method": "inspect", "featureId": "puente_colgante", "stakes": "Asomarse demasiado puede costar una caída." } ] }
+    ],
+    "objectives": [ { "id": "cruzar_la_sierra", "topologyId": "cruce_de_la_sierra", "goal": "Llegar al refugio del otro lado de la sierra.", "routeIds": ["cruzar_puente", "bajar_barranco", "cruce_forzado"], "routePolicy": "any" } ],
+    "complications": [
+      { "id": "paso_cerrado", "topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "cue": "La nevada tapa el sendero y Nahuel dice que hay que salir ya o esperar hasta mañana." },
+      { "id": "tabla_rota", "topologyId": "cruce_de_la_sierra", "sceneId": "puente_barranco", "cue": "Una tabla se parte con un chasquido y queda un hueco en medio del puente." }
+    ],
+    "twists": [],
+    "bosses": [ { "id": "lobo_jefe", "npcId": "lobo_gris", "motive": "Alimentar a la manada.",
+      "stats": { "rank": "D", "hp": 16, "def": 12, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "agi": 2 },
+      "tactics": [ { "cue": "El lobo gris se agacha y muestra los dientes al más rezagado.", "tactic": "Se lanza sobre el héroe más alejado del grupo.", "effect": { "kind": "push" } } ] } ],
+    "palettes": [ { "id": "frio_sierra", "regionId": "sierra", "details": ["Aliento que humea en el aire helado.", "Crujido de nieve vieja bajo las botas.", "Olor a resina y a humo de pino."] } ]
+  }
+}

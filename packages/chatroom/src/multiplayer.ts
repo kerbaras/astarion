@@ -45,7 +45,7 @@ import { rewardText, terminalRewardCommands } from "@astarion/brain/terminal-rew
 import type { TerminalReward } from "@astarion/brain/terminal-reward";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
-const starters: Record<JobId, Starter> = {
+export const starters: Record<JobId, Starter> = {
   guerrero: { stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 }, trainedSkills: ["atletismo", "intimidar", "supervivencia"], startingWeapon: "mandoble" },
   asesino: { stats: { AGI: 3, PER: 2, VIT: 1, FUE: 0, INT: -1 }, trainedSkills: ["sigilo", "acrobacia", "percibir"], startingWeapon: "daga" },
   mago: { stats: { INT: 3, AGI: 2, PER: 1, VIT: 0, FUE: -1 }, trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston" },

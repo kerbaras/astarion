@@ -21,7 +21,8 @@
     "sim:gm-validate": "node sim/dist/src/gm-validate.js",
     "sim:replay": "pnpm build && node sim/dist/src/replay.js",
     "sim:rules": "pnpm build && node sim/dist/src/eval-rules.js",
-    "sim:fireball": "pnpm build && node sim/dist/src/fireball-run.js"
+    "sim:fireball": "pnpm build && node sim/dist/src/fireball-run.js",
+    "sim:plans": "pnpm build && node sim/dist/src/plan-dataset.js"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.76.0",
