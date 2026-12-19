@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { DmModel } from "@astarion/brain";
 import type { DmContextSystemOption } from "@astarion/brain/context";
 import type { Audit, MultiplayerGame } from "@astarion/brain/multiplayer";
-import { createGameServer } from "@astarion/brain/serve";
+import { createGameServer } from "@astarion/api/serve";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 
 type State = ReturnType<MultiplayerGame["state"]>;

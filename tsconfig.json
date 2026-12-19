@@ -7,6 +7,7 @@
     { "path": "./packages/narrator" },
     { "path": "./packages/voices" },
     { "path": "./packages/brain" },
+    { "path": "./apps/api" },
     { "path": "./apps/cli" },
     { "path": "./sim" }
   ]

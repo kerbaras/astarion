@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { hostLangfuseEnv } from "../src/host-defaults.js";
-import { createGameServer } from "@astarion/brain/serve";
+import { createGameServer } from "@astarion/api/serve";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const mockFetch = `data:text/javascript,${encodeURIComponent(`

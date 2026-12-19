@@ -2,6 +2,7 @@ FROM node:22.24.0-bookworm-slim AS build
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.base.json ./
 COPY packages ./packages
+COPY apps/api ./apps/api
 COPY apps/cli ./apps/cli
 COPY sim ./sim
 RUN corepack pnpm install --frozen-lockfile && corepack pnpm build

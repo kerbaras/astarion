@@ -6,7 +6,7 @@
   "engines": { "node": ">=22.13.0 <23" },
   "scripts": {
     "build": "tsc -b",
-    "test": "pnpm build && node --test packages/*/dist/test/*.test.js apps/cli/dist/test/*.test.js sim/dist/test/*.test.js",
+    "test": "pnpm build && node --test packages/*/dist/test/*.test.js apps/api/dist/test/*.test.js apps/cli/dist/test/*.test.js sim/dist/test/*.test.js",
     "replay": "pnpm build && node packages/engine/dist/example/replay.js",
     "replay:fight": "pnpm build && node packages/engine/dist/example/fight-replay.js",
     "balance:sweep": "pnpm build && node packages/engine/dist/example/balance-sweep.js",
