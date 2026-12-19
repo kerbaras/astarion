@@ -11,7 +11,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import type { DmModel } from "../src/model.js";
-import { narrateSceneOutcome } from "../src/narrator.js";
+import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { buildSceneOutcome, checkNarration, renderedOutcomeKeys, renderSceneOutcome } from "../src/scene-outcome.js";
 import type { RepetitionAudit, SceneOutcome } from "../src/scene-outcome.js";
 import { planTurn } from "../src/turn-plan.js";

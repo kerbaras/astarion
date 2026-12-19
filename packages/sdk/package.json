@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./context": "./dist/src/context.js",
     "./model": "./dist/src/model.js",
     "./observability": "./dist/src/observability.js"
   }

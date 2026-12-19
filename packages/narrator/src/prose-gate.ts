@@ -96,3 +96,12 @@ export async function reviewProse(model: NonNullable<DmModel["proseGate"]>, draf
     return { attempt, unavailable: true, ...(hard && { hard, reasons: hard }), accepted: !hard };
   }
 }
+
+const onAirRetraction = /\b(?:fue|era) (?:un error|una equivocaci[oó]n)\b|\b(?:me|nos) equivoqu[eé](?!\p{L})|\bnos equivocamos\b|\bla narraci[oó]n\b|\b(?:pido|mis) disculpas\b|\bperd[oó]n(?:en)? (?:por|la confusi[oó]n)\b|\b(?:corrijo|retiro) lo (?:que dije|anterior)\b/iu;
+
+/** Whether table-facing text retracts or apologizes for earlier narration instead of staying in the fiction. */
+export function retractsOnAir(text: string): boolean {
+  return onAirRetraction.test(text);
+}
+
+export const IN_FICTION_CORRECTION = "No te retractes ni pidas disculpas ante la mesa ni hables de la narración o de errores: decí dentro de la ficción solo lo que sí es cierto ahora (por ejemplo, que no hay nadie así a la vista o que no lo encuentra entre sus cosas).";

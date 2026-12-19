@@ -3,21 +3,15 @@ import type { ActiveEffect, Projection } from "@astarion/engine";
 import { identifiedNpc } from "./findings.js";
 import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import { mentionsTableTerm, tableTermPattern } from "@astarion/narrator/table-terms";
+
+export { mentionsTableTerm, tableTermPattern } from "@astarion/narrator/table-terms";
 
 type Npc = { name: string; archetype: string };
 export type HeardLine = { text: string; kind?: "dm" | "table"; recipients?: readonly string[] };
 
 function nameForms(name: string) {
   return [...new Set([name, name.split(", ")[0]])];
-}
-
-const phrase = (text: string) => new RegExp(
-  `(?<![\\p{L}\\p{N}])${text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}])`, "giu",
-);
-export const mentionsTableTerm = (text: string, term: string) => phrase(term).test(text);
-
-export function tableTermPattern(terms: readonly string[]) {
-  return new RegExp([...terms].sort((a, b) => b.length - a.length).map((term) => phrase(term).source).join("|"), "giu");
 }
 
 export const hiddenFeature = ({ state }: { state: string }) =>
@@ -98,7 +92,7 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     }
   }
   for (const [id, npc] of npcs) {
-    const names = (fact: string) => nameForms(npc.name).some((name) => phrase(name).test(fact));
+    const names = (fact: string) => nameForms(npc.name).some((name) => mentionsTableTerm(fact, name));
     if (publicFacts.some(names) || identified.get(id)?.some(names)) known.add(id);
   }
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);

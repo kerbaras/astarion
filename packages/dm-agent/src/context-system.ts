@@ -2,7 +2,9 @@ import type { CanonEvent, Projection, SceneEditCommand } from "@astarion/engine"
 import type { ChimeInCues } from "@astarion/narrator/chime-in";
 import { buildNarrationContext, compactScene, safeSummary } from "@astarion/narrator/narration-context";
 import type { NarrationContext, NarrationTranscript, SceneCompaction } from "@astarion/narrator/narration-context";
-import type { DmModel, Message, Tool } from "./model.js";
+import type { ContextBundle } from "@astarion/sdk/context";
+import type { NarratorContextResult } from "@astarion/narrator/narration-context";
+import type { DmModel } from "./model.js";
 import type { RulesSearch } from "./rules-index.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
@@ -10,6 +12,10 @@ import { gmNotesLookupTool } from "./world-lore.js";
 import type { OwedReply, PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
+export { REDACTED_CANON_PLACEHOLDER, sanitizePublicValue } from "@astarion/sdk/context";
+export type { ContextBundle, ContextTool } from "@astarion/sdk/context";
+export { sanitizeNarratorBundle } from "@astarion/narrator/narration-context";
+export type { NarratorContextResult } from "@astarion/narrator/narration-context";
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 export { createGameMasterContextSystem } from "./game-master.js";
@@ -61,20 +67,6 @@ export type ContextTranscript = {
   publishedSummary?: string;
 };
 
-export type ContextTool = {
-  tool: Tool;
-  execute: (args: unknown) => Promise<object> | object;
-};
-
-export type ContextBundle = {
-  messages?: readonly Message[];
-  systemAddendum?: string;
-  tools?: readonly ContextTool[];
-  maxToolRounds?: number;
-  /** Offers the Brain `narratorCue` in submit_turn_plan; the arm reads it back through `onPlan`. */
-  narratorCue?: boolean;
-};
-
 export type BrainContextRequest = {
   sessionId: string;
   turn: number;
@@ -104,10 +96,6 @@ export type ChimeInCueRequest = {
   state: Projection;
   knowledge: TableKnowledge;
   isPublicText: (text: string) => boolean;
-};
-
-export type NarratorContextResult = ContextBundle & {
-  narrationContext?: NarrationContext;
 };
 
 export type ContextSyncSnapshot = {
@@ -155,73 +143,12 @@ export type DmContextSystemInit = {
 export type DmContextSystemFactory = (init: DmContextSystemInit) => DmContextSystem;
 export type DmContextSystemOption = DmContextSystem | DmContextSystemFactory;
 
-export const REDACTED_CANON_PLACEHOLDER = "[omitido]";
-
 export function resolveContextSystem(
   option: DmContextSystemOption | undefined,
   init: DmContextSystemInit,
 ): DmContextSystem {
   if (!option) return createDefaultContextSystem(init);
   return typeof option === "function" ? option(init) : option;
-}
-
-/** Recursively scrubs any string failing `isPublicText` so hidden canon never leaks through context tools or payloads. */
-export function sanitizePublicValue<T>(value: T, isPublicText: (text: string) => boolean): T {
-  if (typeof value === "string") {
-    return (isPublicText(value) ? value : REDACTED_CANON_PLACEHOLDER) as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizePublicValue(item, isPublicText)) as T;
-  }
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      out[key] = sanitizePublicValue(entry, isPublicText);
-    }
-    return out as T;
-  }
-  return value;
-}
-
-/** Filters extra narrator context messages and system addendum through the public-visibility boundary. */
-export function sanitizeNarratorBundle(
-  bundle: NarratorContextResult,
-  isPublicText: (text: string) => boolean,
-  isPublicTranscriptText: (text: string) => boolean,
-): NarratorContextResult {
-  const narrationContext = bundle.narrationContext && {
-    previousScenesSummary: typeof bundle.narrationContext.previousScenesSummary === "string"
-      ? (isPublicTranscriptText(bundle.narrationContext.previousScenesSummary)
-        ? bundle.narrationContext.previousScenesSummary
-        : [])
-      : bundle.narrationContext.previousScenesSummary.filter(({ speaker, text }) =>
-        isPublicTranscriptText(speaker) && isPublicTranscriptText(text)),
-    currentSceneMessages: bundle.narrationContext.currentSceneMessages.filter(({ speaker, text }) =>
-      isPublicTranscriptText(speaker) && isPublicTranscriptText(text)),
-    currentSceneRolls: bundle.narrationContext.currentSceneRolls.filter((text) => isPublicTranscriptText(text)),
-  };
-  const messages = bundle.messages?.filter((message) => {
-    if (message.role === "user") return isPublicText(message.text);
-    if (message.role === "assistant") return !message.reply.text || isPublicText(message.reply.text);
-    return true;
-  });
-  const systemAddendum = bundle.systemAddendum && isPublicText(bundle.systemAddendum)
-    ? bundle.systemAddendum
-    : undefined;
-  const tools = bundle.tools?.map(({ tool, execute }) => ({
-    tool,
-    async execute(args: unknown) {
-      const result = await execute(args);
-      return sanitizePublicValue(result, isPublicText);
-    },
-  }));
-  return {
-    ...(narrationContext && { narrationContext }),
-    ...(messages?.length && { messages }),
-    ...(systemAddendum && { systemAddendum }),
-    ...(tools?.length && { tools }),
-    ...(bundle.maxToolRounds !== undefined && { maxToolRounds: bundle.maxToolRounds }),
-  };
 }
 
 function parseSceneCompaction(raw: unknown): SceneCompaction | undefined {

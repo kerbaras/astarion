@@ -1,19 +1,18 @@
-import type { SpokenSegment } from "@astarion/narrator/narration-audio";
 import { z } from "zod";
-import { sanitizeNarratorBundle } from "./context-system.js";
-import type { NarratorContextResult } from "./context-system.js";
-import type { DmModel, Message } from "./model.js";
-import type { NarrationContext } from "@astarion/narrator/narration-context";
-import { observeTool, withModelRole } from "./observability.js";
-import { proseJson, reviewProse } from "@astarion/narrator/prose-gate";
-import type { ProseReview } from "@astarion/narrator/prose-gate";
-import { ProviderRejection } from "./providers.js";
+import { ProviderRejection } from "@astarion/sdk/model";
+import type { DmModel, Message } from "@astarion/sdk/model";
+import { observeTool, withModelRole } from "@astarion/sdk/observability";
+import type { SpokenSegment } from "./narration-audio.js";
+import { sanitizeNarratorBundle } from "./narration-context.js";
+import type { NarrationContext, NarratorContextResult } from "./narration-context.js";
+import { proseJson, reviewProse } from "./prose-gate.js";
+import type { ProseReview } from "./prose-gate.js";
 import {
   assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome,
   maxDialogueLead, narrationSchema, proseGateEvidence, renderedOutcomeKeys, renderSceneOutcome, renderSceneOutcomeSpeech,
 } from "./scene-outcome.js";
 import type { Narration, SceneOutcome } from "./scene-outcome.js";
-import { mentionsTableTerm } from "./table-knowledge.js";
+import { mentionsTableTerm } from "./table-terms.js";
 
 const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
 - focus marca qué tiene que aterrizar esta intervención; spotlight, a quiénes dirigirte por su nombre; pacing, si demorarte en el momento (linger) o ir al grano (brisk).
