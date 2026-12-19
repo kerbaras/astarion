@@ -81,7 +81,8 @@ export async function narrateSceneOutcome(
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
-  onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
+  /** Receives the speech of the draft that passed every check, before it is returned for publication. */
+  onAcceptedSpeech?: (speech: readonly SpokenSegment[]) => void,
   /** Why each earlier draft of this same outcome was rejected, so a host retry never resends a request that failed. */
   priorRejections: readonly string[] = [],
 ): Promise<Narration> {
@@ -162,7 +163,6 @@ export async function narrateSceneOutcome(
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
           .filter((id) => id !== undefined);
         const { text, speech } = assembleNarration(draft, current);
-        onDraftSpeech?.(speech);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt, publicText);
           proseReviews.push(review);
@@ -175,6 +175,7 @@ export async function narrateSceneOutcome(
             return undefined;
           }
         }
+        onAcceptedSpeech?.(speech);
         return { text, speech, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
       }
       const draftText = [reply.text, ...problems].join(" ");

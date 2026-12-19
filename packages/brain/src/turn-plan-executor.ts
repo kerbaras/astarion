@@ -2814,8 +2814,8 @@ export async function narrateTurnOutcome(
     contextSystem?: DmContextSystem;
     onRepetition?: (event: RepetitionAudit) => void;
     queuedSeats?: readonly string[];
-    /** Sees each narrator draft's speech before the prose gate rules on it; nothing it does reaches the table. */
-    onDraftSpeech?: (speech: readonly SpokenSegment[]) => void;
+    /** Sees the accepted narration's speech before it is published; rejected drafts never reach it. */
+    onAcceptedSpeech?: (speech: readonly SpokenSegment[]) => void;
     /** Why each earlier narrator draft of this same execution was rejected. */
     priorRejections?: readonly string[];
   },
@@ -2927,7 +2927,7 @@ export async function narrateTurnOutcome(
       knowledge.isPublicTranscriptText,
       { gameId: sessionId, turn: execution.plan.turn },
       narratorContext,
-      params.onDraftSpeech,
+      params.onAcceptedSpeech,
       params.priorRejections,
     );
   }

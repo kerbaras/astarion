@@ -441,24 +441,24 @@ test("committed point, rear and lookout actions reach Terra and the dropped-acti
   assert.match(JSON.stringify(narrator.seen[1]?.messages), /Falta la retaguardia de Bea/u);
 });
 
-test("each narrator draft's speech is handed out before the prose gate rules on it", async (t) => {
+test("only the narration the prose gate accepts is handed out for synthesis", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
     { id: "go", kind: "travel", actor: "ana", span: "Voy a la sala.", routeId: "walk" },
   ]);
   const narrator = narratorReturning(goodDraft(outcome));
   const order: string[] = [];
+  let reviews = 0;
   const scores = { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 };
   const proseGate = { async generate() {
     order.push("gate");
-    return { text: JSON.stringify(order.length > 2 ? { scores }
+    return { text: JSON.stringify(++reviews > 1 ? { scores }
       : { scores: { ...scores, grounding: 0 }, reasons: { grounding: "Inventa un detalle." } }) };
   } };
   const result = await narrateSceneOutcome({ ...narrator.model, proseGate }, outcome, [], [], undefined, [], undefined,
-    undefined, undefined, (speech) => order.push(`draft:${speech.map(({ text }) => text).join(" ")}`));
+    undefined, undefined, (speech) => order.push(`accepted:${speech.map(({ text }) => text).join(" ")}`));
   assert.equal(result.fallback, false);
-  assert.deepEqual(order.map((step) => step.split(":")[0]), ["draft", "gate", "draft", "gate"]);
-  assert.equal(order[2], `draft:${result.speech?.map(({ text }) => text).join(" ")}`);
+  assert.deepEqual(order, ["gate", "gate", `accepted:${result.speech?.map(({ text }) => text).join(" ")}`]);
 });
 
 test("the host inserts a player’s direct shout in guillemets", async (t) => {

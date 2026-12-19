@@ -818,21 +818,17 @@ export class MultiplayerGame {
     const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
     if (!voice) return;
     this.#narrationHeard = true;
-    return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
+    return { voice, text: part.text, delivery: part.delivery };
   }
 
-  /**
-   * Starts synthesizing a draft's first clip while the prose gate reviews it, once someone at the table listens;
-   * only a published entry's clip is ever served.
-   */
+  /** Starts synthesizing accepted narration's first clip before it is published, once someone at the table listens. */
   #prepareNarrationAudio(speech: readonly SpokenSegment[], state: ReturnType<typeof replay>) {
     const [first] = speech;
     if (!this.host.narrationAudio || !this.#narrationHeard || !first) return;
     const entries = [...this.#entries, ...this.#journal?.entries ?? [], { speech }];
     const voice = castNarration(entries, this.#voiceCasting(state))(first.npcId);
     if (voice) {
-      void this.host.narrationAudio(voice, first.text, {
-        delivery: first.delivery, expressive: speech.some(({ delivery }) => delivery !== undefined) });
+      void this.host.narrationAudio(voice, first.text, { delivery: first.delivery });
     }
   }
 
@@ -1788,7 +1784,7 @@ export class MultiplayerGame {
       transcript: this.#contextTranscript(events, state, table),
       contextSystem: this.#contextSystem,
       queuedSeats: this.#queuedSeats(journal),
-      onDraftSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
+      onAcceptedSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
       priorRejections: journal.narrationRejections,
     });
     for (const review of narration.proseReviews ?? []) {

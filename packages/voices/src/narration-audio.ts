@@ -1,8 +1,13 @@
 import { deliveryCues } from "@astarion/narrator/spoken-segments";
 import type { DeliveryCue, SpokenSegment } from "@astarion/narrator/spoken-segments";
 
-/** Performs audio tags on our professional voice clones; eleven_v3 read `[whispers]` lines aloud at full voice. */
-const EXPRESSIVE_MODEL_ID = "eleven_v4_turbo";
+/**
+ * Every clip uses this one model, so a voice keeps its timbre whether or not a line carries a cue;
+ * it performs audio tags on our professional voice clones (eleven_v3 read `[whispers]` lines at full voice).
+ */
+const MODEL_ID = "eleven_v4_turbo";
+/** The ElevenLabs account's concurrent request limit; more requests are rejected with HTTP 429. */
+const MAX_CONCURRENT_REQUESTS = 5;
 
 export const DEFAULT_NARRATOR_VOICE_ID = "W48EpZKz6eizt72PKBn8";
 export const DEFAULT_NPC_CAST: readonly string[] = [
@@ -72,14 +77,54 @@ export function createNarrationAudio(
   const retainedSizes = new Map<string, number>();
   let remaining = maxCharacters;
   let retained = 0;
-  let inFlight = 0;
-  /** Clips are cached by what is spoken, so a clip synthesized ahead of publication serves the published segment. */
-  return (voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
+  let active = 0;
+  const queued: (() => void)[] = [];
+  const acquire = async () => {
+    if (active < MAX_CONCURRENT_REQUESTS) active++;
+    else await new Promise<void>((resolve) => queued.push(resolve));
+  };
+  const release = () => {
+    const next = queued.shift();
+    if (next) next();
+    else active--;
+  };
+  const synthesize = async (voice: string, input: string, id: string) => {
+    const response = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_64`, {
+      method: "POST",
+      headers: { "xi-api-key": apiKey, "content-type": "application/json" },
+      body: JSON.stringify({ text: input, model_id: MODEL_ID, language_code: "es" }),
+      signal: AbortSignal.timeout(12_000),
+      redirect: "error",
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const chunks: Buffer[] = [];
+    let length = 0;
+    for await (const chunk of response.body) {
+      length += chunk.byteLength;
+      if (length > 1_000_000) return null;
+      chunks.push(Buffer.from(chunk));
+    }
+    if (!length || length > maxRetainedBytes) return null;
+    while (retained + length > maxRetainedBytes && retainedSizes.size > 0) {
+      const oldest = retainedSizes.keys().next().value;
+      if (oldest === undefined) break;
+      retained -= retainedSizes.get(oldest) ?? 0;
+      retainedSizes.delete(oldest);
+      clips.delete(oldest);
+    }
+    retainedSizes.set(id, length);
+    retained += length;
+    return Buffer.concat(chunks);
+  };
+  /** Clips are cached by what is spoken, so a clip synthesized before a client asks serves the published segment. */
+  return (voice: string, text: string, { delivery }: { delivery?: DeliveryCue } = {}) => {
     const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
-    const tagged = expressive || cue !== undefined;
-    const prose = tagged ? text.replace(/[\[\]]/gu, "") : text;
+    const prose = text.replace(/[\[\]]/gu, "");
     const input = cue ? `[${cue}] ${prose}` : prose;
-    const id = JSON.stringify([voice, tagged, input]);
+    const id = JSON.stringify([voice, input]);
     const cached = clips.get(id);
     if (cached) {
       const size = retainedSizes.get(id);
@@ -89,42 +134,16 @@ export function createNarrationAudio(
       }
       return cached;
     }
-    if (!prose.trim() || input.length > 2_000 || input.length > remaining || inFlight >= 8) return Promise.resolve(null);
+    if (!prose.trim() || input.length > 2_000 || input.length > remaining) return Promise.resolve(null);
     remaining -= input.length;
-    inFlight++;
     const clip = (async () => {
-      const response = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_64`, {
-        method: "POST",
-        headers: { "xi-api-key": apiKey, "content-type": "application/json" },
-        body: JSON.stringify(tagged
-          ? { text: input, model_id: EXPRESSIVE_MODEL_ID, language_code: "es" }
-          : { text: input, model_id: "eleven_multilingual_v2" }),
-        signal: AbortSignal.timeout(12_000),
-        redirect: "error",
-      });
-      if (!response.ok || !response.body) {
-        await response.body?.cancel();
-        return null;
+      await acquire();
+      try {
+        return await synthesize(voice, input, id);
+      } finally {
+        release();
       }
-      const chunks: Buffer[] = [];
-      let length = 0;
-      for await (const chunk of response.body) {
-        length += chunk.byteLength;
-        if (length > 1_000_000) return null;
-        chunks.push(Buffer.from(chunk));
-      }
-      if (!length || length > maxRetainedBytes) return null;
-      while (retained + length > maxRetainedBytes && retainedSizes.size > 0) {
-        const oldest = retainedSizes.keys().next().value;
-        if (oldest === undefined) break;
-        retained -= retainedSizes.get(oldest) ?? 0;
-        retainedSizes.delete(oldest);
-        clips.delete(oldest);
-      }
-      retainedSizes.set(id, length);
-      retained += length;
-      return Buffer.concat(chunks);
-    })().catch(() => null).finally(() => { inFlight--; });
+    })().catch(() => null);
     clips.set(id, clip);
     return clip;
   };
