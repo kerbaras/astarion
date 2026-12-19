@@ -386,7 +386,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <span className="toast-text">{notice}</span>
           {hostedInput.receipt?.kind === "rejected" && hostedInput.receipt.pendingRoll && hostedRoll ? (
             <button type="button" className="toast-action" onClick={() => { hostedInput.clearReceipt(); openDice({}); }}>Abrir tirada</button>
-          ) : (
+          ) : (voice.error || !call.error) && (
             <button type="button" className="toast-action" onClick={() => (voice.error ? voice.clearError() : hostedInput.clearReceipt())} aria-label="Cerrar aviso">
               <Icon name="close" size="sm" />
             </button>
