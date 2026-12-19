@@ -1,0 +1,16 @@
+{
+  "teacher": "narrator-fast-2b @ http://127.0.0.1:18080/v1",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 1.5,
+  "spentUsd": 0.5488329999999999,
+  "calls": 162,
+  "judged": 100,
+  "kept": 34,
+  "dropped": {
+    "prose gate": 21,
+    "fallback": 19,
+    "judge": 26
+  },
+  "remaining": 0
+}

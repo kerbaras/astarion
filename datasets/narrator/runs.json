@@ -1,0 +1,52 @@
+{
+ "pilot6": {
+  "teacher": "gpt-6.1-terra medium",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 3,
+  "spentUsd": 1.581624299999998,
+  "calls": 576,
+  "judged": 200,
+  "kept": 73,
+  "dropped": {
+   "prose gate": 48,
+   "judge": 69,
+   "fallback": 10
+  },
+  "remaining": 0
+ },
+ "gen": {
+  "teacher": "gpt-6.1-terra medium",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 12,
+  "spentUsd": 11.837470749999994,
+  "calls": 1662,
+  "judged": 1498,
+  "kept": 626,
+  "dropped": {
+   "prose gate": 224,
+   "judge": 457,
+   "fallback": 191
+  },
+  "remaining": 0,
+  "stopped": "Stopped before narrator (gpt-6.1-terra); next reservation $ 0.050323 would reach the cap"
+ },
+ "gen2": {
+  "teacher": "gpt-6.1-terra medium",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 3,
+  "spentUsd": 2.5735933000000064,
+  "calls": 960,
+  "judged": 339,
+  "kept": 147,
+  "dropped": {
+   "prose gate": 55,
+   "judge": 104,
+   "fallback": 33
+  },
+  "remaining": 0,
+  "stopped": "Stopped before narrator (gpt-6.1-terra); next reservation $ 0.048781 would reach the cap"
+ }
+}

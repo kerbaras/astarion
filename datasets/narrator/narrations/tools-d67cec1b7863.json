@@ -1,0 +1,57 @@
+[
+  {
+    "name": "remember_story",
+    "description": "Busca o recupera intercambios públicos recientes o anteriores (jugadores, DM y tiradas) para mantener continuidad sin repetir ni contradecir.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Palabra o frase opcional para buscar en el historial público."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "current",
+            "previous",
+            "all"
+          ],
+          "description": "Alcance de búsqueda: escena actual, anteriores o todo."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "description": "Cantidad máxima de entradas a devolver (por defecto 6)."
+        }
+      }
+    }
+  },
+  {
+    "name": "get_table_knowledge",
+    "description": "Devuelve el conocimiento público actual de la mesa: escena visible, salidas abiertas, NPCs conocidos por su etiqueta pública, pistas descubiertas y estado del grupo.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
+    "name": "describe",
+    "description": "Describe algo de la ficción con los datos públicos de canon: la escena, un elemento a la vista, alguien presente, un héroe, un lugar conocido o algo que se ve. Devuelve solo lo que la mesa puede percibir.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Qué describir: \"escena\", o el nombre de un elemento a la vista, alguien presente, un héroe, un lugar conocido o algo que se ve."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  }
+]

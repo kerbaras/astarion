@@ -111,8 +111,22 @@ function setup(situation: Situation, sessionId: string) {
 
 const SESSION_ID = "dataset";
 
+/** What the table holds once a case's final beat ran, for tools that narrate it. */
+export type CaseRun = {
+  sessionId: string;
+  events: CanonEvent[];
+  state: ReturnType<typeof replay>;
+  execution: ReturnType<typeof executeTurnPlan>;
+  transcript: ContextTranscript;
+};
+
 /** Runs every beat of a case; a beat is accepted only if the validator takes its plan on the first call. */
 export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
+  return (await runCase(planCase)).result;
+}
+
+/** Like validateCase, and for an accepted case also the table as its final beat left it. */
+export async function runCase(planCase: PlanCase): Promise<{ result: CaseResult; run?: CaseRun }> {
   const { store, ctx } = setup(planCase.situation, SESSION_ID);
   try {
     return await runBeats(planCase, store, ctx);
@@ -121,7 +135,8 @@ export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
   }
 }
 
-async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessionId: string; actor: string }): Promise<CaseResult> {
+async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessionId: string; actor: string }):
+  Promise<{ result: CaseResult; run?: CaseRun }> {
   const sessionId = SESSION_ID;
   const names = new Map(planCase.situation.party.map(({ id, name }) => [id, name]));
   const narration: ContextNarrationEntry[] = [];
@@ -139,7 +154,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
         return { calls: [{ id: "plan", name: PLAN_TOOL, args: beat.plan }] };
       },
     };
-    const fail = (problem: string): CaseResult => ({ id: planCase.id, accepted: false, beat: index, problem, ...(calls[0] && { call: calls[0] }) });
+    const fail = (problem: string) => ({ result: { id: planCase.id, accepted: false, beat: index, problem, ...(calls[0] && { call: calls[0] }) } });
     let plan: TurnPlan;
     try {
       plan = await planTurn(model, {
@@ -157,8 +172,9 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
     }
     let outcome: string;
     let intents: CaseResult["intents"];
+    let execution: CaseRun["execution"];
     try {
-      const execution = executeTurnPlan(plan, store, ctx);
+      execution = executeTurnPlan(plan, store, ctx);
       intents = execution.results.map(({ intentId, kind, status, summary, rejection }) => ({
         id: intentId, kind, status, ...(summary && { summary }), ...(rejection && { rejection: rejection.message }),
       }));
@@ -174,7 +190,11 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       if (beat.narration) narration.push({ cursor: narration.length + 1, turn: index + 1, kind: "dm", text: beat.narration });
       continue;
     }
-    return { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] };
+    const finalEvents = store.read();
+    return {
+      result: { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] },
+      run: { sessionId, events: finalEvents, state: replay(finalEvents), execution, transcript },
+    };
   }
   throw new Error("unreachable");
 }
@@ -191,7 +211,7 @@ export async function caseContext(planCase: PlanCase) {
   return first.role === "user" ? JSON.parse(first.text) as unknown : undefined;
 }
 
-function readCases(path: string): PlanCase[] {
+export function readCases(path: string): PlanCase[] {
   if (statSync(path).isDirectory()) {
     return readdirSync(path).filter((name) => /\.jsonl?$/.test(name)).sort()
       .flatMap((name) => readCases(join(path, name)));
