@@ -103,7 +103,7 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   for (const seat of seats) console.log(`  ${seat.id} ${seat.name} (${seat.job}, ${seat.persona}) ${JSON.stringify(seat.sheet)}`);
   const topology = campaign.kit.topologies.find(({ id }) => id === topologyId)!;
   const endings = topology.scenes.filter(({ terminal }) => terminal).map(({ id }) => id);
-  console.log(`The adventure ends when the party enters ${endings.join(" or ")}: narrate that beat with "end": true.`);
+  if (endings.length) console.log(`The adventure ends when the party enters ${endings.join(" or ")}: narrate that beat with "end": true.`);
   console.log("Turn 0: no player has spoken yet. Narrate the opening with `narrate`.");
 }
 
