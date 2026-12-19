@@ -1813,7 +1813,7 @@ export function buildSceneOutcome(params: {
       if (told.has(result.repeatOf) || repeated.has(result.repeatOf)) continue;
       repeated.add(result.repeatOf);
       const previous = bySeq.get(result.repeatOf);
-      const settled = previous?.type === "npc_utterance" ? settledSince(state, events, previous, execution.plan.sequence) : undefined;
+      const settled = previous?.type === "npc_utterance" ? settledSince(state, events, previous, currentSeq) : undefined;
       if (previous?.type === "npc_utterance" && settled) {
         const npc = nameOf(previous.payload.npcId);
         const fact = sentence(`${npc} ya les había contado lo que sabía antes de ${settled}`);

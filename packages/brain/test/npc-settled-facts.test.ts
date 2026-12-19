@@ -12,7 +12,7 @@ import { buildSceneOutcome, renderSceneOutcome } from "../src/scene-outcome.js";
 import type { RepetitionAudit } from "../src/scene-outcome.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import type { DeparturePlan } from "../src/turn-plan-executor.js";
-import type { IntentResult, TurnPlan } from "../src/turn-plan.js";
+import type { IntentResult, TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 /** The 19 Dec canon-demo game, saved after turn 21: canon and turn journals as the host wrote them. */
 const SAVE = new URL("../../test/fixtures/settled-facts-19dec.sqlite", import.meta.url);
@@ -21,7 +21,7 @@ const sessionId = "game_4fa6d9052666a135373925f40cc5a59f";
 type SavedJournal = { turn: number; startSeq: number; plan?: TurnPlan; planResults?: IntentResult[]; plannerFallback?: boolean };
 
 /** Re-executes a saved turn's plan on canon cut back to where that turn started, with the host's pending-departure window. */
-function replaySavedTurn(t: TestContext, turn: number) {
+function replaySavedTurn(t: TestContext, turn: number, extraIntents: TurnPlanIntent[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-settled-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
@@ -47,7 +47,8 @@ function replaySavedTurn(t: TestContext, turn: number) {
       || planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
     if (!plan.clarification && planResults) pendingDepartures.unshift({ plan, results: planResults });
   }
-  const execution = executeTurnPlan(journal.plan!, store, { sessionId, actor: "dm" }, { manualRolls: false, pendingDepartures });
+  const plan = { ...journal.plan!, intents: [...journal.plan!.intents, ...extraIntents] };
+  const execution = executeTurnPlan(plan, store, { sessionId, actor: "dm" }, { manualRolls: false, pendingDepartures });
   const events = store.read();
   const repetitions: RepetitionAudit[] = [];
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId, execution, delivered: [],
@@ -82,5 +83,12 @@ test("saved turn 15: Tomás does not repeat a warning the closed seal has settle
   const { text, repetitions } = replaySavedTurn(t, 15);
   assert.doesNotMatch(text, /Si la cierran a tiempo/u);
   assert.match(text, /Tomás, el Rastreador/u);
+  assert.ok(repetitions.some(({ kind }) => kind === "stale_npc_line"), JSON.stringify(repetitions));
+});
+
+test("saved turn 12: asked again right after the seal closes, Tomás does not repeat the warning", (t) => {
+  const { text, repetitions } = replaySavedTurn(t, 12, [{ id: "testimonio_tras_cierre", kind: "talk", actor: "hero_1",
+    span: "que el rastreador cuente lo que vio", npcId: "rastreador", dialogueKind: "answer", clueId: "falla_del_sello" }]);
+  assert.doesNotMatch(text, /Si la cierran a tiempo/u);
   assert.ok(repetitions.some(({ kind }) => kind === "stale_npc_line"), JSON.stringify(repetitions));
 });
