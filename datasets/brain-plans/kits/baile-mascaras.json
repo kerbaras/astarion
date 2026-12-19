@@ -173,10 +173,11 @@
     }],
     "npcs": [
       { "id": "mayordomo", "name": "Gaspar Lezcano", "archetype": "Mayordomo ceremonioso del palacio", "want": "Que el baile salga perfecto hasta el último invitado.", "fear": "Que lo culpen de cualquier desorden en la casa.",
-        "boundary": "No deja subir a nadie sin invitación o sin máscara.", "voice": "Ceremonioso y en voz baja; dice «si me permiten» antes de cada frase y se seca la frente con un pañuelo.",
+        "boundary": "No deja subir a nadie con la cara descubierta.", "voice": "Ceremonioso y en voz baja; dice «si me permiten» antes de cada frase y se seca la frente con un pañuelo.",
         "answers": [
           { "id": "sobre_baile", "topic": "El baile o el brindis", "line": "Si me permiten: el baile sigue hasta las doce, y a medianoche el señor gobernador brinda en el Salón de los Espejos. Es la costumbre de la casa." },
           { "id": "sobre_invitados", "topic": "Los invitados o quién vino", "line": "Vino toda la nobleza, si me permiten. La señora condesa llegó temprano, el barón viene y va al jardín, y hubo un enmascarado que entró sin decir su nombre." },
+          { "id": "sobre_invitacion", "topic": "La invitación o cómo entrar al baile", "line": "Si me permiten: esta noche el señor gobernador abre la casa a toda la ciudad. No pido invitación, pido máscara; con la cara cubierta, la escalinata es suya." },
           { "id": "sobre_copero", "topic": "El copero o la servidumbre", "line": "El copero no subió a probar las copas como todos los años. Está abajo, en las cocinas, más pálido que el mantel." }
         ],
         "offers": [] },
