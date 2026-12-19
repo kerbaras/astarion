@@ -59,7 +59,7 @@ runtime checks, the prose gate and the blind judge; scores are judge means over 
 
 The models above were trained before three dataset fixes: ten second-draft narrations were dropped (846 to 836),
 `build_sft.py` now keeps tool rounds and passes the Narrator tools to the chat template, and the table dialogue the
-teacher saw under `previousScenesSummary` now sits in `currentSceneMessages`, where the runtime puts it. Retrain to pick them up.
+teacher saw under `previousScenesSummary` is now filed by scene the way the hosted table does it. Retrain to pick them up.
 
 `train/bench.py` times a model served by Ollama on the target machine (latency, decode speed, JSON validity):
 
