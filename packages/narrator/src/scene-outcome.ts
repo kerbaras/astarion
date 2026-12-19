@@ -193,7 +193,12 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
     const reply = await withModelRole("group-speech", () => model.generate(groupSpeechInstructions, [{
       role: "user", text: JSON.stringify({ speaker, voice: group.find((beat) => beat.npc)?.npc?.voice, questions: identified, evidence, repair }),
     }], []));
-    const speeches = readGroupSpeech(proseJson(reply.text), identified.map(({ id }) => id), publicText);
+    let speeches: ReturnType<typeof readGroupSpeech>;
+    try {
+      speeches = readGroupSpeech(proseJson(reply.text), identified.map(({ id }) => id), publicText);
+    } catch (cause) {
+      throw new GroupSpeechRejectedError("group speech rejected", { cause });
+    }
     for (const [index, speech] of speeches.entries()) {
       const quoteParts = speech.map(({ text }) => text);
       const quote = quoteParts.join(" ");
@@ -207,6 +212,9 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
   }
   return result;
 }
+
+/** A grouped NPC reply came back but failed its check, unlike a provider failure. */
+export class GroupSpeechRejectedError extends Error {}
 
 export async function composeNarrationOutcome(model: DmModel, outcome: SceneOutcome, publicText: (text: string) => boolean,
   repair: string | undefined): Promise<SceneOutcome> {
@@ -425,7 +433,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push(`${ref}: nombrá a ${beat.unansweredBy}, que deja la pregunta sin respuesta`);
     }
     if (beat.occupiedActors && (beat.occupiedActors.some((name) => !mentionsPhrase(text, name))
-      || !/\b(?:no|sin|ni|tampoco|nunca)\b/iu.test(text))) {
+      || !/\b(?:no|sin|ni|tampoco)\b/iu.test(text))) {
       problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
     }
     checkSettledText(beat, text);

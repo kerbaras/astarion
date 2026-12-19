@@ -921,6 +921,25 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
   assert.doesNotMatch(JSON.stringify(terraFacts), /"npcId"/u);
 });
 
+test("a grouped NPC reply that fails its check is a draft rejection, a Sol outage is a provider failure", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].flatMap((actor) => [
+    { id: `near_${actor}`, actor, kind: "move_local" as const, span: "Me acerco", targetId: "herbalist" },
+    { ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" as const } },
+  ]));
+  const reply = outcome.beats.find(({ quote }) => quote)!;
+  reply.questions = [{ asker: "Ana", text: "¿Dónde está el pestillo?" }, { asker: "Bea", text: "¿Quién vigila la reja?" }];
+  const narrate = (generate: DmModel["generate"]) => narrateSceneOutcome({
+    generate,
+    narrator: { async generate() { throw new Error("terra should not be reached"); } },
+    proseGate: { async generate() { throw new Error("gate should not be reached"); } },
+  }, outcome, []);
+  const rejected = await narrate(async () => ({ text: "{\"speeches\":[]}" }));
+  assert.deepEqual(rejected.fallbackReasons?.map(({ stage }) => stage), ["validator", "validator"]);
+  const outage = await narrate(async () => { throw new Error("503"); });
+  assert.deepEqual(outage.fallbackReasons?.map(({ stage }) => stage), ["provider", "provider"]);
+});
+
 test("question fallback does not reveal an unvisited destination from a social reply", async (t) => {
   const { store, ctx } = setup(t);
   const { execution, outcome } = play(store, ctx, 1, [
@@ -4133,6 +4152,8 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.deepEqual(checkNarration(cover.outcome, draft), [], "a second unreached action reads «tampoco»");
   coverLine.text = "Bea se pone delante de Ana y la cubre.";
   assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
+  coverLine.text = "Bea cubre a Ana y nunca mira atrás.";
+  assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/, "«nunca» alone does not refuse the action");
 });
 
 test("a deal that waits on a refused question is told in the scene, not as an engine step", (t) => {
