@@ -2334,6 +2334,23 @@ function openedReplyAnswers(
   });
 }
 
+/** A gated refusal while every ask route to its clue here is still closed answers a re-ask; repeating it is not a stall. */
+function stillGatedRefusal(
+  response: DialogueResponse,
+  state: Projection,
+  sceneId: string,
+  npcId: string,
+  featureStates: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (response.kind !== "refusal" || response.reason !== "gated" || !response.clueId) return false;
+  const world = state.sceneWorld;
+  const routes = world?.clues.get(response.clueId)?.definition.discoveries.filter((discovery) =>
+    discovery.method === "ask" && discovery.topologyId === world.topology.id && discovery.sceneId === sceneId
+    && discovery.npcId === npcId) ?? [];
+  return routes.length > 0 && routes.every((discovery) => discovery.method === "ask" && discovery.gate
+    && !featureStates.get(discovery.gate.featureId)?.has(discovery.gate.state));
+}
+
 function critiqueTurnPlan(
   intents: readonly TurnPlanIntent[],
   state: Projection,
@@ -2392,7 +2409,8 @@ function critiqueTurnPlan(
     }
 
     const response = plannedRepeatableDialogue(intent);
-    if (response && intent.npcId && scene.npcs.has(intent.npcId)) {
+    if (response && intent.npcId && scene.npcs.has(intent.npcId)
+      && !stillGatedRefusal(response, state, scene.id, intent.npcId, featureStates)) {
       const npc = state.sceneWorld?.npcs.get(intent.npcId);
       if (npc) {
         const recipients = [...new Set([intent.actor, ...partyIds])];
