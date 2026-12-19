@@ -1,0 +1,17 @@
+{
+  "teacher": "narrator-lite-4b-v3 @ http://127.0.0.1:18090/v1",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 1.5,
+  "spentUsd": 0.6005249999999994,
+  "calls": 179,
+  "judged": 100,
+  "kept": 31,
+  "dropped": {
+    "repaired": 16,
+    "judge": 37,
+    "fallback": 5,
+    "prose gate": 11
+  },
+  "remaining": 0
+}
