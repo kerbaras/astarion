@@ -4,7 +4,6 @@ import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { DmModel } from "@astarion/dm-agent";
 import type { CanonEvent } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { EvalStop } from "@astarion/dm-agent/request-budget";
@@ -281,7 +280,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
   let canon: { events: number; contradictions: string[] } | null = null;
   if (game) {
     try {
-      const reader = new SqliteCanonLog(canonPath, d20Ruleset);
+      const reader = new SqliteCanonLog(canonPath);
       try {
         events = reader.read();
       } finally {
