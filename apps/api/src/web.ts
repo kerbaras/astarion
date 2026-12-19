@@ -1,5 +1,5 @@
-import type { MultiplayerGame } from "./multiplayer.js";
-import type { Submission } from "./table-protocol.js";
+import type { MultiplayerGame } from "@astarion/brain/multiplayer";
+import type { Submission } from "@astarion/brain/table-protocol";
 
 export const gamePage = `<!doctype html>
 <html lang="es">

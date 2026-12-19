@@ -7,20 +7,20 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { z } from "zod";
-import { GameError, MultiplayerGame } from "./multiplayer.js";
-import type { Audit } from "./multiplayer.js";
-import type { DmContextSystemOption } from "./context-system.js";
-import type { RulesSearch } from "./rules-index.js";
-import type { DmModel } from "./index.js";
+import { GameError, MultiplayerGame } from "@astarion/brain/multiplayer";
+import type { Audit } from "@astarion/brain/multiplayer";
+import type { DmContextSystemOption } from "@astarion/brain/context";
+import type { RulesSearch } from "@astarion/brain/rules-index";
+import type { DmModel } from "@astarion/brain";
 import { createNarrationAudio } from "@astarion/voices/narration-audio";
-import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
+import { actionText, tableMessage, tableTurn } from "@astarion/brain/table-protocol";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
-import { openSeatRevocations } from "./seat-revocations.js";
-import { EvalStop } from "./request-budget.js";
+import { openSeatRevocations } from "@astarion/brain/seat-revocations";
+import { EvalStop } from "@astarion/brain/request-budget";
 import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
 import type { Transcriber } from "@astarion/voices/speech";
-import type { TerminalReward } from "./terminal-reward.js";
+import type { TerminalReward } from "@astarion/brain/terminal-reward";
 
 const help = `Astarion multiplayer playtest
 

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@astarion/api": "workspace:*",
     "@astarion/brain": "workspace:*",
     "@astarion/engine": "workspace:*",
     "@astarion/voices": "workspace:*"

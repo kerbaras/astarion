@@ -21,7 +21,7 @@ import { tokenRates } from "@astarion/brain/pricing";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses, openrouter } from "@astarion/brain/providers";
 import type { ServiceTier } from "@astarion/brain/providers";
 import type { RequestInterceptor } from "@astarion/brain/providers";
-import { serve } from "@astarion/brain/serve";
+import { serve } from "@astarion/api/serve";
 import { openaiTranscriber } from "@astarion/voices/speech";
 import { tableRollResults, tableTurnOrder } from "@astarion/brain/table-display";
 import { startTextSession, textSnapshot } from "@astarion/brain/text-session";
