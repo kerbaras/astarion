@@ -198,3 +198,10 @@ test("a Qwen3 Brain on llama.cpp leaves a cut-off tool call as text for the plan
   assert.deepEqual(reply.calls, []);
   assert.equal(reply.text, cut);
 });
+
+test("a Qwen3 Brain on llama.cpp keeps the server's path prefix", async (t) => {
+  const server = await llamaServer(t, "");
+  await llamaCppQwen(server.url.replace(/\/v1$/u, "/llm/v1/"), "brain-q4").generate("Sos el Brain.", [], []);
+  await llamaCppQwen(server.url.replace(/\/v1$/u, ""), "brain-q4").generate("Sos el Brain.", [], []);
+  assert.deepEqual(server.requests.map(({ url }) => url), ["/llm/completion", "/completion"]);
+});

@@ -263,7 +263,7 @@ function qwenToolCalls(content: string) {
  * so this sends the raw training-format prompt to `/completion` and parses the `<tool_call>` itself.
  */
 export function llamaCppQwen(baseUrl: string, model: string, intercept?: RequestInterceptor, timeoutMs?: number): DmModel {
-  const url = new URL("/completion", baseUrl).href;
+  const url = `${baseUrl.replace(/\/+$/u, "").replace(/\/v1$/u, "")}/completion`;
   const { stop: _stop, cache_prompt: _cachePrompt, ...traceParameters } = qwenSampling;
   return withActionIntentCheck({
     generate: observeGeneration("Local", model, traceParameters, async (system, messages, tools) => {
