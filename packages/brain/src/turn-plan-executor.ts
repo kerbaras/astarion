@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "@astarion/narrator/spoken-segments";
 import { isDeepStrictEqual } from "node:util";
-import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, SKILL_LABELS, STATS, WEAPONS, ZONE_ORDER, ZONES,
@@ -178,6 +178,19 @@ function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView
     [...text.toLowerCase().matchAll(/(?<!\p{L})(el|la|los|las)\s+(\p{L}+)/gu)]
       .filter(([, , word]) => word === noun).map(([, determiner]) => determiner))[0];
   return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
+}
+
+/** A true answer to "is the adventure over?" from canon: an open way to the ending is named, with where it starts. */
+function progressAnswer(state: Projection, sessionId: string) {
+  const ending = openEnding(state, sessionId);
+  if (!ending) return "La aventura todavía no terminó: el paso hacia el final sigue cerrado.";
+  const knowledge = tableKnowledge(state, sessionId);
+  const to = knowledge.sceneName(ending.route.to);
+  const way = to ? `el paso hacia ${to}` : "el paso final";
+  const from = knowledge.sceneName(ending.route.from);
+  return ending.here || !from
+    ? `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${way} está abierto desde acá; cruzarlo la cierra.`
+    : `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${way} los espera en ${from}; cruzarlo la cierra.`;
 }
 
 function reject(
@@ -1383,6 +1396,11 @@ function adjudicateIntent(
         const hero = sheets.get(intent.actor);
         if (!hero && !projectPartyCharacters(state).some(({ id }) => id === intent.actor)) {
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
+        }
+        if (intent.progressQuery) {
+          const answer = progressAnswer(state, sessionId);
+          return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+            queryAnswer: answer, summary: answer, spentAction: false } };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== intent.actor).map(({ name }) => name);
         const { sheet: own, rules, answersQuestion: answeredBySheet } = hero

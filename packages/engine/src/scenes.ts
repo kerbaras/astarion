@@ -158,9 +158,25 @@ export function routeBlocker(world: SceneWorld, sessionId: string, route: Route)
 
 /** The authored handoff after a scene's resolution is committed, without moving any heroes. */
 export function sceneResolutionRoute(state: Projection, sessionId: string) {
-  const world = state.sceneWorld;
   const sceneId = state.sessions.get(sessionId)?.sceneId;
-  if (!world || !sceneId) return;
+  return sceneId ? resolutionRouteFrom(state, sessionId, sceneId) : undefined;
+}
+
+/** A committed resolution handoff into a terminal scene, from the scene the party stands in or one it visited: taking it ends the adventure. */
+export function openEnding(state: Projection, sessionId: string) {
+  const world = state.sceneWorld;
+  const here = state.sessions.get(sessionId)?.sceneId;
+  if (!world || !here || world.scenes.get(here)?.definition.terminal) return;
+  const visited = (world.visits.get(sessionId) ?? []).map(({ sceneId }) => sceneId).reverse();
+  for (const sceneId of new Set([here, ...visited])) {
+    const route = resolutionRouteFrom(state, sessionId, sceneId);
+    if (route && world.scenes.get(route.to)?.definition.terminal) return { route, here: sceneId === here };
+  }
+}
+
+function resolutionRouteFrom(state: Projection, sessionId: string, sceneId: string) {
+  const world = state.sceneWorld;
+  if (!world) return;
   const resolutionRouteId = world.scenes.get(sceneId)?.definition.resolutionRouteId;
   if (!resolutionRouteId) return;
   const authored = world.topology.routes.find((route) => route.id === resolutionRouteId && route.from === sceneId);

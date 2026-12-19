@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, agentEffectSchema, arrivalSceneId, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, agentEffectSchema, arrivalSceneId, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, openEnding, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -184,6 +184,8 @@ export const turnPlanIntentSchema = z.strictObject({
     text: z.string().trim().min(1).max(400),
     citations: z.array(z.string().min(1)).min(1).max(4),
   }).optional(),
+  progressQuery: z.literal(true).optional()
+    .describe("Solo query: la pregunta offroll es si la aventura terminó o qué falta para terminarla; el motor la contesta desde el canon."),
   questionOutcome: questionOutcomeSchema.optional(),
   promise: z.strictObject({
     what: z.string().trim().min(1).max(200),
@@ -198,7 +200,7 @@ export const turnPlanIntentSchema = z.strictObject({
     id: idSchema.optional(),
   })).max(6).optional().describe("Solo improvise: cada persona o criatura que la maniobra busca, llama o afecta (con su id de party, scene.npcs, scene.bodies o combat.monsters) y cada objeto propio que el actor usa, muestra o gasta (con su id de weapons, consumables o scene.props que tiene). sought_person solo para la persona que una prueba de Percibir o Investigar sale a buscar. common_gear solo para equipo común de aventurero sin magia ni peso en la trama (soga, antorcha, pedernal). Omití el id si no figura en el contexto. [] si no involucra ninguno."),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, promise, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
+}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, progressQuery, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, promise, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
   if ((kind === "buy") !== Boolean(wareId) || (kind === "buy" && !npcId) || (quantity !== undefined && kind !== "buy")) {
     ctx.addIssue({ code: "custom", path: ["wareId"], message: "Solo kind:buy lleva wareId y quantity, y requiere npcId del vendedor." });
   }
@@ -219,6 +221,9 @@ export const turnPlanIntentSchema = z.strictObject({
   }
   if (ruleAnswer && kind !== "query") {
     ctx.addIssue({ code: "custom", path: ["ruleAnswer"], message: "Solo kind:query lleva ruleAnswer." });
+  }
+  if (progressQuery && (kind !== "query" || ruleAnswer)) {
+    ctx.addIssue({ code: "custom", path: ["progressQuery"], message: "progressQuery solo va en un kind:query sin ruleAnswer." });
   }
   if (observationResult && kind !== "observe") {
     ctx.addIssue({ code: "custom", path: ["observationResult"], message: "observationResult solo se usa en intents kind:\"observe\"." });
@@ -566,7 +571,7 @@ Reglas estrictas:
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
-- Consultas (query): kind:"query" es SOLO una pregunta marcada offroll sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Usá question para la consulta y cubrí el marcador en el span. Si el mensaje también declara una acción onroll distinta, separala como otro intent.
+- Consultas (query): kind:"query" es SOLO una pregunta marcada offroll sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Usá question para la consulta y cubrí el marcador en el span. También es query, con progressQuery:true y sin ruleAnswer, una pregunta marcada offroll sobre si la aventura terminó, si ganaron o qué les falta para terminarla: el motor la contesta desde el canon. Si el mensaje también declara una acción onroll distinta, separala como otro intent.
 - Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Si el jugador pide la tirada, tirá; no la cambies por scene_question. Toda maniobra improvisada con skill percibir, investigar o saber_* lleva improvisation.finding: el dato concreto y nuevo que obtiene si la supera, nunca «lo ve» ni «lo identifica» sin decir qué. Sacalo de lo que la escena, la mesa y el mundo ya establecen; si no fijan la respuesta, describí el detalle observable más concreto que gana (forma, tamaño, rumbo, marcas o estado) sin confirmar identidades ni secretos. Si identifica a una criatura o PNJ presente (investigar o saber_* con su targetId), finding la nombra como la registra el mundo y suma un dato concreto sobre ella: solo un éxito le revela ese nombre a la mesa. Solo la ojeada quickLook lo omite. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
 - Al preguntar por el tamaño de una criatura a la vista, usá scene_question con targetId del PNJ y questionOutcome:{status:"visible",description:"…"}: compará su bulto aparente con algo cotidiano, sin medir con precisión ni crear una pista. Si también preguntan hacia dónde mira, separá los fragmentos: para la mirada usá un improvise con targetId del mismo PNJ, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos. Con el fragmento de la mirada, agregá scene_question con questionOutcome:"visible", una descripción de lo que notaría con éxito y findingFromIntentId apuntando al improvise. No uses una prueba que identifique la especie para averiguar su mirada.
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
@@ -604,6 +609,7 @@ Reglas estrictas:
 - Comercio: las wares de un PNJ son lo que vende y price es el precio canónico por unidad en po. Si preguntan qué vende o cuánto cuesta, contestá con talk "banter" y un reply en su voz con esos nombres y precios exactos; no inventes otros. Si un héroe compra, emití kind:"buy" con npcId, wareId y quantity (una por mercancía); el motor cobra de las monedas del comprador (party[].coins) y rechaza la compra si no le alcanzan. Si el PNJ no tiene wares, no inventes precios ni ventas.
 - Robo: si un héroe le quita a un PNJ presente lo que lleva encima (monedas, bolsa, oro), por la fuerza o a escondidas, emití kind:"improvise" con targetId de ese PNJ, steal:true y la prueba que corresponda. Si tiene éxito, el motor le pasa al héroe lo que el PNJ lleva (o la mesa oye que no lleva nada); no inventes montos.
 - Si scene.resolutionRouteId está presente, esa ruta ya está abierta por lo que el grupo resolvió en canon. Usala para avanzar hacia su destino si los jugadores no eligen otra ruta. No repitas la maniobra resuelta ni conviertas una pregunta sobre el paso en consentimiento para cruzar.
+- Una salida con ending:true lleva a la escena final: cruzarla termina la aventura. Si openEnding está presente, el grupo ya resolvió en canon lo que abre ese final: la ruta openEnding.routeId sale de openEnding.fromName hacia openEnding.toName. Si un jugador pregunta dentro de la ficción si ganaron, si terminó la aventura o qué les falta, contestale la verdad con un scene_question: todavía no terminó y el paso hacia openEnding.toName está abierto (desde openEnding.fromName cuando here es false). Mientras openEnding esté presente, ninguna respuesta (scene_question, replyAnswers ni reply de un PNJ) dice que la aventura terminó o que no les falta nada. Si here es true y los jugadores declaran terminar o dar por cerrada la aventura sin elegir otro destino, es un travel por openEnding.routeId para cada héroe que lo declara.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, si un jugador rechaza cruzar o dice que se queda en la escena cuando los demás se vayan, registrá declarations kind:"stay" y el intent stay con el mismo span. Distinguilo de describir dónde hace una acción local: «Me quedo junto a la reja y escucho si se acercan» declara escuchar ahí, no quedarse atrás; «Me quedo junto al grupo y examino las raíces» declara examinar, no vetar el viaje. No emitas stay por postura, proximidad ni acciones locales. Si el jugador se corrige explícitamente, usá solo su última decisión.
@@ -929,6 +935,7 @@ export function buildPlanContext(
   const combat = session?.combat;
   const checks = scene ? world?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const resolutionRoute = sceneResolutionRoute(state, sessionId);
+  const ending = openEnding(state, sessionId);
   const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
@@ -1074,6 +1081,7 @@ export function buildPlanContext(
         toName: world.scenes.get(route.to)?.definition.name ?? route.to,
         ...(route.crossing && { crossing: route.crossing }),
         method: route.method,
+        ...(world.scenes.get(route.to)?.definition.terminal && { ending: true as const }),
         open: !needs,
         ...(needs && { needs }),
       };
@@ -1129,6 +1137,14 @@ export function buildPlanContext(
         action, schema: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
       })) } }),
     scene: sceneContext,
+    ...(ending && world && { openEnding: {
+      routeId: ending.route.id,
+      from: ending.route.from,
+      fromName: world.scenes.get(ending.route.from)?.definition.name ?? ending.route.from,
+      to: ending.route.to,
+      toName: world.scenes.get(ending.route.to)?.definition.name ?? ending.route.to,
+      here: ending.here,
+    } }),
     ...(locations.length && { locations }),
     ...(jobs?.length && { jobs }),
     ...(tables && { tables }),

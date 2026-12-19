@@ -1,4 +1,4 @@
-import { escortedNpcs, isCheckSuccessTransition, sceneLocation, objectiveOutcome, presentHeroes, projectScene, replay, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { escortedNpcs, isCheckSuccessTransition, sceneLocation, objectiveOutcome, openEnding, presentHeroes, projectScene, replay, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { CONSUMABLES, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { ActOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -800,8 +800,10 @@ function steerLead(state: Projection, sessionId: string, knowledge: ReturnType<t
   const destinations = openDestinations(state, sessionId, scene);
   const exit = (to: string) => knowledge.sceneName(to) ?? "el camino";
   const resolution = sceneResolutionRoute(state, sessionId);
+  const ending = openEnding(state, sessionId);
   const leads = [
     ...(resolution ? [exit(resolution.to)] : []),
+    ...(ending && !ending.here ? [exit(ending.route.from)] : []),
     ...[...scene.features.values()].filter((feature) => !hiddenFeature(feature)
       && (!feature.passageTo || !destinations.has(feature.passageTo))
       && feature.transitions?.some(({ from }) => from === feature.state)).map(({ name }) => name),
@@ -1975,6 +1977,12 @@ export function buildSceneOutcome(params: {
   const steer = execution.plan.frustrated && invitation && !departure && sameScene && !victory
     && idleTurns(events, state, sessionId, sceneVisit) >= STEER_AFTER_IDLE_TURNS ? steerLead(state, sessionId, knowledge) : undefined;
   if (steer) beats.push({ ref: `steer:${sceneVisit}:${execution.plan.turn}`, ...eventBeat(`La atención vuelve a ${steer}`, { steer }) });
+  const openedEnding = !ending && openEnding(state, sessionId);
+  if (openedEnding && openedEnding.here && !openEnding(planState, sessionId)) {
+    const to = knowledge.sceneName(openedEnding.route.to);
+    const fact = to ? `Queda abierto el paso hacia ${to}.` : "Queda abierto el paso que cierra la aventura.";
+    beats.push({ ref: `ending-open:${openedEnding.route.id}`, ...eventBeat(fact, { requiredText: fact }) });
+  }
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
   const priorCallbacks = events.filter((event) =>
     event.seq < first && !(event.type === "npc_utterance" && event.seq >= sceneVisit));
