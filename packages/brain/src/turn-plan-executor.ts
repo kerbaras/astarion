@@ -2802,7 +2802,7 @@ async function heldAcknowledgment(model: DmModel, inputs: readonly { seat: strin
 }
 
 const offrollMark = /\boffroll\b/iu;
-const rulesTalk = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...Object.values(SKILL_LABELS), ...STATS].join("|")}|d\\d+|dados?|tiradas?|CD|PV|PM|XP|(?:des)?ventaja)(?![\\p{L}\\p{N}])`, "u");
+const rulesTalk = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...Object.values(SKILL_LABELS), ...STATS].join("|")}|\\d*d\\d+|dados?|tiradas?|CD|PV|PM|XP|(?:des)?ventaja)(?![\\p{L}\\p{N}])`, "u");
 
 /** An owed reply to an offroll message or about the rules is table business for the asker, not fiction the Narrator voices. */
 const privateReplyAnswer = ({ span, answer }: { span: string; answer: string }) => offrollMark.test(span) || rulesTalk.test(answer);
