@@ -1205,6 +1205,41 @@ test("a feature action prefix does not override a literal rope throw, but securi
   assert.equal(walkway(), "secured");
 });
 
+test("an improvise missing involves is flagged with the draft's schema slips, so later repairs still fit the draft budget", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "ana-1", seat: "ana", text: "offroll ¿Queda algún objetivo?" },
+    { id: "bea-1", seat: "bea", text: "Me siento en el hito del sur a escurrir las botas" },
+  ];
+  const slips = { name: true, disposition: true, involves: true };
+  const repairs: string[] = [];
+  let attempt = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (attempt++ > 0 && repair?.role === "user") {
+        repairs.push(repair.text);
+        if (/improvisation\.name/u.test(repair.text)) slips.name = false;
+        if (/Cada disposición/u.test(repair.text)) slips.disposition = false;
+        if (/listá en involves/u.test(repair.text)) slips.involves = false;
+      }
+      const improvisation = { id: "escurrir_botas", target: "self", roll: "none",
+        name: slips.name ? "Sentarse en el hito del sur a escurrir las botas empapadas de la grieta" : "Escurrir las botas" };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "botas", kind: "improvise", actor: "bea", span: inputs[1].text, improvisation,
+          ...(!slips.involves && { involves: [] }) }],
+        dispositions: [{ input: 0, span: slips.disposition ? "¿Qué nos falta?" : inputs[0].text, status: "ooc",
+          reason: "Ana pregunta fuera de juego." }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempt, 3);
+  assert.match(repairs[0], /improvisation\.name.*listá en involves/su);
+  assert.deepEqual(plan.intents.map(({ kind, involves }) => [kind, involves]), [["improvise", []]]);
+  assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["ooc", "intent"]);
+});
+
 test("a search for someone not in the scene is a real check whose success finds what is there", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
