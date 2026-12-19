@@ -45,14 +45,15 @@ const withoutAttribution = (span: string, speaker: string) => {
   return (lead ? text.slice(lead[0].length) : text).normalize("NFC");
 };
 const QUOTED_SPEECH = /(?<=^|[\s:;,(—-])['‘"“«]([^'’"”»]+?)['’"”»](?=$|[\s.,;:!?)—-])/gu;
-const OPENING_QUOTE = /(?<=^|[\s:;,(—-])['‘"“«](?=\S)/u;
+const FRAMED_SPEECH = /^(?:[^'‘"“«]*[:—]\s*)?(?=['‘"“«])/u;
 const STRAY_CLOSING_QUOTE = /(?<=\S)['’"”»](?=$|[\s.,;:!?])/gu;
-/** The words a hero says aloud in a declaration: only the quoted part of "Le grito: '¡Vamos!'", without stray quote marks. */
+/** The words a hero says aloud: only the quoted part of "Le grito: '¡Vamos!'", without its quote marks; a quoted word inside a question stays put. */
 const spokenWords = (span: string) => {
-  const quoted = [...span.matchAll(QUOTED_SPEECH)].map(([, words]) => words.trim()).filter(Boolean);
-  if (quoted.length) return quoted.join(" ");
-  const opening = OPENING_QUOTE.exec(span);
-  return (opening ? span.slice(opening.index + 1) : span).replace(STRAY_CLOSING_QUOTE, "").trim();
+  const framing = FRAMED_SPEECH.exec(span);
+  if (!framing) return span.trim();
+  const speech = span.slice(framing[0].length);
+  const quoted = [...speech.matchAll(QUOTED_SPEECH)].map(([, words]) => words.trim()).filter(Boolean);
+  return quoted.length ? quoted.join(" ") : speech.slice(1).replace(STRAY_CLOSING_QUOTE, "").trim();
 };
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [

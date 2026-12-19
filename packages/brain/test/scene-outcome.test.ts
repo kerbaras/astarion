@@ -5710,3 +5710,13 @@ test("a player's shout is quoted once, without the table framing or its own quot
     "Bea le grita a centinela: «Dale, Ana.»",
   ]);
 });
+
+test("a quoted word inside a player's question keeps the whole question", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "ana", span: "¿Qué quiere decir 'paz' en tu idioma?", npcId: "guard", dialogueKind: "callout" },
+  ]);
+  assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
+    "Ana le grita a centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
+  ]);
+});
