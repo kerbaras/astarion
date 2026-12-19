@@ -1401,14 +1401,20 @@ export function buildSceneOutcome(params: {
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
   const refusalCauses = new Map<string, string>();
   // Owed replies answer lines from earlier turns, so they come before this turn's actions.
-  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
+  for (const { id, seat, span, answer, npcId } of execution.plan.replyAnswers ?? []) {
     const safeAnswer = publicAnswer(answer);
     if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
       || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
       || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
     const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
-    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
-    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
+    const questions = question ? { questions: [{ asker: nameOf(seat), text: question }] } : {};
+    const npc = npcId ? projectScene(planState, sessionId)?.npcs.get(npcId) : undefined;
+    if (npc) {
+      const label = nameOf(npc.id);
+      const fact = `${label} le responde a ${nameOf(seat)}: «${safeAnswer}»`;
+      beats.push({ ref: replyAnswerRef(id), kind: "utterance", fact, numbers: numbersIn(safeAnswer), quote: safeAnswer,
+        npcId: npc.id, npc: { name: label, archetype: npc.archetype, voice: npc.voice }, ...questions });
+    } else beats.push({ ...clauseBeat(replyAnswerRef(id), seat, safeAnswer), ...questions });
   }
   let currentVisit = execution.plan.sequence;
   let currentSeq = execution.plan.sequence;

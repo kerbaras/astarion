@@ -402,6 +402,7 @@ class ReplyAnswer(_message.Message):
     SPAN_FIELD_NUMBER: _ClassVar[int]
     HEARD_FIELD_NUMBER: _ClassVar[int]
     ANSWER_FIELD_NUMBER: _ClassVar[int]
+    NPC_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     message_id: str
     turn: int
@@ -409,7 +410,8 @@ class ReplyAnswer(_message.Message):
     span: str
     heard: _containers.RepeatedScalarFieldContainer[str]
     answer: str
-    def __init__(self, id: _Optional[str] = ..., message_id: _Optional[str] = ..., turn: _Optional[int] = ..., seat: _Optional[str] = ..., span: _Optional[str] = ..., heard: _Optional[_Iterable[str]] = ..., answer: _Optional[str] = ...) -> None: ...
+    npc_id: str
+    def __init__(self, id: _Optional[str] = ..., message_id: _Optional[str] = ..., turn: _Optional[int] = ..., seat: _Optional[str] = ..., span: _Optional[str] = ..., heard: _Optional[_Iterable[str]] = ..., answer: _Optional[str] = ..., npc_id: _Optional[str] = ...) -> None: ...
 
 class MessageReply(_message.Message):
     __slots__ = ()

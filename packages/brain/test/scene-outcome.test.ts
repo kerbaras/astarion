@@ -14,18 +14,19 @@ import { committedFindings, publicFinding } from "../src/findings.js";
 import { ProviderRejection } from "../src/providers.js";
 import { readGroupSpeech, reviewProse } from "@astarion/narrator/prose-gate";
 import { buildNarrationContext } from "@astarion/narrator/narration-context";
+import { renderSceneOutcomeSpeech } from "@astarion/narrator/scene-outcome";
 import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { adventureEnding, buildSceneOutcome, checkNarration, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, turnReplyLedger, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { terminalRewardCommands } from "../src/terminal-reward.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import { openItems } from "../src/open-items.js";
-import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
+import { buildPlanContext, owedReplies, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 import { SECRET, kit, checkKit, goodDraft } from "./scene-outcome-fixtures.js";
 
@@ -581,6 +582,51 @@ test("a reply owed from an earlier turn is told before this turn's later actions
   const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
   assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
+});
+
+test("an NPC's owed answer reaches the table as that NPC's attributed line", async (t) => {
+  const campaign = loadDemoKitCampaign();
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  store.initialize(campaign, 7, init, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "hero_1", sheet: sheet("hero_1", "Vespera") }, init);
+  store.record({ type: "set_sheet", playerId: "hero_2", sheet: sheet("hero_2", "Bruno") }, init);
+  const hiding: TurnPlanIntent = { id: "bruno_pregunta_de_quien_se_esconde", kind: "talk", actor: "hero_2", span: "¿De quién te escondés?",
+    npcId: "mensajero", dialogueKind: "fear", questionOutcome: { status: "unknown", reason: "De quién me resguardo prefiero no hablar, Bruno." } };
+  const asked = executeTurnPlan({ ...plan(store, 1, [hiding]), messageReplies: [{ id: "m1:0:22", messageId: "m1", turn: 1, seat: "hero_2",
+    span: hiding.span, status: "intent", intentIds: [hiding.id] }] }, store, ctx, { manualRolls: false });
+  const owed = owedReplies([{ replyLedger: turnReplyLedger(asked, store.read()), intents: [hiding] }]);
+  assert.deepEqual(owed.map(({ npcId }) => npcId), ["mensajero"]);
+  const answer = "No sé si me viene siguiendo alguien, Bruno. No te puedo dar un nombre.";
+  const inputs = [{ id: "m2", seat: "hero_1", text: "Le sonrío al mensajero." }];
+  const smile = { id: "vespera_sonrie", kind: "talk", actor: "hero_1", span: inputs[0].text, npcId: "mensajero", dialogueKind: "banter",
+    questionOutcome: { status: "social", reply: "Gracias, señora." } };
+  const brain: DmModel = { async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [smile],
+      replyAnswers: [{ id: owed[0].id, span: owed[0].span, answer }] } }] };
+  } };
+  const state = replay(store.read(), d20Ruleset);
+  const planned = await planTurn(brain, { runId: "run_1", turn: 2, sessionId: ctx.sessionId, state, events: store.read(), inputs, owedReplies: owed });
+  const execution = executeTurnPlan(planned, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  const reply = outcome.beats.find(({ ref }) => ref === `owed:${owed[0].id}`);
+  assert.equal(reply?.quote, answer, JSON.stringify(reply));
+  assert.equal(reply?.npcId, "mensajero");
+  const speaker = reply?.npc?.name ?? "";
+  assert.ok(speaker, JSON.stringify(reply));
+  const speech = renderSceneOutcomeSpeech(outcome);
+  const spoken = speech.findIndex(({ text }) => text === answer);
+  assert.equal(speech[spoken]?.npcId, "mensajero", JSON.stringify(speech));
+  assert.ok(speech[spoken - 1]?.text.endsWith(`${speaker}:`) || speech[spoken - 1]?.text.includes(speaker), JSON.stringify(speech));
+  const unattributed = goodDraft(outcome);
+  const index = outcome.beats.indexOf(reply!);
+  unattributed.segments[index] = { kind: "reply", replyId: reply!.ref };
+  assert.notDeepEqual(checkNarration(outcome, unattributed), [], "the narrator must introduce the NPC before the owed answer");
 });
 
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
