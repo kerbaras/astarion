@@ -1,0 +1,1370 @@
+{
+  "schemaVersion": 2,
+  "id": "pantano_faroles",
+  "title": "Los Faroles del Pantano",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Caserío de anguileros en un estero donde unas luces que flotan de noche se llevan a la gente: un balsero que cruzó a los que no volvieron, una yerbera a la que llaman bruja, una cuadrilla perdida y una luz que hace tratos; misterio de fogón con humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica.",
+    "Ahogados o cuerpos en el agua descritos con crudeza."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "estero_totoral",
+        "name": "Estero del Totoral"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "faroles_del_estero",
+        "entrySceneId": "embarcadero",
+        "scenes": [
+          {
+            "id": "embarcadero",
+            "name": "Embarcadero del Totoral",
+            "regionId": "estero_totoral",
+            "x": 0,
+            "y": 0,
+            "question": "¿Adónde se fueron los anguileros que no volvieron y quién los vio cruzar por última vez?",
+            "sensoryFrame": "El Embarcadero del Totoral es un muelle de tablas negras metido entre los juncos, con olor a barro y a pescado seco. Un balsero viejo fuma sentado junto a una balsa de troncos y a su lado, sobre un cajón, hay un libro de cruces atado con un piolín. Una anguilera de pañuelo azul mira el agua sin parpadear, el farol del muelle está apagado y una red desgarrada cuelga de los pilotes. Lejos, sobre el estero, flotan unas luces chiquitas que nadie llevó ahí.",
+            "npcIds": [
+              "balsero",
+              "anguilera"
+            ],
+            "features": [
+              {
+                "id": "libro_cruces",
+                "name": "Libro de Cruces",
+                "zone": "cerca",
+                "approach": "pedirle permiso al balsero y desatar el piolín del libro",
+                "initialState": "atado",
+                "states": [
+                  "atado",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_cruces",
+                    "from": "atado",
+                    "to": "leido",
+                    "action": "Desatar el libro de cruces y leer las últimas anotaciones",
+                    "observation": true,
+                    "finding": "La última anotación del balsero dice: cuatro anguileros cruzados a la Isla de las Trampas la noche de luna nueva. La columna de la vuelta quedó en blanco."
+                  }
+                ]
+              },
+              {
+                "id": "farol_muelle",
+                "name": "Farol del Muelle",
+                "zone": "cerca",
+                "approach": "caminar hasta la punta del muelle donde cuelga el farol",
+                "initialState": "apagado",
+                "states": [
+                  "apagado",
+                  "encendido"
+                ],
+                "transitions": [
+                  {
+                    "id": "encender_farol",
+                    "from": "apagado",
+                    "to": "encendido",
+                    "action": "Prender el farol del muelle con yesca y pedernal"
+                  }
+                ]
+              },
+              {
+                "id": "red_desgarrada",
+                "name": "Red Desgarrada",
+                "zone": "cerca",
+                "approach": "agacharse junto a los pilotes donde quedó colgada la red",
+                "initialState": "colgada",
+                "states": [
+                  "colgada",
+                  "revisada"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_red",
+                    "from": "colgada",
+                    "to": "revisada",
+                    "action": "Descolgar la red y mirar los agujeros de cerca",
+                    "observation": true,
+                    "finding": "La red tiene agujeros redondos con los bordes chamuscados y fríos al tacto, como si algo que quema sin calor la hubiera atravesado."
+                  }
+                ]
+              },
+              {
+                "id": "balsa_troncos",
+                "name": "Balsa de Troncos",
+                "zone": "cerca",
+                "approach": "bajar los escalones hasta la balsa amarrada",
+                "initialState": "amarrada",
+                "states": [
+                  "amarrada"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "niebla_sube",
+                "name": "La Niebla Sube",
+                "segments": 3,
+                "signal": "La niebla trepa por los pilotes y las luces del estero parecen un poco más cerca que antes.",
+                "onFillComplicationId": "niebla_en_el_muelle"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "luz_que_llama",
+                "kind": "cue",
+                "cue": "Una de las luces del estero se acerca hasta la punta del muelle, titila tres veces y se aleja despacito."
+              },
+              {
+                "id": "niebla_espesa",
+                "kind": "advance_clock",
+                "clockId": "niebla_sube",
+                "cue": "La niebla se come la mitad del muelle y el balsero apaga la pipa sin decir nada."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_libro",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "cruces_anguileros"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 11,
+                "reason": "Descifrar la letra apretada del libro de cruces y encontrar la noche en que se fueron los anguileros",
+                "help": "Te alumbro las hojas y te leo los números",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "cruces_anguileros",
+                    "method": "inspect",
+                    "sourceId": "libro_cruces"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla_sube",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla_sube",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "consolar_anguilera",
+                "target": {
+                  "type": "npc",
+                  "npcId": "anguilera"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Calmar a Rosaura para que cuente qué pasó la noche en que se fue su marido",
+                "help": "Me siento a su lado en el muelle y le ofrezco mate",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "anguilera",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "anguilera",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla_sube",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "luces_del_estero",
+                "subject": "Recordar qué se cuenta de las luces del estero",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "facil",
+                "finding": "En los esteros se cuenta que las luces que flotan de noche no queman ni mienten: guían a quien les paga y pierden entre los juncos a quien las sigue sin pagar."
+              }
+            ]
+          },
+          {
+            "id": "rancho_yerbera",
+            "name": "Rancho de las Cañas",
+            "regionId": "estero_totoral",
+            "x": -1,
+            "y": 1,
+            "question": "¿Qué sabe la yerbera de las luces y qué fuego puede ganarle a esa luz?",
+            "sensoryFrame": "El Rancho de las Cañas está apartado del caserío, sobre una loma seca, con ristras de ajo y de ruda colgando del alero. Adentro hace calor de cocina: un caldero hierve sin apuro, un estante torcido se dobla de frascos con rótulos escritos a mano y en un rincón hay un brasero de barro lleno de ruda seca, apagado. La dueña, una mujer de trenza blanca, pela papas sin levantar la vista.",
+            "npcIds": [
+              "yerbera"
+            ],
+            "features": [
+              {
+                "id": "brasero_ruda",
+                "name": "Brasero de Ruda",
+                "zone": "cerca",
+                "approach": "cruzar el rancho hasta el rincón del brasero",
+                "initialState": "apagado",
+                "states": [
+                  "apagado",
+                  "humeando"
+                ],
+                "transitions": [
+                  {
+                    "id": "encender_brasero",
+                    "from": "apagado",
+                    "to": "humeando",
+                    "action": "Prender la ruda seca del brasero con una brasa del caldero"
+                  }
+                ]
+              },
+              {
+                "id": "estante_frascos",
+                "name": "Estante de Frascos",
+                "zone": "cerca",
+                "approach": "acercarse al estante torcido sin voltear nada",
+                "initialState": "sin_revisar",
+                "states": [
+                  "sin_revisar",
+                  "revisado"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_frascos",
+                    "from": "sin_revisar",
+                    "to": "revisado",
+                    "action": "Leer los rótulos de los frascos uno por uno",
+                    "observation": true,
+                    "finding": "En la punta del estante hay un frasco rotulado «para los que vuelven del agua», lleno de cera verde y sal gruesa."
+                  }
+                ]
+              },
+              {
+                "id": "caldero_yerbera",
+                "name": "Caldero de la Yerbera",
+                "zone": "cerca",
+                "approach": "arrimarse al fuego del medio del rancho",
+                "initialState": "hirviendo",
+                "states": [
+                  "hirviendo"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "vecinos_con_antorchas",
+                "name": "Vecinos con Antorchas",
+                "segments": 3,
+                "signal": "Por la loma suben voces del caserío y alguien grita que la bruja tiene la culpa de las luces.",
+                "onFillComplicationId": "turba_en_el_rancho"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "gato_en_el_alero",
+                "kind": "cue",
+                "cue": "Un gato barcino salta del alero al estante y Eulalia lo reta como si fuera un chico."
+              },
+              {
+                "id": "antorchas_en_la_loma",
+                "kind": "advance_clock",
+                "clockId": "vecinos_con_antorchas",
+                "cue": "Se ven dos antorchas al pie de la loma, quietas, mirando para el rancho."
+              }
+            ],
+            "checks": [
+              {
+                "id": "ganarse_yerbera",
+                "target": {
+                  "type": "npc",
+                  "npcId": "yerbera"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Convencer a Eulalia de que el grupo no viene a echarle la culpa de las luces",
+                "help": "Le pelo papas mientras habla",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "yerbera",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "yerbera",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "vecinos_con_antorchas",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "reconocer_cera",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "cera_verde"
+                },
+                "stat": "INT",
+                "skill": "medicina",
+                "dc": 12,
+                "reason": "Reconocer entre los frascos qué preparado sirve contra las luces del estero",
+                "help": "Te paso los frascos de a uno y te leo los rótulos",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "cera_verde",
+                    "method": "inspect",
+                    "sourceId": "estante_frascos"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "vecinos_con_antorchas",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "vecinos_con_antorchas",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "ruda_y_sal",
+                "subject": "Recordar para qué se quema ruda en el campo",
+                "stat": "INT",
+                "skill": "medicina",
+                "difficulty": "facil",
+                "finding": "En el campo se quema ruda para espantar lo que escucha desde la oscuridad: con el humo de la ruda, dicen, se puede nombrar lo que no conviene nombrar."
+              }
+            ]
+          },
+          {
+            "id": "isla_trampas",
+            "name": "Isla de las Trampas",
+            "regionId": "estero_totoral",
+            "x": 1,
+            "y": 1,
+            "question": "¿Qué les pasó a los anguileros en la isla y hacia dónde se fueron?",
+            "sensoryFrame": "La Isla de las Trampas es una lomada de barro y pasto alto en medio del estero, apenas más grande que un patio. Hay un fogón apagado rodeado de mantas mojadas, una fila de nasas de mimbre todavía atadas a sus estacas y huellas de botas que se pierden hacia el agua. Acurrucado junto al fogón, un muchacho embarrado tiembla y mira a los juncos como si esperara que algo saliera de ahí.",
+            "npcIds": [
+              "anguilero_joven"
+            ],
+            "features": [
+              {
+                "id": "fogon_isla",
+                "name": "Fogón de la Isla",
+                "zone": "cerca",
+                "approach": "acercarse a las mantas mojadas del fogón",
+                "initialState": "apagado",
+                "states": [
+                  "apagado",
+                  "encendido"
+                ],
+                "transitions": [
+                  {
+                    "id": "reavivar_fogon",
+                    "from": "apagado",
+                    "to": "encendido",
+                    "action": "Juntar ramas secas y reavivar el fogón de los anguileros"
+                  }
+                ]
+              },
+              {
+                "id": "nasas_mimbre",
+                "name": "Nasas de Mimbre",
+                "zone": "cerca",
+                "approach": "caminar por la orilla hasta las estacas",
+                "initialState": "atadas",
+                "states": [
+                  "atadas",
+                  "revisadas"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_nasas",
+                    "from": "atadas",
+                    "to": "revisadas",
+                    "action": "Levantar una nasa y mirar qué tiene adentro",
+                    "observation": true,
+                    "finding": "Las nasas están llenas de anguilas vivas: los anguileros se fueron sin levantar la pesca, cosa que ningún anguilero hace."
+                  }
+                ]
+              },
+              {
+                "id": "huellas_barro",
+                "name": "Huellas en el Barro",
+                "zone": "cerca",
+                "approach": "agacharse sobre el barro blando de la orilla",
+                "initialState": "frescas",
+                "states": [
+                  "frescas",
+                  "leidas"
+                ],
+                "transitions": [
+                  {
+                    "id": "mirar_huellas",
+                    "from": "frescas",
+                    "to": "leidas",
+                    "action": "Seguir con la vista las huellas de botas hasta el agua",
+                    "observation": true,
+                    "finding": "Las huellas de botas bajan derechas al agua, todas juntas."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "agua_crece",
+                "name": "El Agua Crece",
+                "segments": 3,
+                "signal": "El agua del estero sube un palmo y empieza a lamer las mantas del fogón.",
+                "onFillComplicationId": "isla_anegada"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "chapoteo_juncos",
+                "kind": "cue",
+                "cue": "Algo chapotea entre los juncos y Teo se tapa la boca para no gritar."
+              },
+              {
+                "id": "marea_de_estero",
+                "kind": "advance_clock",
+                "clockId": "agua_crece",
+                "cue": "Una correntada mansa entra por el bajo y se lleva una de las estacas."
+              }
+            ],
+            "checks": [
+              {
+                "id": "rastrear_huellas",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "huellas_en_fila"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 12,
+                "reason": "Leer en el barro hacia dónde caminaron los anguileros antes de que el agua borre las huellas",
+                "help": "Te aparto los juncos para que veas el rastro",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "huellas_en_fila",
+                    "method": "inspect",
+                    "sourceId": "huellas_barro"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_crece",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_crece",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "abrigar_teo",
+                "target": {
+                  "type": "npc",
+                  "npcId": "anguilero_joven"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Tranquilizar a Teo para que deje de temblar y hable",
+                "help": "Le pongo mi poncho seco sobre los hombros",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "anguilero_joven",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "anguilero_joven",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_crece",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "anguilas_de_estero",
+                "subject": "Recordar cómo trabaja una cuadrilla anguilera",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "media",
+                "finding": "Una cuadrilla anguilera nunca deja una nasa llena atada de noche: si la pesca queda en el agua, es que alguien se fue apurado o sin saber lo que hacía."
+              }
+            ]
+          },
+          {
+            "id": "corazon_estero",
+            "name": "Corazón del Estero",
+            "regionId": "estero_totoral",
+            "x": 2,
+            "y": 1,
+            "question": "¿Cómo sacan a la cuadrilla de detrás de la luz y a qué precio?",
+            "sensoryFrame": "El Corazón del Estero es una laguna redonda y quieta, rodeada de juncos más altos que un jinete. Sobre el agua flota una luz del tamaño de un puño que canta bajito, y detrás de ella, metidos en el agua hasta la cintura, tres anguileros miran la luz con los ojos abiertos. Más cerca, un hombretón de pértiga en mano les corta el paso con cara de sueño. Entre los juncos se adivinan senderos que se abren y se cierran solos.",
+            "npcIds": [
+              "fatuo",
+              "capataz"
+            ],
+            "features": [
+              {
+                "id": "senda_juncos",
+                "name": "Senda entre los Juncos",
+                "zone": "lejos",
+                "approach": "abrirse paso por la orilla hasta donde los juncos se abren",
+                "passageTo": "amanecer_totoral",
+                "initialState": "oculta",
+                "states": [
+                  "oculta",
+                  "marcada"
+                ],
+                "transitions": [
+                  {
+                    "id": "marcar_senda",
+                    "from": "oculta",
+                    "to": "marcada",
+                    "action": "Encontrar la senda verdadera entre los juncos y marcarla con nudos"
+                  }
+                ]
+              },
+              {
+                "id": "cuadrilla_en_trance",
+                "name": "Cuadrilla en el Agua",
+                "zone": "cerca",
+                "approach": "meterse al agua hasta las rodillas junto a los anguileros",
+                "initialState": "quietos",
+                "states": [
+                  "quietos"
+                ]
+              },
+              {
+                "id": "agua_laguna",
+                "name": "Agua de la Laguna",
+                "zone": "cerca",
+                "approach": "bajar a la orilla barrosa",
+                "initialState": "quieta",
+                "states": [
+                  "quieta"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "luces_se_multiplican",
+                "name": "Las Luces se Multiplican",
+                "segments": 4,
+                "signal": "Alrededor de la laguna se prenden más luces chiquitas, todas cantando la misma canción.",
+                "onFillComplicationId": "extraviados_en_juncos"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "canto_de_la_luz",
+                "kind": "cue",
+                "cue": "La luz canta el nombre de uno de los héroes, bajito, como si lo conociera de toda la vida."
+              },
+              {
+                "id": "otra_luz",
+                "kind": "advance_clock",
+                "clockId": "luces_se_multiplican",
+                "cue": "Otra luz se prende entre los juncos, justo donde un segundo antes había un sendero."
+              }
+            ],
+            "checks": [
+              {
+                "id": "seguir_senda",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "senda_juncos"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 13,
+                "reason": "Distinguir la senda verdadera entre los juncos sin dejarse llevar por las luces",
+                "help": "Te tengo del cinto y te aviso si te desviás",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "senda_juncos",
+                    "transitionId": "marcar_senda"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "luces_se_multiplican",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "luces_se_multiplican",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "despertar_remigio",
+                "target": {
+                  "type": "npc",
+                  "npcId": "capataz"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 14,
+                "reason": "Hacer que Remigio se acuerde de quién es y deje de cuidar a la luz",
+                "help": "Le nombro a Rosaura y a sus hijos mientras le hablan",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "capataz",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "luces_se_multiplican",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "npc",
+                    "npcId": "capataz",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "fuegos_fatuos",
+                "subject": "Recordar qué apaga a una luz de estero",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Las luces de estero se achican con el alba y no soportan una llama de cera verde: delante de ella retroceden y se les apaga la voz."
+              }
+            ]
+          },
+          {
+            "id": "amanecer_totoral",
+            "name": "Amanecer en el Totoral",
+            "regionId": "estero_totoral",
+            "x": 3,
+            "y": 1,
+            "terminal": true,
+            "question": "¿Qué le cuentan al caserío cuando los anguileros vuelven con la primera luz del día?",
+            "sensoryFrame": "El sol asoma sobre el estero y la niebla se levanta de golpe. Por la senda de juncos vuelven los anguileros, embarrados y despiertos, y en el embarcadero el caserío entero se amontona para verlos llegar: hay gritos, abrazos y un perro que no para de ladrar.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "ir_al_rancho",
+            "from": "embarcadero",
+            "to": "rancho_yerbera",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_al_embarcadero",
+            "from": "rancho_yerbera",
+            "to": "embarcadero",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "cruzar_a_la_isla",
+            "from": "embarcadero",
+            "to": "isla_trampas",
+            "method": "travel",
+            "requires": [],
+            "crossing": "El balsero empuja la balsa con la pértiga entre los juncos, callado, y los deja en el barro de la isla."
+          },
+          {
+            "id": "volver_en_balsa",
+            "from": "isla_trampas",
+            "to": "embarcadero",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Vuelven remando con una tabla, guiándose por el farol del muelle entre la niebla."
+          },
+          {
+            "id": "vadear_al_corazon",
+            "from": "isla_trampas",
+            "to": "corazon_estero",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "seguir_las_huellas",
+            "from": "isla_trampas",
+            "to": "corazon_estero",
+            "method": "investigation",
+            "clueId": "huellas_en_fila",
+            "requires": []
+          },
+          {
+            "id": "retroceder_a_la_isla",
+            "from": "corazon_estero",
+            "to": "isla_trampas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "apagar_la_luz",
+            "from": "corazon_estero",
+            "to": "amanecer_totoral",
+            "method": "combat",
+            "npcId": "fatuo",
+            "requires": []
+          },
+          {
+            "id": "trato_con_la_luz",
+            "from": "corazon_estero",
+            "to": "amanecer_totoral",
+            "method": "social",
+            "npcId": "fatuo",
+            "offerId": "recuerdo_por_cuadrilla",
+            "requires": []
+          },
+          {
+            "id": "por_la_senda",
+            "from": "corazon_estero",
+            "to": "amanecer_totoral",
+            "method": "stealth",
+            "featureId": "senda_juncos",
+            "requires": [],
+            "crossing": "Despiertan a los anguileros de a uno, los toman de la mano y los sacan en fila por la senda marcada mientras la luz canta sola en el medio de la laguna."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "balsero",
+        "name": "Anselmo Correa",
+        "archetype": "Balsero viejo del embarcadero, de pocas palabras",
+        "want": "Que nadie más cruce al estero de noche.",
+        "fear": "Que el caserío lo culpe por haber cruzado a los anguileros.",
+        "boundary": "No lleva la balsa al Corazón del Estero ni pasa la isla, pague quien pague.",
+        "voice": "Arrastra las palabras, escupe al agua antes de contestar y le dice «paisano» a todo el mundo.",
+        "answers": [
+          {
+            "id": "sobre_luces",
+            "topic": "Las luces del estero",
+            "line": "Esas luces no son de nadie, paisano. Aparecieron hace una luna y desde entonces el que las mira mucho se va detrás."
+          },
+          {
+            "id": "sobre_anguileros",
+            "topic": "Los anguileros que no volvieron",
+            "line": "A los cuatro los crucé yo, a la Isla de las Trampas, la noche sin luna. Iban contentos, como si alguien les hubiera prometido la pesca del año."
+          },
+          {
+            "id": "sobre_balsa",
+            "topic": "La balsa o cruzar el estero",
+            "line": "La balsa llega hasta la isla y ni un junco más. Del Corazón del Estero para allá no hay pértiga que toque fondo."
+          },
+          {
+            "id": "sobre_la_yerbera",
+            "topic": "La yerbera del rancho de las cañas",
+            "line": "Le dicen bruja porque sabe cosas. Yo le compro ruda para la tos y nunca me pasó nada, paisano."
+          }
+        ],
+        "offers": [
+          {
+            "id": "cruce_a_la_isla",
+            "terms": "Los cruzo hasta la Isla de las Trampas por una moneda, pero si se hace de noche se vuelven nadando.",
+            "cost": "Una moneda y volver antes de que caiga el sol."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 5
+          },
+          {
+            "kind": "item",
+            "id": "pipa_de_cana",
+            "name": "Pipa de caña",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "anguilera",
+        "name": "Rosaura Benítez",
+        "archetype": "Anguilera del caserío, de pañuelo azul, que espera en el muelle",
+        "want": "Que vuelva su marido y el resto de la cuadrilla.",
+        "fear": "Que el estero se los haya llevado para siempre.",
+        "boundary": "No le habla a la luz ni le ofrece nada, aunque la llame por su nombre.",
+        "voice": "Rápida y con rabia contenida; dice «mi Remigio» cada vez que lo nombra y se seca las manos en el delantal.",
+        "answers": [
+          {
+            "id": "sobre_remigio",
+            "topic": "Su marido Remigio",
+            "line": "Mi Remigio es el capataz de la cuadrilla. Cuarenta años en el estero y nunca se perdió, ¿me entendés? Nunca."
+          },
+          {
+            "id": "sobre_la_noche",
+            "topic": "La noche en que se fueron",
+            "line": "Esa noche una luz golpeó la ventana como un pájaro. Remigio salió a verla y volvió cantando. Al rato agarró la pértiga y se fue con los otros."
+          },
+          {
+            "id": "sobre_la_cuadrilla",
+            "topic": "Los otros anguileros",
+            "line": "Eran cuatro: mi Remigio, los mellizos Ortiz y el Teo, que es un gurí. Si alguno volvió, fue el Teo, que tiene miedo hasta de su sombra."
+          },
+          {
+            "id": "promesa_cinta",
+            "topic": "La cinta de su casamiento",
+            "line": "Te prometo la cinta de mi casamiento si me juran que van a buscar a mi Remigio. Él la reconoce aunque esté dormido."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "yerbera",
+        "name": "Eulalia Sosa",
+        "archetype": "Yerbera del rancho de las cañas, a la que el caserío llama bruja",
+        "want": "Que el caserío deje de echarle la culpa de las luces.",
+        "fear": "Que le quemen el rancho con ella adentro.",
+        "boundary": "No nombra a la luz en voz alta con el brasero de ruda apagado.",
+        "voice": "Tranquila y burlona; contesta con refranes, pela papas mientras habla y le dice «tesoro» a todo el mundo.",
+        "answers": [
+          {
+            "id": "sobre_bruja",
+            "topic": "Que le digan bruja",
+            "line": "Bruja me dicen cuando se curan, tesoro, y yerbera cuando me deben plata. Yo no prendí esas luces."
+          },
+          {
+            "id": "sobre_hierbas",
+            "topic": "Sus hierbas o qué vende",
+            "line": "Ruda para lo que escucha, sal gruesa para lo que entra y cera verde para lo que alumbra de mentira. El resto es para la tos.",
+            "afterFeature": {
+              "featureId": "brasero_ruda",
+              "state": "humeando",
+              "line": "Ahora que humea la ruda te lo digo derecho: cera verde para lo que alumbra de mentira, y esa luz alumbra de mentira."
+            }
+          },
+          {
+            "id": "sobre_el_caserio",
+            "topic": "La gente del caserío",
+            "line": "El caserío es bueno cuando tiene la panza llena y el farol prendido. Con miedo se vuelven ovejas con antorcha."
+          },
+          {
+            "id": "promesa_candil",
+            "topic": "Su candil de cera verde",
+            "line": "Te prometo mi candil de cera verde, tesoro, apenas me prendan la ruda del brasero. A esa luz no la engaña cualquier fuego."
+          }
+        ],
+        "offers": [
+          {
+            "id": "unguento_por_ayuda",
+            "terms": "Les doy un ungüento de barro y ruda para cada uno si le explican al caserío que las luces no son cosa mía.",
+            "cost": "Ir al caserío y defender a Eulalia delante de los vecinos."
+          }
+        ],
+        "wares": [
+          {
+            "id": "atado_ruda",
+            "name": "Atado de ruda seca",
+            "price": 1
+          },
+          {
+            "id": "unguento_barro",
+            "name": "Ungüento de barro y ruda",
+            "price": 2
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          }
+        ]
+      },
+      {
+        "id": "anguilero_joven",
+        "name": "Teo Villalba",
+        "archetype": "Anguilero muchacho, embarrado hasta las rodillas",
+        "want": "Volver a casa sin que el caserío se ría de él.",
+        "fear": "Volver a ver la luz y no poder dejar de seguirla.",
+        "boundary": "No vuelve a meterse al agua grande del Corazón del Estero.",
+        "voice": "Tartamudea cuando tiene frío, repite lo último que le dijeron y se frota los brazos todo el tiempo.",
+        "answers": [
+          {
+            "id": "sobre_la_isla",
+            "topic": "Qué pasó en la isla",
+            "line": "P-pusimos las nasas, prendimos el fogón y vino la luz. Cantaba. Los otros se levantaron y se fueron caminando al agua, y yo... yo me escondí."
+          },
+          {
+            "id": "sobre_las_nasas",
+            "topic": "Las nasas o la pesca",
+            "line": "Las nasas están llenas, ¿vio? Nadie las levantó. Remigio nunca deja una nasa llena, nunca."
+          },
+          {
+            "id": "sobre_volver",
+            "topic": "Volver al caserío",
+            "line": "Si vuelvo solo me van a decir cobarde. Si vuelvo con ellos, no. Por eso me quedé acá, esperando."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "capataz",
+        "name": "Remigio Benítez",
+        "archetype": "Anguilero corpulento, parado en el agua con una pértiga",
+        "want": "Que nadie se acerque a la luz que guía a la cuadrilla.",
+        "fear": "Olvidarse para siempre de algo que tenía en la punta de la lengua.",
+        "boundary": "No deja que nadie apague la luz mientras él esté de pie.",
+        "voice": "Lento, como hablando dormido; tararea una canción de cuna entre frase y frase y llama «compañero» a todos.",
+        "answers": [
+          {
+            "id": "sobre_la_luz_capataz",
+            "topic": "La luz o por qué la sigue",
+            "line": "La luz sabe dónde está la pesca grande, compañero. Hay que esperar a que nos lleve. Hay que esperar."
+          },
+          {
+            "id": "sobre_su_casa",
+            "topic": "Su casa o su familia",
+            "line": "¿Mi casa? Tengo una casa... con un nombre adentro. Un nombre que empieza con erre. No me acuerdo, compañero."
+          },
+          {
+            "id": "sobre_la_pertiga",
+            "topic": "Su pértiga",
+            "line": "Esta pértiga es para que nadie se acerque. La luz me la pidió y yo se la cuido."
+          }
+        ],
+        "offers": [],
+        "loot": [
+          {
+            "kind": "item",
+            "id": "pertiga_anguilera",
+            "name": "Pértiga anguilera",
+            "quantity": 1
+          },
+          {
+            "kind": "coins",
+            "amount": 3
+          }
+        ]
+      },
+      {
+        "id": "fatuo",
+        "name": "Candela",
+        "archetype": "Luz flotante del estero, de voz cantarina",
+        "want": "Juntar recuerdos ajenos para no apagarse nunca.",
+        "fear": "El alba y la llama de cera verde.",
+        "boundary": "Nunca miente sobre un trato ya cerrado, aunque no lo explique entero.",
+        "voice": "Dulce y cantarina; repite el nombre de quien le habla, se ríe como campanitas y nunca contesta con un no.",
+        "answers": [
+          {
+            "id": "sobre_trato",
+            "topic": "Qué quiere o qué ofrece",
+            "line": "Yo guío, nada más. Al que me paga lo llevo adonde quiere; al que me sigue sin pagar lo llevo adonde quiero yo."
+          },
+          {
+            "id": "sobre_la_cuadrilla_fatuo",
+            "topic": "Los anguileros que la siguen",
+            "line": "Ellos me pagaron, ¿sabés? Me pidieron la pesca grande y yo los estoy llevando. Todavía no llegamos, nada más."
+          },
+          {
+            "id": "sobre_el_precio",
+            "topic": "El precio de un trato con ella",
+            "line": "Un recuerdo, uno solo, de los lindos. Vos tenés tantos que ni te vas a dar cuenta de cuál falta."
+          }
+        ],
+        "offers": [
+          {
+            "id": "recuerdo_por_cuadrilla",
+            "terms": "Suelto a los anguileros y los guío de vuelta al caserío si uno de ustedes me da un recuerdo feliz que nunca vuelva a tener.",
+            "cost": "Que un héroe le entregue a la luz un recuerdo feliz y lo pierda para siempre."
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "cruces_anguileros",
+        "fact": "Los cuatro anguileros cruzaron a la Isla de las Trampas en la balsa de Anselmo la noche sin luna, y ninguno pidió cruce de vuelta.",
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "embarcadero",
+            "method": "inspect",
+            "featureId": "libro_cruces",
+            "stakes": "Mientras leen, la niebla sube por los pilotes."
+          },
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "embarcadero",
+            "method": "ask",
+            "npcId": "balsero",
+            "stakes": "Anselmo solo habla si no lo están culpando.",
+            "answer": "—Los crucé yo, paisano, a los cuatro, a la Isla de las Trampas. La noche sin luna. Y ninguno vino a pedirme la vuelta."
+          }
+        ]
+      },
+      {
+        "id": "cera_verde",
+        "fact": "La cera verde de la yerbera arde con una llama que la luz del estero no puede mirar de frente: a su luz se ve la senda verdadera entre los juncos.",
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "rancho_yerbera",
+            "method": "inspect",
+            "featureId": "estante_frascos",
+            "stakes": "Eulalia no quiere que le desordenen el estante."
+          },
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "rancho_yerbera",
+            "method": "ask",
+            "npcId": "yerbera",
+            "stakes": "Eulalia solo explica sus preparados a quien no la trata de bruja.",
+            "answer": "—La cera verde, tesoro. Esa llama la luz no la aguanta de frente, y a su resplandor los juncos muestran la senda de verdad."
+          }
+        ]
+      },
+      {
+        "id": "trato_de_la_luz",
+        "fact": "La luz del estero guía a quien le paga con un recuerdo y extravía entre los juncos a quien la sigue sin pagar.",
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "rancho_yerbera",
+            "method": "ask",
+            "npcId": "yerbera",
+            "answer": "—Ahora sí, con la ruda humeando: esa luz cobra en recuerdos, tesoro. Al que le paga lo guía; al que la sigue sin pagar lo pierde en los juncos hasta que se olvida de volver.",
+            "gate": {
+              "featureId": "brasero_ruda",
+              "state": "humeando",
+              "refusal": "—Con el brasero apagado de esa luz no se habla, tesoro: escucha todo lo que se dice a oscuras. Prendeme la ruda y después te cuento."
+            }
+          }
+        ]
+      },
+      {
+        "id": "huellas_en_fila",
+        "fact": "Las huellas de los anguileros salen de la isla en fila recta hacia el Corazón del Estero, sin una vuelta ni un tropiezo, como si caminaran dormidos.",
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "isla_trampas",
+            "method": "inspect",
+            "featureId": "huellas_barro",
+            "stakes": "El agua que crece borra el rastro."
+          },
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "isla_trampas",
+            "method": "ask",
+            "npcId": "anguilero_joven",
+            "stakes": "Teo solo habla si deja de temblar.",
+            "answer": "—Se f-fueron en fila, para el Corazón del Estero, derechito, sin mirar el agua. Como dormidos. Yo los vi desde atrás del fogón."
+          }
+        ]
+      },
+      {
+        "id": "precio_de_remigio",
+        "fact": "Remigio le pagó a la luz con el recuerdo de su casamiento para que guiara a la cuadrilla a la pesca grande, y desde entonces ninguno de ellos reconoce a nadie.",
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "isla_trampas",
+            "method": "ask",
+            "npcId": "anguilero_joven",
+            "answer": "—Con el fuego me acuerdo... Remigio le habló a la luz. Le dio el recuerdo de su casamiento para que nos llevara a la pesca grande. Desde ahí no nos conoce a ninguno.",
+            "gate": {
+              "featureId": "fogon_isla",
+              "state": "encendido",
+              "refusal": "—N-no... con este frío no me acuerdo de nada. P-prendan el fogón y les cuento, se lo juro."
+            }
+          }
+        ]
+      },
+      {
+        "id": "candil_verde",
+        "fact": "El candil de Eulalia es de lata abollada, con un cabo de cera verde que huele a ruda cuando arde.",
+        "prop": {
+          "name": "Candil de cera verde",
+          "holderNpcId": "yerbera",
+          "releases": [
+            {
+              "topologyId": "faroles_del_estero",
+              "sceneId": "rancho_yerbera"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "rancho_yerbera",
+            "method": "ask",
+            "npcId": "yerbera"
+          }
+        ]
+      },
+      {
+        "id": "cinta_casamiento",
+        "fact": "La cinta del casamiento de Rosaura es celeste, bordada con dos iniciales, y está gastada de tanto doblarla.",
+        "prop": {
+          "name": "Cinta de casamiento bordada",
+          "holderNpcId": "anguilera",
+          "releases": [
+            {
+              "topologyId": "faroles_del_estero",
+              "sceneId": "embarcadero"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "faroles_del_estero",
+            "sceneId": "embarcadero",
+            "method": "ask",
+            "npcId": "anguilera"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "traer_a_los_anguileros",
+        "topologyId": "faroles_del_estero",
+        "goal": "Sacar a la cuadrilla de anguileros de detrás de la luz y traerla de vuelta al caserío antes del alba.",
+        "routeIds": [
+          "apagar_la_luz",
+          "trato_con_la_luz",
+          "por_la_senda"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "niebla_en_el_muelle",
+        "topologyId": "faroles_del_estero",
+        "sceneId": "embarcadero",
+        "cue": "La niebla tapa el muelle entero; desde adentro de ella, una voz que suena igual a la de Remigio llama a Rosaura por su nombre."
+      },
+      {
+        "id": "turba_en_el_rancho",
+        "topologyId": "faroles_del_estero",
+        "sceneId": "rancho_yerbera",
+        "cue": "Seis vecinos con antorchas rodean el rancho y le gritan a Eulalia que salga; ella se pone el delantal y le pide al grupo que no la deje sola."
+      },
+      {
+        "id": "isla_anegada",
+        "topologyId": "faroles_del_estero",
+        "sceneId": "isla_trampas",
+        "cue": "El agua tapa la isla hasta los tobillos, el fogón se apaga con un siseo y Teo se trepa a una estaca llorando."
+      },
+      {
+        "id": "extraviados_en_juncos",
+        "topologyId": "faroles_del_estero",
+        "sceneId": "corazon_estero",
+        "cue": "Las luces rodean al grupo y todos los senderos parecen el mismo: cada héroe oye su propio nombre desde un lado distinto de los juncos."
+      }
+    ],
+    "twists": [
+      {
+        "id": "el_capataz_pago",
+        "topologyId": "faroles_del_estero",
+        "clueId": "precio_de_remigio",
+        "description": "Los anguileros no se perdieron solos: su capataz le vendió a la luz el recuerdo de su casamiento a cambio de la pesca grande, y la cuadrilla entera camina dormida detrás de ella."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "luz_del_estero",
+        "npcId": "fatuo",
+        "motive": "Quedarse con la cuadrilla que ya le pagó y con los recuerdos de quien se acerque.",
+        "stats": {
+          "rank": "C",
+          "hp": 20,
+          "def": 14,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "xp": 60,
+          "agi": 4,
+          "traits": [
+            "Se apaga en un lugar y se prende en otro, siempre sobre el agua.",
+            "Retrocede y pierde la voz ante una llama de cera verde."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "La luz canta el nombre del héroe más cercano con la voz de alguien querido.",
+            "tactic": "Lo asusta para que retroceda hacia el agua honda.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "Entre los juncos se prenden otras tres luces que cantan con ella.",
+            "tactic": "Multiplica sus reflejos para confundir al grupo.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "luces_se_multiplican"
+            }
+          },
+          {
+            "cue": "Los juncos se cierran como dedos alrededor de las piernas del grupo.",
+            "tactic": "Enreda al que intenta acercarse a la cuadrilla.",
+            "effect": {
+              "kind": "entangle"
+            }
+          }
+        ]
+      },
+      {
+        "id": "capataz_dormido",
+        "npcId": "capataz",
+        "motive": "Cuidar a la luz para que nadie la apague antes de llegar a la pesca grande.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 30,
+          "agi": 1,
+          "traits": [
+            "Pelea para apartar, no para lastimar: empuja con la pértiga.",
+            "Duda un instante si alguien nombra a Rosaura."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "Remigio barre el agua con la pértiga, de lado a lado.",
+            "tactic": "Aparta al héroe más cercano de la luz.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "Remigio revolea una red de anguilas mojada.",
+            "tactic": "Enreda al que se le acerca de frente.",
+            "effect": {
+              "kind": "entangle"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "barro_y_juncos",
+        "regionId": "estero_totoral",
+        "details": [
+          "Olor a barro, a pescado seco y a humo de ruda.",
+          "Juncos más altos que una persona que susurran con el viento.",
+          "Luces chiquitas que flotan sobre el agua y se apagan si las mirás fijo.",
+          "Ranas que se callan todas a la vez cuando algo se acerca."
+        ]
+      }
+    ]
+  }
+}

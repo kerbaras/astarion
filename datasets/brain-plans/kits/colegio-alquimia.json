@@ -1,0 +1,1573 @@
+{
+  "schemaVersion": 2,
+  "id": "colegio_alquimia",
+  "title": "Examen de Humo en el Colegio de Alquimia",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Colegio de alquimia el día del examen final: un alambique que estalla, rivales de último año, la fórmula robada de una profesora y un humo violeta que avanza por los pasillos; intriga escolar con urgencia y humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica.",
+    "Alumnos heridos de gravedad o castigos crueles."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "colegio_retorta",
+        "name": "Colegio de la Retorta Azul"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "examen_de_humo",
+        "entrySceneId": "laboratorio_mayor",
+        "scenes": [
+          {
+            "id": "laboratorio_mayor",
+            "name": "Laboratorio Mayor",
+            "regionId": "colegio_retorta",
+            "x": 0,
+            "y": 0,
+            "question": "¿Quién hizo estallar el alambique de la profesora y qué se llevó en medio del humo?",
+            "sensoryFrame": "El Laboratorio Mayor del Colegio de la Retorta Azul es una sala alta de mesadas de mármol, con frascos tumbados y vidrios crujiendo bajo las botas. Un humo violeta sale despacio de una mesada partida al medio; una profesora chamuscada tose junto a un atril con un cuaderno cerrado, un bedel con balde y trapo barre esquirlas, y al fondo un ventanal de vitrales sigue trabado.",
+            "npcIds": [
+              "profesora",
+              "bedel"
+            ],
+            "features": [
+              {
+                "id": "mesada_estallada",
+                "name": "Mesada Estallada",
+                "zone": "cerca",
+                "approach": "acercarse entre los vidrios rotos hasta la mesada partida",
+                "initialState": "humeante",
+                "states": [
+                  "humeante",
+                  "revisada"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_mesada",
+                    "from": "humeante",
+                    "to": "revisada",
+                    "action": "Revisar entre los restos del alambique estallado",
+                    "observation": true,
+                    "finding": "Entre los vidrios del alambique hay granos de sal de trueno azul, enteros: alguien la echó adentro a propósito."
+                  }
+                ]
+              },
+              {
+                "id": "atril_cuaderno",
+                "name": "Atril del Cuaderno",
+                "zone": "cerca",
+                "approach": "rodear la mesada hasta el atril de la profesora",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_cuaderno",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Abrir el cuaderno de la profesora sobre el atril y pasar las hojas",
+                    "observation": true,
+                    "finding": "Al cuaderno de la profesora le faltan tres páginas, cortadas al ras con una navaja fina."
+                  }
+                ]
+              },
+              {
+                "id": "ventanal_vitrales",
+                "name": "Ventanal de Vitrales",
+                "zone": "lejos",
+                "approach": "cruzar el laboratorio entre el humo hasta el ventanal del fondo",
+                "initialState": "trabado",
+                "states": [
+                  "trabado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_ventanal",
+                    "from": "trabado",
+                    "to": "abierto",
+                    "action": "Destrabar el ventanal de vitrales y abrirlo de par en par para que salga el humo"
+                  }
+                ]
+              },
+              {
+                "id": "armario_reactivos",
+                "name": "Armario de Reactivos",
+                "zone": "cerca",
+                "approach": "caminar hasta el armario de puertas de vidrio",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "humo_violeta",
+                "name": "El Humo Violeta",
+                "segments": 4,
+                "signal": "El humo violeta baja del techo en una capa espesa y la profesora tose sin poder terminar la frase.",
+                "onFillComplicationId": "humo_en_el_laboratorio"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "campanada_aviso",
+                "kind": "cue",
+                "cue": "Desde la torre suena la campanada de aviso: falta una hora para el examen del Consejo."
+              },
+              {
+                "id": "frascos_burbujean",
+                "kind": "advance_clock",
+                "clockId": "humo_violeta",
+                "cue": "Dos frascos tumbados empiezan a burbujear solos y el humo violeta se espesa."
+              }
+            ],
+            "checks": [
+              {
+                "id": "analizar_residuo",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "sal_de_trueno"
+                },
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "dc": 12,
+                "reason": "Reconocer qué polvo quedó entre los restos del alambique y si cayó ahí por accidente",
+                "help": "Le sostengo la lámpara sobre los vidrios mientras separa los granos",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "sal_de_trueno",
+                    "method": "inspect",
+                    "sourceId": "mesada_estallada"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_violeta",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_violeta",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "calmar_profesora",
+                "target": {
+                  "type": "npc",
+                  "npcId": "profesora"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Calmar a la profesora para que deje de gritarle a todos y cuente qué pasó",
+                "help": "Le alcanzo un vaso de agua y le despejo la silla",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "profesora",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "profesora",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_violeta",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "destrabar_ventanal",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "ventanal_vitrales"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Forzar el ventanal trabado por el calor de la explosión para ventilar el laboratorio",
+                "help": "Empujo el otro batiente al mismo tiempo",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "ventanal_vitrales",
+                    "transitionId": "abrir_ventanal"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_violeta",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_violeta",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "sal_de_trueno_saber",
+                "subject": "Recordar qué hace la sal de trueno",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "facil",
+                "finding": "La sal de trueno azul revienta cualquier alambique caliente en menos de un minuto; por eso el colegio la guarda bajo llave y solo la cátedra puede sacarla."
+              }
+            ]
+          },
+          {
+            "id": "galeria_retortas",
+            "name": "Galería de las Retortas",
+            "regionId": "colegio_retorta",
+            "x": 1,
+            "y": 0,
+            "question": "¿A quién culpan los alumnos de la explosión y quién vio algo de verdad?",
+            "sensoryFrame": "La Galería de las Retortas es un pasillo largo de baldosas blancas y negras, con retortas de cobre colgadas del techo y casilleros de madera numerados. Los alumnos de último año discuten en ronda; un muchacho peinado a la gomina se ríe demasiado fuerte, una alumna con los dedos manchados de tinta mira el piso, y por debajo de la puerta del laboratorio se filtra un hilo de humo violeta.",
+            "npcIds": [
+              "rival",
+              "alumna"
+            ],
+            "features": [
+              {
+                "id": "casilleros_alumnos",
+                "name": "Casilleros de los Alumnos",
+                "zone": "cerca",
+                "approach": "abrirse paso entre la ronda hasta la fila de casilleros",
+                "initialState": "cerrados",
+                "states": [
+                  "cerrados",
+                  "abiertos"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_casillero",
+                    "from": "cerrados",
+                    "to": "abiertos",
+                    "action": "Abrir el casillero del alumno de último año que todos señalan",
+                    "observation": true,
+                    "finding": "En el casillero hay un guante de cuero manchado de violeta, doblado con demasiado cuidado, como puesto ahí para que lo encuentren."
+                  }
+                ]
+              },
+              {
+                "id": "tablero_examenes",
+                "name": "Tablero de Exámenes",
+                "zone": "cerca",
+                "approach": "acercarse al tablero de corcho junto a la escalera",
+                "initialState": "sin_leer",
+                "states": [
+                  "sin_leer",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_tablero",
+                    "from": "sin_leer",
+                    "to": "leido",
+                    "action": "Leer el aviso del examen clavado en el tablero",
+                    "observation": true,
+                    "finding": "El examen práctico del Consejo es a la campanada de las once en el Aula Magna, y la profesora de destilación presenta el Rocío Frío."
+                  }
+                ]
+              },
+              {
+                "id": "escalera_caracol",
+                "name": "Escalera de Caracol",
+                "zone": "lejos",
+                "approach": "caminar hasta el fondo de la galería, donde la escalera baja al sótano",
+                "initialState": "libre",
+                "states": [
+                  "libre"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "humo_pasillos",
+                "name": "El Humo en los Pasillos",
+                "segments": 3,
+                "signal": "El humo violeta ya llega a las rodillas y alguien grita que hay que abrir las puertas del patio.",
+                "onFillComplicationId": "evacuacion_galeria"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "rumor_expulsion",
+                "kind": "cue",
+                "cue": "Un rumor corre de boca en boca: el Consejo va a expulsar al culpable antes del examen."
+              },
+              {
+                "id": "puerta_laboratorio",
+                "kind": "advance_clock",
+                "clockId": "humo_pasillos",
+                "cue": "La puerta del laboratorio se abre de un golpe y una bocanada de humo violeta entra a la galería."
+              }
+            ],
+            "checks": [
+              {
+                "id": "bajarle_humos_al_rival",
+                "target": {
+                  "type": "npc",
+                  "npcId": "rival"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer al alumno engreído de que nadie lo acusa todavía y que ayude en vez de burlarse",
+                "help": "Me pongo entre él y la ronda para que no tenga público",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "rival",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_pasillos",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "npc",
+                    "npcId": "rival",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ]
+              },
+              {
+                "id": "revisar_guante",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "guante_plantado"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Mirar el guante de cerca y ver si de verdad es de quien dicen",
+                "help": "Le acerco el guante a la luz de la ventana",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "guante_plantado",
+                    "method": "inspect",
+                    "sourceId": "casilleros_alumnos"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_pasillos",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_pasillos",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "animar_alumna",
+                "target": {
+                  "type": "npc",
+                  "npcId": "alumna"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Darle coraje a la alumna becada para que cuente lo que vio sin miedo a perder la beca",
+                "help": "Le prometo en voz baja que nadie va a saber que habló",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "alumna",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "alumna",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "humo_pasillos",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "reglamento_examen",
+                "subject": "Recordar el reglamento del examen del Consejo",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "media",
+                "finding": "El reglamento dice que una fórmula presentada ante el Consejo queda a nombre de quien la lee en voz alta, salvo que alguien muestre el cuaderno original."
+              }
+            ]
+          },
+          {
+            "id": "biblioteca_formulas",
+            "name": "Biblioteca de Fórmulas",
+            "regionId": "colegio_retorta",
+            "x": 0,
+            "y": 1,
+            "question": "¿Quién sacó libros de destilación en los últimos días y adónde lleva el estante que nadie toca?",
+            "sensoryFrame": "La Biblioteca de Fórmulas huele a cuero viejo y a cera de vela. La explosión tiró una pila de tomos al piso; una bibliotecaria de anteojos con cadenita los mira como si fueran heridos. Sobre el mostrador descansa el registro de préstamos, y al fondo un estante de roble está corrido apenas un dedo de la pared.",
+            "npcIds": [
+              "bibliotecaria"
+            ],
+            "features": [
+              {
+                "id": "registro_prestamos",
+                "name": "Registro de Préstamos",
+                "zone": "cerca",
+                "approach": "acercarse al mostrador sin levantar la voz",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_prestamos",
+                    "from": "cerrado",
+                    "to": "leido",
+                    "action": "Abrir el registro de préstamos y leer las últimas firmas",
+                    "observation": true,
+                    "finding": "La última firma del registro es del ayudante de cátedra: anoche se llevó el Tratado de la Destilación en Frío."
+                  }
+                ]
+              },
+              {
+                "id": "tomos_caidos",
+                "name": "Tomos Caídos",
+                "zone": "cerca",
+                "approach": "agacharse junto a la pila de libros desparramados",
+                "initialState": "desparramados",
+                "states": [
+                  "desparramados",
+                  "ordenados"
+                ],
+                "transitions": [
+                  {
+                    "id": "ordenar_tomos",
+                    "from": "desparramados",
+                    "to": "ordenados",
+                    "action": "Juntar los tomos que tiró la explosión y devolverlos a su estante"
+                  }
+                ]
+              },
+              {
+                "id": "estante_giratorio",
+                "name": "Estante Giratorio",
+                "zone": "lejos",
+                "approach": "caminar entre las estanterías hasta el estante de roble del fondo",
+                "initialState": "quieto",
+                "states": [
+                  "quieto",
+                  "girado"
+                ],
+                "transitions": [
+                  {
+                    "id": "girar_estante",
+                    "from": "quieto",
+                    "to": "girado",
+                    "action": "Empujar el estante de roble hasta que gire sobre su eje",
+                    "observation": true,
+                    "finding": "Detrás del estante baja una escalera angosta de piedra, con olor a caldera: va directo a la destilería del sótano."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "silencio_roto",
+                "name": "El Silencio Roto",
+                "segments": 3,
+                "signal": "La bibliotecaria golpea el mostrador con el sello y anota algo en una libreta negra.",
+                "onFillComplicationId": "expulsion_biblioteca"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "alumnos_curiosos",
+                "kind": "cue",
+                "cue": "Tres alumnos asoman la cabeza por la puerta y preguntan a los gritos si es verdad que robaron una fórmula."
+              },
+              {
+                "id": "tomo_cae",
+                "kind": "advance_clock",
+                "clockId": "silencio_roto",
+                "cue": "Un tomo pesado se resbala del estante y cae con un estruendo que retumba en toda la sala."
+              }
+            ],
+            "checks": [
+              {
+                "id": "buscar_pasadizo",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "pasadizo_biblioteca"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 13,
+                "reason": "Notar por qué el estante del fondo está corrido y de dónde viene la corriente de aire tibio",
+                "help": "Le paso la vela cerca del borde del estante para ver si la llama se mueve",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "pasadizo_biblioteca",
+                    "method": "inspect",
+                    "sourceId": "estante_giratorio"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "silencio_roto",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "silencio_roto",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "ganarse_bibliotecaria",
+                "target": {
+                  "type": "npc",
+                  "npcId": "bibliotecaria"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Ganarse a la bibliotecaria hablando bajo y tratando sus libros con respeto",
+                "help": "Levanto los tomos del piso mientras ella habla",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "bibliotecaria",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "bibliotecaria",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "silencio_roto",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "destilacion_en_frio",
+                "subject": "Recordar qué es la destilación en frío",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "La destilación en frío separa un elixir sin fuego, con hielo y paciencia; es la única forma de copiar una receta delicada sin arruinarla."
+              }
+            ]
+          },
+          {
+            "id": "destileria_sotano",
+            "name": "Destilería del Sótano",
+            "regionId": "colegio_retorta",
+            "x": 1,
+            "y": 1,
+            "question": "¿Qué se está destilando en el sótano y quién lo custodia?",
+            "sensoryFrame": "La Destilería del Sótano es una bóveda caliente de ladrillo, llena de caños de cobre que silban. Un alambique enorme burbujea sobre un fuego azul; junto a una mesa con papeles un ayudante de cátedra pulcro anota sin levantar la vista, y una figurita de vidrio soplado, con humo adentro, salta de caño en caño. En lo alto de la pared, la rejilla de un conducto de vapor sube hacia el piso de arriba.",
+            "npcIds": [
+              "ayudante",
+              "homunculo"
+            ],
+            "features": [
+              {
+                "id": "alambique_grande",
+                "name": "Alambique Grande",
+                "zone": "cerca",
+                "approach": "esquivar los caños calientes hasta el alambique del centro",
+                "initialState": "burbujeando",
+                "states": [
+                  "burbujeando",
+                  "apagado"
+                ],
+                "transitions": [
+                  {
+                    "id": "apagar_alambique",
+                    "from": "burbujeando",
+                    "to": "apagado",
+                    "action": "Cerrar la llave del fuego azul bajo el alambique grande"
+                  }
+                ]
+              },
+              {
+                "id": "mesa_ayudante",
+                "name": "Mesa del Ayudante",
+                "zone": "cerca",
+                "approach": "acercarse a la mesa de los papeles sin tocar los frascos",
+                "initialState": "desordenada",
+                "states": [
+                  "desordenada",
+                  "revisada"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_mesa",
+                    "from": "desordenada",
+                    "to": "revisada",
+                    "action": "Revisar los papeles sobre la mesa del ayudante",
+                    "observation": true,
+                    "finding": "Debajo de un frasco hay tres páginas cortadas a navaja, con la letra de la profesora: la fórmula del Rocío Frío."
+                  }
+                ]
+              },
+              {
+                "id": "conducto_vapor",
+                "name": "Conducto de Vapor",
+                "zone": "lejos",
+                "approach": "trepar por los caños hasta la rejilla alta de la pared",
+                "passageTo": "aula_magna",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_conducto",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Destrabar la rejilla del conducto de vapor y meterse adentro"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "presion_caldera",
+                "name": "La Presión de la Caldera",
+                "segments": 3,
+                "signal": "La aguja del manómetro tiembla en el rojo y los caños de cobre silban más agudo.",
+                "onFillComplicationId": "caldera_desborda"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "campanada_once",
+                "kind": "cue",
+                "cue": "Se oye arriba, apagada, la campanada de las once menos cuarto: el Consejo ya está entrando al Aula Magna."
+              },
+              {
+                "id": "canos_silban",
+                "kind": "advance_clock",
+                "clockId": "presion_caldera",
+                "cue": "Un caño suelta un chorro de vapor y la figurita de vidrio chilla y aplaude."
+              }
+            ],
+            "checks": [
+              {
+                "id": "trepar_conducto",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "conducto_vapor"
+                },
+                "stat": "AGI",
+                "skill": "sigilo",
+                "dc": 13,
+                "reason": "Trepar por los caños hasta el conducto sin que el ayudante ni su criatura lo noten",
+                "help": "Hago ruido con un frasco del otro lado de la bóveda para distraerlos",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "conducto_vapor",
+                    "transitionId": "abrir_conducto"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "presion_caldera",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "presion_caldera",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "encarar_ayudante",
+                "target": {
+                  "type": "npc",
+                  "npcId": "ayudante"
+                },
+                "stat": "PER",
+                "skill": "intimidar",
+                "dc": 14,
+                "reason": "Encarar al ayudante con lo que saben para que deje de fingir",
+                "help": "Le pongo delante, uno por uno, lo que encontramos",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "ayudante",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "presion_caldera",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "npc",
+                    "npcId": "ayudante",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ]
+              },
+              {
+                "id": "distraer_homunculo",
+                "target": {
+                  "type": "npc",
+                  "npcId": "homunculo"
+                },
+                "stat": "PER",
+                "skill": "enganar",
+                "dc": 12,
+                "reason": "Engañar a la criatura de vidrio para que se aleje de la mesa de su amo",
+                "help": "Le hago señas desde el otro lado como si su amo lo llamara",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "homunculo",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "homunculo",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "presion_caldera",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "calmar_homunculos",
+                "subject": "Recordar cómo se calma a un homúnculo de vidrio",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Un homúnculo de vidrio soplado se queda quieto si alguien le nombra la receta de la que nació, y se duerme si lo tapan con un paño oscuro."
+              }
+            ]
+          },
+          {
+            "id": "aula_magna",
+            "name": "Aula Magna",
+            "regionId": "colegio_retorta",
+            "x": 2,
+            "y": 1,
+            "terminal": true,
+            "question": "¿Qué escucha el Consejo cuando la fórmula del Rocío Frío vuelve a manos de su autora?",
+            "sensoryFrame": "El Aula Magna es un anfiteatro de bancos de roble lleno de alumnos con la túnica del examen. Los cinco consejeros esperan en el estrado bajo un candelabro de retortas, y cuando la fórmula del Rocío Frío llega a la mesa, el humo violeta de los pasillos empieza, por fin, a aclararse.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "ir_galeria",
+            "from": "laboratorio_mayor",
+            "to": "galeria_retortas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "volver_laboratorio",
+            "from": "galeria_retortas",
+            "to": "laboratorio_mayor",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "ir_biblioteca",
+            "from": "laboratorio_mayor",
+            "to": "biblioteca_formulas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "salir_biblioteca",
+            "from": "biblioteca_formulas",
+            "to": "laboratorio_mayor",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_caracol",
+            "from": "galeria_retortas",
+            "to": "destileria_sotano",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Bajan por la escalera de caracol del fondo de la galería, con el calor de la caldera subiéndoles por las piernas a cada escalón."
+          },
+          {
+            "id": "subir_caracol",
+            "from": "destileria_sotano",
+            "to": "galeria_retortas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_por_el_estante",
+            "from": "biblioteca_formulas",
+            "to": "destileria_sotano",
+            "method": "investigation",
+            "clueId": "pasadizo_biblioteca",
+            "requires": [],
+            "crossing": "Giran el estante de roble y bajan en fila por la escalera angosta de piedra, a oscuras, hasta salir detrás de los caños de la destilería."
+          },
+          {
+            "id": "vencer_ayudante",
+            "from": "destileria_sotano",
+            "to": "aula_magna",
+            "method": "combat",
+            "npcId": "ayudante",
+            "requires": []
+          },
+          {
+            "id": "trato_del_ayudante",
+            "from": "destileria_sotano",
+            "to": "aula_magna",
+            "method": "social",
+            "npcId": "ayudante",
+            "offerId": "devolver_en_silencio",
+            "requires": []
+          },
+          {
+            "id": "por_el_conducto",
+            "from": "destileria_sotano",
+            "to": "aula_magna",
+            "method": "stealth",
+            "featureId": "conducto_vapor",
+            "requires": [],
+            "crossing": "Se arrastran por el conducto de vapor, entre el hollín y el calor, y salen por la rejilla que da justo detrás del estrado del Aula Magna."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "profesora",
+        "name": "Celestina Arrieta",
+        "archetype": "Profesora de destilación, chamuscada y furiosa",
+        "want": "Recuperar su fórmula entera antes de que el Consejo empiece el examen.",
+        "fear": "Que el Consejo crea que la explosión fue un descuido suyo y le quite la cátedra.",
+        "boundary": "No acusa a un alumno sin una prueba que pueda mostrar.",
+        "voice": "Rápida y filosa; corrige a todos, tose entre frase y frase y llama «aprendices» a cualquiera.",
+        "answers": [
+          {
+            "id": "sobre_explosion",
+            "topic": "La explosión o qué pasó en el laboratorio",
+            "line": "Me di vuelta un segundo para buscar el termómetro, aprendices, y el alambique voló. Treinta años destilando y nunca me reventó uno."
+          },
+          {
+            "id": "sobre_formula",
+            "topic": "La fórmula o qué es el Rocío Frío",
+            "line": "El Rocío Frío apaga cualquier fuego de laboratorio con una sola gota. Es el trabajo de mi vida y hoy lo presento ante el Consejo."
+          },
+          {
+            "id": "sobre_humo",
+            "topic": "El humo violeta o si es peligroso",
+            "line": "No envenena, pero adormece y confunde. Si llega a las aulas, el examen se suspende y nadie se gradúa este año."
+          },
+          {
+            "id": "promesa_mascarilla",
+            "topic": "Su mascarilla de filtro",
+            "line": "Te prometo mi mascarilla de filtro en cuanto me abran el cuaderno del atril y vean qué falta."
+          }
+        ],
+        "offers": [
+          {
+            "id": "aprobado_de_oficio",
+            "terms": "Les firmo el aprobado del examen práctico si me traen la fórmula antes de la campanada de las once.",
+            "cost": "Devolverle a la profesora las páginas de la fórmula antes del examen."
+          }
+        ]
+      },
+      {
+        "id": "bedel",
+        "name": "Fausto Quiroga",
+        "archetype": "Bedel del colegio, con balde y trapo",
+        "want": "Que el humo no llegue a los dormitorios de los chicos de primer año.",
+        "fear": "Perder el puesto si el Consejo encuentra el colegio hecho un desastre.",
+        "boundary": "No baja al sótano ni loco: le tiene miedo a lo que vive entre los caños.",
+        "voice": "Arrastra las palabras, suspira antes de contestar y le dice «joven» a todo el mundo.",
+        "answers": [
+          {
+            "id": "sobre_sotano",
+            "topic": "El sótano o la destilería",
+            "line": "Ahí abajo trabaja el ayudante de la cátedra, joven. Y tiene una cosita de vidrio que chilla. Yo no bajo."
+          },
+          {
+            "id": "sobre_madrugada",
+            "topic": "Qué vio esta mañana temprano",
+            "line": "A las siete ya había luz en el laboratorio, joven. Raro, porque la profesora llega siempre a las ocho y media."
+          },
+          {
+            "id": "sobre_ventanal",
+            "topic": "El ventanal o cómo sacar el humo",
+            "line": "El ventanal se traba con el calor. Hay que empujarlo con ganas, los dos batientes juntos."
+          }
+        ],
+        "offers": [],
+        "wares": [
+          {
+            "id": "panuelo_mojado",
+            "name": "Pañuelo mojado para la nariz",
+            "price": 1
+          },
+          {
+            "id": "vela_sebo",
+            "name": "Vela de sebo",
+            "price": 1
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          }
+        ]
+      },
+      {
+        "id": "rival",
+        "name": "Bruno Saldívar",
+        "archetype": "Alumno de último año, engominado y engreído",
+        "want": "Ganar la medalla del examen y que todos lo vean ganarla.",
+        "fear": "Que lo expulsen por algo que no hizo, justo el día de graduarse.",
+        "boundary": "No pide perdón delante de otros alumnos.",
+        "voice": "Arrastrado y canchero; habla mirándose las uñas y termina todo con «¿o no?».",
+        "answers": [
+          {
+            "id": "sobre_medalla",
+            "topic": "La medalla del examen",
+            "line": "La medalla es mía este año, ¿o no? Mi destilado de menta salió más limpio que el de cualquiera."
+          },
+          {
+            "id": "sobre_acusacion",
+            "topic": "Si él hizo estallar el alambique",
+            "line": "¿Yo? Si quisiera ganarle a alguien, le gano en el examen. Romper un alambique es de cobarde, ¿o no?"
+          },
+          {
+            "id": "sobre_guante",
+            "topic": "El guante del casillero",
+            "line": "Ese guante no es mío. Yo uso guantes de lino, como cualquiera con buen gusto, ¿o no?"
+          }
+        ],
+        "offers": [
+          {
+            "id": "testigo_de_bruno",
+            "terms": "Declaro ante el Consejo que estaba en la galería a la hora de la explosión si limpian mi nombre.",
+            "cost": "Probar ante los alumnos que el guante del casillero no es de Bruno."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 4
+          },
+          {
+            "kind": "item",
+            "id": "frasco_menta",
+            "name": "Frasco de destilado de menta",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "alumna",
+        "name": "Lucía Ferrán",
+        "archetype": "Alumna becada, tímida y con los dedos manchados de tinta",
+        "want": "Conservar la beca y terminar el colegio sin meterse en problemas.",
+        "fear": "Que el ayudante de cátedra la repruebe si cuenta lo que vio.",
+        "boundary": "No declara sola ante el Consejo; necesita que alguien vaya con ella.",
+        "voice": "Bajito y de a pedacitos; se frota las manos y pide perdón antes de hablar.",
+        "answers": [
+          {
+            "id": "sobre_beca",
+            "topic": "Su beca o por qué está tan nerviosa",
+            "line": "Perdón... es que si repruebo hoy pierdo la beca, y mi familia no puede pagar el colegio."
+          },
+          {
+            "id": "sobre_bruno",
+            "topic": "El alumno engominado",
+            "line": "Perdón, pero Bruno es insoportable... aunque no es mala persona. Y esta mañana estuvo todo el tiempo acá en la galería."
+          },
+          {
+            "id": "sobre_examen",
+            "topic": "El examen de hoy",
+            "line": "El examen es a las once en el Aula Magna. Si el humo llega hasta ahí, lo suspenden y perdemos el año todos."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "bibliotecaria",
+        "name": "Remedios Ulloa",
+        "archetype": "Bibliotecaria del colegio, de anteojos con cadenita",
+        "want": "Que vuelva el silencio a su biblioteca y que cada tomo esté en su lugar.",
+        "fear": "Que el humo y los gritos arruinen los libros más viejos del colegio.",
+        "boundary": "No dice en voz alta quién pidió qué libro: los préstamos son reservados.",
+        "voice": "Susurrada y exacta; chista antes de cada respuesta y habla de los libros como si fueran personas.",
+        "answers": [
+          {
+            "id": "sobre_silencio",
+            "topic": "Por qué está tan enojada",
+            "line": "Shhh. Treinta tomos al piso por una explosión ajena. Ninguno se merecía eso.",
+            "afterFeature": {
+              "featureId": "tomos_caidos",
+              "state": "ordenados",
+              "line": "Shhh... gracias. Ya están todos en su estante; se nota que alguien les tiene respeto."
+            }
+          },
+          {
+            "id": "sobre_tratados",
+            "topic": "Los tratados de destilación",
+            "line": "Shhh. Los tratados de destilación están en la tercera fila. Hay uno que falta desde anoche, pero eso está en el registro, no en mi boca."
+          },
+          {
+            "id": "sobre_estante",
+            "topic": "El estante del fondo",
+            "line": "Shhh. Ese estante es más viejo que el colegio. Yo no lo toco, y les aconsejo que ustedes tampoco."
+          },
+          {
+            "id": "promesa_llave",
+            "topic": "Su llave de bronce",
+            "line": "Shhh. Te prometo mi llave de bronce del sótano si me devuelven estos tomos a su estante."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "ayudante",
+        "name": "Teodoro Crespi",
+        "archetype": "Ayudante de cátedra, pulcro y siempre apurado",
+        "want": "Presentar el Rocío Frío como propio ante el Consejo y quedarse con la cátedra.",
+        "fear": "Ser ayudante toda la vida, a la sombra de la profesora.",
+        "boundary": "No deja que su criatura lastime a un alumno, aunque lo acorralen.",
+        "voice": "Educado y frío; sonríe con la boca cerrada y cita el reglamento de memoria.",
+        "answers": [
+          {
+            "id": "sobre_destileria",
+            "topic": "Qué está destilando",
+            "line": "Un trabajo propio, para el examen. El reglamento permite a los ayudantes presentar una fórmula, artículo doce."
+          },
+          {
+            "id": "sobre_profesora_ay",
+            "topic": "La profesora",
+            "line": "La profesora es brillante, sin duda. Lástima que nunca deja que nadie más firme nada."
+          },
+          {
+            "id": "sobre_explosion_ay",
+            "topic": "La explosión del laboratorio",
+            "line": "Un accidente lamentable. Los alambiques viejos revientan, y el de la profesora tenía más años que yo."
+          }
+        ],
+        "offers": [
+          {
+            "id": "devolver_en_silencio",
+            "terms": "Devuelvo la fórmula y la presento con el nombre de la profesora si nadie le cuenta al Consejo quién la sacó.",
+            "cost": "Callar ante el Consejo quién robó la fórmula del Rocío Frío.",
+            "seal": "El ayudante dobla las tres páginas y se las entrega al grupo con un suspiro.",
+            "sealAction": "Recibir las páginas de la fórmula y prometer silencio"
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 12
+          },
+          {
+            "kind": "item",
+            "id": "navaja_filtro",
+            "name": "Navaja de papel de filtro",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "homunculo",
+        "name": "Pipeta",
+        "archetype": "Criatura de vidrio soplado que salta entre los caños",
+        "want": "Que nadie toque los alambiques ni los papeles de su amo.",
+        "fear": "Que lo rompan o le saquen el tapón y se le escape el humo de adentro.",
+        "boundary": "No cruza la línea de tiza pintada en el piso del sótano.",
+        "voice": "Chillido agudo que habla en rimas cortas y repite la última palabra dos veces.",
+        "answers": [
+          {
+            "id": "sobre_amo",
+            "topic": "Quién es su amo",
+            "line": "El amo escribe, el amo firma; el amo sube y nadie lo mira. Mira, mira."
+          },
+          {
+            "id": "sobre_alambiques",
+            "topic": "Los alambiques",
+            "line": "Burbujas azules, nadie las toque; si sube la aguja, revienta el bloque. Bloque, bloque."
+          },
+          {
+            "id": "sobre_conducto",
+            "topic": "El conducto de la pared",
+            "line": "Caño que sube, caño de humo; arriba hay bancos y un señor de traje oscuro. Oscuro, oscuro."
+          }
+        ],
+        "offers": [],
+        "loot": [
+          {
+            "kind": "item",
+            "id": "tapon_cristal",
+            "name": "Tapón de cristal tallado",
+            "quantity": 1
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "sal_de_trueno",
+        "fact": "La explosión no fue un accidente: alguien echó sal de trueno azul en el alambique de la profesora, y esa sal solo se guarda en la destilería del sótano.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "laboratorio_mayor",
+            "method": "inspect",
+            "featureId": "mesada_estallada",
+            "stakes": "Revolver los vidrios calientes puede cortar una mano o levantar más humo."
+          },
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "laboratorio_mayor",
+            "method": "ask",
+            "npcId": "bedel",
+            "answer": "—¿Sal azul? Esa la guardan bajo llave en la destilería del sótano, joven. Solo los de la cátedra la pueden sacar."
+          }
+        ]
+      },
+      {
+        "id": "formula_cortada",
+        "fact": "Las páginas del Rocío Frío se cortaron con una navaja de papel de filtro, de esas que solo usan los ayudantes de cátedra.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "laboratorio_mayor",
+            "method": "ask",
+            "npcId": "profesora",
+            "answer": "—Miren el corte: limpio, al ras. Eso es una navaja de papel de filtro, aprendices, y esas navajas solo las tienen los ayudantes de cátedra.",
+            "gate": {
+              "featureId": "atril_cuaderno",
+              "state": "abierto",
+              "refusal": "—No voy a acusar a nadie de memoria. Abran mi cuaderno en el atril, vean qué falta, y después hablamos."
+            }
+          }
+        ]
+      },
+      {
+        "id": "guante_plantado",
+        "fact": "El guante manchado de violeta no es de Bruno: el ayudante de cátedra lo metió en su casillero antes de la explosión.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "galeria_retortas",
+            "method": "inspect",
+            "featureId": "casilleros_alumnos",
+            "stakes": "Abrir un casillero ajeno delante de todos puede encender a la ronda."
+          },
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "galeria_retortas",
+            "method": "ask",
+            "npcId": "alumna",
+            "stakes": "Si la ven hablar, la alumna teme perder la beca.",
+            "answer": "—Perdón... lo vi. El ayudante de la profesora metió ese guante en el casillero de Bruno, un rato antes de la explosión."
+          }
+        ]
+      },
+      {
+        "id": "tratado_prestado",
+        "fact": "El ayudante de cátedra sacó anoche el Tratado de la Destilación en Frío, el único libro que explica cómo copiar una fórmula delicada.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "biblioteca_formulas",
+            "method": "ask",
+            "npcId": "bibliotecaria",
+            "answer": "—Shhh. Ya lo leyeron ustedes: el ayudante se llevó anoche el Tratado de la Destilación en Frío. Es el libro para copiar una receta sin arruinarla.",
+            "gate": {
+              "featureId": "registro_prestamos",
+              "state": "leido",
+              "refusal": "—Shhh. Los préstamos son reservados. El registro está ahí; si lo leen ustedes, después conversamos."
+            }
+          }
+        ]
+      },
+      {
+        "id": "pasadizo_biblioteca",
+        "fact": "Detrás del estante giratorio de la biblioteca baja una escalera angosta de piedra, directo a la destilería del sótano.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "biblioteca_formulas",
+            "method": "inspect",
+            "featureId": "estante_giratorio",
+            "stakes": "Mover el estante hace ruido y la bibliotecaria no perdona el ruido."
+          }
+        ]
+      },
+      {
+        "id": "formula_robada",
+        "fact": "Las tres páginas de la fórmula del Rocío Frío están en la mesa del ayudante, en la destilería del sótano.",
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "destileria_sotano",
+            "method": "inspect",
+            "featureId": "mesa_ayudante",
+            "stakes": "Tocar los papeles del amo pone furiosa a la criatura de vidrio."
+          },
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "destileria_sotano",
+            "method": "ask",
+            "npcId": "homunculo",
+            "stakes": "Hacerlo hablar de su amo lo pone nervioso y agita la caldera.",
+            "answer": "—Papeles de la señora, en la mesa del amo; tres hojitas cortadas, debajo del frasco. Frasco, frasco."
+          }
+        ]
+      },
+      {
+        "id": "mascarilla_filtro",
+        "fact": "La mascarilla de la profesora es de cuero con filtros de carbón y deja respirar entre el humo violeta.",
+        "prop": {
+          "name": "Mascarilla de filtro",
+          "holderNpcId": "profesora",
+          "releases": [
+            {
+              "topologyId": "examen_de_humo",
+              "sceneId": "laboratorio_mayor"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "laboratorio_mayor",
+            "method": "ask",
+            "npcId": "profesora"
+          }
+        ]
+      },
+      {
+        "id": "llave_bronce",
+        "fact": "La llave de bronce de la bibliotecaria tiene una retorta grabada en el ojo y abre la puerta trasera de la destilería.",
+        "prop": {
+          "name": "Llave de bronce del sótano",
+          "holderNpcId": "bibliotecaria",
+          "releases": [
+            {
+              "topologyId": "examen_de_humo",
+              "sceneId": "biblioteca_formulas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "examen_de_humo",
+            "sceneId": "biblioteca_formulas",
+            "method": "ask",
+            "npcId": "bibliotecaria"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "salvar_el_examen",
+        "topologyId": "examen_de_humo",
+        "goal": "Recuperar la fórmula robada del Rocío Frío y llevarla al Aula Magna antes de que el Consejo empiece el examen.",
+        "routeIds": [
+          "vencer_ayudante",
+          "trato_del_ayudante",
+          "por_el_conducto"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "humo_en_el_laboratorio",
+        "topologyId": "examen_de_humo",
+        "sceneId": "laboratorio_mayor",
+        "cue": "El humo violeta tapa el laboratorio de pared a pared: la profesora se sienta mareada y nadie ve más allá de su mano."
+      },
+      {
+        "id": "evacuacion_galeria",
+        "topologyId": "examen_de_humo",
+        "sceneId": "galeria_retortas",
+        "cue": "Suena la campana de evacuación: los alumnos corren en estampida hacia el patio y la ronda se desarma."
+      },
+      {
+        "id": "expulsion_biblioteca",
+        "topologyId": "examen_de_humo",
+        "sceneId": "biblioteca_formulas",
+        "cue": "La bibliotecaria cierra el registro con llave y pide que el grupo salga de su sala ahora mismo."
+      },
+      {
+        "id": "caldera_desborda",
+        "topologyId": "examen_de_humo",
+        "sceneId": "destileria_sotano",
+        "cue": "La caldera suelta un chorro de vapor que llena la bóveda de niebla caliente y empaña todos los vidrios."
+      }
+    ],
+    "twists": [
+      {
+        "id": "robo_del_ayudante",
+        "topologyId": "examen_de_humo",
+        "clueId": "formula_robada",
+        "description": "La explosión fue una distracción: el ayudante de cátedra cortó la fórmula del cuaderno para presentarla como suya, y plantó un guante para culpar al alumno rival."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "ayudante_pelea",
+        "npcId": "ayudante",
+        "motive": "Llegar al Aula Magna con la fórmula y presentarla antes que nadie.",
+        "stats": {
+          "rank": "D",
+          "hp": 18,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 2,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "agi": 2,
+          "traits": [
+            "Pelea con frascos de humo y chispas, para escapar más que para lastimar."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "El ayudante rompe un frasco contra el piso y una nube gris tapa la bóveda.",
+            "tactic": "Ciega al grupo y se corre hacia la escalera.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "El ayudante abre de un manotazo la llave de la caldera.",
+            "tactic": "Sube la presión para que el grupo tenga que elegir entre él y la caldera.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "presion_caldera"
+            }
+          }
+        ]
+      },
+      {
+        "id": "homunculo_pelea",
+        "npcId": "homunculo",
+        "motive": "Proteger la mesa y los alambiques de su amo.",
+        "stats": {
+          "rank": "E",
+          "hp": 10,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 4
+          },
+          "damageBonus": 0,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 2,
+          "agi": 3,
+          "traits": [
+            "Salta de caño en caño y pellizca con dedos de vidrio."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "La criatura salta a la cara del héroe más cercano chillando una rima.",
+            "tactic": "Empuja al héroe lejos de la mesa del amo.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "La criatura se destapa un instante y suelta un hilo de humo violeta.",
+            "tactic": "Asusta al grupo con su humo adentro.",
+            "effect": {
+              "kind": "frighten"
+            }
+          }
+        ]
+      },
+      {
+        "id": "rival_duelo",
+        "npcId": "rival",
+        "motive": "Demostrar delante de la galería que nadie lo acusa sin pagarlo.",
+        "stats": {
+          "rank": "E",
+          "hp": 10,
+          "def": 11,
+          "attackBonus": 2,
+          "damageDice": {
+            "count": 1,
+            "sides": 4
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "agi": 2,
+          "traits": [
+            "Pelea de puño y empujón, sin ganas de lastimar a nadie de verdad."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "El alumno engominado tira una retorta de cobre del techo, que cae entre el grupo con un estruendo.",
+            "tactic": "Hace ruido para juntar público y quedar bien.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "humo_pasillos"
+            }
+          },
+          {
+            "cue": "El alumno engominado empuja con el hombro al héroe que tiene enfrente.",
+            "tactic": "Lo saca de la ronda contra los casilleros.",
+            "effect": {
+              "kind": "push"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "retortas_y_humo",
+        "regionId": "colegio_retorta",
+        "details": [
+          "Olor a azufre dulce y a cera de vela en cada pasillo.",
+          "Túnicas de examen azules con manchas de tinta en las mangas.",
+          "Retortas de cobre que tintinean cuando alguien corre por la galería.",
+          "Hilos de humo violeta que se enroscan en los tobillos.",
+          "La campana de la torre marcando cada cuarto de hora hasta el examen."
+        ]
+      }
+    ]
+  }
+}

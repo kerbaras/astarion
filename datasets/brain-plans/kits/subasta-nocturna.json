@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 2,
+  "id": "subasta_nocturna",
+  "title": "La Subasta Nocturna",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Remate de curiosidades a medianoche en una casona del Pasaje de las Glicinas: un reloj de bolsillo de ébano que roba horas a quien lo posee está por cambiar de manos, entre coleccionistas rivales, un restaurador que copia lo que toca, un martillero ahogado en deudas y una bóveda con custodio; intriga elegante con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones crudas de heridas o de muerte."],
+  "kit": {
+    "regions": [{ "id": "pasaje_glicinas", "name": "Pasaje de las Glicinas" }],
+    "topologies": [{
+      "id": "remate_del_reloj",
+      "entrySceneId": "salon_remate",
+      "scenes": [
+        {
+          "id": "salon_remate", "name": "Salón del Remate", "regionId": "pasaje_glicinas", "x": 0, "y": 0,
+          "question": "¿Quién quiere el reloj de ébano y qué saben de lo que le hace a su dueño?",
+          "sensoryFrame": "El Salón del Remate es una sala alta de molduras doradas, con hileras de sillas tapizadas y olor a cera de piso y a perfume caro. Sobre el estrado, un martillero de chaleco bordó golpea el atril con un martillito de marfil; en primera fila, una señora de guantes grises toma notas con una lupa colgada del cuello y, dos sillas más allá, un caballero de bastón con puño de plata bosteza con cara de aburrido. Sobre cada silla hay un catálogo impreso con tapas de cartón.",
+          "npcIds": ["martillero", "coleccionista", "rival"],
+          "features": [
+            { "id": "catalogo_remate", "name": "Catálogo del Remate", "zone": "cerca", "approach": "agarrar un catálogo de la silla más cercana", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "hojear_catalogo", "from": "cerrado", "to": "leido", "action": "Hojear el catálogo hasta el último lote de la noche", "observation": true,
+                "finding": "El lote trece, el último de la noche, es un reloj de bolsillo de caja de ébano «de procedencia reservada», con precio base escrito a mano y una nota: «se entrega en bóveda»." }] },
+            { "id": "palco_lateral", "name": "Palco Lateral", "zone": "lejos", "approach": "subir la escalerita alfombrada hasta el palco de la pared izquierda", "initialState": "cerrado", "states": ["cerrado", "corrido"],
+              "transitions": [{ "id": "correr_cortina", "from": "cerrado", "to": "corrido", "action": "Correr la cortina de terciopelo del palco y mirar la sala desde arriba", "observation": true,
+                "finding": "Desde el palco se ve una puertita de servicio detrás del estrado, que baja hacia el sótano; un hombre de levita oscura la vigila con las manos cruzadas." }] },
+            { "id": "estrado_martillero", "name": "Estrado del Martillero", "zone": "cerca", "approach": "caminar por el pasillo central hasta el estrado", "initialState": "en_remate", "states": ["en_remate"] }
+          ],
+          "clocks": [{ "id": "lotes_vendidos", "name": "Lotes que se Venden", "segments": 4, "signal": "El martillito de marfil baja otra vez: «¡Vendido!», y el martillero anuncia que faltan pocos lotes para el trece.", "onFillComplicationId": "lote_trece_adelantado" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "puja_ruidosa", "kind": "cue", "cue": "Dos señoras se disputan a los gritos una pecera de cristal con forma de caracol y la sala entera se da vuelta a mirar." },
+            { "id": "martillo_rapido", "kind": "advance_clock", "clockId": "lotes_vendidos", "cue": "El martillero apura el ritmo, despacha un lote sin esperar la segunda puja y mira de reojo el reloj de pared." }
+          ],
+          "checks": [
+            { "id": "ganarse_coleccionista", "target": { "type": "npc", "npcId": "coleccionista" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse la confianza de la señora de los guantes grises para que hable del reloj sin vueltas", "help": "Le alcanzo el catálogo abierto en la página que busca",
+              "success": [{ "type": "npc", "npcId": "coleccionista", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "coleccionista", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "historia_del_reloj", "method": "ask", "sourceId": "coleccionista" }],
+              "natural1": [{ "type": "clock", "clockId": "lotes_vendidos", "amount": 1 }] },
+            { "id": "leer_la_sala", "observation": true, "target": { "type": "clue", "clueId": "rival_no_puja" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Seguir las pujas de la sala y fijarse quién no levanta la paleta en toda la noche", "help": "Te voy cantando en voz baja quién puja cada lote",
+              "success": [{ "type": "clue", "clueId": "rival_no_puja", "method": "inspect", "sourceId": "estrado_martillero" }],
+              "failure": [{ "type": "clock", "clockId": "lotes_vendidos", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "lotes_vendidos", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "relojes_de_ebano", "subject": "Recordar qué se cuenta de los relojes de caja de ébano", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Entre anticuarios se cuenta que los relojes de ébano que atrasan de noche «se cobran las horas»: quien les da cuerda duerme de más, y nadie quiere uno de esos en la mesita de luz." }]
+        },
+        {
+          "id": "galeria_lotes", "name": "Galería de Lotes", "regionId": "pasaje_glicinas", "x": 1, "y": 0,
+          "question": "¿Qué hay de raro en el reloj que se exhibe y quién lo tuvo en las manos antes del remate?",
+          "sensoryFrame": "La Galería de Lotes es un pasillo largo de vitrinas iluminadas con quinqués, donde los objetos esperan su turno con una tarjeta numerada: un loro embalsamado, un globo terráqueo con mares equivocados, una caja de música sin manija. Al fondo, un restaurador flaco de delantal de cuero pule un marco junto a una mesa llena de frascos, y una ujier de guantes blancos lleva una carpeta contra el pecho. En la última vitrina, sobre terciopelo negro, brilla un reloj de bolsillo con caja de ébano.",
+          "npcIds": ["falsificador", "ujier"],
+          "features": [
+            { "id": "vitrina_reloj", "name": "Vitrina del Lote Trece", "zone": "cerca", "approach": "caminar hasta la última vitrina del pasillo", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_vitrina", "from": "cerrada", "to": "abierta", "action": "Levantar el vidrio de la vitrina y sacar el reloj del terciopelo", "observation": true,
+                "finding": "El reloj pesa menos de lo que parece y el esmalte negro del número doce todavía está blando: la uña le deja una marquita." }] },
+            { "id": "mesa_restaurador", "name": "Mesa del Restaurador", "zone": "cerca", "approach": "acercarse a la mesa de frascos del fondo", "initialState": "ordenada", "states": ["ordenada", "revisada"],
+              "transitions": [{ "id": "revisar_mesa", "from": "ordenada", "to": "revisada", "action": "Correr los frascos y mirar lo que hay debajo del paño de la mesa", "observation": true,
+                "finding": "Debajo del paño hay un molde de yeso con la forma exacta de una caja de reloj y un frasquito de esmalte negro todavía húmedo." }] },
+            { "id": "escalera_servicio", "name": "Escalera de Servicio", "zone": "lejos", "approach": "ir hasta la puerta angosta al final del pasillo", "initialState": "cerrada", "states": ["cerrada"] }
+          ],
+          "clocks": [{ "id": "ojos_del_restaurador", "name": "El Restaurador se Pone Nervioso", "segments": 3, "signal": "El restaurador deja de pulir, guarda un frasco en el bolsillo del delantal y mira la escalera del fondo.", "onFillComplicationId": "restaurador_se_escabulle" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "quinque_titila", "kind": "cue", "cue": "Un quinqué de la galería titila y por un segundo todas las vitrinas quedan a oscuras." },
+            { "id": "ujier_apura", "kind": "advance_clock", "clockId": "ojos_del_restaurador", "cue": "La ujier anuncia que en un rato se llevan el lote trece a la sala, y el restaurador se seca las manos en el delantal." }
+          ],
+          "checks": [
+            { "id": "tasar_reloj", "observation": true, "target": { "type": "clue", "clueId": "copia_del_reloj" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Mirar el reloj de la vitrina con ojo de tasador para saber si es lo que dice el catálogo", "help": "Te sostengo el quinqué cerca del vidrio",
+              "success": [{ "type": "clue", "clueId": "copia_del_reloj", "method": "inspect", "sourceId": "vitrina_reloj" }],
+              "failure": [{ "type": "clock", "clockId": "ojos_del_restaurador", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "ojos_del_restaurador", "amount": 2 }] },
+            { "id": "apretar_restaurador", "target": { "type": "npc", "npcId": "falsificador" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Encarar al restaurador delante de la ujier para que deje de hacerse el distraído", "help": "Me paro entre él y la escalera del fondo",
+              "success": [{ "type": "npc", "npcId": "falsificador", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "ojos_del_restaurador", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "falsificador", "from": "neutral", "disposition": "hostile" }] }
+          ],
+          "recalls": [{ "id": "esmalte_de_relojero", "subject": "Recordar cuánto tarda en secar el esmalte de relojero", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "El esmalte negro de relojero tarda tres días en endurecer del todo; un esmalte que todavía cede a la uña se puso esta misma semana." }]
+        },
+        {
+          "id": "despacho_martillero", "name": "Despacho del Martillero", "regionId": "pasaje_glicinas", "x": 0, "y": -1,
+          "question": "¿A quién le debe el martillero y qué arregló para pagar?",
+          "sensoryFrame": "El Despacho del Martillero es una pieza chica que huele a tabaco frío y a tinta. Hay un escritorio de nogal tapado de recibos, un libro de cuentas de lomo rojo sobre una silla y una caja fuerte de pared con la puerta entornada. En el sillón de las visitas espera, con el sombrero sobre las rodillas, un hombre de traje gris que mira la hora a cada rato.",
+          "npcIds": ["cobrador"],
+          "features": [
+            { "id": "libro_cuentas", "name": "Libro de Cuentas Rojo", "zone": "cerca", "approach": "estirarse hasta la silla donde está el libro", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_cuentas", "from": "cerrado", "to": "leido", "action": "Abrir el libro de cuentas y buscar las últimas anotaciones", "observation": true,
+                "finding": "Las últimas páginas son una fila de deudas tachadas y vueltas a anotar; al pie, con letra apurada: «Lote 13 — original — S., puerta de servicio, después del martillo»." }] },
+            { "id": "caja_fuerte", "name": "Caja Fuerte de Pared", "zone": "cerca", "approach": "rodear el escritorio hasta la pared del fondo", "initialState": "entornada", "states": ["entornada", "revisada"],
+              "transitions": [{ "id": "revisar_caja", "from": "entornada", "to": "revisada", "action": "Abrir del todo la caja fuerte y mirar adentro", "observation": true,
+                "finding": "La caja fuerte está vacía salvo por un estuche de reloj forrado en terciopelo negro, sin reloj, y una tarjeta de visita con una S dorada." }] },
+            { "id": "escritorio_nogal", "name": "Escritorio de Nogal", "zone": "cerca", "approach": "acercarse al escritorio tapado de recibos", "initialState": "desordenado", "states": ["desordenado"] }
+          ],
+          "clocks": [{ "id": "paciencia_cobrador", "name": "La Paciencia del Cobrador", "segments": 3, "signal": "El hombre de gris cierra el reloj de bolsillo con un chasquido y se pone el sombrero.", "onFillComplicationId": "cobrador_se_impacienta" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "aplausos_lejanos", "kind": "cue", "cue": "Desde el salón llegan aplausos y el golpe seco del martillito: otro lote vendido." },
+            { "id": "cobrador_mira_hora", "kind": "advance_clock", "clockId": "paciencia_cobrador", "cue": "El cobrador abre el reloj, cuenta en voz baja los minutos que faltan para la medianoche y suspira." }
+          ],
+          "checks": [
+            { "id": "revisar_cuentas", "observation": true, "target": { "type": "clue", "clueId": "deuda_del_martillero" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Sumar las deudas del libro rojo sin que el cobrador se dé cuenta de que lo están leyendo", "help": "Le doy charla al de gris sobre el clima",
+              "success": [{ "type": "clue", "clueId": "deuda_del_martillero", "method": "inspect", "sourceId": "libro_cuentas" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_cobrador", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_cobrador", "amount": 2 }] },
+            { "id": "calmar_cobrador", "target": { "type": "npc", "npcId": "cobrador" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer al cobrador de que el grupo puede ayudarlo a cobrar sin escándalo", "help": "Le sirvo una copa del aparador y me siento enfrente",
+              "success": [{ "type": "npc", "npcId": "cobrador", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "cobrador", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_cobrador", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "pagare_a_medianoche", "subject": "Recordar qué pasa con un pagaré vencido en el barrio", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Un pagaré que vence a medianoche y no se paga deja al acreedor quedarse con lo que el deudor tenga en su casa, remate incluido, a primera hora." }]
+        },
+        {
+          "id": "antecamara_boveda", "name": "Antecámara de la Bóveda", "regionId": "pasaje_glicinas", "x": 1, "y": -1,
+          "question": "¿Cómo sacan el reloj verdadero de la bóveda antes de que se lo entreguen al comprador?",
+          "sensoryFrame": "La Antecámara de la Bóveda es un sótano de ladrillo a la vista, fresco y con olor a humedad y a aceite de bisagras. Una puerta de hierro remachada cierra la bóveda; al lado, un custodio corpulento de levita oscura y llavero al cinto hace guardia sentado en un banquito. Arriba, casi en el techo, una rejilla de ventilación deja pasar el murmullo del salón.",
+          "npcIds": ["custodio"],
+          "features": [
+            { "id": "puerta_boveda", "name": "Puerta de la Bóveda", "zone": "cerca", "approach": "cruzar el sótano hasta la puerta de hierro", "initialState": "cerrada", "states": ["cerrada"] },
+            { "id": "rejilla_ventilacion", "name": "Rejilla de Ventilación", "zone": "lejos", "approach": "trepar por los estantes de vinos hasta la rejilla del techo", "passageTo": "patio_glicinas", "initialState": "atornillada", "states": ["atornillada", "suelta"],
+              "transitions": [{ "id": "soltar_rejilla", "from": "atornillada", "to": "suelta", "action": "Aflojar los tornillos de la rejilla y meterse por el conducto" }] },
+            { "id": "planilla_guardia", "name": "Planilla de Guardia", "zone": "cerca", "approach": "acercarse al clavo de la pared donde cuelga la planilla", "initialState": "colgada", "states": ["colgada", "leida"],
+              "transitions": [{ "id": "leer_planilla", "from": "colgada", "to": "leida", "action": "Descolgar la planilla de guardia y leer las firmas de la noche", "observation": true,
+                "finding": "La planilla dice que esta noche la bóveda se abre una sola vez, «después del martillo», con la firma del martillero y una S mayúscula como testigo." }] }
+          ],
+          "clocks": [{ "id": "hora_de_entrega", "name": "La Hora de la Entrega", "segments": 3, "signal": "Arriba suena el martillito tres veces seguidas y el custodio se pone de pie, buscando la llave grande del llavero.", "onFillComplicationId": "entrega_en_curso" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "gotera", "kind": "cue", "cue": "Una gotera cae sobre el ladrillo con un tic tac que parece un reloj." },
+            { "id": "pasos_arriba", "kind": "advance_clock", "clockId": "hora_de_entrega", "cue": "Se oyen pasos en la escalera de servicio y el custodio prueba la llave grande en la cerradura, sin girarla." }
+          ],
+          "checks": [
+            { "id": "convencer_custodio", "target": { "type": "npc", "npcId": "custodio" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer al custodio de que lo que va a entregar esta noche lo deja a él como cómplice", "help": "Le muestro las manos vacías y hablo bajito desde la escalera",
+              "success": [{ "type": "npc", "npcId": "custodio", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "custodio", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hora_de_entrega", "amount": 1 }] },
+            { "id": "colarse_rejilla", "requiresReach": true, "target": { "type": "feature", "featureId": "rejilla_ventilacion" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Trepar los estantes y aflojar la rejilla sin que el custodio levante la vista", "help": "Le hago preguntas al custodio para que me mire a mí",
+              "success": [{ "type": "feature", "featureId": "rejilla_ventilacion", "transitionId": "soltar_rejilla" }],
+              "failure": [{ "type": "clock", "clockId": "hora_de_entrega", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hora_de_entrega", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "bovedas_de_remate", "subject": "Recordar cómo funcionan las bóvedas de las casas de remate", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Las bóvedas de las casas de remate tienen un conducto de aire que sale al patio de atrás, por ley, para que nadie quede encerrado sin aire si la puerta se traba." }]
+        },
+        {
+          "id": "patio_glicinas", "name": "Patio de las Glicinas", "regionId": "pasaje_glicinas", "x": 2, "y": -1, "terminal": true,
+          "question": "¿Qué hacen con el reloj de ébano ahora que no cambió de manos?",
+          "sensoryFrame": "El Patio de las Glicinas está oscuro y fresco, con el perfume dulce de las flores colgando del emparrado. Desde adentro llega, apagado, el último golpe del martillito, y el reloj de ébano, envuelto en un pañuelo, hace tic tac en las manos del grupo.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_galeria", "from": "salon_remate", "to": "galeria_lotes", "method": "travel", "requires": [] },
+        { "id": "volver_salon", "from": "galeria_lotes", "to": "salon_remate", "method": "travel", "requires": [] },
+        { "id": "ir_despacho", "from": "salon_remate", "to": "despacho_martillero", "method": "travel", "requires": [],
+          "crossing": "Se escurren por detrás del estrado mientras la sala aplaude un lote, y empujan la puerta acolchada del despacho." },
+        { "id": "salir_despacho", "from": "despacho_martillero", "to": "salon_remate", "method": "travel", "requires": [] },
+        { "id": "bajar_escalera", "from": "galeria_lotes", "to": "antecamara_boveda", "method": "travel", "requires": [],
+          "crossing": "Bajan por la escalera angosta de servicio, pisando de costado los escalones que crujen, hasta el sótano de ladrillo." },
+        { "id": "seguir_el_original", "from": "galeria_lotes", "to": "antecamara_boveda", "method": "investigation", "clueId": "cambio_de_reloj", "requires": [] },
+        { "id": "subir_galeria", "from": "antecamara_boveda", "to": "galeria_lotes", "method": "travel", "requires": [] },
+        { "id": "vencer_custodio", "from": "antecamara_boveda", "to": "patio_glicinas", "method": "combat", "npcId": "custodio", "requires": [] },
+        { "id": "llave_del_custodio", "from": "antecamara_boveda", "to": "patio_glicinas", "method": "social", "npcId": "custodio", "offerId": "abrir_por_la_verdad", "requires": [] },
+        { "id": "por_la_rejilla", "from": "antecamara_boveda", "to": "patio_glicinas", "method": "stealth", "featureId": "rejilla_ventilacion", "requires": [],
+          "crossing": "Se arrastran por el conducto hasta la bóveda, cambian el reloj verdadero por el catálogo doblado y salen al patio de atrás por la boca de ventilación, entre las glicinas." }
+      ]
+    }],
+    "npcs": [
+      { "id": "martillero", "name": "Fausto Ledesma", "archetype": "Martillero de chaleco bordó, simpático y apurado", "want": "Que el lote trece se venda esta noche sin preguntas.", "fear": "Que el cobrador se quede con la casa de remates a primera hora.",
+        "boundary": "Nunca para un remate a mitad de un lote.", "voice": "Teatral y veloz; habla como si estuviera cantando precios y termina cada frase con «¿quién da más?».",
+        "answers": [
+          { "id": "sobre_remate", "topic": "El remate o cuántos lotes quedan", "line": "¡Una noche espléndida, señores! Quedan seis lotes y el mejor lo guardamos para el final, como corresponde. ¿Quién da más?" },
+          { "id": "sobre_lote_trece", "topic": "El reloj de ébano o el lote trece", "line": "El lote trece es una joya de relojería de procedencia reservada. Lo pueden ver en la galería, y se entrega en bóveda a quien lo gane. Así se hace en esta casa." },
+          { "id": "sobre_martillo", "topic": "Su martillito o la casa de remates", "line": "Este martillito lo usó mi padre treinta años. La casa es lo único que me dejó, y la voy a tener abierta cueste lo que cueste." }
+        ],
+        "offers": [ { "id": "palco_gratis", "terms": "Les regalo el palco y una copa de champaña si se quedan sentados hasta el final del remate y no bajan al sótano.", "cost": "Quedarse en el salón sin bajar a la bóveda hasta que termine el remate." } ] },
+      { "id": "coleccionista", "name": "Aurelia Montesdeoca", "archetype": "Coleccionista de guantes grises y lupa al cuello", "want": "Que el reloj de ébano termine encerrado donde nadie le vuelva a dar cuerda.", "fear": "Que el reloj quede en manos de alguien que no sabe lo que es.",
+        "boundary": "No puja contra nadie con plata prestada ni miente sobre un objeto.", "voice": "Pausada y exacta; corrige las fechas de los demás y llama «criaturas» a los objetos.",
+        "answers": [
+          { "id": "sobre_coleccion", "topic": "Qué colecciona o por qué vino", "line": "Colecciono relojes que ya no deberían andar. Vine por el trece, como todos los que saben algo esta noche." },
+          { "id": "sobre_rival", "topic": "El caballero del bastón de plata", "line": "Ese señor no ha levantado la paleta en toda la noche. Un coleccionista que no puja es un coleccionista que ya compró." },
+          { "id": "sobre_martillero_aurelia", "topic": "El martillero", "line": "Fausto es buen muchacho, pero heredó la casa con más deudas que muebles. Cuando un martillero canta tan rápido, es porque alguien lo apura." },
+          { "id": "promesa_lupa", "topic": "Su lupa de tasador", "line": "Te prometo mi lupa de tasador si me averiguás quién tuvo ese reloj en las manos antes de la vitrina." }
+        ],
+        "offers": [ { "id": "encerrar_el_reloj", "terms": "Si me traen el reloj verdadero, lo guardo en mi caja de plomo y les pago lo que el remate iba a cobrar por él.", "cost": "Entregarle el reloj de ébano a la coleccionista en vez de quedárselo." } ] },
+      { "id": "rival", "name": "Benicio Saravia", "archetype": "Caballero de bastón con puño de plata, aburrido a propósito", "want": "Llevarse el reloj original esta noche sin que nadie lo vea pujar.", "fear": "Un escándalo que ponga su apellido en los diarios.",
+        "boundary": "No levanta la voz ni la mano en público.", "voice": "Lento y aburrido; bosteza a mitad de frase y nunca dice el nombre de nadie.",
+        "answers": [
+          { "id": "sobre_paleta", "topic": "Por qué no puja", "line": "¿Pujar? Qué cosa tan vulgar. Yo vengo a mirar, joven. Mirar es gratis." },
+          { "id": "sobre_relojes_saravia", "topic": "Los relojes o el lote trece", "line": "Los relojes viejos son como los parientes: atrasan, hacen ruido de noche y alguien siempre termina heredándolos." },
+          { "id": "sobre_coleccionista_saravia", "topic": "La señora de los guantes grises", "line": "Esa señora cree que los objetos tienen alma. Yo creo que tienen precio. Por eso nunca nos sentamos juntos." }
+        ],
+        "offers": [ { "id": "mirar_para_otro_lado", "terms": "Les pago una bolsa de monedas de plata si esta noche se quedan en el salón aplaudiendo, como todo el mundo.", "cost": "Dejar que el caballero del bastón se lleve el lote trece sin meterse." } ] },
+      { "id": "falsificador", "name": "Lisandro Quirós", "archetype": "Restaurador flaco de delantal de cuero", "want": "Cobrar su trabajo y desaparecer antes de que alguien mire el reloj de cerca.", "fear": "Terminar preso cargando con la culpa de otros.",
+        "boundary": "No toca de nuevo el reloj original: dice que le hace doler la cabeza.", "voice": "Nervioso y finito; habla mirándose las manos y se ríe cuando no corresponde.",
+        "answers": [
+          { "id": "sobre_trabajo", "topic": "Qué hace o qué restaura", "line": "Marcos, bisagras, esmaltes... lo que se descascara, yo lo dejo como nuevo. Es un oficio, nada más." },
+          { "id": "sobre_quinques", "topic": "Los objetos de la galería", "line": "El globo tiene los mares mal, el loro perdió plumas y la caja de música no tiene manija. Yo no hago milagros, eh." },
+          { "id": "sobre_dolor_cabeza", "topic": "Por qué no toca el reloj", "line": "Ese reloj... prefiero no tocarlo. Cada vez que lo tuve en la mano me dormí sentado. Llámenlo superstición." }
+        ],
+        "offers": [] },
+      { "id": "ujier", "name": "Pilar Ojeda", "archetype": "Ujier de guantes blancos con una carpeta de lotes", "want": "Que la noche termine sin que se rompa nada de la galería.", "fear": "Que la culpen si falta un lote.",
+        "boundary": "No abre la puerta de la escalera de servicio a quien no tenga un recibo de la casa.", "voice": "Prolija y amable; lee de la carpeta antes de contestar y dice «disculpe» todo el tiempo.",
+        "answers": [
+          { "id": "sobre_orden_lotes", "topic": "El orden de los lotes", "line": "Disculpe: el trece sale último. Lo llevamos de la vitrina a la sala cuando el martillero termina el doce, nunca antes." },
+          { "id": "sobre_entrega", "topic": "Cómo se entrega lo que se compra", "line": "Disculpe, los lotes chicos se entregan en la sala, pero los de procedencia reservada se entregan abajo, en la bóveda, con el custodio." },
+          { "id": "sobre_restaurador_ujier", "topic": "El restaurador", "line": "Llegó hace tres días, contratado por el martillero. Trabaja de noche y no deja que nadie le toque la mesa." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "catalogo_firmado", "name": "Catálogo firmado por el martillero", "price": 1 }, { "id": "cafe_negro", "name": "Pocillo de café negro", "price": 1 } ] },
+      { "id": "custodio", "name": "Doroteo Funes", "archetype": "Custodio corpulento con llavero al cinto", "want": "Terminar el turno con la bóveda cerrada y la conciencia tranquila.", "fear": "Que lo echen de la casa por una entrega mal hecha.",
+        "boundary": "No abre la bóveda por plata ni por amenazas.", "voice": "Grave y lento; contesta con refranes y hace sonar el llavero cuando duda.",
+        "answers": [
+          { "id": "sobre_boveda", "topic": "La bóveda o qué guarda", "line": "La bóveda guarda lo que la casa le confía. Yo no pregunto qué hay adentro: cuento cuántas veces se abre." },
+          { "id": "sobre_orden_custodio", "topic": "Sus órdenes de esta noche", "line": "Esta noche se abre una sola vez, después del martillo, para la entrega del trece. Así dice la planilla y así se hace." },
+          { "id": "sobre_martillero_custodio", "topic": "El martillero", "line": "Al padre lo conocí treinta años. Al hijo lo conozco hace diez y cada año le tiemblan más las manos. Agua que no has de beber, déjala correr." }
+        ],
+        "offers": [ { "id": "abrir_por_la_verdad", "terms": "Si me prueban que la entrega de esta noche es una trampa, les abro la bóveda y respondo yo ante la casa.", "cost": "Mostrarle al custodio una prueba del arreglo por la puerta de servicio." } ],
+        "loot": [ { "kind": "coins", "amount": 5 }, { "kind": "item", "id": "llavero_custodio", "name": "Llavero de hierro del custodio", "quantity": 1 } ] },
+      { "id": "cobrador", "name": "Ezequiel Barros", "archetype": "Hombre de traje gris que mira la hora a cada rato", "want": "Cobrar la deuda entera antes de la medianoche.", "fear": "Volver con las manos vacías a la oficina del prestamista.",
+        "boundary": "No rompe un pagaré firmado ni perdona un centavo.", "voice": "Seco y puntual; dice la hora exacta cada vez que habla y nunca se saca el saco.",
+        "answers": [
+          { "id": "sobre_espera", "topic": "Qué hace en el despacho", "line": "Son las once y cuarenta. Espero al señor Ledesma, que me debe algo que vence a la medianoche. Tengo tiempo." },
+          { "id": "sobre_prestamista", "topic": "Para quién trabaja", "line": "Trabajo para una casa de préstamos de la calle de los Plátanos. No tengo nada personal contra nadie: los números son los números." },
+          { "id": "sobre_relojes_cobrador", "topic": "Su reloj de bolsillo", "line": "Este reloj adelanta dos minutos, a propósito. Llegar antes es la mitad de cobrar." },
+          { "id": "promesa_pagare", "topic": "El pagaré del martillero", "line": "Les prometo el pagaré original del martillero si me confirman que esta noche vende algo por la puerta de atrás." }
+        ],
+        "offers": [ { "id": "cobrar_sin_escandalo", "terms": "Si me ayudan a cobrar sin escándalo, les cuento a quién le vende el martillero lo que no sale a remate.", "cost": "Ayudar al cobrador a encontrar al martillero antes de la medianoche." } ],
+        "loot": [ { "kind": "coins", "amount": 9 }, { "kind": "item", "id": "reloj_adelantado", "name": "Reloj de bolsillo que adelanta", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "historia_del_reloj", "fact": "Los tres últimos dueños del reloj de ébano se durmieron una noche después de darle cuerda y despertaron semanas más tarde, sin recordar nada; cada vez, el reloj había cambiado de manos.",
+        "discoveries": [
+          { "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "method": "ask", "npcId": "coleccionista", "stakes": "La coleccionista solo habla de eso con quien le cae bien.",
+            "answer": "—El último que le dio cuerda fue mi hermano. Durmió cinco semanas y despertó sin recordar ni su casa. Los dos dueños de antes, igual. Y cada vez, el reloj ya estaba en otra vitrina." },
+          { "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "method": "inspect", "featureId": "catalogo_remate", "stakes": "Leer con atención el catálogo mientras el martillo sigue bajando." }
+        ] },
+      { "id": "rival_no_puja", "fact": "El caballero del bastón de plata no levantó la paleta en toda la noche, pero el martillero lo mira cada vez que nombra el lote trece.",
+        "discoveries": [
+          { "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "method": "inspect", "featureId": "estrado_martillero", "stakes": "Mientras miran la sala, los lotes se siguen vendiendo." }
+        ] },
+      { "id": "copia_del_reloj", "fact": "El reloj de la vitrina es una copia recién hecha: la caja es de madera teñida y el esmalte del número doce todavía está blando; el original sigue en la bóveda.",
+        "discoveries": [
+          { "topologyId": "remate_del_reloj", "sceneId": "galeria_lotes", "method": "inspect", "featureId": "vitrina_reloj", "stakes": "El restaurador no le saca el ojo a quien se acerca a la vitrina." }
+        ] },
+      { "id": "cambio_de_reloj", "fact": "El restaurador hizo la copia por encargo del martillero: en la sala se remata la copia y el original sale por la puerta de servicio de la bóveda para el caballero del bastón.",
+        "discoveries": [{ "topologyId": "remate_del_reloj", "sceneId": "galeria_lotes", "method": "ask", "npcId": "falsificador",
+          "answer": "—Ya lo vieron por dentro, ¿no? Sí, la copia es mía. Me la encargó el martillero: arriba rematan la mía y el verdadero sale de la bóveda por la puerta de servicio, para el del bastón de plata.",
+          "gate": { "featureId": "vitrina_reloj", "state": "abierta", "refusal": "—¿Copia? ¿Qué copia? Yo pulo marcos, nada más. Si tanto les interesa ese reloj, miren la vitrina." } }] },
+      { "id": "deuda_del_martillero", "fact": "El martillero debe la casa de remates entera a un prestamista y el pagaré vence esta medianoche.",
+        "discoveries": [
+          { "topologyId": "remate_del_reloj", "sceneId": "despacho_martillero", "method": "inspect", "featureId": "libro_cuentas", "stakes": "El cobrador mira a quien toca los papeles del escritorio." },
+          { "topologyId": "remate_del_reloj", "sceneId": "despacho_martillero", "method": "ask", "npcId": "cobrador", "stakes": "El cobrador no habla de números con desconocidos.",
+            "answer": "—Son las once y cuarenta y dos. El señor Ledesma debe la casa entera, con muebles y martillo. El pagaré vence a la medianoche: ni un minuto más." }
+        ] },
+      { "id": "pacto_con_saravia", "fact": "El martillero arregló entregarle el reloj original al caballero del bastón por la puerta de servicio de la bóveda, después del último martillazo, a cambio de pagarle toda la deuda.",
+        "discoveries": [{ "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "method": "ask", "npcId": "martillero",
+          "answer": "—Ya vieron la puertita de servicio, ¿no? Está bien, está bien... Saravia paga la deuda entera si le doy el original por la puerta de servicio, después del martillo. Arriba se remata la copia. ¿Qué querían que hiciera? Es la casa de mi padre.",
+          "gate": { "featureId": "palco_lateral", "state": "corrido", "refusal": "—¿Arreglos? ¿Puertas de atrás? En esta casa no hay más puerta que la de entrada, señores... ¿quién da más?" } }] },
+      { "id": "lupa_tasador", "fact": "La lupa de tasador de la coleccionista tiene mango de hueso y aumento triple; bajo ella se ven las marcas de taller que ningún ojo distingue.", "prop": { "name": "Lupa de tasador", "holderNpcId": "coleccionista", "releases": [{ "topologyId": "remate_del_reloj", "sceneId": "salon_remate" }] },
+        "discoveries": [{ "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "method": "ask", "npcId": "coleccionista" }] },
+      { "id": "pagare_vencido", "fact": "El pagaré del martillero está firmado de puño y letra, vence a la medianoche de hoy y pone en garantía la casa de remates con todo lo que tiene adentro.", "prop": { "name": "Pagaré del martillero", "holderNpcId": "cobrador", "releases": [{ "topologyId": "remate_del_reloj", "sceneId": "despacho_martillero" }] },
+        "discoveries": [{ "topologyId": "remate_del_reloj", "sceneId": "despacho_martillero", "method": "ask", "npcId": "cobrador" }] }
+    ],
+    "objectives": [ { "id": "salvar_el_reloj", "topologyId": "remate_del_reloj", "goal": "Que el reloj de ébano verdadero no cambie de manos esta noche: sacarlo de la bóveda antes de la entrega.", "routeIds": ["vencer_custodio", "llave_del_custodio", "por_la_rejilla"] } ],
+    "complications": [
+      { "id": "lote_trece_adelantado", "topologyId": "remate_del_reloj", "sceneId": "salon_remate", "cue": "El martillero saltea dos lotes y anuncia el trece de golpe: la ujier entra con la vitrina y el caballero del bastón se levanta y sale por detrás del estrado." },
+      { "id": "restaurador_se_escabulle", "topologyId": "remate_del_reloj", "sceneId": "galeria_lotes", "cue": "El restaurador tira el delantal sobre la mesa y se escurre por la escalera de servicio con un estuche bajo el brazo." },
+      { "id": "cobrador_se_impacienta", "topologyId": "remate_del_reloj", "sceneId": "despacho_martillero", "cue": "El cobrador se pone de pie, guarda el pagaré en el saco y sale a buscar al martillero al salón, delante de todo el público." },
+      { "id": "entrega_en_curso", "topologyId": "remate_del_reloj", "sceneId": "antecamara_boveda", "cue": "Baja el caballero del bastón con el martillero detrás; el custodio gira la llave grande y la puerta de la bóveda empieza a abrirse." }
+    ],
+    "twists": [ { "id": "dos_relojes", "topologyId": "remate_del_reloj", "clueId": "cambio_de_reloj", "description": "En la sala se remata una copia: el reloj verdadero ya está vendido y sale por la puerta de servicio para pagar las deudas del martillero." } ],
+    "bosses": [
+      { "id": "custodio_boveda", "npcId": "custodio", "motive": "Cumplir la planilla y que nadie toque la bóveda antes de la entrega.",
+        "stats": { "rank": "D", "hp": 18, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 2, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 50, "agi": 1, "traits": ["Pelea para reducir y echar escaleras arriba, no para lastimar."], "telegraphedSpecial": "Empujón de levita" },
+        "tactics": [
+          { "cue": "El custodio se planta delante de la puerta de hierro y abre los brazos.", "tactic": "Empuja al héroe más cercano contra los estantes de vino.", "effect": { "kind": "push" } },
+          { "cue": "El custodio sacude el llavero con fuerza y el ruido retumba en todo el sótano.", "tactic": "Asusta al grupo y avisa arriba que pasa algo.", "effect": { "kind": "advance_clock", "clockId": "hora_de_entrega" } }
+        ] },
+      { "id": "cobrador_pelea", "npcId": "cobrador", "motive": "Llevarse el pagaré y lo que haya en el despacho antes de que alguien se lo impida.",
+        "stats": { "rank": "E", "hp": 12, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 3, "traits": ["Pelea con el bastón del paraguas y siempre busca la puerta."] },
+        "tactics": [
+          { "cue": "El cobrador revolea el sombrero a la cara del más cercano.", "tactic": "Distrae y retrocede hacia la puerta acolchada.", "effect": { "kind": "frighten" } },
+          { "cue": "El cobrador mira la hora y grita que ya es casi medianoche.", "tactic": "Gana tiempo para que se venza el pagaré.", "effect": { "kind": "advance_clock", "clockId": "paciencia_cobrador" } }
+        ] }
+    ],
+    "palettes": [
+      { "id": "remate_de_gala", "regionId": "pasaje_glicinas", "details": ["Olor a cera de piso, a perfume caro y a humo de cigarro.", "El golpe seco del martillito de marfil, cada tanto, y un murmullo de abanicos.", "Paletas numeradas que suben y bajan como pájaros de cartón.", "Quinqués de bronce que tiñen todo de amarillo."] },
+      { "id": "casona_de_noche", "regionId": "pasaje_glicinas", "details": ["Escalones de madera que crujen bajo la alfombra gastada.", "Relojes de pared que no se ponen de acuerdo en la hora.", "El perfume de las glicinas que entra por las ventanas del patio."] }
+    ]
+  }
+}
