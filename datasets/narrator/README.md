@@ -57,8 +57,9 @@ runtime checks, the prose gate and the blind judge; scores are judge means over 
 | fast, Qwen3.5-2B, all 846 records | 1.3 GB | 31 | 13 | 4.79 | 4.40 | 2.92 | 4.59 | 4.68 | 1.1 s | 1.7 s |
 | lite reasoning, Qwen3.5-4B, 554 records | 2.7 GB | 38 | 7 | 4.77 | 4.44 | 2.92 | 4.69 | 4.65 | 4.4 s | 7.2 s |
 
-The models above were trained before two dataset fixes: ten second-draft narrations were dropped (846 to 836), and
-`build_sft.py` now keeps tool rounds and passes the Narrator tools to the chat template. Retrain to pick both up.
+The models above were trained before three dataset fixes: ten second-draft narrations were dropped (846 to 836),
+`build_sft.py` now keeps tool rounds and passes the Narrator tools to the chat template, and the table dialogue the
+teacher saw under `previousScenesSummary` now sits in `currentSceneMessages`, where the runtime puts it. Retrain to pick them up.
 
 `train/bench.py` times a model served by Ollama on the target machine (latency, decode speed, JSON validity):
 
