@@ -109,10 +109,20 @@ function setup(situation: Situation, sessionId: string) {
   return { store, ctx };
 }
 
+const SESSION_ID = "dataset";
+
 /** Runs every beat of a case; a beat is accepted only if the validator takes its plan on the first call. */
 export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
-  const sessionId = "dataset";
-  const { store, ctx } = setup(planCase.situation, sessionId);
+  const { store, ctx } = setup(planCase.situation, SESSION_ID);
+  try {
+    return await runBeats(planCase, store, ctx);
+  } finally {
+    store.close();
+  }
+}
+
+async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessionId: string; actor: string }): Promise<CaseResult> {
+  const sessionId = SESSION_ID;
   const names = new Map(planCase.situation.party.map(({ id, name }) => [id, name]));
   const narration: ContextNarrationEntry[] = [];
   const players: ContextPlayerEntry[] = [];
