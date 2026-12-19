@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { MultiplayerGame } from "@astarion/brain/multiplayer";
+import { MultiplayerGame } from "@astarion/chatroom/multiplayer";
 import type { DmContextSystemOption } from "@astarion/brain/context";
 import type { DmModel } from "@astarion/brain";
 import type { CanonEvent } from "@astarion/engine";

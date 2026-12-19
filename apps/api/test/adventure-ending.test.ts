@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { createDefaultContextSystem } from "../src/context-system.js";
-import type { DmContextSystemOption } from "../src/context-system.js";
-import type { DmModel, Reply } from "../src/model.js";
+import { createDefaultContextSystem } from "@astarion/brain/context";
+import type { DmContextSystemOption } from "@astarion/brain/context";
+import type { DmModel, Reply } from "@astarion/brain/model";
 import { createGameServer } from "../src/serve.js";
 
 const canonDemo: CampaignPackageV2 = JSON.parse(readFileSync(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url), "utf8"));

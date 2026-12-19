@@ -28,7 +28,7 @@ services:
         if [ -n "$${ASTARION_PROVIDER}" ]; then
           set -- "$$@" --provider "$${ASTARION_PROVIDER}"
         fi
-        exec node packages/brain/dist/src/cli.js "$$@"
+        exec node apps/cli/dist/src/cli.js "$$@"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/app.js').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s

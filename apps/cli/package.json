@@ -1,0 +1,12 @@
+{
+  "name": "@astarion/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@astarion/api": "workspace:*",
+    "@astarion/brain": "workspace:*",
+    "@astarion/engine": "workspace:*",
+    "@astarion/voices": "workspace:*"
+  }
+}

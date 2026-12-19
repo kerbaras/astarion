@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { projectScene, replay } from "@astarion/engine";
+import { projectScene } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { MultiplayerGame } from "../src/multiplayer.js";
-import type { DmModel } from "../src/model.js";
 import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { buildSceneOutcome, checkNarration, renderedOutcomeKeys, renderSceneOutcome } from "../src/scene-outcome.js";
-import type { RepetitionAudit, SceneOutcome } from "../src/scene-outcome.js";
+import type { RepetitionAudit } from "../src/scene-outcome.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { PlanCritique, TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
+import { templeKit, goodDraft } from "./repetition-and-search-fixtures.js";
 
 function makeSheet(id: string, name: string): CharacterSheet {
   return {
@@ -42,126 +37,6 @@ function makeSheet(id: string, name: string): CharacterSheet {
   };
 }
 
-function templeKit(options?: { routeCrossing?: string }): CampaignPackageV2 {
-  return {
-    schemaVersion: 2,
-    id: "temple_repetition_kit",
-    title: "Templo del Eco",
-    ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
-    language: "es",
-    toneNotes: ["Rioplatense voseo"],
-    contentToAvoid: [],
-    kit: {
-      regions: [{ id: "valley", name: "Valle" }],
-      topologies: [{
-        id: "main",
-        entrySceneId: "courtyard",
-        scenes: [
-          {
-            id: "courtyard",
-            name: "Patio de piedra",
-            regionId: "valley",
-            x: 0,
-            y: 0,
-            sensoryFrame: "El viento barre polvo seco sobre las losas rotas.",
-            question: "¿Qué hacen ahora?",
-            npcIds: ["dazlyn"],
-            features: [
-              {
-                id: "statue",
-                name: "Estatua agrietada",
-                initialState: "intact",
-                states: ["intact"],
-                transitions: [],
-              },
-            ],
-            clocks: [],
-          },
-          {
-            id: "altar",
-            name: "Cámara del altar",
-            regionId: "valley",
-            x: 1,
-            y: 0,
-            sensoryFrame: "La luz de afuera se achica y un resplandor amarillo tiembla sobre el altar de piedra.",
-            question: "¿Qué hacen ahora?",
-            resolutionRouteId: "to_hall",
-            npcIds: ["dazlyn"],
-            features: [
-              {
-                id: "altar_stone",
-                name: "Altar tallado",
-                initialState: "intact",
-                states: ["intact"],
-                transitions: [],
-              },
-              {
-                id: "secret_vault",
-                name: "Cámara oculta de gemas",
-                initialState: "oculta",
-                states: ["oculta", "abierta"],
-                transitions: [],
-              },
-            ],
-            clocks: [],
-          },
-          {
-            id: "hall",
-            name: "Salón del alcalde",
-            regionId: "valley",
-            x: 2,
-            y: 0,
-            sensoryFrame: "Una puerta gruesa da al salón tranquilo.",
-            question: "¿Qué hacen ahora?",
-            npcIds: [],
-            features: [],
-            clocks: [],
-            terminal: true,
-          },
-        ],
-        routes: [
-          { id: "enter_altar", from: "courtyard", to: "altar", method: "travel", requires: [] },
-          { id: "fight_altar", from: "courtyard", to: "altar", method: "combat", npcId: "dazlyn", requires: [] },
-          { id: "bargain_altar", from: "courtyard", to: "altar", method: "social", npcId: "dazlyn", offerId: "escort", requires: [] },
-          { id: "search_altar", from: "courtyard", to: "altar", method: "investigation", clueId: "mark", requires: [] },
-          { id: "exit_altar", from: "altar", to: "courtyard", method: "travel", requires: [] },
-          { id: "to_hall", from: "altar", to: "hall", method: "travel", requires: [], ...(options?.routeCrossing && { crossing: options.routeCrossing }) },
-        ],
-      }],
-      npcs: [
-        {
-          id: "dazlyn",
-          name: "Dazlyn",
-          archetype: "excavador con martillo",
-          voice: "seco y práctico",
-          want: "Volver sano al pueblo.",
-          fear: "Quedarse atrapado en las ruinas.",
-          boundary: "No firma nada mientras haya peligro cerca.",
-          answers: [
-            { id: "constancia", topic: "constancia", line: "Cuando podamos salir del templo sin peligro, te firmo una hoja para el alcalde." },
-            { id: "entrega", topic: "carta", line: "Cuando despejen el templo te doy la carta firmada para el alcalde." },
-          ],
-          offers: [
-            { id: "escort", terms: "Acompañar al grupo hasta la cámara", cost: "Revisar el paso primero" },
-          ],
-        },
-      ],
-      clues: [
-        {
-          id: "mark",
-          fact: "Una marca tallada indica el paso hacia el altar.",
-          discoveries: [{ topologyId: "main", sceneId: "courtyard", featureId: "statue", method: "inspect" }],
-        },
-      ],
-      objectives: [{ id: "report", topologyId: "main", goal: "Volver al Salón del alcalde", routeIds: ["fight_altar", "bargain_altar", "search_altar"] }],
-      complications: [],
-      twists: [],
-      bosses: [],
-      palettes: [],
-    },
-  };
-}
-
 function setupTemple(t: TestContext, options?: { routeCrossing?: string }) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
@@ -171,17 +46,6 @@ function setupTemple(t: TestContext, options?: { routeCrossing?: string }) {
   store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
   store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
   return { store, ctx };
-}
-
-function goodDraft(outcome: SceneOutcome) {
-  return {
-    ambience: null,
-    segments: outcome.beats.map((beat) => beat.quote
-      ? { kind: "reply" as const, replyId: beat.ref }
-      : { kind: "narration" as const, text: beat.fact }),
-    callback: null,
-    invitation: outcome.invitation?.question ?? null,
-  };
 }
 
 test("planTurn catches a repeated NPC reply with one validator nudge and critique callback, letting the planner say something new", async (t) => {
@@ -835,96 +699,6 @@ test("targetless observationResult cannot contradict visible scene features, blo
   };
   const openDestExecution = executeTurnPlan(openDestPlan, store, ctx, { manualRolls: false });
   assert.equal(openDestExecution.results[0].summary, openDestObservation);
-});
-
-test("strict hosted game completes and replays cleanly when planner returns a quoted or contradictory targetless observationResult", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "astarion-observe-replay-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const dbPath = join(dir, "game.sqlite");
-  const kit = templeKit();
-  kit.kit.topologies[0].scenes[0].features.push({
-    id: "service_gate",
-    name: "Compuerta de servicio",
-    initialState: "closed",
-    states: ["closed", "open"],
-    transitions: [{ id: "open_gate", from: "closed", to: "open", action: "Abrir la compuerta de servicio" }],
-  });
-  const audit: Record<string, unknown>[] = [];
-  let anaId = "";
-  let beaId = "";
-  const model: DmModel = {
-    async generate(_system, messages, tools) {
-      const payload = JSON.parse((messages[0] as { text: string }).text);
-      if (tools.some(({ name }) => name === "submit_turn_plan")) {
-        return {
-          calls: [{
-            id: "plan",
-            name: "submit_turn_plan",
-            args: {
-              declarations: [
-                { actor: anaId, span: "Busco marcas en las paredes.", kind: "observe" },
-                { actor: beaId, span: "Miro por dónde pasar.", kind: "observe" },
-              ],
-              intents: [
-                {
-                  id: "obs_quoted",
-                  kind: "observe",
-                  actor: anaId,
-                  span: "Busco marcas en las paredes.",
-                  observationResult: 'Ana revisa el grabado "Norte" y no encuentra ninguna puerta secreta.',
-                },
-                {
-                  id: "obs_contradict",
-                  kind: "observe",
-                  actor: beaId,
-                  span: "Miro por dónde pasar.",
-                  observationResult: "Bea ve que la compuerta de servicio está abierta.",
-                },
-              ],
-            },
-          }],
-        };
-      }
-      if (!payload.beats) return { text: "" };
-      const draft = goodDraft(payload as SceneOutcome);
-      draft.callback = null;
-      if (payload.invitation?.destination) draft.invitation = payload.invitation.question;
-      return { text: JSON.stringify(draft) };
-    },
-  };
-  const game = new MultiplayerGame(model, "observe-strict-replay", dbPath, (event) => audit.push(event), {
-    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit,
-  }, { strictNarration: true });
-  t.after(async () => { await game.close(); });
-
-  const ana = game.join("Ana", "guerrero");
-  const bea = game.join("Bea", "sanador");
-  anaId = ana.playerId;
-  beaId = bea.playerId;
-  const openingCursor = game.state(0, 0, 0, null).cursor;
-  game.submit(ana.token, 1, "Busco marcas en las paredes.");
-  game.submit(bea.token, 1, "Miro por dónde pasar.");
-
-  let settled = game.state(0, 0, 0, null);
-  for (let i = 0; i < 300 && !(settled.phase === "waiting" && settled.turn === 2) && settled.phase !== "retryable"; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    settled = game.state(0, 0, 0, null);
-  }
-  assert.equal(settled.phase, "waiting", "hosted turn must not pause in retryable state");
-  assert.equal(settled.paused, false, "hosted turn must not pause on quoted targetless observationResult");
-  assert.equal(settled.turn, 2);
-  assert.ok(!audit.some(({ event }) => event === "narration_fallback"), "no narration_fallback should occur");
-
-  const dmLines = settled.narration.filter(({ kind, cursor }) => kind === "dm" && cursor > openingCursor).map(({ text }) => text).join(" ");
-  assert.match(dmLines, /Ana mira alrededor y no distingue nada nuevo a simple vista/iu);
-  assert.doesNotMatch(dmLines, /["«»“”]/u);
-  assert.doesNotMatch(dmLines, /compuerta.*abierta/iu);
-  assert.match(dmLines, /Bea mira alrededor y no distingue nada nuevo a simple vista/iu);
-
-  const verifyStore = new SqliteCanonLog(dbPath, d20Ruleset, { readOnly: true });
-  t.after(() => verifyStore.close());
-  const replayed = replay(verifyStore.read(), d20Ruleset);
-  assert.equal(projectScene(replayed, "observe-strict-replay")?.features.get("service_gate")?.state, "closed");
 });
 
 test("pre-travel targetless observationResult is validated against the departure scene, not the destination scene", (t) => {

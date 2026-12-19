@@ -5,7 +5,11 @@
     { "path": "./packages/engine" },
     { "path": "./packages/sdk" },
     { "path": "./packages/narrator" },
+    { "path": "./packages/voices" },
     { "path": "./packages/brain" },
+    { "path": "./packages/chatroom" },
+    { "path": "./apps/api" },
+    { "path": "./apps/cli" },
     { "path": "./sim" }
   ]
 }

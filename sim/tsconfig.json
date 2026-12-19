@@ -2,5 +2,5 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "rootDir": ".", "outDir": "./dist", "tsBuildInfoFile": "./dist/tsconfig.tsbuildinfo" },
   "include": ["src", "test"],
-  "references": [{ "path": "../packages/brain" }, { "path": "../packages/engine" }, { "path": "../packages/package-schema" }]
+  "references": [{ "path": "../apps/api" }, { "path": "../packages/brain" }, { "path": "../packages/chatroom" }, { "path": "../packages/engine" }, { "path": "../packages/package-schema" }]
 }

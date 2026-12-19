@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import {
-  calcLevel1Hp, calcLevel1Mp, calcLevelUpHpGain, calcLevelUpMpGain, createMonster, d20Ruleset, JOBS,
+  calcLevel1Hp, calcLevel1Mp, calcLevelUpHpGain, calcLevelUpMpGain, createMonster, d20Ruleset, JOB_SKILLS, JOBS,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, JobId, MonsterRankId, SkillId, StatBlock, WeaponId, ZoneId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -287,6 +287,7 @@ export type BrainExample = {
   tools: readonly Tool[];
   messages: readonly Message[];
   plan: { intents: TurnPlanIntent[]; declarations?: { actor: string; span: string; kind: "attack" }[] };
+  engine: { results: { intentId: string; kind: string; status: "applied"; summary?: string }[] };
 };
 
 /**
@@ -382,6 +383,7 @@ export async function validateCandidate(candidate: Candidate, translation: Trans
         utterance: candidate.utterance },
       ...captured,
       plan: draft as BrainExample["plan"],
+      engine: { results: [{ intentId: result.intentId, kind: result.kind, status: result.status, summary: result.summary }] },
     };
   } finally {
     store.close();
@@ -412,13 +414,14 @@ export const translationFormat = {
 
 export const translationSystem = [
   "Traducís mensajes de jugadores de rol (Discord, D&D en inglés) al español rioplatense con voseo, como los diría un jugador",
-  "porteño en la mesa. Recibís el mensaje, quién lo escribió, la acción que su personaje ejecutó justo después y las",
-  "criaturas del combate.",
+  "porteño en la mesa. Recibís el mensaje, quién lo escribió, la acción que su personaje ejecutó justo después (action, y",
+  "skill: la habilidad del juego en castellano a la que se traduce, si es un conjuro) y las criaturas del combate.",
   "usable=true solo si el mensaje, entero, es la declaración o la narración en personaje de ESA acción (puede incluir lo que",
   "el personaje dice al hacerla). usable=false si es charla fuera de personaje, reglas, dudas sobre comandos, si narra otra",
   "cosa, o si habla de otro personaje actuando.",
   "text: la traducción fiel y natural, sin asteriscos ni formato de Discord, en la misma persona gramatical. No agregues",
-  "acciones ni detalles que el original no tenga. Si nombra al objetivo, usá su nombre traducido.",
+  "acciones ni detalles que el original no tenga. Si nombra al objetivo, usá su nombre traducido. Si nombra el conjuro, usá",
+  "el nombre de skill.",
   "names: para cada criatura del combate, su nombre en castellano (source = nombre recibido) y kind, su tipo de criatura",
   "en castellano («Lobo», «Dragón de cristal adulto»). Los nombres propios quedan;",
   "los códigos como «GO1» se vuelven el tipo de criatura traducido, numerado si hay varios («Goblin 1»). Con usable=false,",
@@ -430,6 +433,7 @@ export function translationPrompt(candidate: Candidate): string {
     message: candidate.utterance,
     author: candidate.actor.name,
     action: candidate.result,
+    ...(candidate.action.kind === "skill" && { skill: JOB_SKILLS[candidate.action.skill].name }),
     target: candidate.target.name,
     creatures: candidate.foes.map(({ name, race }) => ({ name, kind: race })),
   });

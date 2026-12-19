@@ -8,9 +8,9 @@ import type { TestContext } from "node:test";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import type { DmModel, Reply } from "../src/model.js";
+import type { DmModel, Reply } from "@astarion/brain/model";
 import { MultiplayerGame } from "../src/multiplayer.js";
-import type { SceneOutcome } from "../src/scene-outcome.js";
+import type { SceneOutcome } from "@astarion/brain/scene-outcome";
 
 function kit(): CampaignPackageV2 {
   return {

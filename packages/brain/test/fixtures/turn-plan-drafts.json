@@ -1,0 +1,434 @@
+[
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m40",
+      "m41",
+      "m42"
+    ],
+    "intents": [
+      {
+        "id": "kael_suelta_glifo",
+        "kind": "improvise",
+        "actor": "hero_1",
+        "targetId": "sello_de_raices",
+        "span": "Suelto el glifo con cuidado y me mantengo cerca de Sora y Lyra para protegerlas mientras la druida se ocupa del arco.",
+        "improvisation": {
+          "id": "soltar_glifo_con_cuidado",
+          "name": "soltar el glifo y quedarse junto a sus compañeras",
+          "target": "any",
+          "roll": "none"
+        },
+        "involves": [
+          {
+            "kind": "person",
+            "name": "Sora",
+            "id": "hero_2"
+          },
+          {
+            "kind": "person",
+            "name": "Lyra",
+            "id": "hero_3"
+          }
+        ]
+      },
+      {
+        "id": "sora_pregunta_soltar",
+        "kind": "talk",
+        "actor": "hero_2",
+        "npcId": "queen",
+        "dialogueKind": "banter",
+        "span": "Le pregunto a la druida: «¿Ya podemos soltar las runas exteriores, o necesitás que sigamos sosteniéndolas?»",
+        "questionOutcome": {
+          "status": "social",
+          "reply": "Suéltenlas tranquilas: cumplieron su parte. De acá en más la brecha es asunto mío y el paso les queda libre."
+        }
+      }
+    ],
+    "dispositions": [
+      {
+        "input": 2,
+        "span": "Sin soltar las runas, le pregunto a la druida: «¿Ya podemos soltarlas y salir, o tenemos que esperar a que termines?»",
+        "status": "answered_by",
+        "reason": "Misma pregunta que Sora a la druida."
+      }
+    ]
+  },
+  {
+    "declarations": [
+      {
+        "actor": "hero_1",
+        "span": "Me agacho para examinar la cuerda gastada sin acercarme al nido",
+        "kind": "observe"
+      },
+      {
+        "actor": "hero_2",
+        "span": "Observo al roedor sin acercarme más al nido, buscando señales de que vaya a atacar.",
+        "kind": "observe"
+      },
+      {
+        "actor": "hero_3",
+        "span": "intento seguir con la vista la cuerda hasta los juncos, sin molestar al roedor.",
+        "kind": "observe"
+      }
+    ],
+    "intents": [
+      {
+        "id": "i1",
+        "kind": "check",
+        "actor": "hero_1",
+        "featureId": "reeds",
+        "span": "Me agacho para examinar la cuerda gastada sin acercarme al nido",
+        "systemAction": {
+          "action": "check",
+          "args": {
+            "actorId": "hero_1",
+            "skill": "investigation",
+            "dc": 12
+          }
+        }
+      },
+      {
+        "id": "i2",
+        "kind": "observe",
+        "actor": "hero_2",
+        "span": "Observo al roedor sin acercarme más al nido, buscando señales de que vaya a atacar.",
+        "observationResult": "Sora ve al roedor erizado y quieto sobre su nido: chilla si alguien se arrima, pero no avanza hacia el grupo."
+      },
+      {
+        "id": "i3",
+        "kind": "move_local",
+        "moveAction": "disengage",
+        "actor": "hero_3",
+        "span": "Me alejo despacio del nido"
+      },
+      {
+        "id": "i4",
+        "kind": "check",
+        "actor": "hero_3",
+        "featureId": "reeds",
+        "dependsOn": [
+          "i3"
+        ],
+        "span": "intento seguir con la vista la cuerda hasta los juncos, sin molestar al roedor.",
+        "systemAction": {
+          "action": "check",
+          "args": {
+            "actorId": "hero_3",
+            "skill": "perception",
+            "dc": 12
+          }
+        }
+      }
+    ],
+    "dispositions": [
+      {
+        "input": 0,
+        "span": "«A ver qué secretos tenés, fideo de cáñamo»",
+        "status": "acknowledged",
+        "reason": "Comentario en voz alta, sin acción propia."
+      }
+    ],
+    "decision": "advance",
+    "consumedInputIds": [
+      "m1",
+      "m2",
+      "m3"
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m4",
+      "m5",
+      "m6"
+    ],
+    "intents": [
+      {
+        "id": "kael_aparta_cadena",
+        "kind": "improvise",
+        "actor": "hero_1",
+        "targetId": "cadena_del_sendero",
+        "span": "Agarro la cadena e intento apartarla del paso con fuerza.",
+        "improvisation": {
+          "id": "apartar_cadena_a_la_fuerza",
+          "name": "apartar la cadena a la fuerza",
+          "target": "any",
+          "roll": "check",
+          "stat": "FUE",
+          "skill": "atletismo",
+          "difficulty": "media",
+          "onFailure": {
+            "cost": "la cadena no cede y sus eslabones retumban contra la piedra de la hondonada"
+          }
+        },
+        "involves": []
+      },
+      {
+        "id": "sora_pregunta_trampa",
+        "kind": "scene_question",
+        "actor": "hero_2",
+        "targetId": "cadena_del_sendero",
+        "span": "¿Veo alguna señal de trampa en la cadena?",
+        "questionOutcome": {
+          "status": "visible",
+          "description": "Sora no ve cables, púas ni resortes: la cadena de hierro está tendida de lado a lado del paso, fija a la roca."
+        }
+      },
+      {
+        "id": "lyra_pregunta_magia",
+        "kind": "scene_question",
+        "actor": "hero_3",
+        "targetId": "cadena_del_sendero",
+        "span": "¿Al examinar la cadena, noto alguna inscripción o señal de magia?",
+        "questionOutcome": {
+          "status": "visible",
+          "description": "Lyra no encuentra inscripciones ni brillo arcano en la cadena: son eslabones de hierro viejo, oscurecidos por la humedad."
+        }
+      }
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m7",
+      "m8",
+      "m9"
+    ],
+    "intents": [
+      {
+        "id": "lyra_wait",
+        "kind": "support",
+        "actor": "hero_3",
+        "span": "Desde mi resguardo, espero a que el sereno deje de vigilar la pasarela",
+        "supportAction": "watch",
+        "targetId": "watchman"
+      },
+      {
+        "id": "lyra_signal",
+        "kind": "callout",
+        "actor": "hero_3",
+        "span": "y le hago una seña a Sora para que vuelva con el cuaderno.",
+        "targetId": "hero_2",
+        "dependsOn": [
+          "lyra_wait"
+        ]
+      },
+      {
+        "id": "kael_ready",
+        "kind": "support",
+        "actor": "hero_1",
+        "span": "Me preparo junto a la pasarela para ayudar a Sora a volver con el cuaderno.",
+        "supportAction": "assist",
+        "helpedPlayerId": "hero_2"
+      },
+      {
+        "id": "sora_back",
+        "kind": "check",
+        "actor": "hero_2",
+        "span": "Con el cuaderno en la mano, vuelvo en silencio por la pasarela hacia mis compañeros.",
+        "featureId": "catwalk",
+        "systemAction": {
+          "action": "action_roll",
+          "args": {
+            "action": "prowl",
+            "position": "risky",
+            "effect": "standard",
+            "assistId": "hero_1"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m13",
+      "m14",
+      "m15"
+    ],
+    "intents": [
+      {
+        "id": "lucho_entrega_tubo",
+        "kind": "handoff",
+        "actor": "hero_1",
+        "clueId": "carta_de_contencion",
+        "fromId": "mensajero",
+        "targetId": "vigia",
+        "span": "Le digo al mensajero: «Entregale el tubo sellado a Mireya"
+      },
+      {
+        "id": "trato_mireya",
+        "kind": "talk",
+        "actor": "hero_1",
+        "npcId": "vigia",
+        "dialogueKind": "deal",
+        "offerId": "salvoconducto_contencion",
+        "escort": true,
+        "dependsOn": [
+          "lucho_entrega_tubo"
+        ],
+        "span": "para que nos lleve a la Cámara»."
+      },
+      {
+        "id": "kael_va_camara",
+        "kind": "travel",
+        "actor": "hero_1",
+        "routeId": "entregar_sello_mensajero",
+        "dependsOn": [
+          "trato_mireya"
+        ],
+        "span": "para que nos lleve a la Cámara»."
+      },
+      {
+        "id": "sora_va_camara",
+        "kind": "travel",
+        "actor": "hero_2",
+        "routeId": "entregar_sello_mensajero",
+        "dependsOn": [
+          "trato_mireya"
+        ],
+        "span": "así puede llevarnos a la Cámara»."
+      },
+      {
+        "id": "lyra_va_camara",
+        "kind": "travel",
+        "actor": "hero_3",
+        "routeId": "entregar_sello_mensajero",
+        "dependsOn": [
+          "trato_mireya"
+        ],
+        "span": "así podemos ir a la Cámara»."
+      }
+    ],
+    "dispositions": [
+      {
+        "input": 1,
+        "span": "Le digo al mensajero: «Entregale el tubo sellado a Mireya,",
+        "status": "answered_by",
+        "reason": "Mismo pedido de entrega que Kael; una sola entrega."
+      },
+      {
+        "input": 2,
+        "span": "Le digo al mensajero: «Entregale el tubo sellado a Mireya,",
+        "status": "answered_by",
+        "reason": "Mismo pedido de entrega que Kael; una sola entrega."
+      }
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m9",
+      "m10"
+    ],
+    "intents": [
+      {
+        "id": "i1",
+        "kind": "talk",
+        "actor": "hero_1",
+        "span": "En voz baja, le pregunto a la vigía: «¿Qué le pasó a Tomás?»",
+        "npcId": "vigia",
+        "dialogueKind": "known",
+        "answerId": "buscar_a_tomas",
+        "questionOutcome": {
+          "status": "partially_answered",
+          "unresolved": "Qué le pasó allá abajo no lo sé: no lo vi volver a subir, y por eso te pido que lo traigas."
+        }
+      },
+      {
+        "id": "i2",
+        "kind": "talk",
+        "actor": "hero_2",
+        "span": "En voz baja le pregunto a la herbalista: «Antes de prometer nada, ¿quién es Tomás",
+        "npcId": "herbalista",
+        "dialogueKind": "refusal_unknown",
+        "questionOutcome": {
+          "status": "unknown",
+          "reason": "A Tomás le dicen el rastreador; yo nunca lo traté, así que más que eso no te sé decir."
+        }
+      },
+      {
+        "id": "i3",
+        "kind": "talk",
+        "actor": "hero_2",
+        "span": "y qué le pasó?»",
+        "npcId": "herbalista",
+        "dialogueKind": "refusal_unknown",
+        "questionOutcome": {
+          "status": "unknown",
+          "reason": "Qué le pasó, no lo sé. Preguntale a la vigía, que se pasa el día mirando esa bajada."
+        }
+      }
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m33",
+      "m34"
+    ],
+    "intents": [
+      {
+        "id": "i1",
+        "kind": "help",
+        "actor": "hero_1",
+        "span": "Mantengo las palmas firmes sobre el glifo exterior y le digo a Sora: «¡Yo lo sostengo, trazá el cierre sobre la grieta!»",
+        "checkId": "leer_sello",
+        "helpedPlayerId": "hero_2",
+        "participation": "Sostiene firme el glifo exterior para que Sora siga la grieta sin que el arco tironee."
+      },
+      {
+        "id": "i2",
+        "kind": "move_local",
+        "actor": "hero_2",
+        "span": "Me acerco a la runa partida",
+        "targetId": "sello_de_raices"
+      },
+      {
+        "id": "i3",
+        "kind": "check",
+        "actor": "hero_2",
+        "span": "intento trazar el cierre sobre la grieta mientras Kael sostiene el glifo",
+        "checkId": "leer_sello",
+        "dependsOn": [
+          "i2"
+        ]
+      }
+    ]
+  },
+  {
+    "decision": "advance",
+    "consumedInputIds": [
+      "m15",
+      "m16"
+    ],
+    "intents": [
+      {
+        "id": "kael_cruza",
+        "kind": "travel",
+        "actor": "hero_1",
+        "routeId": "ida",
+        "span": "Cruzo la pasarela hacia el Varadero."
+      },
+      {
+        "id": "sora_archiva",
+        "kind": "interact",
+        "actor": "hero_2",
+        "featureId": "tablero",
+        "transitionId": "archivar",
+        "span": "Guardo las fichas del tablero de turnos"
+      },
+      {
+        "id": "sora_cruza",
+        "kind": "travel",
+        "actor": "hero_2",
+        "routeId": "ida",
+        "dependsOn": [
+          "sora_archiva"
+        ],
+        "span": "y acompaño a Kael al Varadero por la pasarela."
+      }
+    ]
+  }
+]

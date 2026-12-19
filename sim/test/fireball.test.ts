@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classJob, parseHp, selectTriple, validateCandidate, weaponFor } from "../src/fireball.js";
+import { classJob, parseHp, selectTriple, translationPrompt, validateCandidate, weaponFor } from "../src/fireball.js";
 import type { Candidate, FireballActor, FireballTriple } from "../src/fireball.js";
 
 const hero = (name: string, cls: string, attacks: string, hp = "<30/40 HP; Injured>"): FireballActor =>
@@ -45,6 +45,8 @@ test("a player's single-target attack or mapped spell becomes a candidate; every
     automation_results: ["Pike casts Cure Wounds!"], targets_after: [hero("Vex", "Fighter 6", "")],
     before_utterances: ["*Pike kneels by Vex and presses a glowing hand to his wound*"] }) as Candidate;
   assert.deepEqual(heal.action, { kind: "skill", job: "sanador", skill: "curar", label: "Cure Wounds", heal: true });
+  assert.equal(JSON.parse(translationPrompt(heal)).skill, "Curar");
+  assert.equal(JSON.parse(translationPrompt(candidate)).skill, undefined);
 
   assert.equal(select({ automation_results: ["Vex casts Fireball!"], commands_norm: ["!cast fireball -t WO1"] }), "unmapped_action");
   assert.equal(select({ targets_after: [hero("Pike", "Cleric 4", "")] }), "target_side");
@@ -61,6 +63,8 @@ test("a translated declaration becomes a validator-accepted Brain plan with the 
   assert.equal(example.source, "fireball");
   assert.deepEqual(example.plan.intents, [{ id: "i1", kind: "attack", actor: "vex", span: text, targetId: "lobo" }]);
   assert.equal(example.plan.declarations, undefined);
+  assert.deepEqual(example.engine.results.map(({ intentId, status }) => [intentId, status]), [["i1", "applied"]]);
+  assert.match(example.engine.results[0].summary ?? "", /impacto|falló/u);
   const prompt = example.messages.map((message) => message.role === "user" ? message.text : "").join("\n");
   assert.match(prompt, /"currentActor":"vex"/u);
   assert.match(prompt, /Lobo/u);

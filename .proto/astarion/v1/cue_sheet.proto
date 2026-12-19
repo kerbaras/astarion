@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package astarion.v1;
+
+// The Storyteller's cue sheet. Its JSON form is the `cueSheet` the Brain stores and reads;
+// Zod in packages/brain stays the runtime validator.
+message CueSheet {
+  // Ambient, visible details the Narrator may weave in freely without changing state.
+  repeated string free_cues = 1;
+  // Check- or condition-gated details held by the Brain only; never sent to the Narrator.
+  repeated GatedCue gated_cues = 2;
+}
+
+message GatedCue {
+  string id = 1;
+  string trigger = 2;
+  optional string required_check = 3;
+  string secret = 4;
+}

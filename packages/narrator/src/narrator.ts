@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ProviderRejection } from "@astarion/sdk/model";
 import type { DmModel, Message } from "@astarion/sdk/model";
 import { observeTool, withModelRole } from "@astarion/sdk/observability";
-import type { SpokenSegment } from "./narration-audio.js";
+import type { SpokenSegment } from "./spoken-segments.js";
 import { sanitizeNarratorBundle } from "./narration-context.js";
 import type { NarrationContext, NarratorContextResult } from "./narration-context.js";
 import { proseJson, reviewProse } from "./prose-gate.js";
