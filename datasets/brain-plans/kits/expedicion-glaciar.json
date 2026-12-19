@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 2,
+  "id": "expedicion_glaciar",
+  "title": "La Expedición del Glaciar Pálido",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Campamento de expedición sobre un glaciar: un porteador colgado en una grieta, algo antiguo dormido dentro del hielo, una expedición rival en el collado de enfrente y un ladrón que vacía el depósito de víveres de noche; frío, intriga y aventura con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones crudas de congelamiento, heridas o muerte en la montaña."],
+  "kit": {
+    "regions": [{ "id": "glaciar_palido", "name": "Glaciar Pálido" }],
+    "topologies": [{
+      "id": "deshielo_del_palido",
+      "entrySceneId": "campamento_cornisa",
+      "scenes": [
+        {
+          "id": "campamento_cornisa", "name": "Campamento de la Cornisa", "regionId": "glaciar_palido", "x": 0, "y": 0,
+          "question": "¿Quién vacía de noche el depósito de víveres y para qué se lo lleva?",
+          "sensoryFrame": "El Campamento de la Cornisa son seis carpas de lona encerada clavadas sobre una lengua de hielo azul, con banderines que el viento hace chasquear. Una jefa de cara curtida estudia un croquis apoyada en un cajón; frente a la carpa comedor, un cocinero friolento cuenta latas soplándose las manos junto a una estufa apagada. Al fondo, la carpa de víveres tiene la lona del fondo caída, y en un poste cuelga la pizarra de guardias.",
+          "npcIds": ["jefa", "intendente"],
+          "features": [
+            { "id": "deposito_viveres", "name": "Carpa de Víveres", "zone": "cerca", "approach": "caminar entre las carpas hasta la de víveres", "initialState": "revuelta", "states": ["revuelta", "revisada"],
+              "transitions": [{ "id": "revisar_lona", "from": "revuelta", "to": "revisada", "action": "Revisar la lona caída y los cajones de la carpa de víveres", "observation": true,
+                "finding": "La lona del fondo está cortada de adentro hacia afuera con un tajo prolijo, y en la nieve quedan huellas de crampones de puntas limadas que se alejan hacia la grieta." }] },
+            { "id": "estufa_comedor", "name": "Estufa del Comedor", "zone": "cerca", "approach": "agacharse frente a la carpa comedor", "initialState": "apagada", "states": ["apagada", "encendida"],
+              "transitions": [{ "id": "prender_estufa", "from": "apagada", "to": "encendida", "action": "Cargar la estufa con carbón y prenderla con un fósforo" }] },
+            { "id": "pizarra_guardias", "name": "Pizarra de Guardias", "zone": "cerca", "approach": "acercarse al poste de la pizarra", "initialState": "sin_leer", "states": ["sin_leer", "leida"],
+              "transitions": [{ "id": "leer_pizarra", "from": "sin_leer", "to": "leida", "action": "Leer los nombres anotados en la pizarra de guardias", "observation": true,
+                "finding": "En la pizarra, los turnos de madrugada de la última semana tienen todos la misma letra apretada y el mismo nombre: el del naturalista, que se anotó solo." }] }
+          ],
+          "clocks": [{ "id": "raciones_cortas", "name": "Raciones Cortas", "segments": 4, "signal": "El cocinero da vuelta una caja vacía y anuncia, sin mirar a nadie, que esta noche la sopa va a ser más agua que sopa.", "onFillComplicationId": "raciones_a_la_mitad" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "rafaga_blanca", "kind": "cue", "cue": "Una ráfaga baja del collado, arranca un banderín y llena el campamento de polvo de nieve." },
+            { "id": "otro_faltante", "kind": "advance_clock", "clockId": "raciones_cortas", "cue": "El cocinero cuenta las latas dos veces y maldice: falta otra." }
+          ],
+          "checks": [
+            { "id": "revisar_deposito", "observation": true, "target": { "type": "clue", "clueId": "lona_cortada" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar la carpa de víveres y las huellas de afuera antes de que el viento las tape", "help": "Le sostengo la lona levantada para que entre la luz",
+              "success": [{ "type": "feature", "featureId": "deposito_viveres", "transitionId": "revisar_lona" }, { "type": "clue", "clueId": "lona_cortada", "method": "inspect", "sourceId": "deposito_viveres" }],
+              "failure": [{ "type": "clock", "clockId": "raciones_cortas", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "raciones_cortas", "amount": 2 }] },
+            { "id": "ganarse_intendente", "target": { "type": "npc", "npcId": "intendente" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer al cocinero de que el grupo no viene a culparlo de lo que falta", "help": "Le ayudo a apilar las latas mientras hablan",
+              "success": [{ "type": "npc", "npcId": "intendente", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "intendente", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "raciones_cortas", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "consumo_altura", "subject": "Recordar qué gasta una cordada en la altura", "stat": "INT", "skill": "supervivencia", "difficulty": "facil",
+            "finding": "Arriba del hielo una cordada quema el triple de kerosén que en el valle: quien se prepara para subir solo se lleva primero el combustible y la soga, y recién después la comida." }]
+        },
+        {
+          "id": "borde_grieta", "name": "Borde de la Grieta", "regionId": "glaciar_palido", "x": 1, "y": 0,
+          "question": "¿Cómo sacan al porteador de la grieta antes de que el hielo ceda, y qué vio antes de caer?",
+          "sensoryFrame": "El Borde de la Grieta es una boca azul que se abre en el glaciar como una herida sin fondo. Una guía de cordada, tendida boca abajo, sostiene una cuerda tirante con las dos manos; desde abajo, a unos cinco metros, un porteador joven grita desde una repisa angosta. Junto a la guía hay una estaca de hierro sin clavar, y más adelante la grieta se cierra bajo un puente de nieve que lleva hacia una gruta.",
+          "npcIds": ["guia", "porteador"],
+          "features": [
+            { "id": "estaca_anclaje", "name": "Estaca de Anclaje", "zone": "cerca", "approach": "gatear hasta la guía sin pisar el borde", "initialState": "suelta", "states": ["suelta", "clavada"],
+              "transitions": [{ "id": "clavar_estaca", "from": "suelta", "to": "clavada", "action": "Clavar la estaca a martillazos en el hielo firme y atarle la cuerda" }] },
+            { "id": "repisa_grieta", "name": "Repisa de la Grieta", "zone": "lejos", "approach": "arrastrarse boca abajo hasta el borde, encima de la repisa", "initialState": "con_porteador", "states": ["con_porteador", "vacia"],
+              "transitions": [{ "id": "izar_porteador", "from": "con_porteador", "to": "vacia", "action": "Izar al porteador desde la repisa tirando de la cuerda a la par" }] },
+            { "id": "puente_nieve", "name": "Puente de Nieve", "zone": "lejos", "approach": "caminar por el borde de la grieta hasta el puente de nieve", "initialState": "sin_probar", "states": ["sin_probar", "tanteado"],
+              "transitions": [{ "id": "tantear_puente", "from": "sin_probar", "to": "tanteado", "action": "Tantear el puente de nieve con el bastón antes de pisarlo", "observation": true,
+                "finding": "El puente de nieve aguanta a una persona por vez; del otro lado hay escalones tallados con piolet y la marca de un trineo chico arrastrado hacia la gruta." }] }
+          ],
+          "clocks": [{ "id": "hielo_cede", "name": "El Hielo Cede", "segments": 3, "signal": "Desde abajo llega un crujido largo y una lluvia de escarcha cae sobre el porteador.", "onFillComplicationId": "repisa_se_quiebra" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "eco_grieta", "kind": "cue", "cue": "El grito del porteador rebota en las paredes de la grieta y vuelve multiplicado." },
+            { "id": "crujido_repisa", "kind": "advance_clock", "clockId": "hielo_cede", "cue": "La repisa cruje y la guía afirma los talones en la nieve con la cuerda tirante." }
+          ],
+          "checks": [
+            { "id": "rescatar_porteador", "requiresReach": true, "target": { "type": "feature", "featureId": "repisa_grieta" }, "stat": "FUE", "skill": "atletismo", "dc": 12,
+              "reason": "Tirar parejo de la cuerda sin que el borde se desmorone", "help": "Agarro la cuerda detrás tuyo y tiro a la par",
+              "success": [{ "type": "feature", "featureId": "repisa_grieta", "transitionId": "izar_porteador" }],
+              "failure": [{ "type": "clock", "clockId": "hielo_cede", "amount": 1 }], "natural20": [{ "type": "npc", "npcId": "guia", "from": "neutral", "disposition": "helpful" }],
+              "natural1": [{ "type": "clock", "clockId": "hielo_cede", "amount": 2 }] },
+            { "id": "calmar_porteador", "target": { "type": "npc", "npcId": "porteador" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+              "reason": "Calmar al porteador para que deje de moverse sobre la repisa", "help": "Le hablo de otra cosa para que respire",
+              "success": [{ "type": "npc", "npcId": "porteador", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "porteador", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hielo_cede", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "grietas_tapadas", "subject": "Recordar cómo se cruza una grieta tapada", "stat": "INT", "skill": "supervivencia", "difficulty": "media",
+            "finding": "Una grieta tapada se cruza encordados y de a uno, tanteando con el bastón: donde la nieve suena hueca hay vacío abajo, y un puente de nieve aguanta menos al mediodía que de madrugada." }]
+        },
+        {
+          "id": "collado_rival", "name": "Campamento del Collado", "regionId": "glaciar_palido", "x": -1, "y": 1,
+          "question": "¿Tiene algo que ver la expedición rival con los robos, o vio algo que el grupo necesita?",
+          "sensoryFrame": "El Campamento del Collado está armado al reparo de una roca negra, con carpas nuevas y un mástil con bandera azul. Un jefe de bufanda de seda golpea una pipa apagada contra la palma mientras mira el glaciar con un largavista, y un fotógrafo charlatán acomoda una cámara de fuelle sobre su trípode. Junto a la roca descansan varios trineos tapados con lonas.",
+          "npcIds": ["jefe_rival", "fotografo"],
+          "features": [
+            { "id": "trineos_rivales", "name": "Trineos Tapados", "zone": "cerca", "approach": "caminar hasta los trineos junto a la roca", "initialState": "tapados", "states": ["tapados", "revisados"],
+              "transitions": [{ "id": "levantar_lonas", "from": "tapados", "to": "revisados", "action": "Levantar las lonas de los trineos y mirar la carga", "observation": true,
+                "finding": "Bajo las lonas, los trineos del collado van llenos de cajones propios, marcados en azul, con kerosén y comida de sobra." }] },
+            { "id": "camara_fuelle", "name": "Cámara de Fuelle", "zone": "cerca", "approach": "acercarse al trípode del fotógrafo", "initialState": "armada", "states": ["armada"] },
+            { "id": "mastil_azul", "name": "Mástil de la Bandera Azul", "zone": "lejos", "approach": "subir la loma hasta el mástil", "initialState": "izada", "states": ["izada"] }
+          ],
+          "clocks": [{ "id": "orgullo_rival", "name": "Orgullo del Collado", "segments": 3, "signal": "El jefe del collado deja de sonreír y llama a sus porteadores con un silbido corto.", "onFillComplicationId": "desafio_del_collado" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "largavista", "kind": "cue", "cue": "El jefe del collado levanta el largavista y lo apunta, sin disimulo, hacia la boca de la gruta." },
+            { "id": "porteadores_miran", "kind": "advance_clock", "clockId": "orgullo_rival", "cue": "Dos porteadores del collado se cruzan de brazos frente a los trineos." }
+          ],
+          "checks": [
+            { "id": "revisar_trineos", "observation": true, "target": { "type": "clue", "clueId": "collado_provisto" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Mirar la carga de los trineos sin que los del collado lo tomen como una acusación", "help": "Le pregunto al jefe por su ruta para que no mire",
+              "success": [{ "type": "feature", "featureId": "trineos_rivales", "transitionId": "levantar_lonas" }, { "type": "clue", "clueId": "collado_provisto", "method": "inspect", "sourceId": "trineos_rivales" }],
+              "failure": [{ "type": "npc", "npcId": "jefe_rival", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "orgullo_rival", "amount": 2 }] },
+            { "id": "ganarse_fotografo", "target": { "type": "npc", "npcId": "fotografo" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+              "reason": "Ganarse al fotógrafo hablándole de sus placas", "help": "Le pregunto cómo encuadra con tanta nieve",
+              "success": [{ "type": "npc", "npcId": "fotografo", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "fotografo", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "orgullo_rival", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "nombre_del_hallazgo", "subject": "Recordar a quién se le reconoce un hallazgo", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Entre las sociedades de exploración, un hallazgo lleva el nombre de la primera expedición que lo registra con placa y dos testigos, no el de quien lo vio primero." }]
+        },
+        {
+          "id": "gruta_durmiente", "name": "Gruta del Durmiente", "regionId": "glaciar_palido", "x": 2, "y": 0,
+          "question": "¿Qué duerme dentro del hielo, y cómo recuperan los víveres sin que la gruta se venga abajo?",
+          "sensoryFrame": "La Gruta del Durmiente es una bóveda de hielo azul que gotea como una lluvia lenta. En el centro, dentro de un bloque transparente, se adivina la silueta de una bestia enorme de cuernos ramificados. Un naturalista de anteojos escarchados toma notas al lado de un farol a kerosén encendido; detrás del bloque hay algo tapado con una lona blanca, y a un costado se abre una galería angosta.",
+          "npcIds": ["naturalista"],
+          "features": [
+            { "id": "bloque_durmiente", "name": "Bloque del Durmiente", "zone": "cerca", "approach": "acercarse al bloque de hielo del centro", "initialState": "intacto", "states": ["intacto", "examinado"],
+              "transitions": [{ "id": "examinar_bloque", "from": "intacto", "to": "examinado", "action": "Limpiar la escarcha del bloque y mirar de cerca a la bestia", "observation": true,
+                "finding": "La bestia del hielo lleva al cuello un collar de bronce con marcas grabadas, y alrededor del farol el hielo ya gotea y se abre en vetas finas." }] },
+            { "id": "nicho_tapado", "name": "Nicho Tapado", "zone": "cerca", "approach": "rodear el bloque hasta la lona blanca", "initialState": "tapado", "states": ["tapado", "destapado"],
+              "transitions": [{ "id": "destapar_nicho", "from": "tapado", "to": "destapado", "action": "Correr la lona blanca y mirar qué hay detrás del bloque", "observation": true,
+                "finding": "Detrás de la lona hay cajones con la marca de la Cornisa, latas de kerosén y una soga nueva de cuarenta metros, todo apilado con prolijidad." }] },
+            { "id": "farol_kerosen", "name": "Farol a Kerosén", "zone": "cerca", "approach": "acercarse al farol junto al bloque", "initialState": "encendido", "states": ["encendido", "apagado"],
+              "transitions": [{ "id": "apagar_farol", "from": "encendido", "to": "apagado", "action": "Bajarle la mecha al farol hasta apagarlo" }] },
+            { "id": "galeria_lateral", "name": "Galería Lateral", "zone": "lejos", "approach": "agacharse y meterse en la galería angosta del costado", "passageTo": "regreso_cornisa", "initialState": "sin_cruzar", "states": ["sin_cruzar", "cruzada"],
+              "transitions": [{ "id": "escurrir_cajones", "from": "sin_cruzar", "to": "cruzada", "action": "Escurrirse por la galería lateral arrastrando los cajones hasta la salida del hielo" }] }
+          ],
+          "clocks": [{ "id": "deshielo_gruta", "name": "Deshielo en la Gruta", "segments": 3, "signal": "Un chorro de agua helada cae del techo y el bloque del centro suena como un vidrio que se raja.", "onFillComplicationId": "gruta_cruje" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "gotera", "kind": "cue", "cue": "Las gotas del techo repiquetean sobre la lona blanca como dedos impacientes." },
+            { "id": "veta_nueva", "kind": "advance_clock", "clockId": "deshielo_gruta", "cue": "Una veta nueva corre por el bloque del Durmiente, justo al lado del farol." }
+          ],
+          "checks": [
+            { "id": "registrar_nicho", "observation": true, "target": { "type": "clue", "clueId": "escondite_gruta" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar lo que hay detrás del bloque sin que el naturalista se ponga nervioso", "help": "Le pregunto por la bestia para que no mire la lona",
+              "success": [{ "type": "feature", "featureId": "nicho_tapado", "transitionId": "destapar_nicho" }, { "type": "clue", "clueId": "escondite_gruta", "method": "inspect", "sourceId": "nicho_tapado" }],
+              "failure": [{ "type": "npc", "npcId": "naturalista", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "deshielo_gruta", "amount": 2 }] },
+            { "id": "leer_collar", "observation": true, "target": { "type": "clue", "clueId": "collar_de_bronce" }, "stat": "INT", "skill": "saber_arcano", "dc": 13,
+              "reason": "Descifrar las marcas grabadas en el collar de la bestia a través del hielo", "help": "Le acerco la luz sin calentar el hielo",
+              "success": [{ "type": "feature", "featureId": "bloque_durmiente", "transitionId": "examinar_bloque" }, { "type": "clue", "clueId": "collar_de_bronce", "method": "inspect", "sourceId": "bloque_durmiente" }],
+              "failure": [{ "type": "clock", "clockId": "deshielo_gruta", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "deshielo_gruta", "amount": 2 }] },
+            { "id": "sacar_por_galeria", "requiresReach": true, "target": { "type": "feature", "featureId": "galeria_lateral" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Sacar los cajones por la galería lateral sin que el naturalista se dé cuenta", "help": "Me quedo charlando con el naturalista de espaldas a la galería",
+              "success": [{ "type": "feature", "featureId": "galeria_lateral", "transitionId": "escurrir_cajones" }],
+              "failure": [{ "type": "clock", "clockId": "deshielo_gruta", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "deshielo_gruta", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "bestias_del_hielo", "subject": "Recordar las leyendas de bestias en el hielo", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Las viejas cordadas contaban que el hielo guarda bestias enteras que no están muertas sino dormidas, y que el calor de un fuego cercano las despierta antes que cualquier golpe." }]
+        },
+        {
+          "id": "regreso_cornisa", "name": "Regreso a la Cornisa", "regionId": "glaciar_palido", "x": 3, "y": 0, "terminal": true,
+          "question": "¿Qué le cuentan al campamento cuando vuelven con los víveres y con la noticia de lo que duerme en el hielo?",
+          "sensoryFrame": "El Regreso a la Cornisa se hace al atardecer, con el glaciar teñido de rosa. Los cajones vuelven a la carpa de víveres, la estufa del comedor humea otra vez y todo el campamento se junta alrededor para escuchar lo que vieron en la gruta.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_a_la_grieta", "from": "campamento_cornisa", "to": "borde_grieta", "method": "travel", "requires": [] },
+        { "id": "volver_de_la_grieta", "from": "borde_grieta", "to": "campamento_cornisa", "method": "travel", "requires": [] },
+        { "id": "ir_al_collado", "from": "campamento_cornisa", "to": "collado_rival", "method": "travel", "requires": [],
+          "crossing": "Bajan por la lengua del glaciar siguiendo las varas con banderines y suben la loma del collado con el viento en contra." },
+        { "id": "volver_del_collado", "from": "collado_rival", "to": "campamento_cornisa", "method": "travel", "requires": [] },
+        { "id": "cruzar_el_puente", "from": "borde_grieta", "to": "gruta_durmiente", "method": "travel", "requires": [],
+          "crossing": "Cruzan el puente de nieve encordados y de a uno, pisando los escalones tallados, hasta la boca azul de la gruta." },
+        { "id": "volver_a_la_grieta", "from": "gruta_durmiente", "to": "borde_grieta", "method": "travel", "requires": [] },
+        { "id": "seguir_las_huellas", "from": "campamento_cornisa", "to": "gruta_durmiente", "method": "investigation", "clueId": "lona_cortada", "requires": [],
+          "crossing": "Siguen las huellas de puntas limadas que rodean la grieta por el borde norte y terminan en la boca de la gruta." },
+        { "id": "atajo_del_collado", "from": "collado_rival", "to": "gruta_durmiente", "method": "investigation", "clueId": "placa_nocturna", "requires": [],
+          "crossing": "Siguen la línea de luz que dejó la placa del fotógrafo, por la cresta del glaciar, hasta la gruta." },
+        { "id": "vencer_naturalista", "from": "gruta_durmiente", "to": "regreso_cornisa", "method": "combat", "npcId": "naturalista", "requires": [] },
+        { "id": "hallazgo_compartido", "from": "gruta_durmiente", "to": "regreso_cornisa", "method": "social", "npcId": "naturalista", "offerId": "compartir_hallazgo", "requires": [] },
+        { "id": "por_la_galeria", "from": "gruta_durmiente", "to": "regreso_cornisa", "method": "stealth", "featureId": "galeria_lateral", "requires": [],
+          "crossing": "Arrastran los cajones por la galería lateral, salen al glaciar por una boca escondida y bajan a la Cornisa por el borde norte." }
+      ]
+    }],
+    "npcs": [
+      { "id": "jefa", "name": "Ofelia Arrieta", "archetype": "Jefa de la expedición, curtida y de pocas sonrisas", "want": "Bajar del glaciar con toda su gente y con las provisiones que quedan.", "fear": "Tener que suspender la expedición por culpa de un ladrón de adentro.",
+        "boundary": "No acusa a nadie de su gente sin una prueba que pueda mostrar.", "voice": "Firme y pausada; habla con el croquis en la mano y cierra cada orden con un «¿estamos?».",
+        "answers": [
+          { "id": "sobre_robos", "topic": "Los robos del depósito", "line": "Tres noches seguidas faltó algo del depósito. No es un zorro, ¿estamos? Los zorros no desatan nudos." },
+          { "id": "sobre_porteador", "topic": "El porteador que cayó a la grieta", "line": "Ciro cayó a la grieta al amanecer, siguiendo unas huellas. Rosaura está con él, pero sola no lo saca. Vayan ya." },
+          { "id": "sobre_collado", "topic": "La expedición del collado", "line": "Llegaron una semana después que nosotros y nos miran con largavista todo el día. No me gustan, pero no los vi robar." },
+          { "id": "promesa_croquis", "topic": "Su croquis de grietas", "line": "Te prometo mi croquis de grietas en cuanto vuelvan a decirme quién nos está vaciando el depósito." }
+        ],
+        "offers": [] },
+      { "id": "intendente", "name": "Eusebio Larraín", "archetype": "Cocinero del campamento, gruñón y friolento", "want": "Que las raciones alcancen hasta la bajada.", "fear": "Que lo culpen a él por lo que falta.",
+        "boundary": "No reparte una ración fuera de hora, ni siquiera a la jefa.", "voice": "Gruñón y entrecortado; habla soplándose las manos y cuenta latas en voz alta.",
+        "answers": [
+          { "id": "sobre_raciones", "topic": "Las raciones que quedan", "line": "Quedan raciones para nueve días si nadie come de más. Para seis, si el ladrón sigue con hambre." },
+          { "id": "sobre_estufa", "topic": "La estufa apagada", "line": "Se apagó a la madrugada y nadie la volvió a prender. Sin estufa no hay sopa, y sin sopa no hay gente." },
+          { "id": "sobre_naturalista", "topic": "El naturalista de la expedición", "line": "¿El doctor de los anteojos? Casi no pisa el comedor. Dice que piensa mejor con la panza vacía. Yo no le creo nada." }
+        ],
+        "offers": [] },
+      { "id": "guia", "name": "Rosaura Quiroga", "archetype": "Guía de cordada, tranquila y de manos curtidas", "want": "Sacar a Ciro de la grieta sin perder a nadie más.", "fear": "Que alguien se apure y caiga el segundo.",
+        "boundary": "No baja a la grieta ni deja bajar a nadie sin una estaca clavada en hielo firme.", "voice": "Calma y baja; da instrucciones de a una y le dice «compañero» a todo el mundo.",
+        "answers": [
+          { "id": "sobre_grieta", "topic": "La grieta o lo honda que es", "line": "Tiene treinta metros de hondo, compañero. Ciro quedó en una repisa a cinco. Si se mueve, se viene abajo con repisa y todo." },
+          { "id": "sobre_soga", "topic": "Las sogas o el equipo que falta", "line": "Me falta la soga de cuarenta metros. Anoche estaba en el depósito y hoy no está. Con esta de veinte llegamos justo." },
+          { "id": "sobre_puente", "topic": "El puente de nieve", "line": "El puente aguanta de a uno. Alguien lo cruzó estas noches: del otro lado hay escalones tallados con piolet." }
+        ],
+        "offers": [] },
+      { "id": "porteador", "name": "Ciro Mansilla", "archetype": "Porteador joven del campamento, atrapado y asustado", "want": "Salir de la grieta entero.", "fear": "Que la repisa se quiebre antes de que lo icen.",
+        "boundary": "No suelta la mochila: adentro lleva las cartas de su madre.", "voice": "Agitado y a los gritos desde abajo; se ríe de nervios cuando tiene miedo.",
+        "answers": [
+          { "id": "sobre_caida", "topic": "Cómo cayó a la grieta", "line": "¡Venía siguiendo unas huellas y el piso se hundió! ¡No me pregunten más cómo, sáquenme de acá!" },
+          { "id": "sobre_repisa", "topic": "Cómo está en la repisa", "line": "¡La repisa es angosta y cruje si me muevo! Tengo una pierna dormida, pero nada roto, creo." },
+          { "id": "sobre_huellas", "topic": "Las huellas que seguía", "line": "¡Eran huellas de crampones raros, con las puntas romas, limadas! Los nuestros tienen punta." }
+        ],
+        "offers": [] },
+      { "id": "naturalista", "name": "Benigno Sallé", "archetype": "Naturalista de la expedición, de anteojos escarchados", "want": "Ser el primero en registrar lo que duerme en el hielo.", "fear": "Que la expedición del collado le gane el hallazgo y el nombre.",
+        "boundary": "No deja que nadie le haga daño a la bestia del hielo ni se la lleve a pedazos.", "voice": "Entusiasta y atropellado; habla en susurros como en una biblioteca y cita fechas de memoria.",
+        "answers": [
+          { "id": "sobre_durmiente", "topic": "La bestia del hielo", "line": "¿La ven? Lleva miles de inviernos ahí adentro, entera. Nadie en el mundo vio algo así. Nadie." },
+          { "id": "sobre_farol", "topic": "El farol encendido", "line": "El farol es para ver las vetas del hielo, nada más. Lo tengo bajito, no se preocupen, está todo calculado." },
+          { "id": "sobre_collado_nat", "topic": "La expedición del collado", "line": "Si los del collado se enteran, mañana clavan su bandera acá y ponen su nombre en todos los libros." }
+        ],
+        "offers": [ { "id": "compartir_hallazgo", "terms": "Devuelvo todos los cajones al campamento si el hallazgo se registra a mi nombre y me dejan estudiarlo hasta la bajada.", "cost": "Prometerle al naturalista que su nombre va primero en el registro del hallazgo y que nadie le cuenta nada al collado.",
+          "seal": "—Firmen acá, en mi libreta; caliéntenle la tinta con el aliento. Esta misma tarde los cajones vuelven a la Cornisa.", "sealAction": "Firmar la libreta del naturalista" } ],
+        "loot": [ { "kind": "coins", "amount": 4 }, { "kind": "item", "id": "libreta_campo", "name": "Libreta de campo del naturalista", "quantity": 1 } ] },
+      { "id": "jefe_rival", "name": "Aurelio Ferrán", "archetype": "Jefe de la expedición del collado, elegante y competitivo", "want": "Volver a la ciudad con el hallazgo más grande de la temporada.", "fear": "Volver con las manos vacías y deberles plata a sus patrocinadores.",
+        "boundary": "Nunca roba ni miente por escrito: compite, pero firma lo que dice.", "voice": "Pausado y sobrador; trata a todos de usted, sonríe de costado y golpea la pipa apagada contra la palma.",
+        "answers": [
+          { "id": "sobre_ruta_rival", "topic": "Qué vino a hacer al glaciar", "line": "Subimos a medir el glaciar, nada más. Si encontramos algo en el camino, lo anotamos con prolijidad, como corresponde." },
+          { "id": "sobre_robos_rival", "topic": "Los robos del campamento de la Cornisa", "line": "¿Comida robada? Mire nuestros trineos, amigo: nos sobra. No necesito lo de ustedes para nada." },
+          { "id": "sobre_luces", "topic": "Las luces de noche en el glaciar", "line": "Mi gente vio un farol cruzando la grieta tres madrugadas seguidas. Nosotros, a esa hora, dormimos." }
+        ],
+        "offers": [ { "id": "cordada_prestada", "terms": "Les presto dos porteadores para cargar lo que necesiten si me dejan ver de cerca lo que encontraron en el hielo.", "cost": "Llevar al jefe del collado hasta la gruta y dejarlo registrar el hallazgo junto con la Cornisa." } ],
+        "loot": [ { "kind": "coins", "amount": 10 }, { "kind": "item", "id": "largavista_bronce", "name": "Largavista de bronce", "quantity": 1 } ] },
+      { "id": "fotografo", "name": "Amancio Rúa", "archetype": "Fotógrafo de la expedición del collado, charlatán y curioso", "want": "Sacar la placa de su vida y venderla en la ciudad.", "fear": "Que su jefe lo eche por hablar de más.",
+        "boundary": "No regala una placa revelada sin que antes le cumplan algo a cambio.", "voice": "Charlatán y rápido; describe todo como si lo estuviera encuadrando con los dedos.",
+        "answers": [
+          { "id": "sobre_camara", "topic": "La cámara o las placas", "line": "Cámara de fuelle, placas de vidrio y trípode de fresno. Con esta luz de nieve sale todo nítido, hasta el aliento." },
+          { "id": "sobre_jefe", "topic": "Su jefe", "line": "El jefe quiere el hallazgo y su nombre en los diarios, eso sí. Pero robar, no: es de los que firman hasta la lista del almacén." },
+          { "id": "sobre_noche", "topic": "Lo que fotografió anoche", "line": "Anoche dejé una placa abierta toda la noche, apuntando a la grieta, por las estrellas. Salió algo más que estrellas, se los aseguro." },
+          { "id": "promesa_placa", "topic": "La placa de anoche", "line": "Te prometo la placa de anoche en cuanto me dejen sacarle un retrato a lo que encuentren en el hielo." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "antiparras_nieve", "name": "Antiparras de nieve", "price": 2 }, { "id": "vela_estearina", "name": "Vela de estearina", "price": 1 } ] }
+    ],
+    "clues": [
+      { "id": "lona_cortada", "fact": "La lona de la carpa de víveres fue cortada desde adentro, y las huellas que salen son de crampones de puntas limadas que rodean la grieta hacia la gruta.",
+        "discoveries": [
+          { "topologyId": "deshielo_del_palido", "sceneId": "campamento_cornisa", "method": "inspect", "featureId": "deposito_viveres", "stakes": "El viento tapa las huellas mientras miran." }
+        ] },
+      { "id": "faltantes_elegidos", "fact": "Del depósito no falta comida cualquiera: faltan kerosén, charqui seco y la soga de cuarenta metros, lo justo para que una persona suba sola y aguante días en el hielo.",
+        "discoveries": [{ "topologyId": "deshielo_del_palido", "sceneId": "campamento_cornisa", "method": "ask", "npcId": "intendente",
+          "answer": "—Ahora que siento los dedos, les digo: no falta cualquier cosa. Falta kerosén, charqui seco y la soga de cuarenta. Eso no es hambre: alguien se arma para quedarse solo en el hielo.",
+          "gate": { "featureId": "estufa_comedor", "state": "encendida", "refusal": "—Con estas manos duras no cuento nada. Prendan la estufa y después hablamos de lo que falta." } }] },
+      { "id": "farol_en_la_noche", "fact": "Antes de caer, Ciro vio de madrugada un farol que cruzaba el puente de nieve hacia la gruta, y a alguien de anteojos tirando de un trineo chico.",
+        "discoveries": [{ "topologyId": "deshielo_del_palido", "sceneId": "borde_grieta", "method": "ask", "npcId": "porteador",
+          "answer": "—¡Ahora sí, con la cuerda firme pienso! Anoche vi un farol cruzando el puente de nieve hacia la gruta. Era alguien de anteojos, tirando de un trineo chico.",
+          "gate": { "featureId": "estaca_anclaje", "state": "clavada", "refusal": "—¡No puedo pensar colgado de un hilo! ¡Claven la estaca y aseguren la cuerda, después les cuento lo que vi!" } }] },
+      { "id": "collado_provisto", "fact": "Los trineos del collado van llenos de cajones propios, con kerosén y comida de sobra: a la expedición rival no le hace falta robar.",
+        "discoveries": [
+          { "topologyId": "deshielo_del_palido", "sceneId": "collado_rival", "method": "inspect", "featureId": "trineos_rivales", "stakes": "Los porteadores del collado no quieren a nadie cerca de su carga." },
+          { "topologyId": "deshielo_del_palido", "sceneId": "collado_rival", "method": "ask", "npcId": "jefe_rival", "stakes": "El jefe del collado solo abre su carga a quien lo trata como a un igual.",
+            "answer": "—Vengan, levanten las lonas si quieren: kerosén para un mes y comida para dos. ¿Para qué querría yo sus latas?" }
+        ] },
+      { "id": "escondite_gruta", "fact": "Detrás del bloque del Durmiente están los cajones robados de la Cornisa, el kerosén y la soga de cuarenta metros: el naturalista se armó un depósito propio para estudiar la bestia solo.",
+        "discoveries": [
+          { "topologyId": "deshielo_del_palido", "sceneId": "gruta_durmiente", "method": "inspect", "featureId": "nicho_tapado", "stakes": "El naturalista no le saca el ojo a quien se acerca a la lona." },
+          { "topologyId": "deshielo_del_palido", "sceneId": "gruta_durmiente", "method": "ask", "npcId": "naturalista", "stakes": "El naturalista solo lo admite si cree que no le van a quitar el hallazgo.",
+            "answer": "—Sí, sí, los cajones son del campamento. Los iba a devolver. Necesitaba quedarme acá, ¿entienden? Si me iba un día, el collado se lo llevaba." }
+        ] },
+      { "id": "collar_de_bronce", "fact": "El collar de bronce de la bestia lleva marcas de una expedición de hace siglos que ya la había encontrado y decidió dejarla dormir; el calor del farol está abriendo el hielo.",
+        "discoveries": [
+          { "topologyId": "deshielo_del_palido", "sceneId": "gruta_durmiente", "method": "inspect", "featureId": "bloque_durmiente", "stakes": "Cada minuto con el farol al lado abre otra veta en el hielo." }
+        ] },
+      { "id": "croquis_grietas", "fact": "El croquis de la jefa marca en rojo cada grieta tapada entre la Cornisa y la gruta, y un paso seguro por el borde norte.", "prop": { "name": "Croquis de grietas", "holderNpcId": "jefa", "releases": [{ "topologyId": "deshielo_del_palido", "sceneId": "campamento_cornisa" }] },
+        "discoveries": [{ "topologyId": "deshielo_del_palido", "sceneId": "campamento_cornisa", "method": "ask", "npcId": "jefa" }] },
+      { "id": "placa_nocturna", "fact": "La placa de vidrio que el fotógrafo dejó abierta toda la noche muestra la estela de un farol que cruza el puente de nieve hacia la gruta, tirado por una silueta de anteojos.", "prop": { "name": "Placa de vidrio de anoche", "holderNpcId": "fotografo", "releases": [{ "topologyId": "deshielo_del_palido", "sceneId": "collado_rival" }] },
+        "discoveries": [{ "topologyId": "deshielo_del_palido", "sceneId": "collado_rival", "method": "ask", "npcId": "fotografo" }] }
+    ],
+    "objectives": [ { "id": "recuperar_viveres", "topologyId": "deshielo_del_palido", "goal": "Recuperar los víveres robados y volver con ellos a la Cornisa antes de que el deshielo abra la gruta.", "routeIds": ["vencer_naturalista", "hallazgo_compartido", "por_la_galeria"] } ],
+    "complications": [
+      { "id": "raciones_a_la_mitad", "topologyId": "deshielo_del_palido", "sceneId": "campamento_cornisa", "cue": "La jefa junta a todo el campamento y anuncia raciones a la mitad; los porteadores se miran entre ellos con desconfianza." },
+      { "id": "repisa_se_quiebra", "topologyId": "deshielo_del_palido", "sceneId": "borde_grieta", "cue": "La repisa se quiebra con un estampido y el porteador queda colgando de la cuerda; la guía grita que tiren todos a la vez." },
+      { "id": "desafio_del_collado", "topologyId": "deshielo_del_palido", "sceneId": "collado_rival", "cue": "El jefe del collado manda a sus porteadores a cargar los trineos: sale ya mismo hacia la gruta, con bandera y testigos." },
+      { "id": "gruta_cruje", "topologyId": "deshielo_del_palido", "sceneId": "gruta_durmiente", "cue": "El bloque del centro cruje de punta a punta, cae una cortina de agua del techo y algo, adentro del hielo, mueve un párpado." }
+    ],
+    "twists": [ { "id": "ladron_de_adentro", "topologyId": "deshielo_del_palido", "clueId": "escondite_gruta", "description": "El ladrón no es la expedición rival: es el naturalista de la Cornisa, que vació el depósito para quedarse solo con el hallazgo antes de que el collado lo registre." } ],
+    "bosses": [
+      { "id": "naturalista_acorralado", "npcId": "naturalista", "motive": "Que nadie lo separe de la bestia del hielo antes de registrarla.",
+        "stats": { "rank": "E", "hp": 11, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 2, "traits": ["Pelea a los manotazos para proteger el bloque, no para lastimar."] },
+        "tactics": [
+          { "cue": "El naturalista levanta el farol bien alto y lo sacude delante de las caras.", "tactic": "Encandila al héroe más cercano y retrocede hacia el bloque.", "effect": { "kind": "frighten" } },
+          { "cue": "El naturalista patea la lata de kerosén hacia el farol y grita que nadie se acerque.", "tactic": "Amenaza con calentar el hielo para que el grupo retroceda.", "effect": { "kind": "advance_clock", "clockId": "deshielo_gruta" } }
+        ] },
+      { "id": "jefe_del_collado", "npcId": "jefe_rival", "motive": "Que nadie le gane el hallazgo de la temporada.",
+        "stats": { "rank": "D", "hp": 18, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 2, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 50, "agi": 2, "traits": ["Pelea con el bastón de montaña, como en un duelo de esgrima."], "telegraphedSpecial": "Barrida con el bastón" },
+        "tactics": [
+          { "cue": "El jefe del collado gira el bastón de montaña y apunta a los tobillos.", "tactic": "Barre al héroe más cercano hacia la nieve blanda.", "effect": { "kind": "push" } },
+          { "cue": "El jefe del collado silba corto y sus porteadores se acercan a los trineos.", "tactic": "Llama a su gente y gana tiempo para salir hacia la gruta.", "effect": { "kind": "advance_clock", "clockId": "orgullo_rival" } }
+        ] }
+    ],
+    "palettes": [
+      { "id": "hielo_azul", "regionId": "glaciar_palido", "details": ["El crujido del glaciar, lento y hondo, como una casa vieja que se acomoda.", "Luz azul que sube del hielo y tiñe las caras.", "Escarcha en las cejas y en los bordes de las bufandas.", "El viento del collado que hace chasquear los banderines."] },
+      { "id": "vida_de_campamento", "regionId": "glaciar_palido", "details": ["Olor a kerosén y a sopa de arvejas.", "Crampones colgados a secar junto a la estufa.", "Cuerdas enrolladas en ocho sobre los cajones.", "Aliento que se congela en nubecitas al hablar."] }
+    ]
+  }
+}
