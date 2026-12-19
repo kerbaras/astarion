@@ -182,9 +182,11 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   });
   const privateEffectRelatedTerms = [...new Set(privateEffectTerms)];
   const scenePattern = tableTermPattern(withheldSceneNames);
+  // A fact quoted mid-sentence loses its closing period ("…del Molino, Kael"), so terms match without it.
+  const quotable = (text: string) => text.trim().replace(/[.!?…]+$/u, "");
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
-    .map(({ definition }) => definition.fact);
-  const gmPassages = gmOnlyPassages(state);
+    .map(({ definition }) => quotable(definition.fact));
+  const gmPassages = gmOnlyPassages(state).map(quotable);
   const isPublicFactText = (text: string) => {
     if (authoredTerms.length) {
       for (const [term] of text.matchAll(attributedPattern)) {
