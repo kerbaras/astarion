@@ -95,7 +95,7 @@
                 { "id": "frenar_campana", "from": "quieta", "to": "sujeta", "action": "Frenar la campana mayor con la cuerda y atarla al yugo" }] },
             { "id": "troneras", "name": "Troneras de la Torre", "zone": "cerca", "approach": "asomarse a las aberturas de piedra", "initialState": "abiertas", "states": ["abiertas"] }
           ],
-          "clocks": [{ "id": "viento_en_la_torre", "name": "Viento en la Torre", "segments": 3, "signal": "El viento empuja la campana mayor, que se mece sola y larga un zumbido grave.", "onFillComplicationId": "repique_suelto" }],
+          "clocks": [{ "id": "viento_en_la_torre", "name": "Viento en la Torre", "segments": 3, "signal": "El viento se cuela por las troneras y las campanas chicas se mecen solas, con un zumbido grave.", "onFillComplicationId": "repique_suelto" }],
           "pressureAfterTurns": 3,
           "pressureMoves": [
             { "id": "palomas", "kind": "cue", "cue": "Una bandada de palomas entra por las troneras, da una vuelta entre las campanas y vuelve a salir." },
@@ -310,7 +310,7 @@
     "complications": [
       { "id": "llega_el_obispo", "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "cue": "Se abren las puertas grandes: el obispo llega antes de hora con su séquito y pregunta, muy despacio, qué es ese hueco en el ventanal norte." },
       { "id": "gremio_cierra_filas", "topologyId": "vitral_del_ciervo", "sceneId": "taller_gremio", "cue": "Cinco vidrieros se plantan delante del estante de los cartones y el decano anuncia que el taller cierra hasta nuevo aviso." },
-      { "id": "repique_suelto", "topologyId": "vitral_del_ciervo", "sceneId": "campanario", "cue": "La campana mayor repica sola con el viento y abajo, en la plaza, la guardia del cabildo empieza a correr hacia la torre." },
+      { "id": "repique_suelto", "topologyId": "vitral_del_ciervo", "sceneId": "campanario", "cue": "Las campanas chicas repican solas con el viento y abajo, en la plaza, la guardia del cabildo empieza a correr hacia la torre." },
       { "id": "interrogatorio", "topologyId": "vitral_del_ciervo", "sceneId": "sacristia", "cue": "El inquisidor cierra la puerta de la sacristía con llave y anuncia que nadie sale hasta que le expliquen qué buscan." },
       { "id": "compuerta_abierta", "topologyId": "vitral_del_ciervo", "sceneId": "cisterna_vieja", "cue": "Una compuerta cede del todo: el agua entra de golpe, el cajón largo se suelta y empieza a flotar hacia el canal." }
     ],
