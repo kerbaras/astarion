@@ -2829,7 +2829,8 @@ export async function narrateTurnOutcome(
   const { state, sessionId } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const privateReplies = (params.execution.plan.replyAnswers ?? []).filter((reply) =>
-    privateReplyAnswer(reply) && knowledge.visibleText(reply.answer) === reply.answer);
+    privateReplyAnswer(reply) && knowledge.isPublicTranscriptText(reply.answer)
+    && knowledge.routeText(reply.answer) === reply.answer && knowledge.visibleText(reply.answer) === reply.answer);
   const execution = privateReplies.length ? { ...params.execution, plan: { ...params.execution.plan,
     replyAnswers: params.execution.plan.replyAnswers!.filter((reply) => !privateReplies.includes(reply)) } } : params.execution;
   const defeated = isPartyDefeated(state);
