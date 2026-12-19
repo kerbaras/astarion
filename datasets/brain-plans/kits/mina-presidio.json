@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "mina_presidio",
+  "title": "La Mina del Presidio",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Fuga de un presidio minero en un cerro de montaña: el grupo son presos condenados por error, una cocinera que los ayuda a escondidas, un capataz cruel, un preso que vende planes de fuga y un pique viejo inundado; tensión de cárcel con humor de mesa y solidaridad entre presos.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Castigos o torturas descritos con detalle."],
+  "kit": {
+    "regions": [{ "id": "cerro_negro", "name": "Presidio del Cerro Negro" }],
+    "topologies": [{
+      "id": "fuga_del_socavon",
+      "entrySceneId": "barracon",
+      "scenes": [
+        {
+          "id": "barracon", "name": "Barracón de los Penados", "regionId": "cerro_negro", "x": 0, "y": 0,
+          "question": "¿En quién confían para planear la fuga sin que el capataz se entere?",
+          "sensoryFrame": "El Barracón de los Penados es un galpón de adobe frío, con olor a hollín y a ropa mojada. Hileras de catres crujen bajo presos medio dormidos; un preso flaco silba sentado en un catre remendado, un guardia joven cabecea junto al portón con un farol, y la pared del fondo está llena de rayas talladas con clavos. Una puerta lateral da a la cocina y un túnel baja hacia la galería de la mina.",
+          "npcIds": ["zorzal", "cabo"],
+          "features": [
+            { "id": "pared_rayas", "name": "Pared de las Rayas", "zone": "cerca", "approach": "caminar entre los catres hasta la pared del fondo", "initialState": "sin_leer", "states": ["sin_leer", "leida"],
+              "transitions": [{ "id": "leer_rayas", "from": "sin_leer", "to": "leida", "action": "Leer las rayas y los dibujos tallados en la pared", "observation": true,
+                "finding": "Entre las rayas de los días alguien talló una campana y una sola figura con lanza: cuando suena la campana del cambio de turno, el capataz baja a recorrer el pique y en la galería queda un único guardia." }] },
+            { "id": "catre_remendado", "name": "Catre Remendado", "zone": "cerca", "approach": "acercarse al catre del preso que silba", "initialState": "tendido", "states": ["tendido", "revuelto"],
+              "transitions": [{ "id": "revolver_catre", "from": "tendido", "to": "revuelto", "action": "Levantar el jergón del catre remendado y mirar abajo", "observation": true,
+                "finding": "Bajo el jergón hay tabaco fino, del que solo fuma el capataz, y un vale con su sello: «dos días menos por cada aviso»." }] },
+            { "id": "porton_barracon", "name": "Portón del Barracón", "zone": "lejos", "approach": "cruzar el galpón hasta el portón trancado", "initialState": "trancado", "states": ["trancado"] }
+          ],
+          "clocks": [{ "id": "requisa", "name": "Requisa del Capataz", "segments": 3, "signal": "Se oyen botas en el patio y el guardia del portón se endereza de golpe.", "onFillComplicationId": "requisa_nocturna" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "tos_del_barracon", "kind": "cue", "cue": "Un preso tose en la oscuridad y otro le chista para que se calle." },
+            { "id": "botas_en_patio", "kind": "advance_clock", "clockId": "requisa", "cue": "Pasos pesados cruzan el patio y alguien sacude la tranca del portón." }
+          ],
+          "checks": [
+            { "id": "revisar_catre", "observation": true, "target": { "type": "clue", "clueId": "soplo_del_zorzal" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Revisar el catre remendado sin que el preso que silba se dé cuenta", "help": "Le doy charla al que silba para que mire para otro lado",
+              "success": [{ "type": "clue", "clueId": "soplo_del_zorzal", "method": "inspect", "sourceId": "catre_remendado" }],
+              "failure": [{ "type": "clock", "clockId": "requisa", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "requisa", "amount": 2 }] },
+            { "id": "ganarse_cabo", "target": { "type": "npc", "npcId": "cabo" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse la confianza del guardia joven del portón", "help": "Le convido un mate cocido y le pregunto por su pueblo",
+              "success": [{ "type": "npc", "npcId": "cabo", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "cabo", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "ronda_del_capataz", "method": "ask", "sourceId": "cabo" }],
+              "natural1": [{ "type": "clock", "clockId": "requisa", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "presidios_de_cerro", "subject": "Recordar cómo funcionan los presidios mineros", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "En los presidios de cerro, el capataz cobra en la villa una ración por cada preso anotado; cuantos más nombres tenga la lista, más plata le pagan." }]
+        },
+        {
+          "id": "cocina", "name": "Cocina del Presidio", "regionId": "cerro_negro", "x": 1, "y": 0,
+          "question": "¿Qué arriesga la cocinera por ayudarlos y qué sabe de la mina?",
+          "sensoryFrame": "La Cocina del Presidio es un cuarto bajo y caliente, con una olla enorme de guiso aguado sobre el fogón. Una cocinera de delantal remendado reparte el rancho con un cucharón; junto a un estante de latas cuelga de un clavo una libreta grasienta, y en el piso, detrás de unas bolsas de harina, asoma una trampilla de madera.",
+          "npcIds": ["cocinera"],
+          "features": [
+            { "id": "libreta_cocina", "name": "Libreta de Raciones", "zone": "cerca", "approach": "rodear el fogón hasta el estante de las latas", "initialState": "colgada", "states": ["colgada", "leida"],
+              "transitions": [{ "id": "leer_libreta", "from": "colgada", "to": "leida", "action": "Descolgar la libreta grasienta y leer las cuentas", "observation": true,
+                "finding": "La libreta anota raciones para presos que ya no duermen en el barracón, y al pie de cada semana hay una suma en monedas con la firma del capataz." }] },
+            { "id": "trampilla_despensa", "name": "Trampilla de la Despensa", "zone": "cerca", "approach": "correr las bolsas de harina del rincón", "passageTo": "galeria", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_trampilla", "from": "cerrada", "to": "abierta", "action": "Correr las bolsas de harina y levantar la trampilla" }] },
+            { "id": "fogon", "name": "Fogón", "zone": "cerca", "approach": "acercarse al calor del fogón", "initialState": "encendido", "states": ["encendido"] }
+          ],
+          "clocks": [{ "id": "sospecha_cocina", "name": "Sospecha en la Cocina", "segments": 3, "signal": "Un guardia asoma la cabeza por la puerta y olfatea el guiso con desconfianza.", "onFillComplicationId": "guardia_en_cocina" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "olla_hierve", "kind": "cue", "cue": "La olla rebalsa y la cocinera corre a bajar el fuego, protestando entre dientes." },
+            { "id": "guardia_pregunta", "kind": "advance_clock", "clockId": "sospecha_cocina", "cue": "Desde el pasillo, una voz pregunta quién anda en la cocina a esta hora." }
+          ],
+          "checks": [
+            { "id": "ganarse_cocinera", "target": { "type": "npc", "npcId": "cocinera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a la cocinera de que el grupo no la va a meter en problemas", "help": "Le ayudo a pelar papas mientras hablan",
+              "success": [{ "type": "npc", "npcId": "cocinera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "cocinera", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "soplo_del_zorzal", "method": "ask", "sourceId": "cocinera" }],
+              "natural1": [{ "type": "clock", "clockId": "sospecha_cocina", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "galeria", "name": "Galería del Socavón", "regionId": "cerro_negro", "x": 0, "y": 1,
+          "question": "¿Cómo pasan frente al capataz hasta el pique viejo?",
+          "sensoryFrame": "La Galería del Socavón es un túnel largo apuntalado con troncos, con rieles de vagoneta en el piso y el golpeteo de los picos a lo lejos. Un hombre de sombrero ancho y un llavero enorme al cinto da órdenes junto a una caseta de tablas; más adelante, una vagoneta cargada de piedra tapa a medias el ramal que baja al pique viejo, y de una viga cuelga una campana de bronce.",
+          "npcIds": ["capataz"],
+          "features": [
+            { "id": "vagoneta", "name": "Vagoneta Cargada", "zone": "cerca", "approach": "caminar por los rieles hasta la vagoneta", "initialState": "atascada", "states": ["atascada", "corrida"],
+              "transitions": [{ "id": "correr_vagoneta", "from": "atascada", "to": "corrida", "action": "Empujar la vagoneta por los rieles y despejar el ramal" }] },
+            { "id": "campana_turno", "name": "Campana del Cambio de Turno", "zone": "lejos", "approach": "trepar a la viga de la que cuelga la campana", "initialState": "quieta", "states": ["quieta", "sonando"],
+              "transitions": [{ "id": "tocar_campana", "from": "quieta", "to": "sonando", "action": "Tocar la campana del cambio de turno antes de hora" }] },
+            { "id": "caseta_capataz", "name": "Caseta del Capataz", "zone": "cerca", "approach": "pasar por detrás de las vagonetas hasta la caseta", "initialState": "cerrada", "states": ["cerrada"] }
+          ],
+          "clocks": [{ "id": "alarma_socavon", "name": "Alarma en el Socavón", "segments": 3, "signal": "El capataz deja de gritar órdenes y busca al grupo con la mirada.", "onFillComplicationId": "silbatos_en_la_galeria" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "picos_paran", "kind": "cue", "cue": "Los picos se callan un momento y se oye gotear el agua en algún lugar del fondo." },
+            { "id": "capataz_cuenta", "kind": "advance_clock", "clockId": "alarma_socavon", "cue": "El capataz cuenta cabezas en voz alta y se le traba el número." }
+          ],
+          "checks": [
+            { "id": "mentir_al_capataz", "target": { "type": "npc", "npcId": "capataz" }, "stat": "PER", "skill": "enganar", "dc": 14,
+              "reason": "Hacerle creer al capataz que los mandaron a reforzar el ramal del pique", "help": "Cargo un pico al hombro y pongo cara de cansado",
+              "success": [{ "type": "npc", "npcId": "capataz", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "alarma_socavon", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "alarma_socavon", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "pique_inundado", "name": "Pique Inundado", "regionId": "cerro_negro", "x": 1, "y": 1,
+          "question": "¿Se animan al agua negra del pique o encuentran otra salida?",
+          "sensoryFrame": "El Pique Inundado es un pozo ancho de roca negra donde el agua quieta llega hasta la mitad de una escalera de hierro. Un minero viejo de barba blanca dormita junto a una bomba de mano oxidada, y en la pared de enfrente una veta tiznada de hollín sube en zigzag hasta perderse bajo el agua.",
+          "npcIds": ["minero_viejo"],
+          "features": [
+            { "id": "bomba_achique", "name": "Bomba de Achique", "zone": "cerca", "approach": "bajar tres peldaños hasta la bomba", "initialState": "trabada", "states": ["trabada", "achicada"],
+              "transitions": [{ "id": "achicar_pique", "from": "trabada", "to": "achicada", "action": "Destrabar el pistón y bombear hasta que baje el agua" }] },
+            { "id": "veta_tiznada", "name": "Veta Tiznada", "zone": "cerca", "approach": "acercarse a la pared de roca de enfrente", "initialState": "sin_ver", "states": ["sin_ver", "seguida"],
+              "transitions": [{ "id": "seguir_veta", "from": "sin_ver", "to": "seguida", "action": "Seguir con la mano el hollín de la veta", "observation": true,
+                "finding": "El hollín marca el paso de faroles viejos: la veta sube en zigzag hasta una boca de galería tapada por el agua, apenas un par de metros abajo del nivel actual." }] },
+            { "id": "escalera_hierro", "name": "Escalera de Hierro", "zone": "cerca", "approach": "agarrarse del pasamanos de la escalera", "initialState": "mojada", "states": ["mojada"] }
+          ],
+          "clocks": [{ "id": "crecida", "name": "El Agua Sube", "segments": 4, "signal": "El agua lame otro peldaño de la escalera y el frío sube por las piernas.", "onFillComplicationId": "agua_sube" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "burbujas", "kind": "cue", "cue": "Del fondo del pique suben burbujas grandes y el agua huele a hierro." },
+            { "id": "napa_empuja", "kind": "advance_clock", "clockId": "crecida", "cue": "Un chorro nuevo brota de una grieta y el nivel del agua sube de golpe." }
+          ],
+          "checks": [
+            { "id": "destrabar_bomba", "requiresReach": true, "target": { "type": "feature", "featureId": "bomba_achique" }, "stat": "FUE", "skill": "atletismo", "dc": 13,
+              "reason": "Destrabar el pistón oxidado de la bomba y achicar el pique", "help": "Le echo grasa del farol al pistón y empujo con vos",
+              "success": [{ "type": "feature", "featureId": "bomba_achique", "transitionId": "achicar_pique" }],
+              "failure": [{ "type": "clock", "clockId": "crecida", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "crecida", "amount": 2 }] },
+            { "id": "leer_hollin", "observation": true, "target": { "type": "clue", "clueId": "respiradero_viejo" }, "stat": "PER", "skill": "percibir", "dc": 14,
+              "reason": "Leer en el hollín de la veta por dónde subían los mineros viejos", "help": "Te alumbro la pared con el farol bien alto",
+              "success": [{ "type": "clue", "clueId": "respiradero_viejo", "method": "inspect", "sourceId": "veta_tiznada" }],
+              "failure": [{ "type": "clock", "clockId": "crecida", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "crecida", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "achique_de_piques", "subject": "Recordar cómo se achica un pique anegado", "stat": "INT", "skill": "saber_de_mazmorras", "difficulty": "facil",
+            "finding": "Una bomba de balancín vacía un pique chico en una noche, pero si se deja de bombear, la napa lo vuelve a llenar en pocas horas." }]
+        },
+        {
+          "id": "boca_quebrada", "name": "Boca de la Quebrada", "regionId": "cerro_negro", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué hacen con su primera noche de libertad y a quién le cuentan la verdad de su condena?",
+          "sensoryFrame": "La Boca de la Quebrada se abre a un cielo lleno de estrellas. El viento frío trae olor a jarilla, las luces del presidio quedan abajo, chiquitas, y un sendero de cabras baja hacia la villa.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_cocina", "from": "barracon", "to": "cocina", "method": "travel", "requires": [] },
+        { "id": "volver_barracon", "from": "cocina", "to": "barracon", "method": "travel", "requires": [] },
+        { "id": "bajar_galeria", "from": "barracon", "to": "galeria", "method": "travel", "requires": [] },
+        { "id": "subir_barracon", "from": "galeria", "to": "barracon", "method": "travel", "requires": [] },
+        { "id": "por_la_despensa", "from": "cocina", "to": "galeria", "method": "stealth", "featureId": "trampilla_despensa", "requires": [],
+          "crossing": "Bajan a tientas por la trampilla, entre bolsas de harina y telarañas, y salen a la galería por detrás de la caseta del capataz." },
+        { "id": "ir_al_pique", "from": "galeria", "to": "pique_inundado", "method": "travel", "requires": [] },
+        { "id": "volver_galeria", "from": "pique_inundado", "to": "galeria", "method": "travel", "requires": [] },
+        { "id": "vencer_capataz", "from": "galeria", "to": "boca_quebrada", "method": "combat", "npcId": "capataz", "requires": [] },
+        { "id": "salida_del_minero", "from": "pique_inundado", "to": "boca_quebrada", "method": "social", "npcId": "minero_viejo", "offerId": "camino_del_aire", "requires": [] },
+        { "id": "por_el_respiradero", "from": "pique_inundado", "to": "boca_quebrada", "method": "investigation", "clueId": "respiradero_viejo", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "cocinera", "name": "Tránsito Arévalo", "archetype": "Cocinera del presidio de delantal remendado", "want": "Que ningún preso más se vaya a dormir con hambre.", "fear": "Que el capataz descubra que esconde pan para los presos.",
+        "boundary": "No envenena ni lastima a nadie, ni siquiera al capataz.", "voice": "Maternal y mandona; llama «criaturas» a todos y habla revolviendo la olla.",
+        "answers": [
+          { "id": "sobre_rancho", "topic": "El rancho o la comida del presidio", "line": "¿Esto? Agua, papa y lo que sobre, criaturas. Antes alcanzaba para todos; ahora me cuentan las papas una por una." },
+          { "id": "sobre_nombre", "topic": "Quién es ella o desde cuándo cocina ahí", "line": "Tránsito, criaturas, para servirles. Hace veinte inviernos que revuelvo esta olla en el cerro." },
+          { "id": "sobre_capataz", "topic": "El capataz o cómo tratarlo", "line": "El de sombrero ancho no perdona una. Bajen la cabeza cuando pase y no le contesten, que es peor." },
+          { "id": "promesa_farol", "topic": "Su farol de carburo", "line": "Te prometo mi farol de carburo en cuanto termine de servir el rancho; allá abajo sin luz no se ve ni la mano." }
+        ],
+        "offers": [ { "id": "rancho_para_la_galeria", "terms": "Los mando a la galería cargando la olla del rancho de los mineros si me prometen que la libreta de la cocina llega al juez de la villa.", "cost": "Llevar la olla hasta la galería y cargar con la libreta en la fuga." } ],
+        "wares": [ { "id": "pan_duro", "name": "Pan duro de la despensa", "price": 1 }, { "id": "charqui", "name": "Tira de charqui", "price": 1 }, { "id": "vendas", "name": "Vendas de trapo limpio", "price": 1 } ] },
+      { "id": "zorzal", "name": "Bautista Ledesma", "archetype": "Preso flaco que silba todo el día", "want": "Salir del presidio antes que nadie.", "fear": "Que los otros presos sepan con quién habla de noche.",
+        "boundary": "No se mete al agua del pique por nada del mundo.", "voice": "Simpático y entrador; silba entre frase y frase y dice «compañero» a todos.",
+        "introduction": "—Bautista Ledesma, compañero, pero acá me dicen el Zorzal. ¿Ustedes son los nuevos, no?",
+        "answers": [
+          { "id": "sobre_fuga", "topic": "Fugarse o el pique viejo", "line": "¿Fugarse? Todos lo piensan, compañero. Yo conozco el pique viejo mejor que nadie; si me cuentan el plan, les doy una mano." },
+          { "id": "sobre_condena", "topic": "Por qué está preso", "line": "Me trajeron por una gallina que ni llegué a comer. Acá adentro somos todos inocentes, ¿no?" },
+          { "id": "sobre_guardia", "topic": "El guardia del portón", "line": "El pibe del portón se duerme parado. Con un poco de charla mira para otro lado, ya van a ver." }
+        ],
+        "offers": [ { "id": "plan_compartido", "terms": "Les marco el camino hasta el pique viejo si me cuentan el plan entero y me llevan con ustedes.", "cost": "Contarle el plan de fuga completo al preso que silba." } ],
+        "loot": [ { "kind": "coins", "amount": 3 }, { "kind": "item", "id": "vale_del_capataz", "name": "Vale sellado por el capataz", "quantity": 1 } ] },
+      { "id": "cabo", "name": "Lindor Paz", "archetype": "Guardia joven que cabecea junto al portón", "want": "Terminar el turno y mandarle la paga a su madre.", "fear": "Que lo encuentren dormido en la guardia.",
+        "boundary": "No abre el portón del barracón sin una orden firmada.", "voice": "Bosteza, habla bajito y les dice «señor» hasta a los presos.",
+        "answers": [
+          { "id": "sobre_turno", "topic": "El cambio de turno o la campana", "line": "Hasta que suene la campana del cambio de turno nadie sale del barracón, señor. Son las órdenes." },
+          { "id": "sobre_nombre", "topic": "Quién es él", "line": "Cabo Lindor Paz, señor. Llegué al cerro con la última carreta, hace un mes." },
+          { "id": "sobre_capataz", "topic": "El capataz", "line": "El capataz no grita porque sí, señor... bueno, sí, grita porque sí. Mejor no hacerlo enojar." }
+        ],
+        "offers": [ { "id": "ojos_cerrados", "terms": "Si me traen algo caliente de la cocina, me hago el dormido cuando bajen por el túnel.", "cost": "Conseguirle un plato de la cocina al guardia." } ] },
+      { "id": "capataz", "name": "Anselmo Grau", "archetype": "Capataz del socavón de sombrero ancho", "want": "Sacar más mineral que nunca antes de que llegue la visita del juez.", "fear": "Que el juez de la villa revise las cuentas de la cocina.",
+        "boundary": "No se mete al agua del pique viejo.", "voice": "Grita cada frase como si hablara por encima de los picos; nunca dice un nombre, dice «número».",
+        "answers": [
+          { "id": "sobre_trabajo", "topic": "El trabajo o la cuota de mineral", "line": "¡A picar, número! Una vagoneta llena por cabeza o esta noche no hay rancho." },
+          { "id": "sobre_pique", "topic": "El pique viejo", "line": "¡El pique viejo está inundado desde antes de que nacieras, número! El que se mete ahí no sale." },
+          { "id": "sobre_condena", "topic": "Su condena o el error del juez", "line": "¡Su condena la firmó el juez y la cuento yo, número! Si les falta un papel, reclamen cuando salgan... si salen." }
+        ],
+        "offers": [ { "id": "rebaja_por_aviso", "terms": "Les bajo un año de condena a cada uno si me dicen quién planea fugarse.", "cost": "Delatar a los compañeros del barracón." } ],
+        "loot": [ { "kind": "coins", "amount": 10 }, { "kind": "item", "id": "llavero_presidio", "name": "Llavero del presidio", "quantity": 1 } ] },
+      { "id": "minero_viejo", "name": "Celedonio Ruiz", "archetype": "Minero viejo de barba blanca, medio sordo", "want": "Ver el cielo abierto una vez más.", "fear": "Quedarse solo con el agua subiendo.",
+        "boundary": "No se mete al agua: sus pulmones ya no dan.", "voice": "Habla fuerte por la sordera, repite la última palabra de cada pregunta y se ríe sin dientes.",
+        "answers": [
+          { "id": "sobre_pique", "topic": "El pique o por qué se inundó", "line": "¿El pique? ¡El pique! Se llenó cuando dieron con la napa, hace mil años. Antes, desde acá se salía caminando." },
+          { "id": "sobre_bomba", "topic": "La bomba de mano", "line": "¿La bomba? ¡La bomba! Está trabada de óxido, pero si alguien con brazos le destraba el pistón, todavía chupa agua." },
+          { "id": "sobre_nombre", "topic": "Quién es él", "line": "¿Mi nombre? ¡Celedonio! Cuarenta años picando este cerro, y ni una vez vi la luna desde adentro." }
+        ],
+        "offers": [ { "id": "camino_del_aire", "terms": "Les muestro por dónde entraba el aire en mis tiempos si me llevan con ustedes hasta la quebrada.", "cost": "Cargar con un viejo que camina despacio y no ve en la oscuridad." } ] }
+    ],
+    "clues": [
+      { "id": "ronda_del_capataz", "fact": "Cuando suena la campana del cambio de turno, el capataz baja a recorrer el pique y en la galería queda un único guardia.",
+        "discoveries": [
+          { "topologyId": "fuga_del_socavon", "sceneId": "barracon", "method": "inspect", "featureId": "pared_rayas", "stakes": "Quedarse mirando la pared llama la atención del guardia del portón." },
+          { "topologyId": "fuga_del_socavon", "sceneId": "barracon", "method": "ask", "npcId": "cabo", "stakes": "El guardia solo lo cuenta si confía en el grupo.",
+            "answer": "—Cuando suena la campana del cambio, el capataz baja a recorrer el pique, señor. Arriba queda uno solo de guardia, y casi siempre soy yo." },
+          { "topologyId": "fuga_del_socavon", "sceneId": "cocina", "method": "ask", "npcId": "cocinera", "stakes": "La cocinera lo cuenta en voz baja, con la puerta cerrada.",
+            "answer": "—Escuchen bien, criaturas: con la campana del cambio de turno, ese baja a mirar el pique y en la galería queda un solo guardia." }
+        ] },
+      { "id": "soplo_del_zorzal", "fact": "El preso que silba le vende al capataz cada plan de fuga que escucha, a cambio de tabaco fino y días menos de condena.",
+        "discoveries": [
+          { "topologyId": "fuga_del_socavon", "sceneId": "barracon", "method": "inspect", "featureId": "catre_remendado", "stakes": "Revolver un catre ajeno en el barracón puede terminar en una pelea." },
+          { "topologyId": "fuga_del_socavon", "sceneId": "cocina", "method": "ask", "npcId": "cocinera", "stakes": "La cocinera solo habla de otros presos si confía en el grupo.",
+            "answer": "—Ese que silba sale de la caseta del capataz con tabaco fino en el bolsillo, criaturas. Lo que le cuenten a él, el capataz lo sabe a la noche." }
+        ] },
+      { "id": "respiradero_viejo", "fact": "Una galería vieja, hoy tapada por el agua del pique, sube hasta un respiradero que sale a la quebrada; el hollín de la veta marca el camino.",
+        "discoveries": [
+          { "topologyId": "fuga_del_socavon", "sceneId": "pique_inundado", "method": "inspect", "featureId": "veta_tiznada", "stakes": "Leer la veta obliga a meterse hasta la cintura en el agua helada." },
+          { "topologyId": "fuga_del_socavon", "sceneId": "pique_inundado", "method": "ask", "npcId": "minero_viejo",
+            "answer": "—¿La boca? ¡La boca! Ahí, donde termina el hollín. Por esa galería sube el aire hasta un respiradero que da a la quebrada; yo la caminé de pibe.",
+            "gate": { "featureId": "bomba_achique", "state": "achicada", "refusal": "—¿Qué? ¡Con el agua así no se ve nada! Achiquen el pique con la bomba y les muestro dónde estaba la boca." } }
+        ] },
+      { "id": "raciones_fantasma", "fact": "La libreta de la cocina anota raciones para presos que ya no están; el capataz cobra esa comida en la villa y se queda con la plata.",
+        "discoveries": [
+          { "topologyId": "fuga_del_socavon", "sceneId": "cocina", "method": "ask", "npcId": "cocinera",
+            "answer": "—Ya la leyeron, entonces se los digo: esas raciones son de presos que no están hace meses. El capataz las cobra en la villa y yo cocino con la mitad.",
+            "gate": { "featureId": "libreta_cocina", "state": "leida", "refusal": "—Esa libreta no la recito de memoria, criaturas. Léanla ustedes con sus propios ojos y después pregunten." } }
+        ] },
+      { "id": "farol_carburo", "fact": "El farol de carburo de la cocinera es de latón abollado y da una llama blanca que no se apaga con la humedad del socavón.",
+        "prop": { "name": "Farol de carburo", "holderNpcId": "cocinera", "releases": [{ "topologyId": "fuga_del_socavon", "sceneId": "cocina" }] },
+        "discoveries": [{ "topologyId": "fuga_del_socavon", "sceneId": "cocina", "method": "ask", "npcId": "cocinera" }] },
+      { "id": "silbato_del_cabo", "fact": "El silbato del guardia joven es de hojalata, con un cordón trenzado por su madre.",
+        "prop": { "name": "Silbato de hojalata", "holderNpcId": "cabo", "releases": [{ "topologyId": "fuga_del_socavon", "sceneId": "barracon" }] },
+        "discoveries": [{ "topologyId": "fuga_del_socavon", "sceneId": "barracon", "method": "ask", "npcId": "cabo" }] }
+    ],
+    "objectives": [ { "id": "escapar_del_presidio", "topologyId": "fuga_del_socavon", "goal": "Escapar del presidio y llegar a la Boca de la Quebrada antes del alba.", "routeIds": ["vencer_capataz", "salida_del_minero", "por_el_respiradero"] } ],
+    "complications": [
+      { "id": "requisa_nocturna", "topologyId": "fuga_del_socavon", "sceneId": "barracon", "cue": "El portón se abre de un golpe: el capataz entra con dos guardias y manda dar vuelta todos los catres." },
+      { "id": "guardia_en_cocina", "topologyId": "fuga_del_socavon", "sceneId": "cocina", "cue": "Un guardia entra a la cocina, se sienta junto al fogón y pide un plato, sin apuro por irse." },
+      { "id": "silbatos_en_la_galeria", "topologyId": "fuga_del_socavon", "sceneId": "galeria", "cue": "Suenan silbatos por toda la galería y dos guardias cierran el ramal del pique con una vagoneta." },
+      { "id": "agua_sube", "topologyId": "fuga_del_socavon", "sceneId": "pique_inundado", "cue": "El agua sube de golpe hasta el último peldaño y la bomba queda tapada: hay que salir ya o nadar." }
+    ],
+    "twists": [ { "id": "zorzal_vende_planes", "topologyId": "fuga_del_socavon", "clueId": "soplo_del_zorzal", "description": "El preso simpático que ofrece ayuda le vende cada plan de fuga al capataz." } ],
+    "bosses": [
+      { "id": "capataz_pelea", "npcId": "capataz", "motive": "Que ningún número salga de su presidio.",
+        "stats": { "rank": "C", "hp": 22, "def": 14, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 1,
+          "traits": ["Lleva el llavero del presidio colgado del cinto."] },
+        "tactics": [
+          { "cue": "El capataz revolea el llavero pesado como una maza.", "tactic": "Empuja al héroe más cercano contra los rieles para cerrarle el paso al ramal.", "effect": { "kind": "push" } },
+          { "cue": "El capataz se lleva el silbato a la boca y sopla con todas sus fuerzas.", "tactic": "Llama a los guardias mientras retrocede hacia la caseta.", "effect": { "kind": "advance_clock", "clockId": "alarma_socavon" } }
+        ] },
+      { "id": "cabo_pelea", "npcId": "cabo", "motive": "Cumplir la orden de no dejar salir a nadie, aunque le tiemblen las manos.",
+        "stats": { "rank": "E", "hp": 11, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 2 },
+        "tactics": [ { "cue": "El guardia joven planta el farol en el piso y levanta la porra.", "tactic": "Se pone delante del portón y trata de reducir sin lastimar.", "effect": { "kind": "push" } } ] },
+      { "id": "zorzal_pelea", "npcId": "zorzal", "motive": "Escapar con el vale antes de que lo delaten a él.",
+        "stats": { "rank": "E", "hp": 8, "def": 12, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 3 },
+        "tactics": [ { "cue": "El Zorzal tira una frazada sobre el más cercano y silba fuerte.", "tactic": "Enreda al rival y corre hacia el portón pidiendo a gritos al guardia.", "effect": { "kind": "entangle" } } ] }
+    ],
+    "palettes": [ { "id": "hollin_y_agua", "regionId": "cerro_negro", "details": ["Hollín de farol que se pega a la piel y a la ropa.", "Goteo constante de agua helada desde los puntales.", "El golpeteo lejano de los picos, que nunca para del todo."] } ]
+  }
+}
