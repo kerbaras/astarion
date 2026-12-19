@@ -234,8 +234,8 @@
           { "topologyId": "naufragio", "sceneId": "playa_arrecife", "method": "ask", "npcId": "ermitano", "stakes": "Anselmo se va por las ramas si no le tienen paciencia.",
             "answer": "—Cuando baja la marea, el canal queda bajito, ¡a la cintura! Y el bicho se queda en lo hondo. Yo igual no cruzo, ¿eh?" }
         ] },
-        { "id": "cuchillo_desollar", "fact": "El cuchillo de Tadeo tiene hoja curva y mango de hueso de ballena.", "prop": {"name": "Cuchillo de desollar", "holderNpcId": "arponero", "releases": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta", "method": "ask", "npcId": "arponero"}] },
-        { "id": "cantimplora_caldo", "fact": "La cantimplora de Marga lleva caldo caliente de pescado y está forrada en cuero.", "prop": {"name": "Cantimplora de caldo", "holderNpcId": "cocinera", "releases": [{"topologyId": "naufragio", "sceneId": "bodega"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "bodega", "method": "ask", "npcId": "cocinera"}] }
+      { "id": "cuchillo_desollar", "fact": "El cuchillo de Tadeo tiene hoja curva y mango de hueso de ballena.", "prop": {"name": "Cuchillo de desollar", "holderNpcId": "arponero", "releases": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta", "method": "ask", "npcId": "arponero"}] },
+      { "id": "cantimplora_caldo", "fact": "La cantimplora de Marga lleva caldo caliente de pescado y está forrada en cuero.", "prop": {"name": "Cantimplora de caldo", "holderNpcId": "cocinera", "releases": [{"topologyId": "naufragio", "sceneId": "bodega"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "bodega", "method": "ask", "npcId": "cocinera"}] }
     ],
     "objectives": [ { "id": "prender_el_faro", "topologyId": "naufragio", "goal": "Sobrevivir al naufragio y llegar al faro viejo para pedir rescate.", "routeIds": ["vencer_tiburon", "senda_del_ermitano", "cruzar_con_marea", "saltar_rocas"] } ],
     "complications": [

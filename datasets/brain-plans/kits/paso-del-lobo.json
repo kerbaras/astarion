@@ -114,8 +114,8 @@
         ] },
       { "id": "tablas_podridas", "fact": "Las tablas del centro del puente están podridas; un sendero de cabras baja al río y sube del otro lado.",
         "discoveries": [ { "topologyId": "cruce_de_la_sierra", "sceneId": "puente_barranco", "method": "inspect", "featureId": "puente_colgante", "stakes": "Asomarse demasiado puede costar una caída." } ] },
-        { "id": "cuerno_caza", "fact": "El cuerno de caza de Nahuel es de buey, con boquilla de cobre.", "prop": {"name": "Cuerno de caza", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] },
-        { "id": "petaca_aguardiente", "fact": "La petaca de Nahuel es de estaño abollado y lleva aguardiente de durazno para el frío.", "prop": {"name": "Petaca de aguardiente", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] }
+      { "id": "cuerno_caza", "fact": "El cuerno de caza de Nahuel es de buey, con boquilla de cobre.", "prop": {"name": "Cuerno de caza", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] },
+      { "id": "petaca_aguardiente", "fact": "La petaca de Nahuel es de estaño abollado y lleva aguardiente de durazno para el frío.", "prop": {"name": "Petaca de aguardiente", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] }
     ],
     "objectives": [ { "id": "cruzar_la_sierra", "topologyId": "cruce_de_la_sierra", "goal": "Llegar al refugio del otro lado de la sierra.", "routeIds": ["cruzar_puente", "bajar_barranco", "cruce_forzado"], "routePolicy": "any" } ],
     "complications": [
