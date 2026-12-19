@@ -18,7 +18,9 @@ import type { GmLine } from "./gm-table.js";
 
 type DerivedPlan = { turn: number; plan: unknown };
 
-function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[]>): DmModel {
+type Rejection = { turn: number; feedback: string };
+
+function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[]>, rejections: Rejection[]): DmModel {
   let current = 0;
   const unavailable = async () => ({ text: "" });
   return {
@@ -29,6 +31,8 @@ function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[
         .find((turn) => inputs.get(turn)!.every((text) => context.includes(JSON.stringify(text).slice(1, -1))));
       if (turn === undefined || !plans.has(turn)) return { text: "" };
       current = turn;
+      const last = messages.at(-1);
+      if (last?.role === "user" && /TurnPlan/u.test(last.text)) rejections.push({ turn, feedback: last.text.slice(0, 2000) });
       return { calls: [{ id: `derived-${turn}`, name: "submit_turn_plan", args: plans.get(turn) }] };
     },
     narrator: { generate: unavailable },
@@ -44,7 +48,11 @@ async function main() {
   const inputs = new Map<number, string[]>();
   for (const line of lines) if (line.kind === "player") inputs.set(line.turn, [...inputs.get(line.turn) ?? [], line.text]);
   const derived: DerivedPlan[] = readFileSync(values.plans, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
-  const plans = new Map(derived.map(({ turn, plan }) => [turn, plan]));
+  // Derived plans name heroes by seat id (kael, sora, ...); the hosted game seats them as hero_1, hero_2, ...
+  const heroIds: [string, string][] = game.seats.map(({ id }: { id: string }, i: number) => [`"${id}"`, `"hero_${i + 1}"`]);
+  const plans = new Map(derived.map(({ turn, plan }) =>
+    [turn, JSON.parse(heroIds.reduce((json, [seat, hero]) => json.replaceAll(seat, hero), JSON.stringify(plan)))]));
+  const rejections: Rejection[] = [];
   const turns = Math.max(0, ...[...plans.keys()].filter((turn) => inputs.has(turn)));
   const scripted = Array.from({ length: turns }, (_, i) => game.seats.map(({ id }: { id: string }) =>
     lines.find((line): line is Extract<GmLine, { kind: "player" }> => line.kind === "player" && line.turn === i + 1 && line.seat === id)
@@ -53,7 +61,7 @@ async function main() {
   const refuse: DmModel = { generate: () => Promise.reject(new Error("Players are scripted from the GM transcript")) };
   const kitCampaign = game.kit.path ? loadExternalKit(game.kit.path, "kit") : longCampaign;
   if (kitCampaign.schemaVersion !== 2) throw new Error("The GM table needs a runtime 2 kit");
-  const table = await playTable({ dm: brainFromPlans(plans, inputs), player: refuse }, new EvalBudget(0.000001), {
+  const table = await playTable({ dm: brainFromPlans(plans, inputs, rejections), player: refuse }, new EvalBudget(0.000001), {
     path, seed: game.seed, turns, personas: game.seats.map(({ persona }: { persona: string }) => persona),
     timeoutMs: 120_000, kitCampaign, topologyId: game.topologyId, scripted,
   });
@@ -69,7 +77,7 @@ async function main() {
       results: results.map(({ kind, status, rejection }) => ({ kind, status, ...(rejection && { code: rejection.code }) })) };
   });
   const out = values.out ?? join(dir, "validate-report.json");
-  writeFileSync(out, JSON.stringify({ outcome: table.outcome, issues: table.issues, turns: report }, null, 2) + "\n");
+  writeFileSync(out, JSON.stringify({ outcome: table.outcome, issues: table.issues, turns: report, rejections }, null, 2) + "\n");
   console.log(`${report.filter(({ accepted }) => accepted).length}/${report.length} derived plans accepted; ${table.outcome}; report ${out}`);
   for (const issue of table.issues) console.log(`  issue turn ${issue.turn}: ${issue.message}`);
 }
