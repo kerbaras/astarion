@@ -711,7 +711,7 @@
         "fact": "La compuerta lateral tiene un pasador de bronce que evita el umbral vigilado de la Encrucijada.",
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "inspect", "featureId": "compuerta_lateral", "stakes": "Un golpe en falso hace sonar la cadena." },
-          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "ask", "npcId": "vigia", "stakes": "Mireya solo lo suelta si confía en la palabra del grupo.", "answer": "—Si me traés de vuelta a Tomás, te digo la verdad: la compuerta lateral tiene un pasador de bronce abajo del musgo. Por ahí pasás sin tocar la cadena." }
+          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "ask", "npcId": "vigia", "stakes": "Mireya solo lo suelta si confía en la palabra del grupo.", "answer": "—Si me traés de vuelta a Tomás, te digo la verdad: la compuerta lateral tiene un pasador de bronce abajo del musgo. Por ahí pasás sin tocar la cadena.", "settledBy": { "featureId": "compuerta_lateral", "transitionId": "abrir_compuerta" } }
         ]
       },
       {
@@ -720,9 +720,9 @@
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "Fallar afloja gravilla y avisa hacia adentro." },
           { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "trigger", "featureId": "baldosa_umbral", "stakes": "Pisar la losa revela el mecanismo a costa de sonar la campana." },
-          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya exige una garantía antes de señalar el borde seguro.", "answer": "—No pises la losa floja frente a la reja. Calzá el pasador izquierdo con hierro o piedra y la campana no suena." },
+          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya exige una garantía antes de señalar el borde seguro.", "answer": "—No pises la losa floja frente a la reja. Calzá el pasador izquierdo con hierro o piedra y la campana no suena.", "settledBy": { "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" } },
           { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "El agua turbia oculta la junta; un tropiezo avisa a la guardia." },
-          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya pide ver el tubo sellado antes de confiar.", "answer": "—El agua tapa la baldosa del umbral, pero el pasador sigue a la izquierda. Trabalo antes de empujar la reja." }
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya pide ver el tubo sellado antes de confiar.", "answer": "—El agua tapa la baldosa del umbral, pero el pasador sigue a la izquierda. Trabalo antes de empujar la reja.", "settledBy": { "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" } }
         ]
       },
       {
