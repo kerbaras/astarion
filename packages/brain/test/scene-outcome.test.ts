@@ -24,7 +24,8 @@ import type { SceneOutcome } from "../src/scene-outcome.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { terminalRewardCommands } from "../src/terminal-reward.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { buildPlanContext, planTurn, tableMemory, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
+import { openItems } from "../src/open-items.js";
+import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 import { SECRET, kit, checkKit, goodDraft } from "./scene-outcome-fixtures.js";
 
@@ -2264,26 +2265,66 @@ test("an authored prop changes custody and the public outcome must show each han
   assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
 });
 
-test("a promise voiced as banter stays in the Brain's table memory until its prop changes hands", (t) => {
+test("a promise voiced as banter stays an open item, due once the party comes back, until its prop changes hands", async (t) => {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  campaign.kit.topologies[0].routes.push({ id: "back", from: "inside", to: "yard", method: "travel", requires: [] });
   const { store, ctx } = setup(t, campaign);
   const promise = "Te lo presto, Ana, y te lo traigo yo misma al volver.";
   const { outcome } = play(store, ctx, 1, [{ id: "ask", kind: "talk", actor: "ana", span: "Prometeme prestarme la llave al volver",
     npcId: "herbalist", dialogueKind: "banter", questionOutcome: { status: "social", reply: promise } }]);
   assert.deepEqual(outcome.beats.map(({ quote }) => quote), [promise]);
-  for (let turn = 2; turn <= 10; turn++) {
-    play(store, ctx, turn, [{ id: "chat", kind: "talk", actor: "bea", span: `Le comento al centinela la vuelta ${turn}`,
-      npcId: "guard", dialogueKind: "banter", questionOutcome: { status: "social", reply: `Seguimos atentos, vuelta ${turn}.` } }]);
-  }
-  const transcript = { enteredAt: 0, narration: [], players: [], rolls: [], names: new Map<string, string>() };
-  const told = () => tableMemory(replay(store.read(), d20Ruleset), ctx.sessionId, transcript, []).alreadyTold;
-  assert.deepEqual(told().find(({ line }) => line === promise), { npcId: "herbalist", line: promise, times: 1, about: ["la llave de hierro"] });
-  assert.equal(told().length, 8);
-  play(store, ctx, 11, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
-  assert.ok(!told().some(({ line }) => line === promise), "a kept promise leaves room for newer lines");
-  play(store, ctx, 12, [{ id: "back", kind: "handoff", actor: "ana", span: "Te devuelvo la llave", clueId: "latch", fromId: "ana", targetId: "herbalist" }]);
-  assert.ok(!told().some(({ line }) => line === promise), "returning the prop does not reopen a kept promise");
+  const promises = () => {
+    const state = replay(store.read(), d20Ruleset);
+    return openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) });
+  };
+  const settleWith = { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: "ana" };
+  assert.deepEqual(promises(), [{ id: "promise:herbalist:latch", kind: "promise", owedBy: "herbalist", owedTo: ["ana"], what: promise,
+    status: "open", settleWith }], "a promise made here is open until the party leaves and comes back");
+  play(store, ctx, 2, [{ id: "go", kind: "travel", actor: "ana", span: "Vamos a la sala", routeId: "walk" }]);
+  assert.deepEqual(promises().map(({ status, waitingOn }) => [status, waitingOn]), [["waiting", "volver a estar con Ilse"]]);
+  play(store, ctx, 3, [{ id: "back", kind: "travel", actor: "ana", span: "Volvemos al patio", routeId: "back" }]);
+  assert.equal(promises()[0]?.status, "due");
+  const state = replay(store.read(), d20Ruleset);
+  const inputs = [{ seat: "ana", text: "Saludo al Sereno." }];
+  const greet = { id: "greet", kind: "talk", actor: "ana", span: inputs[0].text, npcId: "guard", dialogueKind: "banter",
+    questionOutcome: { status: "social", reply: "Buenas." } };
+  const nudges: string[] = [];
+  const critiques: string[] = [];
+  const greeter: DmModel = { async generate(_system, messages) {
+    const last = messages.at(-1);
+    if (messages.length > 1 && last?.role === "user") nudges.push(last.text);
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [greet] } }] };
+  } };
+  const plan = await planTurn(greeter, { runId: "run_1", turn: 4, sessionId: ctx.sessionId, state, events: store.read(), inputs,
+    onCritique: ({ kind, intentId }) => critiques.push(`${kind}:${intentId}`) });
+  assert.equal(nudges.length, 1, "a plan that ignores a due item is pushed back once, then accepted");
+  assert.match(nudges[0], /promise:herbalist:latch está due \(herbalist le debe a ana: «Te lo presto, Ana, y te lo traigo yo misma al volver\.»\)/u);
+  assert.match(nudges[0], /kind:"handoff" con clueId latch y fromId herbalist a ana/u);
+  assert.deepEqual(critiques, ["ignored_open_item:promise:herbalist:latch"]);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["greet"]);
+  const keeper: DmModel = { async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...greet, npcId: "herbalist",
+      questionOutcome: { status: "social", reply: "Lo prometido, Ana." } }] } }] };
+  } };
+  critiques.length = 0;
+  await planTurn(keeper, { runId: "run_1", turn: 4, sessionId: ctx.sessionId, state, events: store.read(), inputs,
+    onCritique: ({ kind, intentId }) => critiques.push(`${kind}:${intentId}`) });
+  assert.deepEqual(critiques, [], "a plan in which the promiser speaks does not ignore the promise");
+  play(store, ctx, 4, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
+  assert.deepEqual(promises(), [], "canon keeps the promise and the runtime closes it");
+  play(store, ctx, 5, [{ id: "back", kind: "handoff", actor: "ana", span: "Te devuelvo la llave", clueId: "latch", fromId: "ana", targetId: "herbalist" }]);
+  assert.deepEqual(promises(), [], "returning the prop does not reopen a kept promise");
+});
+
+test("an NPC line that only discloses a clue about a prop it holds is not a promise", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "ask", kind: "talk", actor: "ana", span: "¿Qué abre la llave de hierro?", npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" }]);
+  const state = replay(store.read(), d20Ruleset);
+  assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), []);
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {

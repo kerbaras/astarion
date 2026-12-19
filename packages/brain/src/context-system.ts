@@ -9,7 +9,8 @@ import type { RulesSearch } from "./rules-index.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import { gmNotesLookupTool } from "./world-lore.js";
-import type { OwedReply, PlanContext, TurnPlan } from "./turn-plan.js";
+import type { OpenItem } from "./open-items.js";
+import type { PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export { REDACTED_CANON_PLACEHOLDER, sanitizePublicValue } from "@astarion/sdk/context";
@@ -76,8 +77,8 @@ export type BrainContextRequest = {
   planContext: PlanContext;
   transcript?: ContextTranscript;
   knowledge: TableKnowledge;
-  /** Player asks the reply ledger still holds from earlier beats. */
-  owedReplies?: readonly OwedReply[];
+  /** What the table is still owed from earlier beats: owed answers, gated questions and promises. */
+  openItems?: readonly OpenItem[];
 };
 
 export type NarratorContextRequest = {

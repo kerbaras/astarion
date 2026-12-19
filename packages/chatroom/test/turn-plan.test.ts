@@ -195,7 +195,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     ["Todavía no saben qué falta reparar.", "No vieron llegar tablones.", "A simple vista no hay una escalera.",
       "No alcanzan a ver quién vigila.", "Todavía no saben si el barquero los espera."],
   ];
-  const contexts: { id: string; seat: string; span: string }[][] = [];
+  const contexts: { id: string; owedTo: string[]; span: string }[][] = [];
   let group = 0;
   let pay = false;
   let triedWrong = false;
@@ -204,7 +204,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     async generate(_system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
       if (tools.some(({ name }) => name === "submit_turn_plan")) {
-        const owed = payload.owedReplies ?? [];
+        const owed = payload.openItems ?? [];
         if (pay) {
           contexts.push(owed);
           if (messages.length > 1) repairs.push((messages.at(-1) as { text: string }).text);
@@ -274,7 +274,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     }
     pay = true;
     const answered = await play(turn + 1, "Sigamos con la charla.");
-    assert.deepEqual(contexts.at(-1)?.map(({ seat, span }) => [seat, span]).sort(),
+    assert.deepEqual(contexts.at(-1)?.map(({ owedTo, span }) => [owedTo[0], span]).sort(),
       asks[group].map((span) => [ana.playerId, span]).sort());
     const opened = ledgerAt(turn).filter(({ status }) => status === "held");
     const paid = ledgerAt(turn + 1).filter(({ status }) => status === "answered_by");
@@ -289,7 +289,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
   await play(7, "Gracias por contestar.");
   assert.deepEqual(contexts.at(-1), []);
   assert.ok(triedWrong, "wrong-span answer was attempted before repair");
-  assert.equal(repairs.filter((repair) => repair.includes("id y span exactos de owedReplies")).length, 1);
+  assert.equal(repairs.filter((repair) => repair.includes("id y span exactos de openItems")).length, 1);
 });
 
 test("an NPC who left a reply owed settles it instead of deferring it again", async (t) => {
@@ -298,13 +298,13 @@ test("an NPC who left a reply owed settles it instead of deferring it again", as
   const ask = "¿Te quedan antorchas para vender?";
   const stall = "Tengo que revisar qué me queda.";
   const answer = "No, antorchas no me quedan.";
-  const owedSeen: { id: string; npcId?: string }[][] = [];
+  const owedSeen: { id: string; owedBy?: string }[][] = [];
   const repairs: string[] = [];
   const model: DmModel = {
     async generate(_system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
       if (tools.some(({ name }) => name === "submit_turn_plan")) {
-        const owed: { id: string; span: string; npcId?: string }[] = payload.owedReplies ?? [];
+        const owed: { id: string; span: string; owedBy?: string }[] = payload.openItems ?? [];
         const repair = messages.length > 1 ? (messages.at(-1) as { text: string }).text : undefined;
         if (repair) repairs.push(repair);
         else owedSeen.push(owed);
@@ -348,7 +348,7 @@ test("an NPC who left a reply owed settles it instead of deferring it again", as
   await play(3, "Gracias.");
   assert.match(settled, /antorchas no me quedan/u);
   assert.deepEqual(owedSeen[2], []);
-  assert.deepEqual(owedSeen[1]?.map(({ npcId }) => npcId), ["vigia"]);
+  assert.deepEqual(owedSeen[1]?.map(({ owedBy }) => owedBy), ["vigia"]);
   assert.equal(repairs.filter((repair) => repair.includes("diferir otra vez")).length, 1);
 });
 

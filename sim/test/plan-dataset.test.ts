@@ -122,7 +122,7 @@ const payWolves = (answer: string): PlanCase => ({
     dispositions: [{ input: 0, span: "¿Salimos ya?", status: "table_talk", reason: "Lu propone salir." }] },
 });
 const owedIds = async (planCase: PlanCase) =>
-  ((await caseContext(planCase)) as { owedReplies?: { id: string }[] }).owedReplies?.map(({ id }) => id) ?? [];
+  ((await caseContext(planCase)) as { openItems?: { id: string }[] }).openItems?.map(({ id }) => id) ?? [];
 
 test("a question an NPC leaves partly answered stays owed to later beats until a plan pays it", async () => {
   assert.deepEqual(await owedIds(payWolves("")), ["h1:0:44"]);

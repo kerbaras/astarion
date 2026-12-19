@@ -15,6 +15,7 @@ import type { SceneOutcome } from "../src/scene-outcome.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { buildPlanContext, planTurn, turnPlanSchema } from "../src/turn-plan.js";
+import type { OpenItem } from "../src/open-items.js";
 import type { PlanContext, TableActions, TurnPlan } from "../src/turn-plan.js";
 
 const sessionId = "gm-test";
@@ -224,7 +225,8 @@ test("long Qdrant memory augments the Game Master, narrator and Storyteller with
   system.onPlan?.(plan(9, { focus: "El farol", pacing: "linger" }));
   const [planContext, voice] = await Promise.all([
     system.buildBrainContext({ ...brain, transcript, inputs: [{ seat: "ana", text: "¿Dónde quedó el farol?" }],
-      owedReplies: [{ id: "owed-lantern", messageId: "m1", turn: 1, seat: "ana", span: "¿Dónde quedó el farol?" }] }),
+      openItems: [{ id: "owed-lantern", kind: "owed_answer", owedBy: "dm", owedTo: ["ana"], what: "¿Dónde quedó el farol?",
+        status: "open", span: "¿Dónde quedó el farol?", settleWith: { kind: "replyAnswers" } }] }),
     system.buildNarratorContext({ ...narratorRequest(9), transcript, isPublicText: (text) => !text.includes("lluvia") }),
   ]);
   const payloads = (result: ContextBundle) => result.messages?.flatMap((message) => message.role === "user" ? [JSON.parse(message.text)] : []) ?? [];
@@ -512,7 +514,7 @@ test("without a handout-capable client, the Game Master cannot spend a local ass
   assert.equal(plan.showAssetId, undefined);
 });
 
-test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {
+test("the Brain bundle lists each open item with who owes it, its status and how to settle it, beside the answers an NPC here may now give", async (t) => {
   const { brainRequest, hidden } = setup(t);
   const system = createGameMasterContextSystem({ sessionId, model: idle });
   const request = brainRequest(41);
@@ -521,20 +523,24 @@ test("the Brain bundle lists each owed ask with its full line beside the answers
     { clueId: "sello", fact: "El sello es falso.", gateOpen: false },
     { clueId: "secreto", fact: hidden, gateOpen: true },
   ] }] } } as unknown as PlanContext;
-  const players = [{ afterNarration: 0, afterRoll: 0, playerId: "ana", text: "¿Quién recibe el envío? Si no sabés, respondeme al volver." }];
-  const owedReplies = [
-    { id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." },
-    { id: "m7:0:24", messageId: "m7", turn: 4, seat: "ana", span: "¿Quién firmó la carta?", heard: ["La firma está corrida.", hidden] },
+  const reply = { kind: "replyAnswers" } as const;
+  const openItems: OpenItem[] = [
+    { id: "m6:17:39", kind: "owed_answer", owedBy: "dm", owedTo: ["ana"], status: "open", settleWith: reply,
+      what: "¿Quién recibe el envío? Si no sabés, respondeme al volver.", span: "Si no sabés, respondeme al volver." },
+    { id: "m7:0:24", kind: "gated_question", owedBy: "ines", owedTo: ["ana"], status: "waiting", waitingOn: "Sobre de despacho: abierto",
+      what: "¿Quién firmó la carta?", span: "¿Quién firmó la carta?", heard: ["La firma está corrida.", hidden], settleWith: reply },
+    { id: "promise:ines:farol", kind: "promise", owedBy: "ines", owedTo: ["ana"], status: "due",
+      what: "Te presto el farol cuando vuelvas.", settleWith: { kind: "handoff", clueId: "farol", fromId: "ines", targetId: "ana" } },
   ];
-  const owed: BrainContextRequest = { ...request, planContext, owedReplies, transcript: { ...request.transcript!, players } };
-  const bundle: ContextBundle = await system.buildBrainContext(owed);
-  const section = (bundle.systemAddendum ?? "").split("## Respuestas pendientes")[1] ?? "";
-  assert.match(section, /m6:17:39, de Ana: «¿Quién recibe el envío\? Si no sabés, respondeme al volver\.»/u);
+  const bundle: ContextBundle = await system.buildBrainContext({ ...request, planContext, openItems });
+  const section = (bundle.systemAddendum ?? "").split("## Pendientes de la mesa")[1] ?? "";
+  assert.match(section, /m6:17:39 \[owed_answer, open\], la mesa le debe a Ana: «¿Quién recibe el envío\? Si no sabés, respondeme al volver\.»; se salda con replyAnswers con id m6:17:39 y span «Si no sabés, respondeme al volver\.»/u);
   assert.match(section, /Inés \(destinataria\): La destinataria es Mara del Molino\./u);
-  assert.match(section, /m7:0:24, de Ana: «¿Quién firmó la carta\?» \(la mesa ya escuchó: «La firma está corrida\.»; repetirlo no la salda\)/u);
+  assert.match(section, /m7:0:24 \[gated_question, waiting: espera Sobre de despacho: abierto\], ines le debe a Ana: «¿Quién firmó la carta\?» \(la mesa ya escuchó: «La firma está corrida\.»; repetirlo no la salda\)/u);
+  assert.match(section, /promise:ines:farol \[promise, due\], ines le debe a Ana: «Te presto el farol cuando vuelvas\.»; se salda con kind:"handoff" con clueId farol y fromId ines a ana/u);
   assert.ok(!section.includes(hidden), "a heard line the table could not have heard stays out");
   assert.doesNotMatch(section, /sello/u, "a closed gate is not an answer yet");
   assert.doesNotMatch(section, /secreto/u, "an open gate the table has not heard yet is not an answer either");
   const quiet: ContextBundle = await system.buildBrainContext({ ...request, planContext });
-  assert.doesNotMatch(quiet.systemAddendum ?? "", /Respuestas pendientes/u);
+  assert.doesNotMatch(quiet.systemAddendum ?? "", /Pendientes de la mesa/u);
 });
