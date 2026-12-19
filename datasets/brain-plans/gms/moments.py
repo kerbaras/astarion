@@ -27,6 +27,7 @@ ACTION = re.compile(r"\b(I (want to|would like to|'d like to|try to|attack|cast|
                     r"examine|open|pick|persuade|insight|perception)|can I|could I|is there|do I see|what do I|how far|I'm going to|I'll)\b", re.I)
 ASKS_ROLL = re.compile(r"\b(make (me )?an? \b[^.?!]{0,30}\b(check|save|saving throw|roll)|roll (for )?(initiative|perception|stealth|me)|"
                        r"go ahead and roll|give me an? \b[^.?!]{0,25}\b(check|roll|save))", re.I)
+FIRST_PERSON = re.compile(r"\b(I|I'll|I'd|I'm|we|we'll|let me|let's)\b[^.?!]{0,25}$", re.I)
 RULING = re.compile(r"\b(roll|check|saving throw|save|damage|advantage|disadvantage|hits?|miss|DC|perception|investigation|insight|"
                     r"stealth|persuasion|deception|intimidation|athletics|acrobatics|initiative|d20|you see|you notice|you find|"
                     r"go ahead|make a|natural|crit)", re.I)
@@ -67,6 +68,11 @@ def transcript(title, cache):
     return path.read_text()
 
 
+def calls_for_roll(line):
+    """A roll call the speaker gives someone else, not "can I make a perception check?"."""
+    return any(not FIRST_PERSON.search(line[: m.start()]) for m in ASKS_ROLL.finditer(line))
+
+
 def category(text):
     return next((name for name, pattern in CATEGORIES if re.search(pattern, text, re.I)), "other")
 
@@ -77,7 +83,7 @@ def moments(title, text, strict):
     speakers = collections.Counter(s for s, _ in turns if s not in CROWD)
     if sum(speakers.values()) < 300:
         return
-    asks = collections.Counter(s for s, line in turns if s in speakers and ASKS_ROLL.search(line))
+    asks = collections.Counter(s for s, line in turns if s in speakers and calls_for_roll(line))
     gm = max(speakers, key=lambda s: (asks[s], speakers[s]))
     if gm == "MATT":
         return
