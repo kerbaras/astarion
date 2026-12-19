@@ -1,0 +1,1341 @@
+{
+  "schemaVersion": 2,
+  "id": "delta_contrabando",
+  "title": "Contrabando en el Delta",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Intriga ribereña en un caserío de palafitos: canales con niebla, una lancha de aduana que mira para otro lado y un galpón sobre pilotes lleno de barriles raros.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "delta",
+        "name": "Delta de los Juncales"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "contrabando_del_delta",
+        "entrySceneId": "muelle_palafitos",
+        "scenes": [
+          {
+            "id": "muelle_palafitos",
+            "name": "Muelle de los Palafitos",
+            "regionId": "delta",
+            "x": 0,
+            "y": 0,
+            "question": "¿Quién mueve la carga prohibida por los canales sin que la aduana la vea?",
+            "sensoryFrame": "Casas de madera paradas sobre pilotes negros, unidas por pasarelas que crujen. Huele a barro, a junco mojado y a pescado frito. Una balsera joven saca agua de su bote con una lata, y desde la pulpería colgada sobre el río llega una radio de música vieja. Río abajo, la lancha de la aduana está amarrada con el farol prendido.",
+            "npcIds": [
+              "balsera",
+              "pulpera"
+            ],
+            "features": [
+              {
+                "id": "bote_balsera",
+                "name": "Bote de la Balsera",
+                "initialState": "inundado",
+                "states": [
+                  "inundado",
+                  "achicado"
+                ],
+                "transitions": [
+                  {
+                    "id": "achicar_bote",
+                    "from": "inundado",
+                    "to": "achicado",
+                    "action": "Sacar el agua del bote con la lata hasta dejarlo seco"
+                  }
+                ]
+              },
+              {
+                "id": "catalejo",
+                "name": "Catalejo del Muelle",
+                "initialState": "guardado",
+                "states": [
+                  "guardado",
+                  "enfocado"
+                ],
+                "transitions": [
+                  {
+                    "id": "enfocar_catalejo",
+                    "from": "guardado",
+                    "to": "enfocado",
+                    "action": "Sacar el catalejo de su funda y apuntarlo río abajo",
+                    "observation": true,
+                    "finding": "Por el catalejo se ve el depósito sobre pilotes, al fondo del canal: en la ventana alta acaban de prender dos faroles juntos."
+                  }
+                ]
+              },
+              {
+                "id": "tablero_mareas",
+                "name": "Tablero de Mareas",
+                "initialState": "sin_leer",
+                "states": [
+                  "sin_leer",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_mareas",
+                    "from": "sin_leer",
+                    "to": "leido",
+                    "action": "Leer las marcas de tiza del tablero de mareas",
+                    "observation": true,
+                    "finding": "La marea baja empieza a medianoche: después de esa hora los canales chicos quedan en barro y solo pasa quien conozca el fondo."
+                  }
+                ]
+              }
+            ],
+            "checks": [
+              {
+                "id": "ganarse_balsera",
+                "target": {
+                  "type": "npc",
+                  "npcId": "balsera"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Ganarse la confianza de la balsera para que hable de los canales",
+                "help": "Le sostengo el bote mientras ella achica",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "balsera",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "balsera",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "paso_del_sauce",
+                    "method": "ask",
+                    "sourceId": "balsera"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "marea",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "espiar_deposito",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "senal_de_faroles"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 11,
+                "reason": "Mirar con atención el fondo del canal mientras cae la noche",
+                "help": "Le tapo el reflejo del farol con el sombrero",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "senal_de_faroles",
+                    "method": "inspect",
+                    "sourceId": "catalejo"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "marea",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "marea",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "marea",
+                "name": "Marea que Baja",
+                "segments": 4,
+                "signal": "El agua se retira de los pilotes y deja al aire una franja de barro brillante.",
+                "onFillComplicationId": "canales_en_barro"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "canoa_sin_luz",
+                "kind": "cue",
+                "cue": "Una canoa sin farol pasa pegada a los juncos; el que rema baja la cabeza al ver al grupo."
+              },
+              {
+                "id": "agua_baja",
+                "kind": "advance_clock",
+                "clockId": "marea",
+                "cue": "Las tablas más bajas de la pasarela ya no tocan el agua."
+              }
+            ],
+            "recalls": [
+              {
+                "id": "mareas_del_delta",
+                "subject": "Recordar cómo se mueven las mareas en un delta",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "facil",
+                "finding": "En el delta la marea baja deja los canales angostos en barro; los botes chatos y livianos pasan igual, las canoas cargadas se encajan."
+              }
+            ]
+          },
+          {
+            "id": "lancha_aduana",
+            "name": "Lancha de la Aduana",
+            "regionId": "delta",
+            "x": 1,
+            "y": -1,
+            "question": "¿El inspector cuida el río o cobra por no mirarlo?",
+            "sensoryFrame": "La lancha de la aduana es gris, con una bandera descolorida en la popa y un farol que zumba. En la cabina, un inspector de bigote prolijo toma mate sobre un escritorio lleno de sellos; un grumete de uniforme grande enrolla sogas en cubierta. Sobre el escritorio hay un libro de registro abierto.",
+            "npcIds": [
+              "inspector",
+              "grumete"
+            ],
+            "features": [
+              {
+                "id": "libro_registro",
+                "name": "Libro de Registro",
+                "initialState": "abierto",
+                "states": [
+                  "abierto",
+                  "revisado"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_registro",
+                    "from": "abierto",
+                    "to": "revisado",
+                    "action": "Hojear el libro de registro de la lancha",
+                    "observation": true,
+                    "finding": "Las rondas nocturnas de la lancha están anotadas siempre río arriba, y siempre en las mismas noches en que en el muelle se vieron canoas sin luz."
+                  }
+                ]
+              },
+              {
+                "id": "caja_sellos",
+                "name": "Caja de Sellos",
+                "initialState": "cerrada",
+                "states": [
+                  "cerrada",
+                  "abierta"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_caja_sellos",
+                    "from": "cerrada",
+                    "to": "abierta",
+                    "action": "Abrir la caja de sellos de la aduana"
+                  }
+                ]
+              }
+            ],
+            "checks": [
+              {
+                "id": "tantear_grumete",
+                "target": {
+                  "type": "npc",
+                  "npcId": "grumete"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Hacer que el grumete cuente lo que ve en las rondas",
+                "help": "Le ayudo a enrollar las sogas mientras charla",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "grumete",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "grumete",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_inspector",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "leer_sellos",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "sello_lavado"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Comparar los sellos de la caja con los papeles del escritorio",
+                "help": "Le distraigo al inspector preguntándole por el mate",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "sello_lavado",
+                    "method": "inspect",
+                    "sourceId": "caja_sellos"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_inspector",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_inspector",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "sospecha_inspector",
+                "name": "Sospecha del Inspector",
+                "segments": 3,
+                "signal": "El inspector deja el mate y cierra el libro despacio, sin sacarles los ojos de encima.",
+                "onFillComplicationId": "lancha_zarpa"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "motor_lancha",
+                "kind": "cue",
+                "cue": "El inspector hace arrancar el motor «para calentarlo» y el humo los envuelve."
+              },
+              {
+                "id": "mirada_inspector",
+                "kind": "advance_clock",
+                "clockId": "sospecha_inspector",
+                "cue": "El inspector anota algo en una libreta chiquita cada vez que alguien toca el escritorio."
+              }
+            ],
+            "recalls": [
+              {
+                "id": "leyes_aduana",
+                "subject": "Recordar qué puede hacer un inspector de aduana en el río",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "media",
+                "finding": "Un inspector puede revisar cualquier carga que flote, pero no puede entrar a una casa sobre pilotes sin una orden sellada por el puerto."
+              }
+            ]
+          },
+          {
+            "id": "canal_juncos",
+            "name": "Canal de los Juncos",
+            "regionId": "delta",
+            "x": 1,
+            "y": 1,
+            "question": "¿Pasan entre los juncos sin que el vigía dé la alarma?",
+            "sensoryFrame": "El canal se angosta entre juncos más altos que una persona. La niebla se pega al agua y los mosquitos zumban en la oreja. Boyas pintadas marcan el paso, y sobre un tablón atado a dos postes un hombre flaco con un silbato vigila el agua.",
+            "npcIds": [
+              "vigia"
+            ],
+            "features": [
+              {
+                "id": "boya_marcada",
+                "name": "Boya Marcada",
+                "initialState": "flotando",
+                "states": [
+                  "flotando"
+                ]
+              },
+              {
+                "id": "red_atravesada",
+                "name": "Red Atravesada",
+                "initialState": "tendida",
+                "states": [
+                  "tendida",
+                  "cortada"
+                ],
+                "transitions": [
+                  {
+                    "id": "cortar_red",
+                    "from": "tendida",
+                    "to": "cortada",
+                    "action": "Cortar la red que cruza el canal"
+                  }
+                ]
+              }
+            ],
+            "checks": [
+              {
+                "id": "leer_boyas",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "paso_del_sauce"
+                },
+                "stat": "PER",
+                "skill": "supervivencia",
+                "dc": 12,
+                "reason": "Leer el orden de las boyas pintadas para encontrar el paso escondido",
+                "help": "Remo despacio para que el bote no gire",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "paso_del_sauce",
+                    "method": "inspect",
+                    "sourceId": "boya_marcada"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "enganar_vigia",
+                "target": {
+                  "type": "npc",
+                  "npcId": "vigia"
+                },
+                "stat": "PER",
+                "skill": "enganar",
+                "dc": 13,
+                "reason": "Hacerle creer al vigía que son pescadores perdidos",
+                "help": "Le muestro la red y me quejo del pique",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "vigia",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "vigia",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "niebla",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "niebla",
+                "name": "Niebla Cerrada",
+                "segments": 4,
+                "signal": "La niebla se espesa hasta tapar la punta del bote.",
+                "onFillComplicationId": "perdidos_en_juncos"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "silbido",
+                "kind": "cue",
+                "cue": "Un silbido corto cruza los juncos y otro le contesta más lejos."
+              },
+              {
+                "id": "niebla_sube",
+                "kind": "advance_clock",
+                "clockId": "niebla",
+                "cue": "La niebla se traga la última boya que veían."
+              }
+            ],
+            "recalls": [
+              {
+                "id": "juncales",
+                "subject": "Recordar cómo se orienta uno en un juncal",
+                "stat": "PER",
+                "skill": "supervivencia",
+                "difficulty": "media",
+                "finding": "En un juncal el agua corre siempre hacia el río grande: si los juncos se doblan hacia un lado, ahí hay un canal abierto."
+              }
+            ]
+          },
+          {
+            "id": "deposito_pilotes",
+            "name": "Depósito sobre Pilotes",
+            "regionId": "delta",
+            "x": 2,
+            "y": 0,
+            "question": "¿Cómo sacan la carga del depósito antes de que la canoa grande zarpe?",
+            "sensoryFrame": "Un galpón de chapa trepado a pilotes gruesos, con barriles apilados hasta el techo y olor a brea. Un hombre robusto de sombrero de paja da órdenes en voz baja mientras dos peones cargan una canoa grande amarrada abajo. En el piso, una trampilla con argolla se abre sobre el agua.",
+            "npcIds": [
+              "patron",
+              "peon"
+            ],
+            "features": [
+              {
+                "id": "barriles_brea",
+                "name": "Barriles de Brea",
+                "initialState": "apilados",
+                "states": [
+                  "apilados"
+                ]
+              },
+              {
+                "id": "trampilla",
+                "name": "Trampilla del Piso",
+                "passageTo": "boca_delta",
+                "initialState": "trabada",
+                "states": [
+                  "trabada",
+                  "abierta"
+                ],
+                "transitions": [
+                  {
+                    "id": "destrabar_trampilla",
+                    "from": "trabada",
+                    "to": "abierta",
+                    "action": "Destrabar la argolla de la trampilla sin hacer ruido"
+                  }
+                ]
+              },
+              {
+                "id": "farol_doble",
+                "name": "Faroles de la Ventana",
+                "initialState": "prendidos",
+                "states": [
+                  "prendidos",
+                  "apagados"
+                ],
+                "transitions": [
+                  {
+                    "id": "apagar_faroles",
+                    "from": "prendidos",
+                    "to": "apagados",
+                    "action": "Apagar los dos faroles de la ventana alta"
+                  }
+                ]
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_barriles",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "fondo_falso"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Golpear los barriles para ver cuáles suenan raro",
+                "help": "Le aviso si el patrón mira para acá",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "fondo_falso",
+                    "method": "inspect",
+                    "sourceId": "barriles_brea"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "canoa_cargada",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "canoa_cargada",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "apurar_peon",
+                "target": {
+                  "type": "npc",
+                  "npcId": "peon"
+                },
+                "stat": "FUE",
+                "skill": "intimidar",
+                "dc": 12,
+                "reason": "Asustar al peón para que suelte la carga",
+                "help": "Me paro detrás de él con cara de pocos amigos",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "peon",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "peon",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "canoa_cargada",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "canoa_cargada",
+                "name": "Canoa Cargada",
+                "segments": 4,
+                "signal": "Otro barril baja por la rampa y la canoa grande se hunde un poco más en el agua.",
+                "onFillComplicationId": "canoa_zarpa"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "orden_patron",
+                "kind": "cue",
+                "cue": "El patrón chasquea los dedos y un peón cierra la puerta grande del galpón."
+              },
+              {
+                "id": "carga_baja",
+                "kind": "advance_clock",
+                "clockId": "canoa_cargada",
+                "cue": "Bajan dos barriles más por la rampa, rodando y golpeando."
+              }
+            ],
+            "recalls": [
+              {
+                "id": "casas_pilotes",
+                "subject": "Recordar cómo se construyen las casas sobre pilotes",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "Las casas sobre pilotes tienen casi siempre una trampilla en el piso para subir carga desde el bote sin pasar por la puerta."
+              }
+            ]
+          },
+          {
+            "id": "boca_delta",
+            "name": "Boca del Delta",
+            "regionId": "delta",
+            "x": 3,
+            "y": 0,
+            "terminal": true,
+            "question": "¿Qué queda del contrabando cuando sale el sol sobre el río grande?",
+            "sensoryFrame": "El delta se abre al río grande, ancho y color café con leche. Amanece; las garzas se levantan de los bancos de arena y el caserío de palafitos se ve chiquito, allá atrás, con las chimeneas humeando.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "ir_lancha",
+            "from": "muelle_palafitos",
+            "to": "lancha_aduana",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "volver_de_lancha",
+            "from": "lancha_aduana",
+            "to": "muelle_palafitos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "remar_al_canal",
+            "from": "muelle_palafitos",
+            "to": "canal_juncos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "volver_del_canal",
+            "from": "canal_juncos",
+            "to": "muelle_palafitos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "cruce_con_balsera",
+            "from": "muelle_palafitos",
+            "to": "deposito_pilotes",
+            "method": "social",
+            "npcId": "balsera",
+            "offerId": "cruce_por_los_canales",
+            "requires": []
+          },
+          {
+            "id": "ronda_del_inspector",
+            "from": "lancha_aduana",
+            "to": "deposito_pilotes",
+            "method": "social",
+            "npcId": "inspector",
+            "offerId": "ronda_en_regla",
+            "requires": []
+          },
+          {
+            "id": "vencer_vigia",
+            "from": "canal_juncos",
+            "to": "deposito_pilotes",
+            "method": "combat",
+            "npcId": "vigia",
+            "requires": []
+          },
+          {
+            "id": "por_el_sauce",
+            "from": "canal_juncos",
+            "to": "deposito_pilotes",
+            "method": "investigation",
+            "clueId": "paso_del_sauce",
+            "requires": []
+          },
+          {
+            "id": "bajar_al_canal",
+            "from": "deposito_pilotes",
+            "to": "canal_juncos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "vencer_patron",
+            "from": "deposito_pilotes",
+            "to": "boca_delta",
+            "method": "combat",
+            "npcId": "patron",
+            "requires": []
+          },
+          {
+            "id": "trato_patron",
+            "from": "deposito_pilotes",
+            "to": "boca_delta",
+            "method": "social",
+            "npcId": "patron",
+            "offerId": "carga_por_retirada",
+            "requires": []
+          },
+          {
+            "id": "por_la_trampilla",
+            "from": "deposito_pilotes",
+            "to": "boca_delta",
+            "method": "stealth",
+            "featureId": "trampilla",
+            "requires": [],
+            "crossing": "Se descuelgan por la trampilla hasta la canoa grande, sueltan la amarra y la dejan ir con la corriente, agachados entre los barriles, hasta que el delta se abre al río."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "balsera",
+        "name": "Ailén",
+        "archetype": "Balsera joven que conoce cada canal del delta",
+        "want": "Juntar plata para comprarse un bote con motor y dejar de remar.",
+        "fear": "Que los del depósito le quemen el bote si se entera que habló.",
+        "boundary": "No lleva a nadie al depósito de noche sin cobrar por adelantado.",
+        "voice": "Rápida y burlona; habla del río como si fuera una persona y dice «cuidado, que el río escucha».",
+        "answers": [
+          {
+            "id": "sobre_canales",
+            "topic": "Los canales del delta",
+            "line": "Hay más canales que días tiene el año, y la mitad cambian con cada creciente. El que no los rema todos los días termina encajado en el barro, cuidado, que el río escucha."
+          },
+          {
+            "id": "sobre_canoas",
+            "topic": "Las canoas que pasan de noche",
+            "line": "De noche pasan canoas sin farol, cargadas hasta el borde. Van y vienen del galpón de chapa que está sobre pilotes, al fondo del canal grande."
+          },
+          {
+            "id": "sobre_aduana",
+            "topic": "La lancha de la aduana",
+            "line": "¿La lancha? Hace mucho ruido y poco trabajo. Sale de ronda siempre río arriba, justo para el otro lado de donde pasa todo."
+          },
+          {
+            "id": "promesa_carta",
+            "topic": "Una carta de los canales para quien la ayude con el bote",
+            "line": "Te prometo mi carta de los canales si me ayudan a sacar el agua del bote antes de que baje la marea."
+          }
+        ],
+        "offers": [
+          {
+            "id": "cruce_por_los_canales",
+            "terms": "Los llevo por los canales chicos hasta abajo del depósito si me pagan el viaje y no dicen que fui yo.",
+            "cost": "Pagarle diez monedas y no nombrarla nunca delante del patrón."
+          }
+        ]
+      },
+      {
+        "id": "pulpera",
+        "name": "Doña Rosalía",
+        "archetype": "Pulpera de mostrador colgado sobre el río",
+        "want": "Que el caserío vuelva a tener paz y clientes que paguen.",
+        "fear": "Que la aduana le cierre la pulpería por vender sin papeles.",
+        "boundary": "No vende bebida a nadie que ya esté borracho ni fía a forasteros.",
+        "voice": "Lenta y maternal; llama «m'hijo» a todos y suspira antes de cada respuesta.",
+        "answers": [
+          {
+            "id": "sobre_caserio",
+            "topic": "El caserío de palafitos",
+            "line": "Ay, m'hijo, acá somos pescadores y balseros. Cuarenta casas sobre palos, y todos sabemos todo de todos, aunque nadie diga nada."
+          },
+          {
+            "id": "sobre_patron",
+            "topic": "El patrón del galpón",
+            "line": "El del galpón paga bien y paga en mano. Desde que llegó, medio caserío trabaja de noche y duerme de día. A mí no me gusta, pero de algo hay que vivir."
+          },
+          {
+            "id": "sobre_balsera",
+            "topic": "La balsera",
+            "line": "Ailén rema desde que era así de chiquita. Si hay alguien que sabe por dónde se pasa sin que te vean, es ella."
+          }
+        ],
+        "offers": [],
+        "wares": [
+          {
+            "id": "empanadas_pescado",
+            "name": "Empanadas de pescado",
+            "price": 1
+          },
+          {
+            "id": "repelente",
+            "name": "Frasco de repelente de mosquitos",
+            "price": 1
+          },
+          {
+            "id": "soga",
+            "name": "Soga de cáñamo",
+            "price": 1
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          }
+        ]
+      },
+      {
+        "id": "inspector",
+        "name": "Inspector Ferrán",
+        "archetype": "Inspector de aduana de bigote prolijo y uniforme planchado",
+        "want": "Retirarse con una casa en tierra firme y la pensión completa.",
+        "fear": "Que llegue una inspección del puerto y revise sus libros.",
+        "boundary": "No habla de plata delante de su grumete.",
+        "voice": "Ceremonioso y lento; dice «en regla» todo el tiempo y nunca mira a los ojos.",
+        "answers": [
+          {
+            "id": "sobre_ronda",
+            "topic": "Las rondas de la lancha",
+            "line": "La lancha hace sus rondas todas las noches, en regla. Río arriba, que es donde se esconden los piratas de verdad."
+          },
+          {
+            "id": "sobre_contrabando",
+            "topic": "El contrabando en el delta",
+            "line": "¿Contrabando? En mi delta no, señores. Acá todo pasa en regla y con sello. Si vieron algo raro, lo anotan y lo dejan en la caja."
+          },
+          {
+            "id": "sobre_grumete",
+            "topic": "El grumete",
+            "line": "El muchacho es nuevo, todavía cree que el río se cuida solo con buena voluntad. Ya aprenderá."
+          }
+        ],
+        "offers": [
+          {
+            "id": "ronda_en_regla",
+            "terms": "Los llevo en la lancha hasta el depósito como testigos de una inspección en regla, si el informe dice que la aduana encontró la carga sola.",
+            "cost": "Dejar que el inspector se lleve el mérito y no mencionar nunca lo que cobraba."
+          }
+        ]
+      },
+      {
+        "id": "grumete",
+        "name": "Lautaro",
+        "archetype": "Grumete de la aduana con el uniforme grande",
+        "want": "Que lo tomen en serio y lo dejen manejar la lancha.",
+        "fear": "Que el inspector lo eche si pregunta demasiado.",
+        "boundary": "No acusa a su jefe con nombre y apellido.",
+        "voice": "Nervioso y educado; tartamudea un poco y dice «señor» hasta a los perros.",
+        "answers": [
+          {
+            "id": "sobre_rondas_grumete",
+            "topic": "Lo que ve en las rondas",
+            "line": "S-señor, en las rondas no vemos nada. Nunca. Es raro, ¿no? Tanto río y nunca nada."
+          },
+          {
+            "id": "sobre_barriles_grumete",
+            "topic": "Los barriles que llegan a la lancha",
+            "line": "A veces aparece un barril de brea en la cubierta, de la nada. El inspector dice que es para calafatear. Nunca calafateamos nada, señor."
+          },
+          {
+            "id": "sobre_motor",
+            "topic": "La lancha o su motor",
+            "line": "El motor anda bárbaro, señor, aunque el inspector dice que falla las noches de niebla. Yo nunca lo vi fallar."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "vigia",
+        "name": "Chuño",
+        "archetype": "Vigía flaco con un silbato al cuello",
+        "want": "Cobrar su parte sin meterse en líos grandes.",
+        "fear": "Que el patrón sepa que se dormía en la guardia.",
+        "boundary": "No deja pasar a nadie que no conozca sin silbar primero.",
+        "voice": "Arrastrado y desconfiado; contesta preguntas con otra pregunta.",
+        "introduction": "—¿Y ustedes quiénes son? ¿Pescadores a esta hora? ¿Con esa cara?",
+        "answers": [
+          {
+            "id": "sobre_guardia",
+            "topic": "Qué hace en el tablón",
+            "line": "¿Qué hago? ¿Qué te parece? Miro la niebla. ¿Algún problema con mirar la niebla?"
+          },
+          {
+            "id": "sobre_silbato",
+            "topic": "El silbato",
+            "line": "¿El silbato? Es para los patos. ¿O vos nunca le silbaste a un pato?"
+          },
+          {
+            "id": "sobre_pique",
+            "topic": "La pesca en el canal",
+            "line": "¿Pique? Acá no pica nada de noche. ¿Qué andan pescando ustedes, entonces?"
+          }
+        ],
+        "offers": [],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 3
+          },
+          {
+            "kind": "item",
+            "id": "silbato_vigia",
+            "name": "Silbato de hojalata",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "patron",
+        "name": "Severo Aldao",
+        "archetype": "Patrón robusto de sombrero de paja",
+        "want": "Sacar la última carga grande del delta y desaparecer río abajo.",
+        "fear": "Quedarse sin la gente del caserío que trabaja para él.",
+        "boundary": "No deja que nadie lastime a los peones del pueblo.",
+        "voice": "Grave y tranquilo; habla en voz baja, como si todo fuera un negocio entre amigos.",
+        "answers": [
+          {
+            "id": "sobre_galpon",
+            "topic": "El galpón o los barriles",
+            "line": "Es brea, amigos. Brea para los botes del caserío. Huele fuerte, pero da de comer a mucha gente."
+          },
+          {
+            "id": "sobre_caserio_patron",
+            "topic": "El caserío",
+            "line": "Cuando llegué, acá la gente comía lo que pescaba y gracias. Ahora tienen techo nuevo. Pregunten en la pulpería quién los ayudó."
+          },
+          {
+            "id": "sobre_aduanero",
+            "topic": "La aduana",
+            "line": "La aduana es gente razonable. Todos en el río somos gente razonable, hasta que alguien deja de serlo."
+          }
+        ],
+        "offers": [
+          {
+            "id": "carga_por_retirada",
+            "terms": "Les dejo la canoa con toda la carga para que la entreguen en la boca del delta si me dejan irme río abajo en un bote chico, sin peones y sin nombre.",
+            "cost": "Dejar escapar al patrón y no decir nunca hacia dónde fue."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 15
+          },
+          {
+            "kind": "item",
+            "id": "llave_galpon",
+            "name": "Llave del galpón",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "peon",
+        "name": "Moncho",
+        "archetype": "Peón grandote con las manos manchadas de brea",
+        "want": "Terminar la noche y volver a su casa con la paga.",
+        "fear": "Que su madre en el caserío sepa en qué trabaja.",
+        "boundary": "No levanta la mano contra nadie del caserío.",
+        "voice": "Lento y cortito; contesta con monosílabos y se rasca la nuca.",
+        "answers": [
+          {
+            "id": "sobre_trabajo",
+            "topic": "Su trabajo en el galpón",
+            "line": "Cargo. Bajo. Me pagan. Nada más."
+          },
+          {
+            "id": "sobre_canoa",
+            "topic": "La canoa grande",
+            "line": "Sale con la marea. Antes del amanecer. Eso dijo el patrón."
+          },
+          {
+            "id": "sobre_madre",
+            "topic": "Su familia",
+            "line": "Mi vieja vive en la casa azul del muelle. No le digan nada, eh."
+          }
+        ],
+        "offers": []
+      }
+    ],
+    "clues": [
+      {
+        "id": "senal_de_faroles",
+        "fact": "Cuando la lancha de la aduana sale de ronda, en el depósito cuelgan dos faroles juntos en la ventana alta: es la seña para que crucen las canoas cargadas.",
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "muelle_palafitos",
+            "method": "inspect",
+            "featureId": "catalejo",
+            "stakes": "Mirar demasiado rato río abajo llama la atención de los que reman sin luz."
+          },
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "muelle_palafitos",
+            "method": "ask",
+            "npcId": "pulpera",
+            "stakes": "Doña Rosalía solo lo cuenta a quien le compra algo.",
+            "answer": "—Ay, m'hijo... cuando ves dos faroles juntos en la ventana del galpón, es que la lancha se fue río arriba. Ahí empiezan a pasar las canoas."
+          }
+        ]
+      },
+      {
+        "id": "cobro_del_inspector",
+        "fact": "El inspector Ferrán cobra un barril de cada diez para anotar sus rondas río arriba justo las noches en que el depósito saca carga.",
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "lancha_aduana",
+            "method": "ask",
+            "npcId": "inspector",
+            "answer": "—Está bien, bajen la voz. Un barril de cada diez, para mirar río arriba las noches que el galpón carga. Todo el mundo come de este río, señores.",
+            "gate": {
+              "featureId": "libro_registro",
+              "state": "revisado",
+              "refusal": "—Los asuntos de la aduana se tratan en regla, señores, no con charlas. El libro está ahí, a la vista de cualquiera."
+            }
+          }
+        ]
+      },
+      {
+        "id": "paso_del_sauce",
+        "fact": "Detrás del sauce ahogado sale un canal angosto, marcado con boyas pintadas de rojo, que llega por abajo hasta la trampilla del depósito.",
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "canal_juncos",
+            "method": "inspect",
+            "featureId": "boya_marcada",
+            "stakes": "Acercarse a las boyas deja al grupo a la vista del vigía."
+          },
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "muelle_palafitos",
+            "method": "ask",
+            "npcId": "balsera",
+            "stakes": "Ailén solo habla de ese paso con quien ya le cae bien.",
+            "answer": "—Detrás del sauce ahogado hay un canalito con boyas rojas. Llega justo abajo del galpón, a la trampilla. Por ahí se pasa sin que nadie te vea."
+          }
+        ]
+      },
+      {
+        "id": "fondo_falso",
+        "fact": "Los barriles de brea del depósito tienen fondo falso: arriba un palmo de brea, abajo la carga prohibida envuelta en lona encerada.",
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "deposito_pilotes",
+            "method": "inspect",
+            "featureId": "barriles_brea",
+            "stakes": "Golpear barriles hace ruido en un galpón lleno de gente."
+          },
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "deposito_pilotes",
+            "method": "ask",
+            "npcId": "peon",
+            "stakes": "Moncho solo lo admite si cree que no lo van a meter preso.",
+            "answer": "—Arriba es brea. Abajo... otra cosa. No sé qué. Yo no abro nada."
+          }
+        ]
+      },
+      {
+        "id": "sello_lavado",
+        "fact": "Los papeles de carga que firma el inspector llevan un sello de la aduana borrado y vuelto a estampar, con la tinta todavía fresca.",
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "lancha_aduana",
+            "method": "inspect",
+            "featureId": "caja_sellos",
+            "stakes": "Revolver los sellos delante del inspector es meterse con la aduana."
+          },
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "lancha_aduana",
+            "method": "ask",
+            "npcId": "grumete",
+            "stakes": "Lautaro tiene miedo de perder el puesto.",
+            "answer": "—S-señor, el inspector sella papeles de noche, cuando no hay nadie. Y a la mañana los sellos están mojados todavía."
+          }
+        ]
+      },
+      {
+        "id": "carta_de_canales",
+        "fact": "La carta de Ailén es un pedazo de lona pintado a mano con todos los canales del delta, las boyas y los bancos de barro de marea baja.",
+        "prop": {
+          "name": "Carta de canales pintada en lona",
+          "holderNpcId": "balsera",
+          "releases": [
+            {
+              "topologyId": "contrabando_del_delta",
+              "sceneId": "muelle_palafitos"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "contrabando_del_delta",
+            "sceneId": "muelle_palafitos",
+            "method": "ask",
+            "npcId": "balsera"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "sacar_la_carga",
+        "topologyId": "contrabando_del_delta",
+        "goal": "Sacar la carga prohibida del depósito y llevarla a la boca del delta antes de que amanezca.",
+        "routeIds": [
+          "vencer_patron",
+          "trato_patron",
+          "por_la_trampilla"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "canales_en_barro",
+        "topologyId": "contrabando_del_delta",
+        "sceneId": "muelle_palafitos",
+        "cue": "La marea baja del todo: los canales chicos quedan en barro y los botes cargados se encajan a mitad de camino."
+      },
+      {
+        "id": "lancha_zarpa",
+        "topologyId": "contrabando_del_delta",
+        "sceneId": "lancha_aduana",
+        "cue": "El inspector suelta las amarras de golpe y la lancha sale río arriba, con el grupo todavía a bordo o mirando desde el muelle."
+      },
+      {
+        "id": "perdidos_en_juncos",
+        "topologyId": "contrabando_del_delta",
+        "sceneId": "canal_juncos",
+        "cue": "La niebla se cierra del todo: el bote gira en redondo y un silbido avisa que alguien los encontró antes que ellos al camino."
+      },
+      {
+        "id": "canoa_zarpa",
+        "topologyId": "contrabando_del_delta",
+        "sceneId": "deposito_pilotes",
+        "cue": "La canoa grande suelta amarras con la carga completa y empieza a deslizarse por debajo del galpón hacia el río."
+      },
+      {
+        "id": "peones_en_la_puerta",
+        "topologyId": "contrabando_del_delta",
+        "sceneId": "deposito_pilotes",
+        "cue": "Tres peones del caserío se plantan en la puerta del galpón con remos en la mano, más asustados que enojados."
+      }
+    ],
+    "twists": [
+      {
+        "id": "inspector_socio",
+        "topologyId": "contrabando_del_delta",
+        "clueId": "cobro_del_inspector",
+        "description": "La lancha de la aduana no llega tarde por mala suerte: el inspector cobra para mirar para el otro lado."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "vigia_pelea",
+        "npcId": "vigia",
+        "motive": "Avisar al galpón y salir corriendo por los tablones.",
+        "stats": {
+          "rank": "E",
+          "hp": 10,
+          "def": 12,
+          "attackBonus": 2,
+          "damageDice": {
+            "count": 1,
+            "sides": 4
+          },
+          "damageBonus": 1,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "xp": 20,
+          "agi": 3,
+          "traits": [
+            "Salta de tablón en tablón sin mojarse."
+          ],
+          "telegraphedSpecial": null
+        },
+        "tactics": [
+          {
+            "cue": "El vigía se lleva el silbato a la boca y toma aire.",
+            "tactic": "Silba la alarma y aleja la pelea del canal, saltando al tablón siguiente.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "niebla"
+            }
+          },
+          {
+            "cue": "El vigía revolea una pértiga larga por encima del agua.",
+            "tactic": "Empuja al héroe más cercano contra los juncos.",
+            "effect": {
+              "kind": "push"
+            }
+          }
+        ]
+      },
+      {
+        "id": "patron_pelea",
+        "npcId": "patron",
+        "motive": "Proteger la última carga y su salida del delta.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 13,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 45,
+          "agi": 1,
+          "traits": [
+            "Conoce cada tabla floja del galpón.",
+            "Pelea con un gancho de estibador, para enganchar y no para herir."
+          ],
+          "telegraphedSpecial": "Patea la pila de barriles para que rueden hacia el grupo."
+        },
+        "tactics": [
+          {
+            "cue": "El patrón engancha un barril con el gancho y lo hace rodar.",
+            "tactic": "Echa el barril contra el héroe más cercano para sacarlo de la pasarela.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "El patrón grita a los peones que suelten la canoa.",
+            "tactic": "Gana tiempo para que la carga zarpe mientras el grupo pelea.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "canoa_cargada"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "agua_y_junco",
+        "regionId": "delta",
+        "details": [
+          "Pasarelas de tabla que crujen sobre el agua marrón.",
+          "Niebla baja que huele a barro y a junco cortado.",
+          "Garzas inmóviles en los bancos de arena.",
+          "Mosquitos que zumban en la oreja."
+        ]
+      },
+      {
+        "id": "brea_y_farol",
+        "regionId": "delta",
+        "details": [
+          "Olor a brea caliente y a chapa mojada.",
+          "Faroles de querosén que tiemblan con el viento del río.",
+          "Remos que golpean despacio contra los pilotes."
+        ]
+      }
+    ]
+  }
+}
