@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 2,
+  "id": "catedral_vitrales",
+  "title": "La Catedral de los Vitrales",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Catedral en restauración a horas de su consagración: robaron de noche un vitral cuyas líneas de plomo esconden un mapa, el gremio de vidrieros cierra filas, un inquisidor severo quiere un culpable y una campanera lo ve todo desde lo alto; intriga de oficio y carrera contra el alba, con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Burlas sobre la fe de los personajes o de la mesa."],
+  "kit": {
+    "regions": [{ "id": "albarrada", "name": "Ciudad de Albarrada" }],
+    "topologies": [{
+      "id": "vitral_del_ciervo",
+      "entrySceneId": "nave_andamios",
+      "scenes": [
+        {
+          "id": "nave_andamios", "name": "Nave de los Andamios", "regionId": "albarrada", "x": 0, "y": 0,
+          "question": "¿Quién se llevó el Vitral del Ciervo y cómo lo devuelven a su marco antes de la consagración?",
+          "sensoryFrame": "La Nave de los Andamios huele a cal fresca y a plomo tibio. Un bosque de andamios de madera sube hasta las bóvedas; en el ventanal norte, donde estaba el Vitral del Ciervo, queda un marco vacío por el que entra un viento frío. Una maestra vidriera de delantal gris mira el hueco con los brazos cruzados, y un aprendiz flaco barre esquirlas de colores junto a un cajón de plomos.",
+          "npcIds": ["maestra_vidriera", "aprendiz"],
+          "features": [
+            { "id": "marco_vacio", "name": "Marco Vacío del Ventanal", "zone": "cerca", "approach": "pasar bajo los andamios hasta el alféizar del ventanal norte", "initialState": "sin_revisar", "states": ["sin_revisar", "revisado"],
+              "transitions": [{ "id": "mirar_marco", "from": "sin_revisar", "to": "revisado", "action": "Pasar los dedos por el borde del marco vacío y mirar los plomos que quedaron", "observation": true,
+                "finding": "En el marco quedaron los restos de plomo cortados al ras, limpios y parejos, y una gota de cera verde pegada al alféizar." }] },
+            { "id": "andamio_norte", "name": "Andamio del Ventanal Norte", "zone": "lejos", "approach": "cruzar la nave hasta el pie del andamio más alto", "initialState": "abajo", "states": ["abajo", "arriba"],
+              "transitions": [{ "id": "trepar_andamio", "from": "abajo", "to": "arriba", "action": "Trepar el andamio hasta la plataforma del ventanal" }] },
+            { "id": "cajon_plomos", "name": "Cajón de Plomos", "zone": "cerca", "approach": "agacharse junto al cajón de tiras de plomo", "initialState": "lleno", "states": ["lleno"] }
+          ],
+          "clocks": [{ "id": "consagracion_cerca", "name": "La Consagración se Acerca", "segments": 4, "signal": "Entran dos sacristanes con candelabros para la misa del alba y miran el ventanal vacío con espanto.", "onFillComplicationId": "llega_el_obispo" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "viento_por_el_hueco", "kind": "cue", "cue": "Una ráfaga entra por el ventanal vacío, apaga tres velas y hace sonar las lonas de los andamios." },
+            { "id": "sacristanes_apuran", "kind": "advance_clock", "clockId": "consagracion_cerca", "cue": "Un sacristán cuelga guirnaldas blancas en el altar y pregunta, en voz alta, si el ventanal va a estar listo." }
+          ],
+          "checks": [
+            { "id": "revisar_plomos", "observation": true, "target": { "type": "clue", "clueId": "plomo_cortado" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Leer en los plomos cortados cómo y con qué herramienta sacaron el vitral", "help": "Le acerco el farol al marco y le sostengo la escalera",
+              "success": [{ "type": "clue", "clueId": "plomo_cortado", "method": "inspect", "sourceId": "marco_vacio" }],
+              "failure": [{ "type": "clock", "clockId": "consagracion_cerca", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "consagracion_cerca", "amount": 2 }] },
+            { "id": "calmar_maestra", "target": { "type": "npc", "npcId": "maestra_vidriera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a la maestra de que el grupo quiere salvar el vitral y no buscar culpables en su taller", "help": "Le ayudo a juntar las esquirlas mientras hablamos",
+              "success": [{ "type": "npc", "npcId": "maestra_vidriera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "maestra_vidriera", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "consagracion_cerca", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "como_se_arma_un_vitral", "subject": "Recordar cómo se arma un vitral", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Un vitral se arma con vidrios de color unidos por tiras de plomo, siguiendo un cartón dibujado a tamaño real; quien tiene el cartón puede leer el dibujo de los plomos sin ver el vitral." }]
+        },
+        {
+          "id": "taller_gremio", "name": "Taller del Gremio", "regionId": "albarrada", "x": -1, "y": 0,
+          "question": "¿Qué sabe el gremio de vidrieros del vitral robado y qué guarda en sus cartones?",
+          "sensoryFrame": "El Taller del Gremio está pegado a la catedral, con un horno de templar que todavía ronca. Hay mesas largas cubiertas de vidrios de colores, rollos de papel gastado apilados en un estante y un banco de trabajo revuelto. Un decano de cadena dorada al cuello pasea entre las mesas haciendo sonar las llaves del gremio.",
+          "npcIds": ["decano"],
+          "features": [
+            { "id": "cartones_vitral", "name": "Cartones de los Vitrales", "zone": "cerca", "approach": "ir hasta el estante de los rollos de papel", "initialState": "enrollados", "states": ["enrollados", "desplegados"],
+              "transitions": [{ "id": "desplegar_carton", "from": "enrollados", "to": "desplegados", "action": "Desenrollar sobre la mesa el cartón del Vitral del Ciervo", "observation": true,
+                "finding": "El cartón del Vitral del Ciervo, desplegado a tamaño real, muestra las líneas de plomo una por una: las astas del ciervo trazan pasillos que se cruzan y, en la pata delantera, alguien marcó una cruz pequeña con tinta roja." }] },
+            { "id": "banco_oficial", "name": "Banco de Trabajo Revuelto", "zone": "cerca", "approach": "rodear las mesas hasta el banco del fondo", "initialState": "revuelto", "states": ["revuelto", "revisado"],
+              "transitions": [{ "id": "revisar_banco", "from": "revuelto", "to": "revisado", "action": "Revolver los cajones y las herramientas del banco del fondo", "observation": true,
+                "finding": "Al banco le falta la cuchilla de plomo; en su lugar hay un pan de cera verde mordido por el filo y un recibo de una posada del puerto, pagado por adelantado." }] },
+            { "id": "horno_templar", "name": "Horno de Templar", "zone": "cerca", "approach": "acercarse al calor del horno", "initialState": "encendido", "states": ["encendido", "apagado"],
+              "transitions": [{ "id": "apagar_horno", "from": "encendido", "to": "apagado", "action": "Cerrar el tiro y dejar que el horno se apague" }] }
+          ],
+          "clocks": [{ "id": "gremio_nervioso", "name": "El Gremio Cierra Filas", "segments": 3, "signal": "Llegan otros dos vidrieros, cuchichean con el decano y se ponen delante del estante de los rollos.", "onFillComplicationId": "gremio_cierra_filas" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "horno_ronca", "kind": "cue", "cue": "El horno de templar larga un resoplido de aire caliente y todos los vidrios de las mesas tintinean." },
+            { "id": "llaves_del_decano", "kind": "advance_clock", "clockId": "gremio_nervioso", "cue": "El decano hace sonar las llaves del gremio y manda a un aprendiz a buscar a los demás maestros." }
+          ],
+          "checks": [
+            { "id": "leer_carton", "observation": true, "target": { "type": "clue", "clueId": "mapa_en_el_vitral" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Leer las líneas de plomo del cartón como si fueran un plano", "help": "Le sostengo las puntas del cartón contra la luz de la ventana",
+              "success": [{ "type": "clue", "clueId": "mapa_en_el_vitral", "method": "inspect", "sourceId": "cartones_vitral" }],
+              "failure": [{ "type": "clock", "clockId": "gremio_nervioso", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "gremio_nervioso", "amount": 2 }] },
+            { "id": "apretar_decano", "target": { "type": "npc", "npcId": "decano" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Encarar al decano delante de su taller para que deje de cubrir al gremio", "help": "Me planto en la puerta con los brazos cruzados",
+              "success": [{ "type": "npc", "npcId": "decano", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "gremio_nervioso", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "gremio_nervioso", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "arcones_de_gremio", "subject": "Recordar dónde guardaban sus bienes los gremios", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Los gremios antiguos escondían su sello y su plata en un arcón fundacional, y dejaban el lugar cifrado en una obra de su propio oficio para que solo un maestro supiera leerlo." }]
+        },
+        {
+          "id": "campanario", "name": "Lo Alto del Campanario", "regionId": "albarrada", "x": 0, "y": 1,
+          "question": "¿Qué vio desde la torre la campanera la noche del robo?",
+          "sensoryFrame": "Lo Alto del Campanario es una cámara de piedra donde cuelgan tres campanas de bronce verde. El viento silba por las rendijas de un ventanuco trabado por el frío; desde las troneras se ven los techos de la ciudad, el ábside de la catedral y el río. Una campanera de trenza gris y manos de soga remienda una cuerda sentada en un banquito.",
+          "npcIds": ["campanera"],
+          "features": [
+            { "id": "ventanuco", "name": "Ventanuco de la Torre", "zone": "cerca", "approach": "subir los tres escalones hasta el ventanuco que da al ábside", "initialState": "trabado", "states": ["trabado", "abierto"],
+              "transitions": [{ "id": "abrir_ventanuco", "from": "trabado", "to": "abierto", "action": "Destrabar a golpes el ventanuco helado y abrirlo de par en par" }] },
+            { "id": "campana_mayor", "name": "Campana Mayor", "zone": "cerca", "approach": "agacharse bajo el yugo de la campana grande", "initialState": "quieta", "states": ["quieta", "tocada"],
+              "transitions": [{ "id": "tocar_campana", "from": "quieta", "to": "tocada", "action": "Tirar de la cuerda de la campana mayor con todo el cuerpo" }] },
+            { "id": "troneras", "name": "Troneras de la Torre", "zone": "cerca", "approach": "asomarse a las aberturas de piedra", "initialState": "abiertas", "states": ["abiertas"] }
+          ],
+          "clocks": [{ "id": "viento_en_la_torre", "name": "Viento en la Torre", "segments": 3, "signal": "El viento empuja la campana mayor, que se mece sola y larga un zumbido grave.", "onFillComplicationId": "repique_suelto" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "palomas", "kind": "cue", "cue": "Una bandada de palomas entra por las troneras, da una vuelta entre las campanas y vuelve a salir." },
+            { "id": "rafaga_torre", "kind": "advance_clock", "clockId": "viento_en_la_torre", "cue": "Una ráfaga sacude las cuerdas y la campanera se levanta de un salto a sujetarlas." }
+          ],
+          "checks": [
+            { "id": "ganarse_campanera", "target": { "type": "npc", "npcId": "campanera" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+              "reason": "Ganarse a la campanera para que cuente lo que ve desde arriba", "help": "Le sostengo la cuerda mientras ella la remienda",
+              "success": [{ "type": "npc", "npcId": "campanera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "campanera", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }] },
+            { "id": "sujetar_campana", "requiresReach": true, "target": { "type": "feature", "featureId": "campana_mayor" }, "stat": "FUE", "skill": "atletismo", "dc": 12,
+              "reason": "Frenar la campana mayor antes de que el viento la haga repicar sola", "help": "Tiro de la otra cuerda para frenarla del otro lado",
+              "success": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }],
+              "failure": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "toques_de_campana", "subject": "Recordar qué anuncia cada toque de campana", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "En las catedrales, tres toques largos llaman a la guardia del cabildo y un repique corto avisa que una puerta quedó abierta de noche." }]
+        },
+        {
+          "id": "sacristia", "name": "Sacristía del Inquisidor", "regionId": "albarrada", "x": 1, "y": 0,
+          "question": "¿Qué le oculta el registro de la sacristía al inquisidor y quién pidió la llave de abajo?",
+          "sensoryFrame": "La Sacristía es fría y ordenada, con olor a incienso viejo. Un inquisidor de sotana negra escribe de pie frente a un atril; sobre una mesa descansa abierto el libro de visitas, en un rincón hay un arcón con sello de lacre y, al fondo, una reja de hierro cierra una escalera que baja.",
+          "npcIds": ["inquisidor"],
+          "features": [
+            { "id": "libro_visitas", "name": "Libro de Visitas", "zone": "cerca", "approach": "acercarse a la mesa del libro abierto", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_visitas", "from": "cerrado", "to": "leido", "action": "Buscar en el libro de visitas lo anotado anoche", "observation": true,
+                "finding": "La última entrada del libro de visitas pide la llave de la reja de abajo «por asunto del gremio», con una rúbrica de tinta dorada." }] },
+            { "id": "arcon_lacre", "name": "Arcón con Sello de Lacre", "zone": "cerca", "approach": "agacharse junto al arcón del rincón", "initialState": "sellado", "states": ["sellado"] },
+            { "id": "reja_escalera", "name": "Reja de la Escalera", "zone": "lejos", "approach": "cruzar la sacristía hasta la reja del fondo", "initialState": "cerrada", "states": ["cerrada"] }
+          ],
+          "clocks": [{ "id": "paciencia_inquisidor", "name": "Paciencia del Inquisidor", "segments": 3, "signal": "El inquisidor deja la pluma, junta las manos y pregunta con mucha calma qué hace el grupo en su sacristía.", "onFillComplicationId": "interrogatorio" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "incienso", "kind": "cue", "cue": "Un monaguillo entra con el incensario humeando, hace una reverencia y se va sin decir palabra." },
+            { "id": "pluma_quieta", "kind": "advance_clock", "clockId": "paciencia_inquisidor", "cue": "El inquisidor sigue con la mirada a quien toca algo de su mesa." }
+          ],
+          "checks": [
+            { "id": "cotejar_firma", "observation": true, "target": { "type": "clue", "clueId": "firma_dorada" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Comparar la rúbrica dorada del libro con otras firmas de la sacristía", "help": "Le distraigo al inquisidor preguntándole por el sermón del alba",
+              "success": [{ "type": "clue", "clueId": "firma_dorada", "method": "inspect", "sourceId": "libro_visitas" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_inquisidor", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_inquisidor", "amount": 2 }] },
+            { "id": "convencer_inquisidor", "target": { "type": "npc", "npcId": "inquisidor" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer al inquisidor de que el robo es asunto de ladrones y no de herejes", "help": "Me quedo serio a su lado y asiento a cada palabra",
+              "success": [{ "type": "npc", "npcId": "inquisidor", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "inquisidor", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_inquisidor", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "llaves_del_cabildo", "subject": "Recordar quién guarda las llaves de una catedral", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "En las catedrales del cabildo, las puertas de abajo las guarda el inquisidor, y quien pide una llave tiene que firmar el libro de visitas con su propia mano." }]
+        },
+        {
+          "id": "cisterna_vieja", "name": "Cisterna Vieja", "regionId": "albarrada", "x": 1, "y": 1,
+          "question": "¿Cómo recuperan el vitral en la cisterna antes de que se lo lleven?",
+          "sensoryFrame": "La Cisterna Vieja es una bóveda baja de ladrillo, con agua negra hasta los tobillos y columnas que se pierden en la oscuridad. A la luz de un farol, un oficial vidriero de delantal de cuero cava junto a una columna, y un forastero elegante de guantes claros lo mira con un pañuelo en la nariz. Contra la pared descansa un cajón largo atado con cuerdas, y del fondo llega el murmullo de un canal de desagüe.",
+          "npcIds": ["oficial", "coleccionista"],
+          "features": [
+            { "id": "cajon_vitral", "name": "Cajón Largo Atado", "zone": "cerca", "approach": "chapotear hasta el cajón apoyado contra la pared", "initialState": "atado", "states": ["atado", "abierto"],
+              "transitions": [{ "id": "abrir_cajon_vitral", "from": "atado", "to": "abierto", "action": "Cortar las cuerdas y levantar la tapa del cajón largo", "observation": true,
+                "finding": "Dentro del cajón, envuelto en arpillera y paja, está el Vitral del Ciervo entero: no le falta ni un vidrio." }] },
+            { "id": "pozo_columna", "name": "Pozo junto a la Columna", "zone": "lejos", "approach": "cruzar el agua hasta la columna donde cavan", "initialState": "a_medio_cavar", "states": ["a_medio_cavar"] },
+            { "id": "canal_desague", "name": "Canal de Desagüe", "zone": "lejos", "approach": "avanzar pegado a la pared hasta la boca del canal", "passageTo": "roseton_restituido", "initialState": "sin_cruzar", "states": ["sin_cruzar", "cruzado"],
+              "transitions": [{ "id": "cruzar_canal", "from": "sin_cruzar", "to": "cruzado", "action": "Arrastrar el cajón por el canal de desagüe sin que los de la columna lo noten" }] }
+          ],
+          "clocks": [{ "id": "agua_sube", "name": "El Agua Sube", "segments": 3, "signal": "El agua negra ya llega a las rodillas y el cajón largo empieza a flotar contra la pared.", "onFillComplicationId": "compuerta_abierta" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "gotera", "kind": "cue", "cue": "Una gota gruesa cae del techo, apaga el farol del rincón y el eco tarda en irse." },
+            { "id": "compuerta_cruje", "kind": "advance_clock", "clockId": "agua_sube", "cue": "Una compuerta vieja cruje en la oscuridad y el agua empieza a correr más rápido." }
+          ],
+          "checks": [
+            { "id": "escurrirse_por_el_canal", "requiresReach": true, "target": { "type": "feature", "featureId": "canal_desague" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Llevarse el cajón por el canal de desagüe sin que el oficial ni el forastero lo vean", "help": "Hago ruido del otro lado de la bóveda para que miren para allá",
+              "success": [{ "type": "feature", "featureId": "canal_desague", "transitionId": "cruzar_canal" }],
+              "failure": [{ "type": "clock", "clockId": "agua_sube", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "agua_sube", "amount": 2 }] },
+            { "id": "hacer_razonar_oficial", "target": { "type": "npc", "npcId": "oficial" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Hacerle ver al oficial que el forastero lo va a dejar solo con la culpa", "help": "Le muestro el recibo de la posada del puerto",
+              "success": [{ "type": "npc", "npcId": "oficial", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "agua_sube", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "agua_sube", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "cisternas_de_catedral", "subject": "Recordar cómo funcionan las cisternas viejas", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Las cisternas viejas bajo las catedrales juntaban el agua de los techos y la largaban al río por un canal de desagüe lo bastante ancho para pasar agachado." }]
+        },
+        {
+          "id": "roseton_restituido", "name": "El Ventanal Restituido", "regionId": "albarrada", "x": 0, "y": -1, "terminal": true,
+          "question": "¿Qué le cuentan a la catedral cuando el vitral vuelve a su marco al alba?",
+          "sensoryFrame": "El Ventanal Restituido brilla con la primera luz del día: el Vitral del Ciervo vuelve a su marco y tiñe la nave de verde y ámbar. Las campanas tocan a consagración, los vidrieros miran desde los andamios y el inquisidor, al pie del altar, espera que alguien le explique la noche."
+          , "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_al_taller", "from": "nave_andamios", "to": "taller_gremio", "method": "travel", "requires": [] },
+        { "id": "seguir_la_cera", "from": "nave_andamios", "to": "taller_gremio", "method": "investigation", "clueId": "plomo_cortado", "requires": [] },
+        { "id": "volver_a_la_nave", "from": "taller_gremio", "to": "nave_andamios", "method": "travel", "requires": [] },
+        { "id": "subir_al_campanario", "from": "nave_andamios", "to": "campanario", "method": "travel", "requires": [],
+          "crossing": "Suben los ciento doce escalones de la escalera de caracol, con el viento silbando cada vez más fuerte." },
+        { "id": "bajar_del_campanario", "from": "campanario", "to": "nave_andamios", "method": "travel", "requires": [] },
+        { "id": "ir_a_la_sacristia", "from": "nave_andamios", "to": "sacristia", "method": "travel", "requires": [] },
+        { "id": "salir_de_la_sacristia", "from": "sacristia", "to": "nave_andamios", "method": "travel", "requires": [] },
+        { "id": "bajar_por_la_reja", "from": "sacristia", "to": "cisterna_vieja", "method": "travel", "requires": [],
+          "crossing": "Pasan la reja del fondo de la sacristía y bajan por una escalera de piedra húmeda que termina en el agua." },
+        { "id": "seguir_el_bulto", "from": "campanario", "to": "cisterna_vieja", "method": "investigation", "clueId": "bulto_al_alba", "requires": [],
+          "crossing": "Bajan de la torre, rodean el ábside por afuera y entran a la cisterna por la puertita del desagüe que vio la campanera." },
+        { "id": "seguir_el_mapa", "from": "taller_gremio", "to": "cisterna_vieja", "method": "investigation", "clueId": "mapa_en_el_vitral", "requires": [] },
+        { "id": "subir_de_la_cisterna", "from": "cisterna_vieja", "to": "nave_andamios", "method": "travel", "requires": [] },
+        { "id": "vencer_oficial", "from": "cisterna_vieja", "to": "roseton_restituido", "method": "combat", "npcId": "oficial", "requires": [] },
+        { "id": "trato_coleccionista", "from": "cisterna_vieja", "to": "roseton_restituido", "method": "social", "npcId": "coleccionista", "offerId": "vitral_por_el_arcon", "requires": [] },
+        { "id": "por_el_canal", "from": "cisterna_vieja", "to": "roseton_restituido", "method": "stealth", "featureId": "canal_desague", "requires": [],
+          "crossing": "Arrastran el cajón por el canal de desagüe hasta el río, lo suben por la barranca del ábside y llegan a la nave cuando el cielo empieza a clarear." }
+      ]
+    }],
+    "npcs": [
+      { "id": "maestra_vidriera", "name": "Ximena Brasero", "archetype": "Maestra vidriera a cargo de la restauración, de vista fina", "want": "Devolver el vitral a su marco antes de la consagración del alba.", "fear": "Que el gremio y su taller carguen con el robo.",
+        "boundary": "No acusa a un vidriero sin una prueba que pueda mirar a contraluz.", "voice": "Precisa y seca; habla en términos de oficio y dice «a ver, a contraluz» antes de opinar.",
+        "answers": [
+          { "id": "sobre_vitral", "topic": "El vitral robado o qué pasó", "line": "El Vitral del Ciervo, el del ventanal norte. Doscientos años en su marco, y anoche, en una sola noche, desapareció." },
+          { "id": "sobre_consagracion", "topic": "La consagración o cuánto tiempo queda", "line": "Al alba el obispo consagra la nave. Si ese ventanal sigue vacío, al gremio no le confían ni una ventana de cocina." },
+          { "id": "sobre_vidrieros", "topic": "Los vidrieros del taller", "line": "Somos doce en el taller. A cada uno lo conozco por la mano: cada vidriero corta el plomo a su manera." },
+          { "id": "promesa_diamante", "topic": "Su diamante de cortar vidrio", "line": "Te prometo mi diamante de cortar vidrio si me traen el vitral entero antes del alba." }
+        ],
+        "offers": [ { "id": "carta_de_la_maestra", "terms": "Les firmo una carta para el inquisidor diciendo que trabajan para el taller si me traen pruebas de quién se llevó el vitral.", "cost": "Traerle a la maestra una prueba de quién cortó los plomos." } ] },
+      { "id": "aprendiz", "name": "Ciro", "archetype": "Aprendiz del taller, flaco y curioso", "want": "Que no lo echen del taller por haber cerrado mal la nave.", "fear": "Que el inquisidor lo interrogue a solas.",
+        "boundary": "No sube a los andamios de noche.", "voice": "Atropellado y respetuoso; termina cada frase con «se lo juro».",
+        "answers": [
+          { "id": "sobre_anoche", "topic": "Lo que pasó anoche en la nave", "line": "Me tocó barrer y cerrar. A la hora de vísperas el vitral estaba en su lugar, se lo juro." },
+          { "id": "sobre_cera_verde", "topic": "La cera verde", "line": "La cera verde es del taller, para marcar los vidrios antes del corte. En la nave no tendría que haber ni una gota, se lo juro." },
+          { "id": "sobre_oficial", "topic": "Los oficiales del taller o quién se fue temprano", "line": "Casiano, el oficial más viejo, se fue temprano anoche. Dijo que le dolía una muela, pero se llevó la cuchilla de plomo." }
+        ],
+        "offers": [] },
+      { "id": "decano", "name": "Abundio Requena", "archetype": "Decano del gremio de vidrieros, de cadena dorada al cuello", "want": "Que el nombre del gremio salga limpio de esta noche.", "fear": "Que se sepa cuánto debe el gremio.",
+        "boundary": "No abre los cartones del gremio delante de alguien de la sacristía.", "voice": "Solemne y ampuloso; habla del gremio en plural y hace sonar las llaves.",
+        "answers": [
+          { "id": "sobre_gremio", "topic": "El gremio o su historia", "line": "Nuestro gremio restaura esta catedral desde hace dos siglos. Nuestro nombre está en cada ventanal." },
+          { "id": "sobre_cartones", "topic": "Los cartones o los rollos del estante", "line": "Son los dibujos originales de cada vitral, a tamaño real. Los guardamos enrollados como reliquias." },
+          { "id": "sobre_el_robo", "topic": "El robo del vitral", "line": "Una desgracia. Habrá sido algún forastero de esos que compran antigüedades. El gremio no tiene nada que ver." }
+        ],
+        "offers": [ { "id": "silencio_del_gremio", "terms": "Les pago doce monedas si el nombre del gremio no aparece en lo que le cuenten al inquisidor.", "cost": "Callarle al inquisidor todo lo que sepan del gremio." } ] },
+      { "id": "campanera", "name": "Olvido Barrancos", "archetype": "Campanera de la catedral, que vive en lo alto de la torre", "want": "Que la dejen tocar la consagración en paz.", "fear": "Que la bajen de la torre por chismosa.",
+        "boundary": "No toca las campanas fuera de hora sin una razón de vida o muerte.", "voice": "Burlona y lenta; habla mirando por las troneras y llama «palomitas» a todos.",
+        "answers": [
+          { "id": "sobre_la_torre", "topic": "La torre o lo que se ve desde arriba", "line": "Desde acá veo los techos, el ábside y hasta el río, palomitas. En esta plaza no se mueve nada sin que yo lo vea." },
+          { "id": "sobre_el_inquisidor", "topic": "El inquisidor", "line": "Sube cada mañana a preguntarme quién entró y quién salió. Yo le digo lo justo, ni una campanada más." },
+          { "id": "sobre_catalejo", "topic": "El catalejo o mirar de lejos", "line": "El catalejo era de mi padre, campanero como yo. Si les sirve para mirar abajo, se los presto, pero me lo devuelven." }
+        ],
+        "offers": [] },
+      { "id": "inquisidor", "name": "Severo Lastra", "archetype": "Inquisidor del cabildo, severo y de sotana negra", "want": "Encontrar al culpable antes de que el obispo pregunte.", "fear": "Que el escándalo manche la consagración.",
+        "boundary": "No entrega una llave sin que quede firmado en el libro.", "voice": "Lento y cortante; habla en voz baja y cita el reglamento del cabildo.",
+        "answers": [
+          { "id": "sobre_sacrilegio", "topic": "El robo o qué piensa hacer", "line": "Robar un vitral de una catedral no es un robo: es un sacrilegio. Y los sacrilegios los juzgo yo." },
+          { "id": "sobre_reja", "topic": "La reja o lo que hay abajo", "line": "Detrás de esa reja baja una escalera a la cisterna vieja. La hice sellar hace diez años; solo yo tengo la llave." },
+          { "id": "sobre_vidrieros_inquisidor", "topic": "Los vidrieros del gremio", "line": "Los vidrieros guardan secretos de oficio. Mientras no sean secretos contra la fe, no me meto." }
+        ],
+        "offers": [ { "id": "llave_por_lo_hallado", "terms": "Les presto la llave de la reja si lo que encuentren abajo me lo traen a mí antes que al gremio.", "cost": "Entregarle al inquisidor lo que encuentren en la cisterna." } ] },
+      { "id": "oficial", "name": "Casiano Merlo", "archetype": "Oficial vidriero de delantal de cuero, nervioso", "want": "Encontrar el arcón del gremio y pagar las deudas del taller.", "fear": "Que lo entreguen al inquisidor.",
+        "boundary": "No rompe un vidrio del vitral, pase lo que pase.", "voice": "Rápido y a la defensiva; se limpia las manos en el delantal antes de hablar.",
+        "answers": [
+          { "id": "sobre_el_vitral_entero", "topic": "El vitral o en qué estado está", "line": "No lo rompí, ¿eh? Lo saqué entero, plomo por plomo. Nadie trata un vitral como yo." },
+          { "id": "sobre_deuda", "topic": "Las deudas del gremio", "line": "El gremio debe más de lo que tiene. Si no aparece la plata del arcón, nos cierran el taller a todos." },
+          { "id": "sobre_el_forastero", "topic": "El forastero de guantes", "line": "Ese señor paga bien y no pregunta. Él quería el vitral; yo quería lo que el vitral marca." }
+        ],
+        "offers": [ { "id": "confesar_a_la_maestra", "terms": "Les ayudo a subir el vitral a la nave si me dejan confesárselo yo a la maestra, de frente.", "cost": "Dejar que el oficial hable primero con la maestra, antes que con el inquisidor." } ],
+        "loot": [ { "kind": "coins", "amount": 5 }, { "kind": "item", "id": "cuchilla_plomo", "name": "Cuchilla de plomo con cera verde", "quantity": 1 } ] },
+      { "id": "coleccionista", "name": "Leandro Olaguer", "archetype": "Forastero elegante de guantes de cabritilla", "want": "Llevarse el vitral, o algo mejor, sin ensuciarse los guantes.", "fear": "Que el inquisidor sepa su nombre.",
+        "boundary": "Nunca pelea si tiene una salida a mano.", "voice": "Educado y aburrido; arrastra las vocales y trata a todos de «estimados».",
+        "answers": [
+          { "id": "sobre_coleccion", "topic": "Quién es o qué colecciona", "line": "Colecciono belleza antigua, estimados. Que este vitral termine en una iglesia húmeda o en mi galería es cuestión de quién paga mejor." },
+          { "id": "sobre_el_mapa", "topic": "El mapa o lo que buscan", "line": "Pagué por un vitral y por un mapa. El vitral ya lo tengo; el mapa, por lo visto, lo entiende solo un vidriero." },
+          { "id": "sobre_la_salida", "topic": "Cómo piensa salir", "line": "Siempre sé por dónde me voy, estimados. Es la primera regla de un coleccionista." }
+        ],
+        "offers": [ { "id": "vitral_por_el_arcon", "terms": "Les dejo el vitral entero si me dejan salir por el canal con el arcón del gremio.", "cost": "Dejar que el forastero se lleve el arcón del gremio." } ],
+        "loot": [ { "kind": "coins", "amount": 18 }, { "kind": "item", "id": "guantes_cabritilla", "name": "Guantes de cabritilla", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "plomo_cortado", "fact": "El vitral no se cayó ni lo arrancaron: alguien del oficio cortó los plomos al ras con una cuchilla de vidriero, y dejó cera verde del taller en el alféizar.",
+        "discoveries": [
+          { "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "method": "inspect", "featureId": "marco_vacio", "stakes": "Mientras revisan el marco, la misa del alba se acerca." },
+          { "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "method": "ask", "npcId": "maestra_vidriera", "stakes": "La maestra no quiere acusar a nadie de su taller sin pruebas.",
+            "answer": "—A ver, a contraluz: estos cortes son limpios, al ras. Esto no lo hizo un ladrón de iglesias, lo hizo alguien del oficio, y esa cera verde es de nuestro taller." }
+        ] },
+      { "id": "mapa_en_el_vitral", "fact": "Las líneas de plomo del Vitral del Ciervo, leídas sobre su cartón, son un plano de los pasillos de la cisterna vieja bajo el ábside, con una cruz donde está escondido algo.",
+        "discoveries": [
+          { "topologyId": "vitral_del_ciervo", "sceneId": "taller_gremio", "method": "inspect", "featureId": "cartones_vitral", "stakes": "El decano vigila quién toca los cartones del gremio." },
+          { "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "method": "ask", "npcId": "maestra_vidriera", "stakes": "La maestra solo lo dice si confía en el grupo.",
+            "answer": "—Mi maestro decía que el Ciervo no se miraba, se leía: las astas son los pasillos de la cisterna vieja, bajo el ábside. Nunca supe qué marcaba la pata." }
+        ] },
+      { "id": "arcon_del_gremio", "fact": "La cruz roja del cartón marca el arcón fundacional del gremio, escondido en la cisterna vieja con el sello y la plata del gremio.",
+        "discoveries": [{ "topologyId": "vitral_del_ciervo", "sceneId": "taller_gremio", "method": "ask", "npcId": "decano",
+          "answer": "—Ya que lo desplegaron... esa cruz roja es el arcón fundacional del gremio, escondido en la cisterna vieja. Ahí están nuestro sello y nuestra plata.",
+          "gate": { "featureId": "cartones_vitral", "state": "desplegados", "refusal": "—Los cartones del gremio no se recitan de memoria. Si tanto les interesa, despliéguenlo ustedes y miren." } }] },
+      { "id": "bulto_al_alba", "fact": "Antes del alba, la campanera vio a un vidriero de delantal de cuero y a un forastero de capa clara bajar un cajón largo por la puertita del desagüe, detrás del ábside.",
+        "discoveries": [{ "topologyId": "vitral_del_ciervo", "sceneId": "campanario", "method": "ask", "npcId": "campanera",
+          "answer": "—Ahora que entra aire, miren para abajo: por esa puertita del desagüe, detrás del ábside, bajaron antes del alba un cajón largo. Uno de delantal de cuero y otro de capa clara.",
+          "gate": { "featureId": "ventanuco", "state": "abierto", "refusal": "—Con el ventanuco trabado no les puedo mostrar nada, palomitas. Ábranlo y les cuento lo que vi antes del alba." } }] },
+      { "id": "firma_dorada", "fact": "La rúbrica dorada del libro de visitas es la del decano del gremio: él pidió anoche la llave de la reja de la cisterna.",
+        "discoveries": [
+          { "topologyId": "vitral_del_ciervo", "sceneId": "sacristia", "method": "inspect", "featureId": "libro_visitas", "stakes": "El inquisidor no deja que cualquiera hojee su libro." },
+          { "topologyId": "vitral_del_ciervo", "sceneId": "sacristia", "method": "ask", "npcId": "inquisidor", "stakes": "El inquisidor solo comparte lo que dice su libro con quien le cae en gracia.",
+            "answer": "—La tinta dorada la usa una sola mano en esta ciudad: la del decano del gremio. Él me pidió anoche la llave de abajo, y yo se la di." }
+        ] },
+      { "id": "diamante_vidriero", "fact": "El diamante de la maestra es una punta de diamante engastada en un mango de boj gastado, la herramienta de su propio maestro.", "prop": { "name": "Diamante de cortar vidrio", "holderNpcId": "maestra_vidriera", "releases": [{ "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios" }] },
+        "discoveries": [{ "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "method": "ask", "npcId": "maestra_vidriera" }] },
+      { "id": "catalejo_campanera", "fact": "El catalejo de la campanera es de latón abollado, con tres tramos que se estiran y una lente que todavía enfoca bien.", "prop": { "name": "Catalejo de latón", "holderNpcId": "campanera", "releases": [{ "topologyId": "vitral_del_ciervo", "sceneId": "campanario" }] },
+        "discoveries": [{ "topologyId": "vitral_del_ciervo", "sceneId": "campanario", "method": "ask", "npcId": "campanera" }] },
+      { "id": "llave_reja", "fact": "La llave de la reja de la cisterna es de hierro negro, larga como una mano, con el escudo del cabildo en el ojo.", "prop": { "name": "Llave de la reja", "holderNpcId": "inquisidor", "releases": [{ "topologyId": "vitral_del_ciervo", "sceneId": "sacristia" }] },
+        "discoveries": [{ "topologyId": "vitral_del_ciervo", "sceneId": "sacristia", "method": "ask", "npcId": "inquisidor" }] }
+    ],
+    "objectives": [ { "id": "devolver_el_vitral", "topologyId": "vitral_del_ciervo", "goal": "Devolver el Vitral del Ciervo a su ventanal antes de la consagración del alba.", "routeIds": ["vencer_oficial", "trato_coleccionista", "por_el_canal"] } ],
+    "complications": [
+      { "id": "llega_el_obispo", "topologyId": "vitral_del_ciervo", "sceneId": "nave_andamios", "cue": "Se abren las puertas grandes: el obispo llega antes de hora con su séquito y pregunta, muy despacio, qué es ese hueco en el ventanal norte." },
+      { "id": "gremio_cierra_filas", "topologyId": "vitral_del_ciervo", "sceneId": "taller_gremio", "cue": "Cinco vidrieros se plantan delante del estante de los cartones y el decano anuncia que el taller cierra hasta nuevo aviso." },
+      { "id": "repique_suelto", "topologyId": "vitral_del_ciervo", "sceneId": "campanario", "cue": "La campana mayor repica sola con el viento y abajo, en la plaza, la guardia del cabildo empieza a correr hacia la torre." },
+      { "id": "interrogatorio", "topologyId": "vitral_del_ciervo", "sceneId": "sacristia", "cue": "El inquisidor cierra la puerta de la sacristía con llave y anuncia que nadie sale hasta que le expliquen qué buscan." },
+      { "id": "compuerta_abierta", "topologyId": "vitral_del_ciervo", "sceneId": "cisterna_vieja", "cue": "Una compuerta cede del todo: el agua entra de golpe, el cajón largo se suelta y empieza a flotar hacia el canal." }
+    ],
+    "twists": [ { "id": "encargo_del_decano", "topologyId": "vitral_del_ciervo", "clueId": "firma_dorada", "description": "El robo no fue cosa de un forastero: el decano pidió la llave de la cisterna y mandó a su oficial a sacar el vitral para encontrar el arcón y tapar las deudas del gremio." } ],
+    "bosses": [
+      { "id": "oficial_acorralado", "npcId": "oficial", "motive": "Que nadie le saque el arcón ni lo entregue al inquisidor.",
+        "stats": { "rank": "D", "hp": 16, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 40, "agi": 2, "traits": ["Pelea con la pala de cavar y nunca cerca del cajón del vitral."] },
+        "tactics": [
+          { "cue": "El oficial revolea la pala y levanta una cortina de agua negra.", "tactic": "Moja y ciega al héroe más cercano y lo empuja contra una columna.", "effect": { "kind": "push" } },
+          { "cue": "El oficial patea la vieja compuerta de madera.", "tactic": "Hace subir el agua para cortarle el paso al grupo.", "effect": { "kind": "advance_clock", "clockId": "agua_sube" } }
+        ] },
+      { "id": "coleccionista_esquivo", "npcId": "coleccionista", "motive": "Salir de la cisterna con algo de valor y sin que nadie sepa su nombre.",
+        "stats": { "rank": "D", "hp": 14, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 40, "agi": 3, "traits": ["Pelea con un bastón de puño de plata y siempre de espaldas a la salida."] },
+        "tactics": [
+          { "cue": "El forastero tira el farol al agua y la bóveda queda en penumbra.", "tactic": "Asusta al grupo en la oscuridad y retrocede hacia el canal.", "effect": { "kind": "frighten" } },
+          { "cue": "El forastero engancha con el bastón la cuerda del cajón largo.", "tactic": "Arrastra el cajón hacia el canal para llevárselo.", "effect": { "kind": "advance_clock", "clockId": "agua_sube" } }
+        ] }
+    ],
+    "palettes": [ { "id": "vidrio_y_cal", "regionId": "albarrada", "details": ["Manchas de luz verde y ámbar que se mueven por el piso cuando pasa una nube.", "Olor a cal fresca, plomo tibio y cera de vela.", "Esquirlas de vidrio de colores que crujen bajo las botas.", "El eco de las campanas que rebota entre los andamios."] } ]
+  }
+}
