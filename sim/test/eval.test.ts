@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -53,13 +55,25 @@ test("failed usage and aborted requests retain a reservation and expose the fail
 });
 
 test("a self-hosted model gets its output limit in the field Ollama reads", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
-    choices: [{ message: { content: "Se oye un crujido." } }], usage: { prompt_tokens: 100, completion_tokens: 10 },
-  }));
-  await openaiCompatible("http://127.0.0.1:11434/v1/", "gpt-oss:20b", "medium").generate("system", [], []);
-  const [url, init] = fetch.mock.calls[0]!.arguments as [string, RequestInit];
-  assert.equal(url, "http://127.0.0.1:11434/v1/chat/completions");
-  const body = JSON.parse(String(init.body));
+  let url: string | undefined;
+  let body: Record<string, unknown> = {};
+  const server = createServer((request, response) => {
+    url = request.url;
+    let text = "";
+    request.on("data", (chunk) => { text += chunk; });
+    request.on("end", () => {
+      body = JSON.parse(text);
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({
+        choices: [{ message: { content: "Se oye un crujido." } }], usage: { prompt_tokens: 100, completion_tokens: 10 },
+      }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  await openaiCompatible(`http://127.0.0.1:${port}/v1/`, "gpt-oss:20b", "medium").generate("system", [], []);
+  assert.equal(url, "/v1/chat/completions");
   assert.equal(body.max_tokens, 4096);
   assert.equal(body.max_completion_tokens, undefined);
 });
@@ -259,6 +273,12 @@ test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
   }
   assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "invalid"), "--runtime", "3"],
     { stdio: "pipe" }), /Usage: pnpm sim:eval/);
+  const quality = ["--quality", "--live", "--long-horizon", "--timeout-ms", "3600000"];
+  assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "hosted"), ...quality], { stdio: "pipe" }),
+    /Usage: pnpm sim:eval --quality/);
+  assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "local"), ...quality, "--local-brain", "qwen3"],
+    { stdio: "pipe", env: { ...process.env, OPENAI_API_KEY: "" } }), (error: { stderr: Buffer }) =>
+    !/Usage:/.test(String(error.stderr)));
   const missingKit = join(dir, "missing.private.json");
   assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "offline"), "--kit", missingKit],
     { stdio: "pipe" }), /--kit requires --live and runtime 2/);

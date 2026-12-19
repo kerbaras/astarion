@@ -1,3 +1,4 @@
+import { Agent, fetch as undiciFetch } from "undici";
 import { ProviderRejection, withActionIntentCheck } from "./model.js";
 import type { DmModel, ToolCall } from "./model.js";
 import { observeGeneration } from "./observability.js";
@@ -8,16 +9,22 @@ export type RequestInterceptor = <T>(
 
 export { ProviderRejection };
 
+// A local model can read a long prompt for minutes before sending headers, past fetch's 300 s headers timeout;
+// its requests are bounded by their own deadline instead.
+const patient = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+
 async function request(
   url: string, headers: Record<string, string>, body: object, provider: string, intercept?: RequestInterceptor, timeoutMs = 45_000,
+  local = false,
 ) {
   const encoded = JSON.stringify(body);
   const send = async (signal?: AbortSignal) => {
     const timeout = AbortSignal.timeout(timeoutMs);
-    const response = await fetch(url, {
+    const init = {
       method: "POST", headers: { "content-type": "application/json", ...headers },
       body: encoded, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    };
+    const response = local ? await undiciFetch(url, { ...init, dispatcher: patient }) : await fetch(url, init);
     if (!response.ok) throw new ProviderRejection(`${provider}: HTTP ${response.status}`, `HTTP ${response.status}`);
     return response.json();
   };
@@ -192,7 +199,7 @@ export function openaiCompatible(
   baseUrl: string, model: string, reasoningEffort?: ReasoningEffort, intercept?: RequestInterceptor, timeoutMs?: number,
 ): DmModel {
   return chatCompletions("Local", `${baseUrl.replace(/\/+$/u, "")}/chat/completions`, "local", model, reasoningEffort,
-    undefined, intercept, undefined, timeoutMs, "max_tokens");
+    undefined, intercept, undefined, timeoutMs, true);
 }
 
 function chatCompletions(
@@ -205,11 +212,11 @@ function chatCompletions(
   intercept?: RequestInterceptor,
   serviceTier?: ServiceTier,
   timeoutMs?: number,
-  // Ollama and llama.cpp ignore `max_completion_tokens`.
-  outputLimit: "max_completion_tokens" | "max_tokens" = "max_completion_tokens",
+  local = false,
 ): DmModel {
   const parameters = {
-    [outputLimit]: reasoningEffort ? 4096 : 800,
+    // Ollama and llama.cpp ignore `max_completion_tokens`.
+    [local ? "max_tokens" : "max_completion_tokens"]: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
     ...(serviceTier && { service_tier: serviceTier }),
   };
@@ -225,7 +232,7 @@ function chatCompletions(
           return { role: "tool", tool_call_id: message.call.id, content: JSON.stringify(message.result) };
         })],
         ...(tools.length && { tools: tools.map((tool) => ({ type: "function", function: tool })) }),
-      }, provider, intercept, timeoutMs);
+      }, provider, intercept, timeoutMs, local);
       const reply: OpenAiMessage | undefined = data.choices?.[0]?.message;
       if (!reply || reply.refusal) {
         throw new ProviderRejection(`${provider} no devolvió contenido`, reply?.refusal ? "refusal" : "empty response");
