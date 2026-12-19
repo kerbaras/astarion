@@ -1,4 +1,4 @@
-import { withActionIntentCheck } from "./model.js";
+import { ProviderRejection, withActionIntentCheck } from "./model.js";
 import type { DmModel, ToolCall } from "./model.js";
 import { observeGeneration } from "./observability.js";
 
@@ -6,11 +6,7 @@ export type RequestInterceptor = <T>(
   body: string, send: (signal?: AbortSignal) => Promise<T>,
 ) => Promise<T>;
 
-export class ProviderRejection extends Error {
-  constructor(message: string, readonly reason: `HTTP ${number}` | "refusal" | "empty response") {
-    super(message);
-  }
-}
+export { ProviderRejection };
 
 async function request(
   url: string, headers: Record<string, string>, body: object, provider: string, intercept?: RequestInterceptor, timeoutMs = 45_000,

@@ -1,5 +1,5 @@
-import { createDefaultContextSystem, createGameMasterContextSystem, createGmStorytellerContextSystem, createLongQdrantGameMasterContextSystem, withCartographer, withRulekeeper } from "@astarion/dm-agent/context";
-import type { DmContextSystemFactory } from "@astarion/dm-agent/context";
+import { createDefaultContextSystem, createGameMasterContextSystem, createGmStorytellerContextSystem, createLongQdrantGameMasterContextSystem, withCartographer, withRulekeeper } from "@astarion/brain/context";
+import type { DmContextSystemFactory } from "@astarion/brain/context";
 
 const arms = new Map<string, DmContextSystemFactory>([
   ["main", createDefaultContextSystem],

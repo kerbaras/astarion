@@ -26,7 +26,7 @@ Kit tables seat model-played personas (`gpt-6.1-terra` medium); `--cap-usd` caps
 
 ## Derive and validate plans
 
-For each turn with player lines, write the `submit_turn_plan` arguments (`turnPlanDraftSchema` in `packages/dm-agent/src/turn-plan.ts`) the Brain should have produced, naming heroes by seat id (`kael`, `sora`, ...) and NPCs, features, routes and checks by kit id:
+For each turn with player lines, write the `submit_turn_plan` arguments (`turnPlanDraftSchema` in `packages/brain/src/turn-plan.ts`) the Brain should have produced, naming heroes by seat id (`kael`, `sora`, ...) and NPCs, features, routes and checks by kit id:
 
 ```jsonl
 {"turn":1,"plan":{"intents":[{"id":"k1","actor":"kael","kind":"talk","npcId":"ines","span":"Le pregunto a Inés cuál es la señal del relevo."}]}}

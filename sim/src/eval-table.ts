@@ -1,13 +1,13 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
-import type { DmContextSystemOption } from "@astarion/dm-agent/context";
-import type { DmModel } from "@astarion/dm-agent";
+import { MultiplayerGame } from "@astarion/brain/multiplayer";
+import type { DmContextSystemOption } from "@astarion/brain/context";
+import type { DmModel } from "@astarion/brain";
 import type { CanonEvent } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { EvalStop } from "@astarion/dm-agent/request-budget";
-import type { EvalBudget, StopKind } from "@astarion/dm-agent/request-budget";
+import { EvalStop } from "@astarion/brain/request-budget";
+import type { EvalBudget, StopKind } from "@astarion/brain/request-budget";
 import { startEvalHost } from "./eval-host.js";
 import { players } from "./session.js";
 import { verifyCanon, verifyReplay } from "./verification.js";

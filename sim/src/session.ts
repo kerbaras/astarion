@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { d20Canon, DmAgent } from "@astarion/dm-agent";
-import type { DmModel, Reply } from "@astarion/dm-agent";
+import { d20Canon, DmAgent } from "@astarion/brain";
+import type { DmModel, Reply } from "@astarion/brain";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { d20Ruleset, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal } from "@astarion/engine/rulesets/d20";

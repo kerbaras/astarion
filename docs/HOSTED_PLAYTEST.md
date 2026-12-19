@@ -28,5 +28,5 @@ The spend cap uses estimated OpenAI token prices for the requested service tier 
 From the repository root, run the offline, original-content replay. It prints each of the eleven debts with its held beat and the later beat that published its answer.
 
 ```sh
-pnpm build && node --test --test-name-pattern='sanitized T29/T31/T44' packages/dm-agent/dist/test/turn-plan.test.js
+pnpm build && node --test --test-name-pattern='sanitized T29/T31/T44' packages/brain/dist/test/turn-plan.test.js
 ```

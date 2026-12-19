@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { DmModel } from "@astarion/dm-agent";
+import type { DmModel } from "@astarion/brain";
 import { externalBrain } from "../src/external-brain.js";
 
 const planTool = { name: "submit_turn_plan", description: "plan", parameters: { type: "object" } };

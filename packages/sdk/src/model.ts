@@ -1,5 +1,12 @@
 import type { DmTracer } from "./observability.js";
 
+/** A provider answered without a usable reply; `reason` is safe to log. */
+export class ProviderRejection extends Error {
+  constructor(message: string, readonly reason: `HTTP ${number}` | "refusal" | "empty response") {
+    super(message);
+  }
+}
+
 export type Tool = { name: string; description: string; parameters: object };
 export type ToolCall = { id: string; name: string; args: unknown };
 export type Reply = {

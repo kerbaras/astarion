@@ -1,4 +1,4 @@
-import type { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
+import type { MultiplayerGame } from "@astarion/brain/multiplayer";
 import { tableSheet, tableSystemSheet } from "../protocol/engine-sheet";
 import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
 import { LISTENING_HEARTBEAT_MS } from "./source";

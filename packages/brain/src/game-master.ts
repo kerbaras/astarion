@@ -18,7 +18,7 @@ import { detectTool } from "./detect.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import type { GameMasterMemory } from "./gm-long-qdrant.js";
 import { investigateTool } from "./investigate.js";
-import { joinNarratorDirection } from "./narrator.js";
+import { joinNarratorDirection } from "@astarion/narrator/narrator";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_APPLY_ADDENDUM, RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools, rulesTextAddendum } from "./rulekeeper.js";
 import { mentionsTableTerm } from "./table-knowledge.js";
