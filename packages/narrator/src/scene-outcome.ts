@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { DmModel } from "@astarion/sdk/model";
 import { withModelRole } from "@astarion/sdk/observability";
-import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
-import type { SpokenSegment } from "./narration-audio.js";
+import { deliveryCues, splitSpokenSegments } from "./spoken-segments.js";
+import type { SpokenSegment } from "./spoken-segments.js";
 import { combatPlaceholder, groupSpeechInstructions, IN_FICTION_CORRECTION, proseJson, readGroupSpeech, retractsOnAir } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { mentionsTableTerm, tableTermPattern } from "./table-terms.js";

@@ -1,9 +1,12 @@
-import { transcriptionCost } from "./pricing.js";
-import { ProviderRejection } from "./providers.js";
-import type { EvalBudget } from "./request-budget.js";
+import { ProviderRejection } from "@astarion/sdk/model";
 
 /** Transcribes one held push-to-talk clip. Audio stays in memory and is never stored or logged. */
 export type Transcriber = (audio: Blob, names: readonly string[]) => Promise<string>;
+
+/** Charges each clip against a spend cap: reserves the estimate, then settles what the call reports it cost. */
+export type TranscriptionMeter = {
+  meter<T>(role: "transcription", model: string, reservedUsd: number, send: () => Promise<{ value: T; usd: number }>): Promise<T>;
+};
 
 export const transcriptionModel = "gpt-4o-transcribe";
 export const maxAudioBytes = 4 * 1024 * 1024;
@@ -55,6 +58,18 @@ function echoesPrompt(text: string, prompt: string) {
   return run === heard.length || (shared / heard.length >= 0.8 && run >= 5);
 }
 
+// USD per million audio input, text (prompt) input, and output tokens: OpenAI speech-to-text pricing.
+const transcriptionRates = new Map<string, readonly [number, number, number]>([
+  ["gpt-4o-transcribe", [6, 2.5, 10]],
+]);
+
+export function transcriptionCost(model: string, audioTokens: number, textTokens: number, outputTokens: number) {
+  const rates = transcriptionRates.get(model);
+  if (!rates) throw new Error(`No standard rate for ${model}`);
+  const [audioRate, textRate, outputRate] = rates;
+  return (audioTokens * audioRate + textTokens * textRate + outputTokens * outputRate) / 1_000_000;
+}
+
 type Usage = { input_tokens?: number; output_tokens?: number; input_token_details?: { audio_tokens?: number; text_tokens?: number } };
 
 /** What a transcription cost by its reported usage; the full reservation when OpenAI omits it. */
@@ -66,7 +81,7 @@ function usageCost(model: string, usage: Usage | undefined) {
 }
 
 /** OpenAI speech-to-text; with a host budget, each clip is charged against the same spend cap as the director. */
-export function openaiTranscriber(key: string, budget?: EvalBudget, model = transcriptionModel): Transcriber {
+export function openaiTranscriber(key: string, budget?: TranscriptionMeter, model = transcriptionModel): Transcriber {
   const transcribe = async (audio: Blob, names: readonly string[]) => {
     const extension = audioExtension(audio.type);
     if (!extension) throw new Error(`Unsupported audio type: ${audio.type}`);
