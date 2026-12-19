@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Decision moments from Critical Role Wiki transcripts of tables run by GMs other than Matt Mercer.
 
-Fetches every transcript page through the wiki's MediaWiki API (CC BY-SA), names each episode's GM as its most frequent
-speaker, and keeps GM setup -> player declarations -> GM ruling exchanges where a player acts and the GM resolves it.
+Fetches every transcript page through the wiki's MediaWiki API (CC BY-SA), names each episode's GM as the speaker who most often
+calls for rolls (ties go to the most frequent speaker), and keeps GM setup -> player declarations -> GM ruling exchanges where a
+player acts and the GM resolves it.
 Writes one moments-<cohort>.jsonl per GM cohort for plan writers.
 
   python3 datasets/brain-plans/gms/moments.py [--cache .cache/crwiki] [--out out/gm-moments] [--strict]
@@ -18,12 +19,14 @@ COHORTS = {"BRENNAN": "brennan", "AABRIA": "aabria", "SAM": "sam", "LIAM": "liam
 NAMES = {"BRENNAN": "Brennan Lee Mulligan", "AABRIA": "Aabria Iyengar", "SAM": "Sam Riegel", "LIAM": "Liam O'Brien",
          "MARISHA": "Marisha Ray", "TRAVIS": "Travis Willingham", "TALIESIN": "Taliesin Jaffe", "SPENSER": "Spenser Starke",
          "BRIAN": "Brian W. Foster", "LAURA": "Laura Bailey", "ASHLEY": "Ashley Johnson", "ASHLY": "Ashly Burch",
-         "MARK": "Mark Hulmes", "GEORGE": "George Weidman", "ROBBIE": "Robbie Daymond", "STEPHEN": "Stephen Colbert"}
+         "MARK": "Mark Hulmes", "GEORGE": "George Primavera", "ROBBIE": "Robbie Daymond", "STEPHEN": "Stephen Colbert"}
 CROWD = {"ALL", "EVERYONE", "MULTIPLE", "AUDIENCE", "CREW", "BOTH", "OFF-SCREEN", "VOICE", "VOICES", "SEVERAL"}
 LINE = re.compile(r"^([A-Z][A-Z .'\-]{1,20}):\s*(.*)$")
 ACTION = re.compile(r"\b(I (want to|would like to|'d like to|try to|attack|cast|go|move|run|grab|pull|search|look|check|use|swing|"
                     r"shoot|fire|sneak|hide|ask|say|tell|buy|sell|help|give|draw|throw|jump|climb|rage|dash|disengage|investigate|"
                     r"examine|open|pick|persuade|insight|perception)|can I|could I|is there|do I see|what do I|how far|I'm going to|I'll)\b", re.I)
+ASKS_ROLL = re.compile(r"\b(make (me )?an? \b[^.?!]{0,30}\b(check|save|saving throw|roll)|roll (for )?(initiative|perception|stealth|me)|"
+                       r"go ahead and roll|give me an? \b[^.?!]{0,25}\b(check|roll|save))", re.I)
 RULING = re.compile(r"\b(roll|check|saving throw|save|damage|advantage|disadvantage|hits?|miss|DC|perception|investigation|insight|"
                     r"stealth|persuasion|deception|intimidation|athletics|acrobatics|initiative|d20|you see|you notice|you find|"
                     r"go ahead|make a|natural|crit)", re.I)
@@ -74,7 +77,8 @@ def moments(title, text, strict):
     speakers = collections.Counter(s for s, _ in turns if s not in CROWD)
     if sum(speakers.values()) < 300:
         return
-    gm = speakers.most_common(1)[0][0]
+    asks = collections.Counter(s for s, line in turns if s in speakers and ASKS_ROLL.search(line))
+    gm = max(speakers, key=lambda s: (asks[s], speakers[s]))
     if gm == "MATT":
         return
     name = NAMES.get(gm, gm.title())

@@ -13,7 +13,7 @@ which one, when to ask a player to clarify, and how to group several players' de
 | `guests` | other guest GMs, named per case in `source.gm` |
 
 `moments.py` builds the moments: it reads every [Critical Role Wiki](https://criticalrole.fandom.com/) transcript through
-the wiki's API, names each episode's GM as its most frequent speaker, skips Matt Mercer's tables, and keeps GM setup ->
+the wiki's API, names each episode's GM as the speaker who most often calls for rolls (ties go to the most frequent speaker), skips Matt Mercer's tables, and keeps GM setup ->
 player declarations -> GM ruling exchanges where a player acts and the GM resolves it.
 
 ```sh
