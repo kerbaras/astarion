@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -293,12 +293,13 @@ test("a live host publishes a draft the prose gate rejects only for stubs instea
   assert.deepEqual(audit.filter(({ event }) => event === "prose_gate_overridden").map(({ reasons }) => reasons), [{ stubs: reason }]);
 });
 
-test("a host retry hands the narrator the rejection that paused the turn instead of resending the same request", async (t) => {
+test("a host retry hands the narrator the rejection that paused the turn, then narrates the recap if it is rejected again", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-narration-retry-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const requests: string[] = [];
   const model: DmModel = {
-    narrator: { async generate(_system, messages) {
+    narrator: { async generate(system, messages) {
+      if (!system.startsWith("Sos el narrador")) return { text: "" };
       requests.push(JSON.stringify(messages));
       return { text: JSON.stringify({ ambience: null, segments: [{ kind: "reply", replyId: "r:nadie" }], callback: null,
         invitation: "¿Qué hacen ahora?" }) };
@@ -331,11 +332,67 @@ test("a host retry hands the narrator the rejection that paused the turn instead
   assert.notEqual(requests[2], requests[0], "the retry never rebuilds the request that already failed");
   assert.ok(requests[2].includes("2 borradores anteriores de este mismo outcome no pasaron el control"));
   assert.ok(requests[2].includes(JSON.stringify(reason).slice(1, -1)));
-  game.hostRetry(1);
-  await fallbacks(3);
-  assert.equal(requests.length, 6);
-  assert.notEqual(requests[4], requests[2], "a second retry of the same rejection still asks differently");
-  assert.ok(requests[4].includes("4 borradores anteriores de este mismo outcome no pasaron el control"));
+  assert.ok(audit.some(({ event, turn }) => event === "narration_recap_published" && turn === 1));
+  assert.equal(game.state(0, 0, 0, null).paused, false, "a retry rejected again narrates the recap instead of pausing for good");
+});
+
+async function retryTurn3Save(t: TestContext, unreachedLine: string) {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-turn3-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  copyFileSync(new URL("../../test/fixtures/turn3-freeze.sqlite", import.meta.url), path);
+  let drafts = 0;
+  const model: DmModel = {
+    narrator: { async generate(system, [first]) {
+      if (!system.startsWith("Sos el narrador")) return { text: "" };
+      drafts++;
+      const outcome = JSON.parse(first.role === "user" ? first.text : "{}") as SceneOutcome;
+      const draft = goodDraft(outcome);
+      const lines: Record<string, string> = { "r:pedir_paso_vespera": "Vespera no llega a pedir que les abran.", "r:act_2": unreachedLine };
+      draft.segments = draft.segments.map((segment, index) => {
+        const line = lines[outcome.beats[index]?.ref];
+        return line ? { kind: "narration", text: line } : segment;
+      });
+      return { text: JSON.stringify(draft) };
+    } },
+    async generate() { return { text: "" }; },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const game = new MultiplayerGame(model, "game_4606b47aa51827811975412882977c67", path, (event) => audit.push(event), undefined,
+    { strictNarration: true, checkpointsDir: dir });
+  t.after(() => game.close());
+  const paused = game.state(0, 0, 0, null);
+  assert.equal(paused.turn, 3);
+  assert.equal(paused.paused, true);
+  const before = paused.narration.filter(({ kind }) => kind === "dm").length;
+  game.hostRetry(3);
+  for (let i = 0; i < 300 && !audit.some(({ event }) => event === "round_checkpoint" || event === "game_paused"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const state = game.state(0, 0, 0, null);
+  assert.ok(!audit.some(({ event }) => event === "game_paused" || event === "turn_error"), JSON.stringify(audit));
+  assert.equal(state.paused, false);
+  assert.ok(audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 3));
+  const narrated = state.narration.filter(({ kind }) => kind === "dm");
+  assert.equal(narrated.length, before + 1, "the committed outcome is narrated");
+  return { drafts, audit, text: narrated.at(-1)!.text };
+}
+
+test("the narration check accepts Terra's «tampoco llega» line for a second action the hero does not reach", async (t) => {
+  // 19 Dec rerun, turn 3: every Terra draft said Vespera «tampoco llega» to her second improvise and was rejected.
+  const { drafts, audit, text } = await retryTurn3Save(t,
+    "Vespera tampoco llega a guiñarle un ojo al mensajero para que muestre el sello.");
+  assert.equal(drafts, 1);
+  assert.ok(!audit.some(({ event }) => event === "narration_fallback"), JSON.stringify(audit));
+  assert.match(text, /Vespera tampoco llega a guiñarle un ojo/u);
+});
+
+test("a host retry of a turn whose drafts keep failing the outcome check narrates the committed outcome instead of pausing again", async (t) => {
+  const { drafts, audit, text } = await retryTurn3Save(t, "Vespera le guiña un ojo al mensajero.");
+  assert.equal(drafts, 2);
+  assert.ok(audit.some(({ event }) => event === "narration_fallback"));
+  assert.ok(audit.some(({ event }) => event === "narration_recap_published"));
+  assert.match(text, /Vespera se concentra en lo primero y deja lo demás pendiente/u);
 });
 
 test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {

@@ -425,7 +425,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push(`${ref}: nombrá a ${beat.unansweredBy}, que deja la pregunta sin respuesta`);
     }
     if (beat.occupiedActors && (beat.occupiedActors.some((name) => !mentionsPhrase(text, name))
-      || !/\b(?:no|sin|ni)\b/iu.test(text))) {
+      || !/\b(?:no|sin|ni|tampoco|nunca)\b/iu.test(text))) {
       problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
     }
     checkSettledText(beat, text);

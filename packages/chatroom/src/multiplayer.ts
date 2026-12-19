@@ -1797,11 +1797,15 @@ export class MultiplayerGame {
       this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
       const rejections = narration.fallbackReasons?.flatMap(({ stage, reasons }) =>
         stage === "validator" && reasons?.length ? [reasons.join("; ")] : []) ?? [];
+      // Terra answered every draft of an outcome a retry already showed it was failing: the recap narrates canon, a pause never ends.
+      const rejectedAgain = Boolean(journal.narrationRejections?.length)
+        && Boolean(narration.fallbackReasons?.length) && narration.fallbackReasons!.every(({ stage }) => stage === "validator");
       if (rejections.length) {
         journal.narrationRejections = [...journal.narrationRejections ?? [], ...rejections];
         this.#save();
       }
-      if (this.host.strictNarration) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
+      if (rejectedAgain) this.audit({ event: "narration_recap_published", gameId: this.id, turn: this.#turn });
+      else if (this.host.strictNarration) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
     }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;

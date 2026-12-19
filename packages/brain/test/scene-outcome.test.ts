@@ -4129,6 +4129,8 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   const coverLine = draft.segments[cover.outcome.beats.indexOf(refused!)];
   coverLine.text = "Bea sigue con el centinela, sin poder cubrir a Ana.";
   assert.deepEqual(checkNarration(cover.outcome, draft), []);
+  coverLine.text = "Bea tampoco llega a cubrir a Ana.";
+  assert.deepEqual(checkNarration(cover.outcome, draft), [], "a second unreached action reads «tampoco»");
   coverLine.text = "Bea se pone delante de Ana y la cubre.";
   assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
 });
