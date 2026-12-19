@@ -5704,10 +5704,12 @@ test("a player's shout is quoted once, without the table framing or its own quot
   const { outcome } = play(store, ctx, 1, [
     { id: "shout", kind: "talk", actor: "ana", span: "Allá le grito a quien quiera escuchar: '¡Abran, que venimos en paz!'", npcId: "guard", dialogueKind: "callout" },
     { id: "cheer", kind: "talk", actor: "bea", span: "'Dale, Ana.'", npcId: "guard", dialogueKind: "callout" },
+    { id: "call", kind: "talk", actor: "cai", span: "Grito con todas mis fuerzas, '¡Somos amigos!'", npcId: "guard", dialogueKind: "callout" },
   ]);
   assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
     "Ana le grita a centinela: «¡Abran, que venimos en paz!»",
     "Bea le grita a centinela: «Dale, Ana.»",
+    "Caio le grita a centinela: «¡Somos amigos!»",
   ]);
 });
 
