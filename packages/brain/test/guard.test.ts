@@ -215,5 +215,6 @@ test("an owed answer that promises to tell it later only puts the question off",
   assert.equal(putsOffAnswer("Todavía no saben quién tiene la llave."), false, "a plain not-known-yet is a final answer");
   assert.equal(putsOffAnswer("No lo sé, y nadie en el registro lo sabe."), false, "a final I-don't-know settles it");
   assert.equal(putsOffAnswer("La destinataria es Mara del Molino."), false);
+  assert.equal(putsOffAnswer("La destinataria es Mara del Molino. La hora, cuando abramos el otro sobre, te la digo."), false, "an answer that also promises another detail pays");
   assert.equal(putsOffAnswer("Aún no salió el barco; sigue amarrado en el muelle."), false, "a not-yet that is the answer settles it");
 });

@@ -53,9 +53,12 @@ export function retellsHeard(answer: string, heard: readonly string[] = []): boo
 
 const putOff = /\bcuando\b[^.!?;]{0,80}\b(?:te|le|les|se) (?:lo |la |los |las )?(?:digo|dire|aviso|avisare|contesto|contestare|respondo|respondere|cuento|contare)\b/u;
 
-/** Whether an owed answer only promises to tell it later ("Aún no se sabe: cuando lo abramos, te lo digo."). */
+const notYet = /\b(?:todavia|aun) no\b/u;
+
+/** Whether an owed answer only promises to tell it later ("Aún no se sabe. Cuando lo abramos, te lo digo."), with no sentence that answers anything. */
 export function putsOffAnswer(answer: string): boolean {
-  return putOff.test(normalizeProse(answer));
+  const sentences = proseSentences(answer);
+  return sentences.some((sentence) => putOff.test(sentence)) && sentences.every((sentence) => putOff.test(sentence) || notYet.test(sentence));
 }
 
 export function repeatsPreviousNarration(text: string, previous?: string): boolean {
