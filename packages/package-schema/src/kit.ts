@@ -118,6 +118,7 @@ const clueSchema = z.strictObject({
     z.strictObject({
       ...discovery, method: z.literal("ask"), npcId: idSchema, stakes: text.optional(), answer: text.optional(),
       gate: z.strictObject({ featureId: idSchema, state: idSchema, refusal: text }).optional(),
+      settledBy: z.strictObject({ featureId: idSchema, transitionId: idSchema }).optional(),
     }),
   ])).min(1),
 });
