@@ -193,7 +193,7 @@ export function selectTriple(triple: FireballTriple, ref: Candidate["ref"]): Can
   if (!foes.length) return "no_foes";
   if (allies.length > 5 || foes.length > 8) return "crowded";
   if (ally && !allies.some(({ name }) => name === targetState.name) && targetState.name !== current.name) return "target_side";
-  const id = createHash("sha256").update(`${ref.file}:${ref.line}`).digest("hex").slice(0, 16);
+  const id = createHash("sha256").update(JSON.stringify([ref.file, ref.line, command, utterance])).digest("hex").slice(0, 16);
   return {
     id, ref, command, result: result.split("\n")[0], utterance, action,
     actor: { name: current.name, race: self.race, ...actorHp, job, level, weapon },
