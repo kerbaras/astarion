@@ -400,6 +400,10 @@ export const turnPlanDraftSchema = z.strictObject({
           message: `Requirement intent ${requirement.intentId} must precede ${intent.id}` });
       }
     }
+    if (intent.kind === "improvise" && !intent.involves && !intent.recallId && !intent.quickLook) {
+      ctx.addIssue({ code: "custom", path: ["intents", i, "involves"], message: `Para el improvise «${intent.span}», listá en involves `
+        + "cada persona y cada objeto propio que involucra, con su id canónico ([] si no involucra ninguno)." });
+    }
     if (intent.fallbackFor && !seen.has(intent.fallbackFor.intentId)) {
       ctx.addIssue({
         code: "custom", path: ["intents", i, "fallbackFor", "intentId"],
@@ -1978,15 +1982,12 @@ function improvisedPremiseProblem(intents: readonly TurnPlanIntent[], { scene, p
       && ((earlier.kind === "handoff" && earlier.targetId === intent.actor)
         || (earlier.bodyAction === "take" && earlier.actor === intent.actor)) ? [earlier.clueId] : []));
     const fallback = intents.find(({ fallbackFor }) => fallbackFor?.intentId === intent.id);
-    if (!intent.involves) {
-      return `Para el improvise «${intent.span}», listá en involves cada persona y cada objeto propio que involucra, con su id canónico ([] si no involucra ninguno).`;
-    }
     const hero = party.find(({ id }) => id === intent.actor);
     const actor = hero?.name ?? intent.actor;
     const instead = fallback ? ` ${actor} no puede intentarlo, así que «${fallback.span}» va como acción independiente, sin fallbackFor.` : "";
     const search = intent.improvisation?.roll === "check"
       && (intent.improvisation.skill === "percibir" || intent.improvisation.skill === "investigar");
-    for (const { kind, name, id } of intent.involves) {
+    for (const { kind, name, id } of intent.involves ?? []) {
       if (kind === "sought_person" && !search) {
         return `Solo una prueba de Percibir o Investigar busca a «${name}»; si ${actor} lo llama o lo afecta, listalo como person.`;
       }
