@@ -1,0 +1,1462 @@
+{
+  "schemaVersion": 2,
+  "id": "fortin_sitiado",
+  "title": "El Fortín del Cerro Abrojo",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Fortín de frontera sitiado en lo alto de un cerro: un parlamento bajo bandera blanca, un traidor en la poterna, un comandante herido, flechas que se acaban y un chasque que tiene que pasar las líneas; tensión de asedio con respiros de humor de tropa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "cerro_abrojo",
+        "name": "Frontera del Cerro Abrojo"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "sitio_del_abrojo",
+        "entrySceneId": "patio_armas",
+        "scenes": [
+          {
+            "id": "patio_armas",
+            "name": "Patio de Armas",
+            "regionId": "cerro_abrojo",
+            "x": 0,
+            "y": 0,
+            "question": "¿Cómo aguanta el fortín la noche con el comandante herido y las flechas contadas?",
+            "sensoryFrame": "El Patio de Armas del fortín huele a leña húmeda y a cuero mojado. Sobre el adarve, los centinelas se pasan la última jarra de agua; abajo, junto a la puerta del pañol, una sargenta de voz ronca reparte flechas de a una y un armero viejo anota cada haz con un carbón.",
+            "npcIds": [
+              "sargenta",
+              "armero"
+            ],
+            "features": [
+              {
+                "id": "adarve",
+                "name": "Adarve de la Muralla",
+                "zone": "cerca",
+                "approach": "subir la escalerita de troncos hasta el adarve",
+                "initialState": "sin_mirar",
+                "states": [
+                  "sin_mirar",
+                  "oteado"
+                ],
+                "transitions": [
+                  {
+                    "id": "otear_llano",
+                    "from": "sin_mirar",
+                    "to": "oteado",
+                    "action": "Asomarse por encima de la empalizada a mirar el llano",
+                    "observation": true,
+                    "finding": "Abajo, en el llano, arden unas cuarenta fogatas de los sitiadores, y frente a una carpa parda flamea una bandera blanca clavada en una lanza."
+                  }
+                ]
+              },
+              {
+                "id": "panol_flechas",
+                "name": "Pañol de Flechas",
+                "zone": "cerca",
+                "approach": "cruzar el patio hasta la puerta baja del pañol",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_panol",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Abrir el pañol y contar los haces que quedan",
+                    "observation": true,
+                    "finding": "Quedan cuatro haces de flechas apoyados contra la pared: alcanzan para rechazar un solo asalto más."
+                  }
+                ]
+              },
+              {
+                "id": "campana_alarma",
+                "name": "Campana de Alarma",
+                "zone": "lejos",
+                "approach": "trepar hasta el poste de la campana en la esquina del muro",
+                "initialState": "quieta",
+                "states": [
+                  "quieta",
+                  "tocada"
+                ],
+                "transitions": [
+                  {
+                    "id": "tocar_campana",
+                    "from": "quieta",
+                    "to": "tocada",
+                    "action": "Tirar de la soga de la campana de alarma"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "flechas_escasas",
+                "name": "Flechas Escasas",
+                "segments": 4,
+                "signal": "El armero da vuelta el último haz y avisa que en el pañol ya no queda nada.",
+                "onFillComplicationId": "muro_sin_flechas"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "flecha_encendida",
+                "kind": "cue",
+                "cue": "Una flecha con trapo encendido cruza el cielo y cae chisporroteando en un balde de agua del patio."
+              },
+              {
+                "id": "tiro_gastado",
+                "kind": "advance_clock",
+                "clockId": "flechas_escasas",
+                "cue": "Desde el adarve gritan que los sitiadores se acercan otra vez, y la sargenta manda tirar con lo poco que queda."
+              }
+            ],
+            "checks": [
+              {
+                "id": "otear_campamento",
+                "observation": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "adarve"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 11,
+                "reason": "Contar desde el muro las fogatas de los sitiadores sin asomar la cabeza de más",
+                "help": "Te tapo con el escudo mientras mirás",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "adarve",
+                    "transitionId": "otear_llano"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "flechas_escasas",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "flechas_escasas",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "juntar_flechas",
+                "target": {
+                  "type": "clock",
+                  "clockId": "flechas_escasas"
+                },
+                "stat": "AGI",
+                "skill": "acrobacia",
+                "dc": 13,
+                "reason": "Recoger del techo del galpón las flechas enemigas que quedaron clavadas, a la vista del llano",
+                "help": "Te sostengo la escalera y aviso si tiran",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "armero",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "flechas_escasas",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "npc",
+                    "npcId": "sargenta",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "flechas_escasas",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "costumbre_bandera",
+                "subject": "Recordar qué significa la bandera blanca",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "En la frontera, una bandera blanca clavada en una lanza pide parlamento: mientras flamee, nadie levanta un arma contra quien se acerca a hablar con las manos a la vista."
+              }
+            ]
+          },
+          {
+            "id": "torre_mando",
+            "name": "Torre del Comandante",
+            "regionId": "cerro_abrojo",
+            "x": 1,
+            "y": -1,
+            "question": "¿Qué sabe el comandante herido que el fortín necesita para salvarse?",
+            "sensoryFrame": "Arriba de la torre, la pieza del comandante huele a hierbas hervidas y a sebo de vela. Un hombre canoso descansa en un catre con el hombro vendado, una curandera de delantal remueve una olla sobre el brasero, y sobre la mesa hay un mapa enrollado atado con un cordón rojo.",
+            "npcIds": [
+              "comandante",
+              "curandera"
+            ],
+            "features": [
+              {
+                "id": "mapa_cerro",
+                "name": "Mapa del Cerro",
+                "zone": "cerca",
+                "approach": "acercarse a la mesa del comandante",
+                "initialState": "enrollado",
+                "states": [
+                  "enrollado",
+                  "desplegado"
+                ],
+                "transitions": [
+                  {
+                    "id": "desplegar_mapa",
+                    "from": "enrollado",
+                    "to": "desplegado",
+                    "action": "Desatar el cordón y desplegar el mapa sobre la mesa",
+                    "observation": true,
+                    "finding": "El mapa muestra el cerro con el fortín arriba; una línea de tinta azul baja por la Quebrada del Chañar y sigue hasta el fuerte de la Laguna Brava, a una noche de galope."
+                  }
+                ]
+              },
+              {
+                "id": "catre",
+                "name": "Catre del Comandante",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "arrimarse al catre",
+                "initialState": "en_reposo",
+                "states": [
+                  "en_reposo"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "fiebre_comandante",
+                "name": "Fiebre del Comandante",
+                "segments": 3,
+                "signal": "El comandante empieza a delirar y llama a gente que no está en la pieza.",
+                "onFillComplicationId": "comandante_delira"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "quejido",
+                "kind": "cue",
+                "cue": "El comandante aprieta los dientes y se agarra el hombro; la curandera le pide al grupo que hable más bajo."
+              },
+              {
+                "id": "sube_fiebre",
+                "kind": "advance_clock",
+                "clockId": "fiebre_comandante",
+                "cue": "La frente del comandante brilla de sudor y la curandera cambia el paño frío otra vez."
+              }
+            ],
+            "checks": [
+              {
+                "id": "curar_comandante",
+                "target": {
+                  "type": "npc",
+                  "npcId": "comandante"
+                },
+                "stat": "INT",
+                "skill": "medicina",
+                "dc": 13,
+                "reason": "Limpiar y vendar de nuevo la herida del hombro del comandante para bajarle la fiebre",
+                "help": "Le sostengo el brazo y le alcanzo los paños",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "comandante",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "fiebre_comandante",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "npc",
+                    "npcId": "curandera",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "fiebre_comandante",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "sonsacar_curandera",
+                "target": {
+                  "type": "clue",
+                  "clueId": "pregunta_del_cabo"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Convencer a la curandera de que cuente quién anduvo preguntando por el comandante",
+                "help": "Le revuelvo la olla mientras ustedes hablan",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "pregunta_del_cabo",
+                    "method": "ask",
+                    "sourceId": "curandera"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "curandera",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "fiebre_comandante",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "fuerte_laguna",
+                "subject": "Recordar el fuerte de la Laguna Brava",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "media",
+                "finding": "El fuerte de la Laguna Brava tiene un escuadrón de lanceros de caballería; si reciben aviso al anochecer, pueden estar al pie del cerro al alba."
+              }
+            ]
+          },
+          {
+            "id": "poterna",
+            "name": "Poterna del Barranco",
+            "regionId": "cerro_abrojo",
+            "x": -1,
+            "y": 1,
+            "question": "¿Quién está por abrir la poterna del barranco esta noche, y por qué?",
+            "sensoryFrame": "La Poterna del Barranco es una puertita de roble en la parte trasera del muro, tan baja que hay que agacharse para pasar. Un farol de aceite chisporrotea en un gancho, la tranca de quebracho descansa apoyada contra la pared en vez de estar puesta, y un cabo joven se cuadra apenas ve llegar al grupo.",
+            "npcIds": [
+              "cabo"
+            ],
+            "features": [
+              {
+                "id": "marco_poterna",
+                "name": "Marco de la Poterna",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "agacharse junto al marco de la puertita",
+                "initialState": "sin_revisar",
+                "states": [
+                  "sin_revisar",
+                  "revisado"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_marco",
+                    "from": "sin_revisar",
+                    "to": "revisado",
+                    "action": "Pasar el farol por el marco de la poterna, de afuera hacia adentro",
+                    "observation": true,
+                    "finding": "Del lado de afuera del marco hay una cruz de tiza fresca, a la altura de la mano, y la bisagra de abajo brilla de grasa nueva."
+                  }
+                ]
+              },
+              {
+                "id": "tranca",
+                "name": "Tranca de Quebracho",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "llegar hasta la tranca apoyada en la pared",
+                "initialState": "apoyada",
+                "states": [
+                  "apoyada",
+                  "puesta"
+                ],
+                "transitions": [
+                  {
+                    "id": "poner_tranca",
+                    "from": "apoyada",
+                    "to": "puesta",
+                    "action": "Levantar la tranca de quebracho y calzarla en los soportes de la poterna"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "senal_traidor",
+                "name": "Señal en la Poterna",
+                "segments": 3,
+                "signal": "Del otro lado de la poterna se escuchan pasos sobre la grava y alguien golpea dos veces, despacito.",
+                "onFillComplicationId": "sombras_en_la_poterna"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "farol_tiembla",
+                "kind": "cue",
+                "cue": "El viento del barranco sacude el farol y por un momento la poterna queda a oscuras."
+              },
+              {
+                "id": "golpe_suave",
+                "kind": "advance_clock",
+                "clockId": "senal_traidor",
+                "cue": "Alguien golpea la poterna desde afuera, dos golpes cortos, y el cabo mira para otro lado."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_poterna",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "tiza_en_poterna"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar la poterna de cerca sin que el cabo se dé cuenta de qué buscan",
+                "help": "Le doy charla al cabo para que no mire",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "marco_poterna",
+                    "transitionId": "revisar_marco"
+                  },
+                  {
+                    "type": "clue",
+                    "clueId": "tiza_en_poterna",
+                    "method": "inspect",
+                    "sourceId": "marco_poterna"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "senal_traidor",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "senal_traidor",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "trancar_poterna",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "tranca"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Calzar la tranca pesada antes de que alguien empuje del otro lado",
+                "help": "Agarro la otra punta de la tranca",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "tranca",
+                    "transitionId": "poner_tranca"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "senal_traidor",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "senal_traidor",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "poternas_frontera",
+                "subject": "Recordar para qué sirve una poterna",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "En los fortines de frontera, la poterna es una salida chica para mandar chasques o traer agua; de noche siempre se tranca por dentro, y abrirla sin orden es la peor falta de la guardia."
+              }
+            ]
+          },
+          {
+            "id": "campamento_sitiador",
+            "name": "Carpa del Parlamento",
+            "regionId": "cerro_abrojo",
+            "x": 0,
+            "y": 2,
+            "question": "¿Qué está dispuesto a aceptar el capitán sitiador para levantar el sitio?",
+            "sensoryFrame": "Al pie del cerro, frente a una carpa parda, flamea una bandera blanca clavada en una lanza. Adentro hay una mesa de campaña con dos sillas plegables, una jarra de mate cocido todavía caliente y papeles sujetos con piedras; un capitán de poncho gris espera de pie, con las manos a la vista.",
+            "npcIds": [
+              "capitan"
+            ],
+            "features": [
+              {
+                "id": "mesa_parlamento",
+                "name": "Mesa de Campaña",
+                "zone": "cerca",
+                "approach": "acercarse a la mesa de campaña",
+                "initialState": "con_papeles",
+                "states": [
+                  "con_papeles",
+                  "leida"
+                ],
+                "transitions": [
+                  {
+                    "id": "mirar_papeles",
+                    "from": "con_papeles",
+                    "to": "leida",
+                    "action": "Mirar de reojo los papeles sujetos con piedras",
+                    "observation": true,
+                    "finding": "Entre los papeles hay un croquis del fortín con la poterna marcada en rojo y, al margen, una hora escrita: «antes del alba, cambio de guardia»."
+                  }
+                ]
+              },
+              {
+                "id": "bandera_blanca",
+                "name": "Bandera Blanca",
+                "zone": "cerca",
+                "approach": "pararse junto a la lanza de la bandera",
+                "initialState": "flameando",
+                "states": [
+                  "flameando"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "paciencia_capitan",
+                "name": "Paciencia del Capitán",
+                "segments": 3,
+                "signal": "El capitán deja de servir mate y llama con un gesto a dos lanceros de afuera.",
+                "onFillComplicationId": "parlamento_roto"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "lanceros_miran",
+                "kind": "cue",
+                "cue": "Afuera de la carpa, dos lanceros se apoyan en sus lanzas y no les sacan los ojos de encima."
+              },
+              {
+                "id": "capitan_mira_cielo",
+                "kind": "advance_clock",
+                "clockId": "paciencia_capitan",
+                "cue": "El capitán mira el cielo que empieza a aclarar y tamborilea los dedos sobre la mesa."
+              }
+            ],
+            "checks": [
+              {
+                "id": "leer_papeles",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "plan_del_asalto"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 13,
+                "reason": "Leer los papeles de la mesa sin que el capitán lo note",
+                "help": "Le hago una pregunta larga al capitán para distraerlo",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "mesa_parlamento",
+                    "transitionId": "mirar_papeles"
+                  },
+                  {
+                    "type": "clue",
+                    "clueId": "plan_del_asalto",
+                    "method": "inspect",
+                    "sourceId": "mesa_parlamento"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "capitan",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_capitan",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "apurar_tregua",
+                "target": {
+                  "type": "npc",
+                  "npcId": "capitan"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 14,
+                "reason": "Convencer al capitán de que el fortín aguanta y no le conviene el asalto",
+                "help": "Asiento firme a tu lado y apoyo con la mirada",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "capitan",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_capitan",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_capitan",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "capitan_valle",
+                "subject": "Recordar de dónde vienen los sitiadores",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "media",
+                "finding": "Los sitiadores son jinetes del Valle Seco, que reclaman los pozos de agua del cerro; tienen fama de cumplir la palabra dada bajo bandera blanca."
+              }
+            ]
+          },
+          {
+            "id": "quebrada_chanar",
+            "name": "Quebrada del Chañar",
+            "regionId": "cerro_abrojo",
+            "x": -1,
+            "y": 2,
+            "question": "¿Puede el chasque bajar por la quebrada y pasar las líneas sin que lo vean?",
+            "sensoryFrame": "La Quebrada del Chañar baja del cerro entre piedras sueltas y matas espinosas. Un muchacho flaco espera junto a un caballo criollo con los cascos envueltos en trapos, y más abajo, donde la quebrada se abre al llano, titilan dos fogatas de guardia a cada lado del cauce seco.",
+            "npcIds": [
+              "chasque"
+            ],
+            "features": [
+              {
+                "id": "cauce_seco",
+                "name": "Cauce Seco",
+                "zone": "lejos",
+                "approach": "bajar entre las piedras hasta el cauce seco",
+                "passageTo": "muralla_alba",
+                "initialState": "vigilado",
+                "states": [
+                  "vigilado",
+                  "cruzado"
+                ],
+                "transitions": [
+                  {
+                    "id": "colar_chasque",
+                    "from": "vigilado",
+                    "to": "cruzado",
+                    "action": "Guiar al chasque por el fondo del cauce, entre las dos fogatas, hasta el llano abierto"
+                  }
+                ]
+              },
+              {
+                "id": "fogatas_guardia",
+                "name": "Fogatas de Guardia",
+                "zone": "lejos",
+                "approach": "arrastrarse hasta un mirador entre las piedras",
+                "initialState": "encendidas",
+                "states": [
+                  "encendidas",
+                  "observadas"
+                ],
+                "transitions": [
+                  {
+                    "id": "mirar_fogatas",
+                    "from": "encendidas",
+                    "to": "observadas",
+                    "action": "Mirar un rato cómo se mueven los guardias de las fogatas",
+                    "observation": true,
+                    "finding": "Los guardias de las dos fogatas se juntan cada tanto a convidarse tabaco, y mientras charlan dejan el cauce sin mirar."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "centinelas_alertas",
+                "name": "Centinelas Alertas",
+                "segments": 3,
+                "signal": "Uno de los guardias se para, levanta una antorcha y mira fijo hacia la quebrada.",
+                "onFillComplicationId": "chasque_descubierto"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "relincho",
+                "kind": "cue",
+                "cue": "El caballo criollo resopla y patea una piedra que rueda un buen trecho cuesta abajo."
+              },
+              {
+                "id": "ronda_guardia",
+                "kind": "advance_clock",
+                "clockId": "centinelas_alertas",
+                "cue": "Una ronda de guardias pasa con antorchas a pocos metros del cauce."
+              }
+            ],
+            "checks": [
+              {
+                "id": "cruzar_lineas",
+                "target": {
+                  "type": "feature",
+                  "featureId": "cauce_seco"
+                },
+                "stat": "AGI",
+                "skill": "sigilo",
+                "dc": 13,
+                "reason": "Llevar al chasque y su caballo por el cauce, entre las fogatas, sin que los guardias los vean",
+                "help": "Tiro una piedra lejos para que los guardias miren para el otro lado",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "cauce_seco",
+                    "transitionId": "colar_chasque"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "centinelas_alertas",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "centinelas_alertas",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "cascos_envueltos",
+                "subject": "Recordar el truco de los cascos envueltos",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "facil",
+                "finding": "Envolver los cascos de un caballo en trapos apaga el ruido en las piedras, pero el animal resbala más: hay que llevarlo de la rienda hasta salir al pasto."
+              }
+            ]
+          },
+          {
+            "id": "muralla_alba",
+            "name": "Muralla al Alba",
+            "regionId": "cerro_abrojo",
+            "x": 0,
+            "y": 3,
+            "terminal": true,
+            "question": "¿Qué ve el fortín cuando sale el sol sobre el cerro?",
+            "sensoryFrame": "El sol asoma detrás del cerro y pinta de naranja la empalizada. En el llano, las fogatas de los sitiadores son puro humo, y por el camino de la laguna se levanta una polvareda larga de jinetes que vienen al trote.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "subir_torre",
+            "from": "patio_armas",
+            "to": "torre_mando",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_torre",
+            "from": "torre_mando",
+            "to": "patio_armas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "ir_poterna",
+            "from": "patio_armas",
+            "to": "poterna",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "volver_patio",
+            "from": "poterna",
+            "to": "patio_armas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_quebrada",
+            "from": "poterna",
+            "to": "quebrada_chanar",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "subir_poterna",
+            "from": "quebrada_chanar",
+            "to": "poterna",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "salir_a_parlamentar",
+            "from": "patio_armas",
+            "to": "campamento_sitiador",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Bajan por el camino del cerro con las manos a la vista, siguiendo la bandera blanca, mientras los centinelas del muro contienen la respiración."
+          },
+          {
+            "id": "volver_al_fortin",
+            "from": "campamento_sitiador",
+            "to": "patio_armas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "seguir_la_senda",
+            "from": "torre_mando",
+            "to": "quebrada_chanar",
+            "method": "investigation",
+            "clueId": "senda_del_cauce",
+            "requires": []
+          },
+          {
+            "id": "por_el_cauce",
+            "from": "quebrada_chanar",
+            "to": "muralla_alba",
+            "method": "stealth",
+            "featureId": "cauce_seco",
+            "requires": [],
+            "crossing": "El chasque se pierde al galope en la oscuridad del llano; el grupo vuelve a subir la quebrada y aguanta en el muro hasta que, con el alba, se oyen las cornetas del relevo."
+          },
+          {
+            "id": "tregua_del_capitan",
+            "from": "campamento_sitiador",
+            "to": "muralla_alba",
+            "method": "social",
+            "npcId": "capitan",
+            "offerId": "tregua_al_alba",
+            "requires": []
+          },
+          {
+            "id": "vencer_capitan",
+            "from": "campamento_sitiador",
+            "to": "muralla_alba",
+            "method": "combat",
+            "npcId": "capitan",
+            "requires": []
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "sargenta",
+        "name": "Tránsito Arévalo",
+        "archetype": "Sargenta veterana a cargo de la muralla",
+        "want": "Que el fortín llegue entero al alba.",
+        "fear": "Que se acaben las flechas justo cuando venga el asalto.",
+        "boundary": "No abandona el muro mientras el comandante siga vivo.",
+        "voice": "Ronca y cortante; da órdenes en frases de tres palabras y le dice «recluta» a todo el mundo.",
+        "answers": [
+          {
+            "id": "sobre_sitio",
+            "topic": "El sitio o cuánto hace que dura",
+            "line": "Cuatro días, recluta. Llegaron con el agua del deshielo y quieren los pozos del cerro. De acá no nos movemos."
+          },
+          {
+            "id": "sobre_comandante",
+            "topic": "El comandante o su herida",
+            "line": "Lo flecharon en el hombro el segundo día, en el adarve. Está arriba, en la torre, con la curandera. Si quieren órdenes, vayan a verlo."
+          },
+          {
+            "id": "promesa_cuerno",
+            "topic": "Su cuerno de señales para quien vigile la poterna",
+            "line": "Te prometo mi cuerno de señales si me averiguás quién anda dejando la poterna sin tranca."
+          },
+          {
+            "id": "sobre_poterna",
+            "topic": "La poterna del barranco",
+            "line": "Dos noches seguidas la encontré sin tranca. Alguien de adentro la deja así. No sé quién, y eso me quita el sueño."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "armero",
+        "name": "Nicanor Paz",
+        "archetype": "Armero viejo que cuenta cada flecha",
+        "want": "Estirar las flechas hasta que llegue el relevo.",
+        "fear": "Que lo culpen si el pañol se vacía.",
+        "boundary": "No entrega un haz sin anotarlo en su libreta.",
+        "voice": "Lento y meticuloso; cuenta en voz alta y se rasca la barba antes de contestar.",
+        "answers": [
+          {
+            "id": "sobre_flechas",
+            "topic": "Las flechas que quedan",
+            "line": "Cuatro haces, ni uno más. Anoté cada flecha que salió de este pañol. Si nos tiran otro asalto, con suerte llegamos a la mitad."
+          },
+          {
+            "id": "sobre_plumas",
+            "topic": "Cómo hacer más flechas",
+            "line": "Varas tengo, lo que me falta es pluma. Si alguien me junta las flechas que nos tiraron ellos, les cambio la punta y las devolvemos con saludos."
+          },
+          {
+            "id": "sobre_cabo",
+            "topic": "El cabo de la poterna",
+            "line": "¿Ramiro? Buen pibe, servicial. Aunque últimamente me pide grasa para bisagras, y la poterna nunca se usa. Raro, ¿no?"
+          }
+        ],
+        "offers": [],
+        "wares": [
+          {
+            "id": "haz_flechas",
+            "name": "Haz de flechas reparadas",
+            "price": 2
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          },
+          {
+            "id": "antorcha",
+            "name": "Antorcha de sebo",
+            "price": 1
+          }
+        ]
+      },
+      {
+        "id": "comandante",
+        "name": "Elías Barrionuevo",
+        "archetype": "Comandante del fortín, herido en cama",
+        "want": "Que un chasque llegue al fuerte de la Laguna Brava antes del amanecer.",
+        "fear": "Tener que rendir el fortín que le confiaron.",
+        "boundary": "No firma una rendición, aunque se lo pidan de rodillas.",
+        "voice": "Pausado y grave; respira hondo entre frase y frase y nunca se queja de la herida.",
+        "answers": [
+          {
+            "id": "sobre_relevo",
+            "topic": "El relevo o el fuerte de la Laguna Brava",
+            "line": "En el fuerte de la Laguna Brava hay lanceros. Si un chasque llega esta noche, al alba los tenemos al pie del cerro."
+          },
+          {
+            "id": "sobre_capitan",
+            "topic": "El capitán de los sitiadores",
+            "line": "Es un hombre de palabra, eso hay que reconocerlo. Si habla bajo bandera blanca, cumple. Pero no se va a ir con las manos vacías."
+          },
+          {
+            "id": "promesa_carta",
+            "topic": "La carta para el fuerte de relevo",
+            "line": "Les prometo mi carta sellada para el fuerte en cuanto me digan que hay un chasque listo para salir."
+          },
+          {
+            "id": "sobre_herida",
+            "topic": "Su herida",
+            "line": "Una flecha en el hombro. Doña Felisa dice que si me baja la fiebre, en una semana estoy en el muro. Yo digo que en tres días."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "curandera",
+        "name": "Felisa Ocampo",
+        "archetype": "Curandera del fortín, de manos firmes",
+        "want": "Que el comandante pase la noche sin fiebre.",
+        "fear": "Quedarse sin hierbas antes de que termine el sitio.",
+        "boundary": "No deja que nadie despierte al comandante de un sacudón.",
+        "voice": "Mandona y cariñosa; habla en voz baja, llama «m'hijo» a todos y no tolera interrupciones.",
+        "answers": [
+          {
+            "id": "sobre_fiebre",
+            "topic": "La fiebre del comandante",
+            "line": "La herida está limpia, m'hijo, pero la fiebre sube a la noche. Si me traen agua fresca del aljibe, se la bajo."
+          },
+          {
+            "id": "sobre_hierbas",
+            "topic": "Sus hierbas o remedios",
+            "line": "Me queda un puñado de malva y un poco de cola de caballo. Alcanza para dos días. Después rezamos."
+          },
+          {
+            "id": "sobre_visitas",
+            "topic": "Quién visita al comandante",
+            "line": "Pasa la sargenta a la mañana, el armero a la tarde, y ese cabo de la poterna, que sube a cada rato con cualquier excusa."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "cabo",
+        "name": "Ramiro Leiva",
+        "archetype": "Cabo joven de guardia en la poterna",
+        "want": "Que suelten a su hermano menor, preso en el campamento sitiador.",
+        "fear": "Que la sargenta descubra lo que hizo.",
+        "boundary": "No levanta la mano contra la sargenta ni contra el comandante.",
+        "voice": "Servicial y nervioso; contesta rápido, se cuadra de más y se le quiebra la voz cuando miente.",
+        "answers": [
+          {
+            "id": "sobre_guardia",
+            "topic": "Su guardia en la poterna",
+            "line": "¡Todo en orden, señores! Nadie entra ni sale por acá. Yo hago la guardia toda la noche, no se preocupen."
+          },
+          {
+            "id": "sobre_tranca",
+            "topic": "La tranca de la poterna",
+            "line": "¿La tranca? Ah, la saqué un ratito para aceitar los soportes, que chirrían. Ya la pongo, ya la pongo."
+          },
+          {
+            "id": "sobre_familia",
+            "topic": "Su familia",
+            "line": "Somos de un puesto al pie del cerro. Mi hermano Nahuel se quedó cuidando las cabras cuando empezó todo esto... no sé nada de él desde entonces."
+          }
+        ],
+        "offers": [
+          {
+            "id": "confesar_a_la_sargenta",
+            "terms": "Les cuento todo a ustedes y a la sargenta si me prometen ayudar a sacar a mi hermano del campamento.",
+            "cost": "Prometer que van a pedir por Nahuel en el parlamento con el capitán."
+          }
+        ]
+      },
+      {
+        "id": "capitan",
+        "name": "Baltasar Irigoyen",
+        "archetype": "Capitán de los sitiadores, cortés bajo bandera blanca",
+        "want": "Quedarse con los pozos del cerro sin perder a sus jinetes en un asalto.",
+        "fear": "Que llegue el relevo y lo agarre entre el cerro y la laguna.",
+        "boundary": "Respeta la bandera blanca: nadie que venga a hablar sale lastimado de su carpa.",
+        "voice": "Cortés y seco; sirve mate antes de hablar, pesa cada palabra y nunca levanta la voz.",
+        "answers": [
+          {
+            "id": "sobre_pozos",
+            "topic": "Por qué sitian el fortín",
+            "line": "El agua del cerro es de todos, y ustedes le pusieron un muro alrededor. Mis familias del Valle Seco tienen sed. Eso es todo."
+          },
+          {
+            "id": "sobre_parlamento",
+            "topic": "Las reglas del parlamento",
+            "line": "Mientras esa bandera flamee, nadie levanta un arma en esta carpa. Hablen tranquilos. Después, cada uno vuelve a su lado."
+          },
+          {
+            "id": "sobre_rehen",
+            "topic": "Los prisioneros del campamento",
+            "line": "Tengo a un muchacho de un puesto del cerro, cuidando cabras. Está bien comido. No soy un bárbaro, por si lo dudan."
+          }
+        ],
+        "offers": [
+          {
+            "id": "tregua_al_alba",
+            "terms": "Levanto el sitio al alba y me vuelvo al valle si el fortín jura dejar que mis familias saquen agua de los pozos de abajo una vez por semana.",
+            "cost": "Jurar en nombre del comandante el paso al agua, y soltar a cualquier jinete del valle que tengan preso.",
+            "seal": "Un apretón de manos sobre la mesa de campaña, frente a la bandera blanca.",
+            "sealAction": "Darle la mano al capitán sobre la mesa de campaña"
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 8
+          },
+          {
+            "kind": "item",
+            "id": "espuelas_plata",
+            "name": "Espuelas de plata del capitán",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "chasque",
+        "name": "Lito Medina",
+        "archetype": "Chasque joven del fortín, con su caballo criollo",
+        "want": "Llegar al fuerte de la Laguna Brava y volver con el relevo.",
+        "fear": "Que lo agarren en el llano con la carta encima.",
+        "boundary": "No sale sin la carta sellada del comandante.",
+        "voice": "Atropellado y entusiasta; habla con el caballo como si fuera una persona y se ríe cuando está nervioso.",
+        "answers": [
+          {
+            "id": "sobre_caballo",
+            "topic": "Su caballo",
+            "line": "Este es Malacara. Más ligero que el viento pampero, se lo juro. Le envolví los cascos con trapos para que no suene en las piedras."
+          },
+          {
+            "id": "sobre_camino",
+            "topic": "El camino hasta la Laguna Brava",
+            "line": "Una noche de galope, derecho al sur. Lo difícil es salir de la quebrada sin que me vean las fogatas de abajo."
+          },
+          {
+            "id": "sobre_carta",
+            "topic": "La carta del comandante",
+            "line": "Sin la carta sellada del comandante en el fuerte no me creen ni el nombre. Alguien me la tiene que traer de la torre."
+          }
+        ],
+        "offers": []
+      }
+    ],
+    "clues": [
+      {
+        "id": "tiza_en_poterna",
+        "fact": "Del lado de afuera de la poterna hay una cruz de tiza fresca: es la señal para avisarle a los sitiadores que esa noche la puerta queda sin tranca.",
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "poterna",
+            "method": "inspect",
+            "featureId": "marco_poterna",
+            "stakes": "Revisar la poterna delante del cabo lo pone nervioso."
+          }
+        ]
+      },
+      {
+        "id": "pregunta_del_cabo",
+        "fact": "El cabo Ramiro Leiva le preguntó dos veces a la curandera si el comandante iba a pasar la noche.",
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "torre_mando",
+            "method": "ask",
+            "npcId": "curandera",
+            "stakes": "Doña Felisa no anda con chismes de la tropa.",
+            "answer": "—Mirá, m'hijo, no me gusta andar con chismes. Pero ese cabo de la poterna me preguntó dos veces si el comandante pasaba la noche. Dos veces."
+          }
+        ]
+      },
+      {
+        "id": "senda_del_cauce",
+        "fact": "Por el fondo del cauce seco de la Quebrada del Chañar se puede bajar a caballo sin pasar frente a las fogatas: de noche los sitiadores no lo vigilan.",
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "torre_mando",
+            "method": "ask",
+            "npcId": "comandante",
+            "answer": "—Miren la línea azul: el cauce seco de la Quebrada del Chañar. De noche no lo vigilan. Por ahí tiene que bajar el chasque.",
+            "gate": {
+              "featureId": "mapa_cerro",
+              "state": "desplegado",
+              "refusal": "—Sin el mapa delante no les voy a dibujar el cerro con palabras. Desplieguen el mapa primero."
+            }
+          }
+        ]
+      },
+      {
+        "id": "hermano_rehen",
+        "fact": "Los sitiadores tienen preso al hermano menor del cabo Leiva y le prometieron soltarlo si deja la poterna sin tranca.",
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "poterna",
+            "method": "ask",
+            "npcId": "cabo",
+            "answer": "—Está bien... la tiza la puse yo. Tienen a mi hermano Nahuel en el campamento. Me dijeron que si dejaba la poterna sin tranca, lo soltaban.",
+            "gate": {
+              "featureId": "marco_poterna",
+              "state": "revisado",
+              "refusal": "—¿Qué hermano? ¿Qué tiza? No sé de qué me hablan. Acá está todo en orden."
+            }
+          },
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "campamento_sitiador",
+            "method": "ask",
+            "npcId": "capitan",
+            "stakes": "El capitán no regala información a quien no le cae bien.",
+            "answer": "—El muchacho de las cabras es hermano de un cabo de ustedes. Digamos que ese cabo y yo tenemos un arreglo."
+          }
+        ]
+      },
+      {
+        "id": "plan_del_asalto",
+        "fact": "El capitán sitiador planea entrar por la poterna antes del alba, durante el cambio de guardia del muro.",
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "campamento_sitiador",
+            "method": "inspect",
+            "featureId": "mesa_parlamento",
+            "stakes": "El capitán vigila su mesa de reojo."
+          }
+        ]
+      },
+      {
+        "id": "cuerno_senales",
+        "fact": "El cuerno de señales de la sargenta es de asta de buey con boquilla de bronce; su toque largo se oye desde la Laguna Brava en noches sin viento.",
+        "prop": {
+          "name": "Cuerno de señales",
+          "holderNpcId": "sargenta",
+          "releases": [
+            {
+              "topologyId": "sitio_del_abrojo",
+              "sceneId": "patio_armas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "patio_armas",
+            "method": "ask",
+            "npcId": "sargenta"
+          }
+        ]
+      },
+      {
+        "id": "carta_sellada",
+        "fact": "La carta del comandante pide el relevo al fuerte de la Laguna Brava y lleva el sello de lacre rojo del fortín.",
+        "prop": {
+          "name": "Carta sellada del comandante",
+          "holderNpcId": "comandante",
+          "releases": [
+            {
+              "topologyId": "sitio_del_abrojo",
+              "sceneId": "torre_mando"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "sitio_del_abrojo",
+            "sceneId": "torre_mando",
+            "method": "ask",
+            "npcId": "comandante"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "salvar_el_fortin",
+        "topologyId": "sitio_del_abrojo",
+        "goal": "Que el fortín siga en pie cuando salga el sol: el chasque pasa las líneas, el capitán levanta el sitio o cae en duelo.",
+        "routeIds": [
+          "por_el_cauce",
+          "tregua_del_capitan",
+          "vencer_capitan"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "muro_sin_flechas",
+        "topologyId": "sitio_del_abrojo",
+        "sceneId": "patio_armas",
+        "cue": "Se acaba el último haz: los sitiadores apoyan escaleras contra la empalizada y la sargenta grita que bajen piedras y troncos."
+      },
+      {
+        "id": "comandante_delira",
+        "topologyId": "sitio_del_abrojo",
+        "sceneId": "torre_mando",
+        "cue": "El comandante, ardiendo de fiebre, se levanta del catre gritando órdenes viejas y la curandera pide ayuda para acostarlo."
+      },
+      {
+        "id": "sombras_en_la_poterna",
+        "topologyId": "sitio_del_abrojo",
+        "sceneId": "poterna",
+        "cue": "La poterna se entreabre desde afuera y asoman dos sombras con capuchas; el cabo se queda congelado en el lugar."
+      },
+      {
+        "id": "parlamento_roto",
+        "topologyId": "sitio_del_abrojo",
+        "sceneId": "campamento_sitiador",
+        "cue": "El capitán da por terminado el parlamento: les da hasta contar cien para volver al cerro antes de que la bandera baje."
+      },
+      {
+        "id": "chasque_descubierto",
+        "topologyId": "sitio_del_abrojo",
+        "sceneId": "quebrada_chanar",
+        "cue": "Un guardia grita «¡jinete en la quebrada!» y las dos fogatas se vacían de golpe: vienen antorchas cuesta arriba."
+      }
+    ],
+    "twists": [
+      {
+        "id": "el_cabo_y_el_capitan",
+        "topologyId": "sitio_del_abrojo",
+        "clueId": "hermano_rehen",
+        "description": "El traidor de la poterna no lo hace por plata: el capitán tiene a su hermano, y eso puede ser moneda de cambio en el parlamento."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "cabo_desesperado",
+        "npcId": "cabo",
+        "motive": "Abrir la poterna para que suelten a su hermano.",
+        "stats": {
+          "rank": "E",
+          "hp": 10,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 25,
+          "agi": 2,
+          "traits": [
+            "Pelea para escaparse hacia la poterna, no para lastimar."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "El cabo manotea el farol del gancho y lo revolea.",
+            "tactic": "Ciega un momento al más cercano y corre hacia la poterna.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "El cabo empuja la puertita con el hombro.",
+            "tactic": "Intenta abrir la poterna para dar la señal.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "senal_traidor"
+            }
+          }
+        ]
+      },
+      {
+        "id": "capitan_duelo",
+        "npcId": "capitan",
+        "motive": "Ganar el cerro de una vez, de frente y con honor.",
+        "stats": {
+          "rank": "D",
+          "hp": 18,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 8
+          },
+          "damageBonus": 2,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 50,
+          "agi": 2,
+          "traits": [
+            "Pelea a sable con poncho enrollado en el otro brazo."
+          ],
+          "telegraphedSpecial": "Revoleo de poncho"
+        },
+        "tactics": [
+          {
+            "cue": "El capitán enrolla el poncho gris en el brazo izquierdo y saluda con el sable.",
+            "tactic": "Ataja con el poncho y busca empujar al rival fuera de la carpa.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "El capitán silba fuerte hacia los lanceros de afuera.",
+            "tactic": "Llama a sus jinetes y gana tiempo.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "paciencia_capitan"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "cerro_frontera",
+        "regionId": "cerro_abrojo",
+        "details": [
+          "Viento seco que silba entre los palos de la empalizada.",
+          "Olor a leña de algarrobo y a cuero mojado.",
+          "Fogatas lejanas en el llano, como un segundo cielo de estrellas.",
+          "Relinchos y el golpeteo de cascos sobre piedra suelta."
+        ]
+      },
+      {
+        "id": "tropa_fortin",
+        "regionId": "cerro_abrojo",
+        "details": [
+          "Mate cocido pasando de mano en mano en el adarve.",
+          "Ponchos remendados y gorras de cuartel desteñidas.",
+          "Una corneta abollada colgada de un clavo."
+        ]
+      }
+    ]
+  }
+}
