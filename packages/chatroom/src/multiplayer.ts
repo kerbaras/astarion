@@ -33,7 +33,7 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "@astarion/brain/text-session";
 import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, owedReplies, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "@astarion/brain/turn-plan";
 import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "@astarion/brain/turn-plan";
-import { adventureEnding, publicCombatLabel, sessionRecap } from "@astarion/brain/scene-outcome";
+import { adventureEnding, publicCombatLabel, sessionRecap, unspokenUnknownReasons } from "@astarion/brain/scene-outcome";
 import { mentionsTableTerm, tableKnowledge } from "@astarion/brain/table-knowledge";
 import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { NarrationListening, SeatActivity } from "./table-pacing.js";
@@ -1826,17 +1826,20 @@ export class MultiplayerGame {
       const event = bySeq.get(seq);
       return event?.type === "npc_utterance" ? [event.payload.gist] : [];
     });
-    const partialAnswers = new Map(execution.plan.intents.flatMap(({ id, questionOutcome }) =>
+    const paidSeats = new Set(paid.map(({ seat }) => seat));
+    const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, actor, dialogueKind, questionOutcome }) =>
       questionOutcome?.status === "partially_answered"
-        ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]] as const : []));
+        ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]]
+        : kind === "talk" && questionOutcome?.status === "unknown" && !paidSeats.has(actor)
+          ? [[id, unspokenUnknownReasons.has(dialogueKind ?? "") ? [] : [questionOutcome.reason]]] : []));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
       if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
-        result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
-      const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
-        ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...partialAnswers.get(result.intentId)!] : []);
+        result?.unansweredQuery || (result?.status === "applied" && unsettledAnswers.has(result.intentId)));
+      const heard = linked?.flatMap((result) => result?.status === "applied" && unsettledAnswers.has(result.intentId)
+        ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...unsettledAnswers.get(result.intentId)!] : []);
       if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
       if (reply.clarification) return [];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
