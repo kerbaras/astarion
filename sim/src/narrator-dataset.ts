@@ -92,33 +92,47 @@ export async function narrateCase(planCase: PlanCase, models: {
   if (!run) return `plan: ${result.problem}`;
   const generations: Generation[] = [];
   let narratorMs = 0;
+  // The narrator turns provider errors into a fallback; a spent budget must stop the run instead.
+  let stop: EvalStop | undefined;
+  const stopping = async <T>(call: () => Promise<T>) => {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof EvalStop) stop ??= error;
+      throw error;
+    }
+  };
   const contextSystem = createGameMasterContextSystem({ sessionId: run.sessionId, model: models.brain });
   contextSystem.onPlan?.(run.execution.plan);
   const model: DmModel = {
-    generate: models.brain.generate.bind(models.brain),
+    generate: (system, messages, tools) => stopping(() => models.brain.generate(system, messages, tools)),
     narrator: {
       async generate(system, messages, tools) {
         const asked = reference ? [...messages, { role: "user" as const, text: styleReference(reference) }] : messages;
         const started = performance.now();
-        const reply = await withRetry(planCase.id, () => models.narrator.generate(system, asked, tools));
+        const reply = await stopping(() => withRetry(planCase.id, () => models.narrator.generate(system, asked, tools)));
         narratorMs += performance.now() - started;
         generations.push({ system, messages: [...messages], tools, reply });
         return reply;
       },
     },
-    proseGate: models.proseGate,
+    proseGate: { generate: (system, messages, tools) => stopping(() => models.proseGate.generate(system, messages, tools)) },
   };
   const narration = await narrateTurnOutcome(model, {
     state: run.state, events: run.events, sessionId: run.sessionId, execution: run.execution, transcript: run.transcript, contextSystem,
   });
+  if (stop) throw stop;
   const reviews = narration.proseReviews ?? [];
   if (narration.fallback) return `fallback: ${JSON.stringify(narration.fallbackReasons ?? [])}`;
+  const final = generations.at(-1);
+  // Tool rounds continue a draft; any other narrator call after the first is a repair.
+  const drafts = generations.filter(({ system, messages }) => system === final?.system && messages.at(-1)?.role !== "tool");
+  if (drafts.length !== 1) return `repaired: accepted on draft ${drafts.length}`;
   if (reviews.length !== 1 || !reviews[0].accepted) {
     return `prose gate: ${JSON.stringify(reviews[0]?.hard ?? narration.fallbackReasons ?? "not accepted on the first attempt")}`;
   }
   const defects = Object.entries(reviews[0].scores ?? {}).filter(([, score]) => score === 0).map(([axis]) => axis);
   if (defects.length) return `prose gate: ${defects.join(", ")}`;
-  const final = generations.at(-1);
   if (!final?.reply.text) return "no narration";
   return {
     id: planCase.id, source: planCase.source, kit: planCase.situation.kit,
