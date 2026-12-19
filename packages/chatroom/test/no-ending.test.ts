@@ -48,16 +48,15 @@ async function resumeSave(t: TestContext) {
   copyFileSync(fixture, path);
   const { tokenKey } = saved(path);
   const prompts: string[] = [];
-  let said: string | undefined;
-  const plan = (): TurnPlanDraft => {
-    if (said === progressQuestion) {
-      return { intents: seats.map((actor) => ({ id: `pregunta_${actor}`, kind: "query", actor, span: said!,
-        question: "¿Terminó la aventura o falta algo?", progressQuery: true })) } as TurnPlanDraft;
+  const said = new Map<string, string>();
+  const plan = (): TurnPlanDraft => ({ intents: seats.flatMap((actor): Record<string, unknown>[] => {
+    const span = said.get(actor);
+    if (span === progressQuestion) {
+      return [{ id: `pregunta_${actor}`, kind: "query", actor, span, question: "¿Terminó la aventura o falta algo?", progressQuery: true }];
     }
-    const routeId = said && hops[said];
-    if (routeId) return { intents: seats.map((actor) => ({ id: `viaje_${actor}`, kind: "travel", actor, span: said!, routeId })) } as TurnPlanDraft;
-    return { intents: [] } as unknown as TurnPlanDraft;
-  };
+    const routeId = span && hops[span];
+    return routeId ? [{ id: `viaje_${actor}`, kind: "travel", actor, span, routeId }] : [];
+  }) } as TurnPlanDraft);
   const model: DmModel = {
     narrator: { async generate() { return { text: "" }; } },
     async generate(_system, messages, tools) {
@@ -77,9 +76,12 @@ async function resumeSave(t: TestContext) {
     assert.ok(!audit.some(({ event }) => event === "turn_error" || event === "game_paused"), JSON.stringify(audit.filter(({ event }) => event !== "narration")));
   };
   const token = (seat: string) => createHmac("sha256", tokenKey).update(seat).digest("hex");
-  const play = async (turn: number, text: string) => {
-    said = text;
-    for (const seat of seats) game.submit(token(seat), turn, text);
+  const play = async (turn: number, ...texts: string[]) => {
+    for (const [index, seat] of seats.entries()) {
+      const text = texts[index] ?? texts[0];
+      said.set(seat, text);
+      game.submit(token(seat), turn, text);
+    }
     await settled(turn);
   };
   game.resume();
@@ -117,11 +119,16 @@ test("an off-roll «¿terminó la aventura?» gets a true answer pointing at the
 });
 
 test("walking back to the Cámara del Portal and crossing the stabilized threshold ends the adventure", async (t) => {
-  const { game, play } = await resumeSave(t);
-  let turn = 26;
-  for (const said of Object.keys(hops)) await play(turn++, said);
+  const { game, play, token } = await resumeSave(t);
+  const [back, down, cross] = Object.keys(hops);
+  await play(26, back);
+  await play(27, down);
+  await play(28, cross, progressQuestion);
   const state = game.state(0, 0, 0, null);
   assert.equal(state.sceneId, "portal_del_sur");
   assert.equal(state.phase, "finished");
   assert.equal(state.ending?.outcome, "completed");
+  const answer = game.playerState(0, 0, 0, token("hero_2")).narration.filter(({ turn, kind }) => turn === 28 && kind === "table");
+  assert.deepEqual(answer.map(({ text }) => text), ["Sí: la aventura terminó al llegar a El Portal del Sur."],
+    "a progress question asked in the beat that crosses is answered from where the beat leaves the party");
 });

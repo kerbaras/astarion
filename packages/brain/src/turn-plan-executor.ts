@@ -180,8 +180,10 @@ function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView
   return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
 }
 
-/** A true answer to "is the adventure over?" from canon: an open way to the ending is named, with where it starts. */
+/** A true answer to "is the adventure over?" from canon as the beat leaves it: an open way to the ending is named, with where it starts. */
 function progressAnswer(state: Projection, sessionId: string) {
+  const scene = projectScene(state, sessionId);
+  if (scene?.terminal) return `Sí: la aventura terminó al llegar a ${scene.name}.`;
   const ending = openEnding(state, sessionId);
   if (!ending) return "La aventura todavía no terminó: el paso hacia el final sigue cerrado.";
   const knowledge = tableKnowledge(state, sessionId);
@@ -1108,6 +1110,10 @@ export function executeTurnPlan(
     continuing = queued.length > 1;
   }
   const state = read();
+  for (const result of results) {
+    if (result.status !== "applied" || !plan.intents.some(({ id, progressQuery }) => id === result.intentId && progressQuery)) continue;
+    result.queryAnswer = result.summary = progressAnswer(state, context.sessionId);
+  }
   const combat = state.sessions.get(context.sessionId)?.combat;
   const heldDeclarations = waiting().filter(({ intent }) => combat && turnIndex(combat, intent.actor) >= turnIndex(combat, combat.actor));
   for (const held of declared) {
