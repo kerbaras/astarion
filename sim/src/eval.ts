@@ -33,8 +33,8 @@ async function main() {
   const runtime = values.runtime === "1" ? 1 : 2;
   const seed = values.seed === undefined ? (live ? randomInt(2 ** 48 - 1) : runtime === 1 ? 42 : 43) : Number(values.seed);
   const timeoutMs = Number(values["timeout-ms"] ?? "180000");
-  // An outside agent may take many minutes per plan, and the round deadline must outlast it.
-  const maxTimeoutMs = values["external-brain"] ? 7_200_000 : 600_000;
+  // An outside agent or a self-hosted model may take many minutes per plan, and the round deadline must outlast it.
+  const maxTimeoutMs = values["external-brain"] ? 7_200_000 : values["local-brain"] || values["local-narrator"] ? 3_600_000 : 600_000;
   if (values.quality) {
     const kit = values.kit ?? process.env.ASTARION_KIT_PATH;
     const externalBrain = values["external-brain"];

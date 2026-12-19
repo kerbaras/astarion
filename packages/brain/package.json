@@ -51,6 +51,7 @@
     "@bufbuild/protobuf": "2.17.0",
     "@langchain/core": "^1.5.6",
     "@langchain/langgraph": "1.8.1",
+    "undici": "^7.30.5",
     "zod": "^4.6.7"
   }
 }
