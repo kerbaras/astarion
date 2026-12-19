@@ -2124,8 +2124,9 @@ function adjudicateIntent(
           || (knowledge ??= tableKnowledge(state, sessionId)).isDisclosedFeature(scene.id, feature.id);
         const opening = (feature.state !== transition.from || gate) && disclosed
           && featureGateCheck(state, sessionId, feature.id, transition.id);
-        if (opening && !stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, opening.id)) {
-          const event = recordIdempotent(stakesCheckCommand(intent, opening.id, helpSeqByTarget, manualRolls), intent.id, "stakes-check");
+        const command = opening && stakesCheckCommand(intent, opening.id, helpSeqByTarget, manualRolls);
+        if (command && !stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, command.checkId, command)) {
+          const event = recordIdempotent(command, intent.id, "stakes-check");
           if (event.type === "roll_requested") {
             return {
               result: {
@@ -2539,7 +2540,7 @@ function theftAfter(intent: TurnPlanIntent, result: IntentResult, event: CanonEv
 }
 
 function stakesCheckCommand(intent: TurnPlanIntent, checkId: string, helpSeqByTarget: Map<string, number[]>,
-  manualRolls: boolean): Command {
+  manualRolls: boolean): Extract<Command, { type: "resolve_stakes_check" }> {
   const helpSeqs = helpSeqByTarget.get(`${checkId}:${intent.actor}`) ?? [];
   return {
     type: "resolve_stakes_check",
@@ -2595,9 +2596,18 @@ function recordFeatureTransition(intent: TurnPlanIntent, sceneId: string, featur
   }, intent.id, "feature");
 }
 
+/** Whether the feature stands at or past the state the interact asked for (a critical success can carry it further). */
 function maneuverReached(intent: TurnPlanIntent, state: Projection, sessionId: string) {
   const feature = intent.featureId ? projectScene(state, sessionId)?.features.get(intent.featureId) : undefined;
-  return feature?.state === feature?.transitions?.find(({ id }) => id === intent.transitionId)?.to;
+  const edges = feature?.transitions ?? [];
+  const requested = edges.find(({ id }) => id === intent.transitionId);
+  if (!feature || !requested) return false;
+  const reached = new Set([requested.to]);
+  for (let size = 0; size !== reached.size;) {
+    size = reached.size;
+    for (const edge of edges) if (reached.has(edge.from)) reached.add(edge.to);
+  }
+  return reached.has(feature.state);
 }
 
 const dependencyMet = (result: IntentResult | undefined) => result?.status === "applied" && !result.gateFailed;

@@ -105,6 +105,21 @@ test("a failed search while wedging the latch has its cost, leaves the latch unw
   assert.match(again.text, /Tomasa: Baldosa del Umbral sigue sin aparecer: antes hay que ubicar la baldosa trampa bajo el agua del umbral, y como ya falló una vez, hace falta otro héroe o una nueva Ayuda\./u);
 });
 
+test("fresh help lets the hero who missed the search retry it while wedging the latch", (t) => {
+  const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  pointOutLatch(store, ctx);
+  play(store, ctx, [wedge], [[2]]);
+  const { rolls, state, status } = play(store, ctx, [
+    { id: "alumbrar", kind: "help", actor: "hero_2", checkId: "examinar_baldosa_inundada", helpedPlayerId: "hero_1",
+      participation: "Alumbra el agua con el bastón para que Tomasa vea las burbujas.",
+      span: "Alumbro el agua con el bastón para que Tomasa vea dónde burbujea." },
+    { ...wedge, id: "calzar_con_ayuda" },
+  ], [[3, 18]]);
+  assert.deepEqual(rolls, ["calzar_con_ayuda"]);
+  assert.equal(status.calzar_con_ayuda, "applied");
+  assert.equal(featureState(state, "baldosa_umbral"), "desactivada");
+});
+
 test("a latch nobody has pointed out is still refused without naming the hidden trap", (t) => {
   const { store, ctx } = floodedGame(t, "boveda_de_raices");
   const { rolls, execution, text } = play(store, ctx, [wedge], [[18]]);
@@ -137,6 +152,20 @@ test("tracing the closure on the unstable Seal rolls the stabilization with the 
   assert.equal(status.trazar_cierre, "applied");
   assert.equal(featureState(state, "sello_de_raices"), "sellado");
   assert.doesNotMatch(text, /primero hace falta|todavía no cede/u);
+});
+
+test("a natural 20 that carries the Seal past the reading counts as reaching what the hero asked for", (t) => {
+  const { store, ctx } = floodedGame(t, "camara_del_portal");
+  const { execution, state, status } = play(store, ctx, [
+    { id: "leer", kind: "interact", actor: "hero_2", featureId: "sello_de_raices", transitionId: "leer_runas",
+      span: "Leo las runas del Sello." },
+    { id: "avisar", kind: "improvise", actor: "hero_2", dependsOn: ["leer"], span: "y le aviso a Tomasa que ya está.",
+      targetId: "hero_1", involves: [{ kind: "person", name: "Tomasa", id: "hero_1" }],
+      improvisation: { id: "avisar", name: "Avisarle a Tomasa", target: "ally", roll: "none" } },
+  ], [[20]]);
+  assert.equal(featureState(state, "sello_de_raices"), "sellado");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "leer")?.gateFailed, undefined);
+  assert.equal(status.avisar, "applied");
 });
 
 test("a roll-free gesture does not use up the hero's action for what she declares next", (t) => {

@@ -246,9 +246,11 @@ function applyEffects(
 }
 
 /** Why `playerId` cannot attempt `checkId` right now, or undefined when the attempt is legal. */
-export function stakesCheckBlocker(state: Projection, context: EventContext, playerId: string, checkId: string) {
+export function stakesCheckBlocker(state: Projection, context: EventContext, playerId: string, checkId: string,
+  help: Pick<Extract<Command, { type: "resolve_stakes_check" }>, "helpSeq" | "helpSeqs"> = {}) {
   try {
-    stakesRuleset(state, bindStakesCheck(state, { type: "resolve_stakes_check", playerId, checkId }, context),
+    const { helpSeq, helpSeqs } = help;
+    stakesRuleset(state, bindStakesCheck(state, { type: "resolve_stakes_check", playerId, checkId, helpSeq, helpSeqs }, context),
       { ...context, seq: state.seq + 1 });
     return undefined;
   } catch (error) {
