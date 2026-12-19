@@ -144,6 +144,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
   const beats = [...(planCase.history ?? []), planCase];
   for (const [index, beat] of beats.entries()) {
     const events: CanonEvent[] = store.read();
+    const head = events.at(-1)?.seq ?? 0;
     const state = replay(events);
     const visits = state.sceneWorld?.visits.get(sessionId);
     const transcript: ContextTranscript = { enteredAt: visits?.at(-1)?.entered.seq ?? 0, narration, players, rolls: [], names };
@@ -184,10 +185,12 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       return fail(`Engine: ${error instanceof Error ? error.message : String(error)}`);
     }
     for (const { seat, text } of beat.inputs) {
-      players.push({ afterNarration: narration.length, afterRoll: 0, playerId: seat, text });
+      players.push({ afterNarration: narration.length, afterRoll: head, playerId: seat, text });
     }
     if (index < beats.length - 1) {
-      if (beat.narration) narration.push({ cursor: narration.length + 1, turn: index + 1, kind: "dm", text: beat.narration });
+      if (beat.narration) {
+        narration.push({ cursor: narration.length + 1, seq: store.read().at(-1)?.seq ?? head, turn: index + 1, kind: "dm", text: beat.narration });
+      }
       continue;
     }
     const finalEvents = store.read();

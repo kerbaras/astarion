@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateCase } from "../src/plan-dataset.js";
+import { buildNarrationContext } from "@astarion/brain/context";
+import { runCase, validateCase } from "../src/plan-dataset.js";
 import type { PlanCase } from "../src/plan-dataset.js";
 
 const party: PlanCase["situation"]["party"] = [
@@ -21,6 +22,21 @@ test("an accepted plan runs through the engine and renders its outcome", async (
   assert.equal(result.accepted, true, result.problem);
   assert.deepEqual(result.intents?.map(({ kind, status }) => [kind, status]), [["buy", "applied"]]);
   assert.match(result.call?.messages[0].role === "user" ? result.call.messages[0].text : "", /mercado_redes/);
+});
+
+test("a replayed case hands the Narrator its earlier beats as current-scene dialogue", async () => {
+  const { run } = await runCase({
+    ...buyRope,
+    history: [{ ...buyRope, narration: "Olga le da la soga a Lu." }],
+    inputs: [{ id: "m2", seat: "tomi", text: "Le compro otra soga a Olga." }],
+    plan: { intents: [{ id: "soga2", kind: "buy", actor: "tomi", span: "Le compro otra soga a Olga.", npcId: "herrera", wareId: "soga" }] },
+  });
+  assert.ok(run);
+  const context = buildNarrationContext(run.transcript, () => true);
+  assert.deepEqual(context.previousScenesSummary, []);
+  assert.deepEqual(context.currentSceneMessages.map(({ text }) => text), [
+    "Le compro una soga a Olga.", "Olga le da la soga a Lu.", "Le compro otra soga a Olga.",
+  ]);
 });
 
 test("a plan the validator sends back for another attempt is rejected", async () => {
