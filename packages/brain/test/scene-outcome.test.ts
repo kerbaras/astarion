@@ -2282,6 +2282,8 @@ test("a promise voiced as banter stays in the Brain's table memory until its pro
   assert.equal(told().length, 8);
   play(store, ctx, 11, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
   assert.ok(!told().some(({ line }) => line === promise), "a kept promise leaves room for newer lines");
+  play(store, ctx, 12, [{ id: "back", kind: "handoff", actor: "ana", span: "Te devuelvo la llave", clueId: "latch", fromId: "ana", targetId: "herbalist" }]);
+  assert.ok(!told().some(({ line }) => line === promise), "returning the prop does not reopen a kept promise");
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {

@@ -2062,23 +2062,24 @@ export function tableMemory(
   );
   const told = new Map<string, { npcId: string; line: string; times: number; seq: number }>();
   for (const [npcId, npc] of state.sceneWorld?.npcs ?? []) {
-    for (const { sessionId: id, gist, recipients, seq } of npc.utterances) {
+    for (const { sessionId: id, gist, recipients, seq, response } of npc.utterances) {
       const line = knowledge.visibleText(gist);
-      if (id !== sessionId || !recipients.length || !visible(line)) continue;
+      if (id !== sessionId || !recipients.length || !visible(line) || (!response && knowledge.routeText(line) !== line)) continue;
       const key = JSON.stringify([npcId, line]);
       told.set(key, { npcId, line, times: (told.get(key)?.times ?? 0) + 1, seq });
     }
   }
-  const props = [...state.sceneWorld?.clues.values() ?? []].flatMap(({ definition: { prop }, handoffs }) => prop
-    ? [{ name: prop.name, holderId: handoffs?.filter((entry) => entry.sessionId === sessionId).at(-1)?.toId ?? prop.holderNpcId }] : []);
-  // A line about a prop its speaker still holds stays told until the prop changes hands, so a promise is not forgotten.
-  const open = ({ npcId, line }: { npcId: string; line: string }) =>
-    props.some(({ name, holderId }) => holderId === npcId && mentionsTableTerm(line, name));
+  const props = [...state.sceneWorld?.clues.values() ?? []].flatMap(({ definition: { prop }, handoffs = [] }) => {
+    const moves = handoffs.filter((entry) => entry.sessionId === sessionId);
+    return prop ? [{ name: prop.name, holderId: moves.at(-1)?.toId ?? prop.holderNpcId, moves }] : [];
+  });
+  // A line about a prop its speaker has held ever since stays told until the prop changes hands, so a promise is not forgotten.
+  const open = ({ npcId, line, seq }: { npcId: string; line: string; seq: number }) => props.some(({ name, holderId, moves }) =>
+    holderId === npcId && !moves.some((move) => move.fromId === npcId && move.seq > seq) && mentionsTableTerm(line, name));
   const lines = [...told.values()].sort((a, b) => b.seq - a.seq);
-  const kept = lines.filter(open);
   return {
     recentLines: currentSceneMessages.slice(-RECENT_TABLE_LINES),
-    alreadyTold: [...kept, ...lines.filter((entry) => !open(entry)).slice(0, Math.max(0, ALREADY_TOLD_LINES - kept.length))]
+    alreadyTold: [...lines.filter(open), ...lines.filter((entry) => !open(entry))].slice(0, ALREADY_TOLD_LINES)
       .sort((a, b) => b.seq - a.seq).map(({ npcId, line, times }) => ({ npcId, line, times })),
   };
 }
