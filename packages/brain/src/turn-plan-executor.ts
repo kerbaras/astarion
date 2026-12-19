@@ -2805,7 +2805,11 @@ const offrollMark = /\boffroll\b/iu;
 const rulesTalk = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...Object.values(SKILL_LABELS), ...STATS].join("|")}|\\d*d\\d+|dados?|tiradas?|CD|PV|PM|XP|(?:des)?ventaja)(?![\\p{L}\\p{N}])`, "u");
 
 /** An owed reply to an offroll message or about the rules is table business for the asker, not fiction the Narrator voices. */
-const privateReplyAnswer = ({ span, answer }: { span: string; answer: string }) => offrollMark.test(span) || rulesTalk.test(answer);
+const privateReplyAnswer = (
+  { seat, span, answer }: { seat: string; span: string; answer: string },
+  players: ContextTranscript["players"] = [],
+) => rulesTalk.test(answer) || offrollMark.test(span)
+  || players.some(({ playerId, text }) => playerId === seat && text.includes(span) && offrollMark.test(text));
 
 export async function narrateTurnOutcome(
   model: DmModel,
@@ -2829,7 +2833,7 @@ export async function narrateTurnOutcome(
   const { state, sessionId } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const privateReplies = (params.execution.plan.replyAnswers ?? []).filter((reply) =>
-    privateReplyAnswer(reply) && knowledge.isPublicTranscriptText(reply.answer)
+    privateReplyAnswer(reply, params.transcript?.players) && knowledge.isPublicTranscriptText(reply.answer)
     && knowledge.routeText(reply.answer) === reply.answer && knowledge.visibleText(reply.answer) === reply.answer);
   const execution = privateReplies.length ? { ...params.execution, plan: { ...params.execution.plan,
     replyAnswers: params.execution.plan.replyAnswers!.filter((reply) => !privateReplies.includes(reply)) } } : params.execution;
