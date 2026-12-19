@@ -61,7 +61,7 @@ async function withRetry<T>(label: string, call: () => Promise<T>, attempts = 5)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`${label}: attempt ${attempt}: ${message.slice(0, 300)}`);
-      if (attempt >= attempts || !/\(HTTP (429|5\d\d)\)$|timed out|fetch failed/iu.test(message)) throw error;
+      if (error instanceof EvalStop || attempt >= attempts || !/\(HTTP (429|5\d\d)\)$|timed out|fetch failed/iu.test(message)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 15_000 * attempt));
     }
   }
@@ -235,11 +235,8 @@ async function main() {
         appendFileSync(recordsPath, JSON.stringify({ ...rest, system: stored("system", "md", system),
           tools: stored("tools", "json", JSON.stringify(tools, null, 2)), judge: judgment }) + "\n");
       } catch (error) {
-        if (error instanceof EvalStop && / \(HTTP 429\)$/u.test(error.message)) {
-          // Rate limited: put the case back and let this worker cool down instead of stopping the run.
-          pending.push(planCase);
-          await new Promise((resolve) => setTimeout(resolve, 30_000));
-        } else if (error instanceof EvalStop) stopped = error.message;
+        // The budget's stop is sticky; the case stays unrecorded so a rerun of the same --out picks it up.
+        if (error instanceof EvalStop) stopped = error.message;
         else console.error(`${planCase.id}: ${error instanceof Error ? error.message : error}`);
       } finally {
         writeReport();
