@@ -43,7 +43,7 @@
               "reason": "Cruzar los nombres y las fechas del registro para ver dónde empezó la fiebre", "help": "Le leo los nombres en voz alta mientras anota",
               "success": [{ "type": "clue", "clueId": "primeros_enfermos", "method": "inspect", "sourceId": "registro_enfermos" }],
               "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }] },
-            { "id": "atender_catres", "target": { "type": "clock", "clockId": "fiebre_sala" }, "stat": "INT", "skill": "medicina", "dc": 11,
+            { "id": "atender_catres", "target": { "type": "feature", "featureId": "catres_graves" }, "stat": "INT", "skill": "medicina", "dc": 11,
               "reason": "Bajar la fiebre de los catres más graves con paños fríos y agua hervida", "help": "Le paso los paños y el agua del caldero",
               "success": [{ "type": "feature", "featureId": "catres_graves", "transitionId": "bajar_fiebre" }],
               "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [],
