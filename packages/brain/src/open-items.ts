@@ -74,8 +74,12 @@ function clueGate(state: Projection, npcId: string, clueId: string) {
 const promiseCue = /\bprome(?:to|temos|tí|timos)\b|\bal volver\b|\bcuando vuelv|\ben cuanto vuelv|\ba la vuelta\b/iu;
 /** A clause that negates the commitment («no te lo presto ni al volver») is a refusal; «ahora no; te lo presto al volver» still promises. */
 const refusalCue = /\b(?:no|nunca|jamás)\b/iu;
-/** The clauses of a line that commit to later; a prop or feature counts as promised only when one of them names it. */
-const promised = (line: string) => line.split(/[.;:!?¡¿]/u).filter((clause) => promiseCue.test(clause) && !refusalCue.test(clause)).join(". ");
+const clauses = (line: string, refusal: boolean) =>
+  line.split(/[.;!?¡¿]/u).filter((clause) => refusalCue.test(clause) === refusal && (refusal || promiseCue.test(clause))).join(". ");
+/** The clauses of a line that commit to later; a prop or feature counts as promised when one of them names it. */
+const promised = (line: string) => clauses(line, false);
+/** The clauses that refuse; a prop the player asked about is promised by pronoun («te la presto al volver») unless one of these names it. */
+const refused = (line: string) => clauses(line, true);
 
 /** What an NPC committed to about a prop it held or a feature it can still change; the promise stays open until its prop reaches whoever it was promised to. */
 function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem[] {
@@ -98,7 +102,7 @@ function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem
         const moves = handoffs.filter((entry) => entry.sessionId === sessionId);
         const heldThen = moves.filter((move) => move.seq < seq).at(-1)?.toId ?? prop?.holderNpcId;
         if (!prop || heldThen !== npcId || moves.some((move) => move.seq > seq && owedTo.includes(move.toId))
-          || !(mentionsTableTerm(promised(line), prop.name) || (propIds.includes(clueId) && !refusalCue.test(line)))) continue;
+          || !(mentionsTableTerm(promised(line), prop.name) || (propIds.includes(clueId) && !mentionsTableTerm(refused(line), prop.name)))) continue;
         const holder = moves.at(-1)?.toId ?? npcId;
         const holderAway = holder !== npcId && !party.has(holder) && !present.has(holder);
         items.set(`promise:${npcId}:${clueId}`, { ...base, id: `promise:${npcId}:${clueId}`,

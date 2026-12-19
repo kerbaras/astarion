@@ -2330,11 +2330,11 @@ test("an NPC line that only discloses a clue about a prop it holds, or refuses i
   const state = replay(store.read(), d20Ruleset);
   assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), [],
     "neither a disclosure, a refusal that names the return, nor a later explanation after a refusal is a promise");
-  play(store, ctx, 4, [{ id: "later", kind: "talk", actor: "ana", span: "¿Y si volvemos?", npcId: "herbalist",
-    dialogueKind: "banter", questionOutcome: { status: "social", reply: "Ahora no; te presto la llave de hierro al volver." } }]);
+  play(store, ctx, 4, [{ id: "later", kind: "talk", actor: "ana", span: "¿Y la llave de hierro si volvemos?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "Ahora no; te la presto al volver." } }]);
   const later = replay(store.read(), d20Ruleset);
   assert.deepEqual(openItems({ state: later, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(later, ctx.sessionId) })
-    .map(({ id, kind }) => ({ id, kind })), [{ id: "promise:herbalist:latch", kind: "promise" }], "a «not now» before the promise still promises");
+    .map(({ id, kind }) => ({ id, kind })), [{ id: "promise:herbalist:latch", kind: "promise" }], "a «not now» before a promise by pronoun still promises the prop the player asked for");
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {
