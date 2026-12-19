@@ -33,7 +33,7 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "@astarion/brain/text-session";
 import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, owedReplies, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "@astarion/brain/turn-plan";
 import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "@astarion/brain/turn-plan";
-import { adventureEnding, publicCombatLabel, sessionRecap, unspokenUnknownReasons } from "@astarion/brain/scene-outcome";
+import { adventureEnding, publicCombatLabel, sessionRecap, turnReplyLedger } from "@astarion/brain/scene-outcome";
 import { mentionsTableTerm, tableKnowledge } from "@astarion/brain/table-knowledge";
 import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { NarrationListening, SeatActivity } from "./table-pacing.js";
@@ -1817,36 +1817,7 @@ export class MultiplayerGame {
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { seat, text } of narration.combatGuidance ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
-    const answered = new Set(narration.answeredReplyIds);
-    const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
-      answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
-    const results = new Map(execution.results.map((result) => [result.intentId, result]));
-    const bySeq = new Map(events.map((event) => [event.seq, event]));
-    const spoken = (seqs: readonly number[]) => seqs.flatMap((seq) => {
-      const event = bySeq.get(seq);
-      return event?.type === "npc_utterance" ? [event.payload.gist] : [];
-    });
-    const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, dialogueKind, questionOutcome }) =>
-      questionOutcome?.status === "partially_answered"
-        ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]]
-        : kind === "talk" && questionOutcome?.status === "unknown"
-          ? [[id, unspokenUnknownReasons.has(dialogueKind ?? "") ? [] : [questionOutcome.reason]]] : []));
-    const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
-      if (reply.status !== "intent") return [reply];
-      if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];
-      const linked = reply.intentIds?.map((id) => results.get(id));
-      const unanswered = linked?.some((result) =>
-        result?.unansweredQuery || (result?.status === "applied" && unsettledAnswers.has(result.intentId)));
-      const heard = linked?.flatMap((result) => result?.status === "applied" && unsettledAnswers.has(result.intentId)
-        ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...unsettledAnswers.get(result.intentId)!] : []);
-      if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
-      if (reply.clarification) return [];
-      if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
-        return [{ ...reply, status: "rejected" }];
-      }
-      return [reply];
-    });
-    journal.replyLedger = [...journal.replyLedger ?? [], ...current, ...paid];
+    journal.replyLedger = [...journal.replyLedger ?? [], ...turnReplyLedger(execution, events, narration.answeredReplyIds)];
     journal.outcomeNarrated = true;
     journal.narrationPending = undefined;
     journal.narrationRejections = undefined;

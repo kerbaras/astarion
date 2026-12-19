@@ -14,7 +14,7 @@ import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowl
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
-import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
+import type { IntentRejection, IntentResult, MessageReply, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 import {
   combatDescriptors, contentWords, dialogueMark, escapeRegex, listed, maxNarrationLine, mentionsPhrase, numbersIn,
@@ -1990,6 +1990,44 @@ export function buildSceneOutcome(params: {
 }
 
 export const replyAnswerRef = (id: string) => `owed:${id}`;
+
+/**
+ * What one narrated turn settles in the table's reply ledger: owed replies the narration paid (answeredReplyIds), and this turn's
+ * messages, held while an NPC talk left its question unknown or partly answered so a later beat can still pay it.
+ */
+export function turnReplyLedger(execution: PlanExecutionResult, events: readonly CanonEvent[], answeredReplyIds: readonly string[] = []):
+  MessageReply[] {
+  const answered = new Set(answeredReplyIds);
+  const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
+    answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
+  const results = new Map(execution.results.map((result) => [result.intentId, result]));
+  const bySeq = new Map(events.map((event) => [event.seq, event]));
+  const spoken = (seqs: readonly number[]) => seqs.flatMap((seq) => {
+    const event = bySeq.get(seq);
+    return event?.type === "npc_utterance" ? [event.payload.gist] : [];
+  });
+  const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, dialogueKind, questionOutcome }) =>
+    questionOutcome?.status === "partially_answered"
+      ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]]
+      : kind === "talk" && questionOutcome?.status === "unknown"
+        ? [[id, unspokenUnknownReasons.has(dialogueKind ?? "") ? [] : [questionOutcome.reason]]] : []));
+  const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
+    if (reply.status !== "intent") return [reply];
+    if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];
+    const linked = reply.intentIds?.map((id) => results.get(id));
+    const unanswered = linked?.some((result) =>
+      result?.unansweredQuery || (result?.status === "applied" && unsettledAnswers.has(result.intentId)));
+    const heard = linked?.flatMap((result) => result?.status === "applied" && unsettledAnswers.has(result.intentId)
+      ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...unsettledAnswers.get(result.intentId)!] : []);
+    if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
+    if (reply.clarification) return [];
+    if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
+      return [{ ...reply, status: "rejected" }];
+    }
+    return [reply];
+  });
+  return [...current, ...paid];
+}
 
 function conversationalBeats(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
   const ordered: OutcomeBeat[] = [];

@@ -97,7 +97,8 @@
         "boundary": "No guía a nadie que cruce el puente de noche.", "voice": "Pausado, seco; mira el cielo antes de contestar.",
         "answers": [
           { "id": "el_paso", "topic": "Cómo se cruza la sierra o cuánto falta", "line": "Medio día hasta el puente, si los lobos nos dejan. Después del puente está el refugio." },
-          { "id": "los_lobos", "topic": "Los lobos o las huellas", "line": "Es la manada del lobo gris. Bajó porque arriba no queda caza." }
+          { "id": "los_lobos", "topic": "Los lobos o las huellas", "line": "Es la manada del lobo gris. Bajó porque arriba no queda caza." },
+          { "id": "promesa_cuerno", "topic": "Su cuerno de caza", "line": "Te prometo prestarte mi cuerno de caza antes de que salgamos al sendero." }
         ],
         "offers": [ { "id": "atajo_de_la_guia", "terms": "Los llevo por la senda de las cabras hasta el puente si me pagan diez monedas y cargan los fardos.", "cost": "Diez monedas y cargar los fardos de la mula." } ],
         "wares": [ { "id": "manta", "name": "Manta de lana", "price": 1 }, { "id": "raciones", "name": "Raciones para tres días", "price": 2 } ] },
@@ -112,7 +113,10 @@
             "answer": "—Los lobos esperan en los pinos. Si suben por el pedregal, los esquivan, pero cuidado con las piedras." }
         ] },
       { "id": "tablas_podridas", "fact": "Las tablas del centro del puente están podridas; un sendero de cabras baja al río y sube del otro lado.",
-        "discoveries": [ { "topologyId": "cruce_de_la_sierra", "sceneId": "puente_barranco", "method": "inspect", "featureId": "puente_colgante", "stakes": "Asomarse demasiado puede costar una caída." } ] }
+        "discoveries": [ { "topologyId": "cruce_de_la_sierra", "sceneId": "puente_barranco", "method": "inspect", "featureId": "puente_colgante", "stakes": "Asomarse demasiado puede costar una caída." } ] },
+      { "id": "cuerno_caza", "fact": "El cuerno de caza de Nahuel es de buey, con boquilla de cobre.", "prop": {"name": "Cuerno de caza", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] },
+      { "id": "petaca_aguardiente", "fact": "La petaca de Nahuel es de estaño abollado y lleva aguardiente de durazno para el frío.", "prop": {"name": "Petaca de aguardiente", "holderNpcId": "guia", "releases": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento"}]}, "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia"}] },
+      { "id": "humo_del_refugio", "fact": "Con la fogata apagada, Nahuel distingue en la ladera el humo del refugio: alguien los espera allá arriba.", "discoveries": [{"topologyId": "cruce_de_la_sierra", "sceneId": "campamento", "method": "ask", "npcId": "guia", "answer": "—Ahí está: humo en la ladera, del lado del refugio. Alguien nos espera allá arriba.", "gate": {"featureId": "fogata", "state": "apagada", "refusal": "—Con este humo encima no veo nada de la ladera. Apaguen la fogata y les digo."}}]}
     ],
     "objectives": [ { "id": "cruzar_la_sierra", "topologyId": "cruce_de_la_sierra", "goal": "Llegar al refugio del otro lado de la sierra.", "routeIds": ["cruzar_puente", "bajar_barranco", "cruce_forzado"], "routePolicy": "any" } ],
     "complications": [
