@@ -88,8 +88,9 @@ async function main() {
   const report = derived.map(({ turn }) => {
     const journal = journals.find((entry) => entry.turn === turn);
     const results = (journal?.planResults ?? []) as { kind: string; status: string; rejection?: { code: string } }[];
-    const accepted = Boolean(journal?.plan) && !journal?.plannerFallback && !journal?.plan?.clarification;
-    return { turn, accepted, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
+    const empty = !journal?.plan?.intents?.length;
+    const accepted = Boolean(journal?.plan) && !empty && !journal?.plannerFallback && !journal?.plan?.clarification;
+    return { turn, accepted, empty, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
       results: results.map(({ kind, status, rejection }) => ({ kind, status, ...(rejection && { code: rejection.code }) })) };
   });
   const out = values.out ?? join(dir, "validate-report.json");
