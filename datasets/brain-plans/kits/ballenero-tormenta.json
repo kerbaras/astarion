@@ -198,7 +198,8 @@
       { "id": "cocinera", "name": "Marga", "archetype": "Cocinera de a bordo, práctica y gruñona", "want": "Que no se le moje la harina.", "fear": "Que los piratas se queden con su cocina.",
         "boundary": "No fía: lo que sale de su despensa se paga.", "voice": "Rezonga todo el tiempo pero ayuda igual; dice «m'hijo» y «m'hija».",
         "answers": [
-          { "id": "sobre_agua", "topic": "El agua que entra o cómo tapar la vía", "line": "Esa tabla se aflojó con el último golpe, m'hijo. Con estopa, una tabla y alguien que la sostenga, se tapa." }
+          { "id": "sobre_agua", "topic": "El agua que entra o cómo tapar la vía", "line": "Esa tabla se aflojó con el último golpe, m'hijo. Con estopa, una tabla y alguien que la sostenga, se tapa." },
+          { "id": "promesa_caldo", "topic": "Caldo para la guardia", "line": "Les prometo mi cantimplora de caldo antes de que suban a cubierta." }
         ],
         "offers": [],
         "wares": [ { "id": "galleta_marina", "name": "Galleta marina", "price": 1 }, { "id": "ron", "name": "Botella de ron", "price": 2 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
@@ -232,7 +233,9 @@
           { "topologyId": "naufragio", "sceneId": "playa_arrecife", "method": "inspect", "featureId": "marcas_marea", "stakes": "Mientras leen las rocas, la marea puede subir." },
           { "topologyId": "naufragio", "sceneId": "playa_arrecife", "method": "ask", "npcId": "ermitano", "stakes": "Anselmo se va por las ramas si no le tienen paciencia.",
             "answer": "—Cuando baja la marea, el canal queda bajito, ¡a la cintura! Y el bicho se queda en lo hondo. Yo igual no cruzo, ¿eh?" }
-        ] }
+        ] },
+        { "id": "cuchillo_desollar", "fact": "El cuchillo de Tadeo tiene hoja curva y mango de hueso de ballena.", "prop": {"name": "Cuchillo de desollar", "holderNpcId": "arponero", "releases": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "cubierta_tormenta", "method": "ask", "npcId": "arponero"}] },
+        { "id": "cantimplora_caldo", "fact": "La cantimplora de Marga lleva caldo caliente de pescado y está forrada en cuero.", "prop": {"name": "Cantimplora de caldo", "holderNpcId": "cocinera", "releases": [{"topologyId": "naufragio", "sceneId": "bodega"}]}, "discoveries": [{"topologyId": "naufragio", "sceneId": "bodega", "method": "ask", "npcId": "cocinera"}] }
     ],
     "objectives": [ { "id": "prender_el_faro", "topologyId": "naufragio", "goal": "Sobrevivir al naufragio y llegar al faro viejo para pedir rescate.", "routeIds": ["vencer_tiburon", "senda_del_ermitano", "cruzar_con_marea", "saltar_rocas"] } ],
     "complications": [

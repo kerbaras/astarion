@@ -199,7 +199,8 @@
         "boundary": "Se defiende con un hechizo si le quieren sacar las copias.", "voice": "Rápida y nerviosa; habla sin dejar de escribir.",
         "answers": [
           { "id": "que_copia", "topic": "Qué está copiando o para qué", "line": "Copio índices, nada más. Maese Brizuela quiere saber en qué estante está cada tabla de mareas." },
-          { "id": "donde_esta_brizuela", "topic": "Dónde está Brizuela", "line": "Bajó al scriptorium por la galería. Dijo que el cerrojo era un juego de niños." }
+          { "id": "donde_esta_brizuela", "topic": "Dónde está Brizuela", "line": "Bajó al scriptorium por la galería. Dijo que el cerrojo era un juego de niños." },
+          { "id": "promesa_lupa", "topic": "Su lupa de bronce", "line": "Te prometo prestarte mi lupa de bronce cuando termine de copiar esta página." }
         ],
         "offers": [],
         "wares": [{ "id": "copia_del_plano", "name": "Copia del plano de la galería", "price": 2 }],
@@ -227,7 +228,9 @@
       { "id": "orden_de_mareas", "fact": "El cerrojo de anillos se abre girando los anillos en el orden de las mareas del mural: bajamar, creciente, pleamar, menguante.",
         "discoveries": [
           { "topologyId": "codice_de_las_mareas", "sceneId": "scriptorium", "method": "inspect", "featureId": "mural_mareas", "stakes": "Mientras estudian el mural, el erudito sigue probando anillos." }
-        ] }
+        ] },
+        { "id": "lupa_bronce", "fact": "La lupa de Nilda tiene marco de bronce y un cristal apenas rayado.", "prop": {"name": "Lupa de bronce", "holderNpcId": "aprendiz", "releases": [{"topologyId": "codice_de_las_mareas", "sceneId": "sala_lectura"}]}, "discoveries": [{"topologyId": "codice_de_las_mareas", "sceneId": "sala_lectura", "method": "ask", "npcId": "aprendiz"}] },
+        { "id": "farol_proa", "fact": "El farol de proa de Remedios tiene vidrio verde y aguanta las salpicaduras.", "prop": {"name": "Farol de proa", "holderNpcId": "barquera", "releases": [{"topologyId": "codice_de_las_mareas", "sceneId": "vestibulo_anegado"}]}, "discoveries": [{"topologyId": "codice_de_las_mareas", "sceneId": "vestibulo_anegado", "method": "ask", "npcId": "barquera"}] }
     ],
     "objectives": [{ "id": "proteger_codice", "topologyId": "codice_de_las_mareas", "goal": "Llegar al Códice de las Mareas antes de que el erudito rival se lo lleve.",
       "routeIds": ["derrotar_brizuela", "trato_brizuela", "abrir_cerrojo", "forzar_cerrojo"] }],

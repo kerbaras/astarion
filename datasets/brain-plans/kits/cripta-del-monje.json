@@ -179,7 +179,8 @@
         "introduction": "—¡Ayuda! ¡Acá abajo, por favor, no siento la pierna!",
         "answers": [
           { "id": "que_paso", "topic": "Qué le pasó o cómo quedó atrapado", "line": "Bajé a buscar el relicario y, cuando pisé el osario, se cayó la reja del techo. Hace horas que estoy acá." },
-          { "id": "sobre_monje", "topic": "El monje de ceniza o lo que hay más abajo", "line": "Lo vi en la sala del relicario. No me persiguió... solo repetía que alguien le robó el nombre." }
+          { "id": "sobre_monje", "topic": "El monje de ceniza o lo que hay más abajo", "line": "Lo vi en la sala del relicario. No me persiguió... solo repetía que alguien le robó el nombre." },
+          { "id": "promesa_cuaderno", "topic": "Su cuaderno del archivo", "line": "Te prometo darte mi cuaderno del archivo en cuanto me saquen de esta reja." }
         ],
         "offers": [ { "id": "guia_del_novicio", "terms": "Si me sacan de esta reja, les cuento cómo se llamaba el abad, que lo leí en el archivo.", "cost": "Liberarlo de la reja antes de seguir bajando." } ] },
       { "id": "guardian_huesos", "name": "Guardián de Huesos", "archetype": "Esqueleto con cota oxidada que vigila la galería", "want": "Que nadie pase al osario.", "fear": "El agua bendita y la luz de la capilla.",
@@ -209,7 +210,9 @@
         "discoveries": [
           { "topologyId": "cripta_de_piedrahonda", "sceneId": "capilla", "method": "ask", "npcId": "sacristan", "stakes": "Tadeo solo confiesa si se siente a salvo.",
             "answer": "—Fui yo. Le pedí a Lucio que bajara por el relicario para venderlo... Debo plata. No pensé que la cripta fuera real." }
-        ] }
+        ] },
+        { "id": "rosario_prior", "fact": "El rosario del prior tiene cuentas de hueso pulido y una medalla de la abadía.", "prop": {"name": "Rosario de cuentas de hueso", "holderNpcId": "prior", "releases": [{"topologyId": "cripta_de_piedrahonda", "sceneId": "capilla"}]}, "discoveries": [{"topologyId": "cripta_de_piedrahonda", "sceneId": "capilla", "method": "ask", "npcId": "prior"}] },
+        { "id": "cuaderno_lucio", "fact": "El cuaderno de Lucio tiene copiadas a mano las lápidas del archivo, con letra apurada.", "prop": {"name": "Cuaderno de Lucio", "holderNpcId": "novicio", "releases": [{"topologyId": "cripta_de_piedrahonda", "sceneId": "osario"}]}, "discoveries": [{"topologyId": "cripta_de_piedrahonda", "sceneId": "osario", "method": "ask", "npcId": "novicio"}] }
     ],
     "objectives": [ { "id": "romper_la_maldicion", "topologyId": "cripta_de_piedrahonda", "goal": "Rescatar al novicio y dejar en paz al monje de la cripta.", "routeIds": ["vencer_monje", "promesa_del_monje", "nombrar_al_abad"] } ],
     "complications": [

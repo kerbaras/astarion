@@ -14,9 +14,9 @@ import { advanceCombat, openEncounter } from "@astarion/brain/combat-driver";
 import { createDefaultContextSystem } from "@astarion/brain/context";
 import type { ContextNarrationEntry, ContextPlayerEntry, ContextTranscript } from "@astarion/brain/context";
 import { starters } from "@astarion/chatroom/multiplayer";
-import { buildSceneOutcome, renderSceneOutcome } from "@astarion/brain/scene-outcome";
-import { planTurn } from "@astarion/brain/turn-plan";
-import type { TurnPlan } from "@astarion/brain/turn-plan";
+import { buildSceneOutcome, renderSceneOutcome, replyAnswerRef, turnReplyLedger } from "@astarion/brain/scene-outcome";
+import { owedReplies, planTurn } from "@astarion/brain/turn-plan";
+import type { MessageReply, TurnPlan } from "@astarion/brain/turn-plan";
 import { executeTurnPlan } from "@astarion/brain/turn-plan-executor";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -142,6 +142,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
   const narration: ContextNarrationEntry[] = [];
   const players: ContextPlayerEntry[] = [];
   const beats = [...(planCase.history ?? []), planCase];
+  const ledgers: { replyLedger: MessageReply[]; intents: TurnPlan["intents"] }[] = [];
   for (const [index, beat] of beats.entries()) {
     const events: CanonEvent[] = store.read();
     const head = events.at(-1)?.seq ?? 0;
@@ -161,7 +162,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       plan = await planTurn(model, {
         runId: sessionId, turn: index + 1, sessionId, state, events, inputs: beat.inputs,
         mustAdvance: beat.mustAdvance ?? Boolean(state.sessions.get(sessionId)?.combat),
-        contextSystem: createDefaultContextSystem({ sessionId, model }), transcript,
+        contextSystem: createDefaultContextSystem({ sessionId, model }), transcript, owedReplies: owedReplies(ledgers),
       });
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
@@ -180,7 +181,14 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
         id: intentId, kind, status, ...(summary && { summary }), ...(rejection && { rejection: rejection.message }),
       }));
       const after = store.read();
-      outcome = renderSceneOutcome(buildSceneOutcome({ events: after, state: replay(after), sessionId, execution, delivered: [] }));
+      const scene = buildSceneOutcome({ events: after, state: replay(after), sessionId, execution, delivered: [] });
+      outcome = renderSceneOutcome(scene);
+      // Without a narrator, an owed reply counts as paid once its answer reaches the rendered outcome.
+      const refs = new Set(scene.beats.map(({ ref }) => ref));
+      const answered = (plan.replyAnswers ?? []).flatMap(({ id }) => refs.has(replyAnswerRef(id)) ? [id] : []);
+      const unheard = plan.replyAnswers?.find(({ id }) => !answered.includes(id));
+      if (unheard) return fail(`Owed reply ${unheard.id} never reaches the table: its answer names something the table has not heard yet`);
+      ledgers.push({ replyLedger: turnReplyLedger(execution, after, answered), intents: plan.intents });
     } catch (error) {
       return fail(`Engine: ${error instanceof Error ? error.message : String(error)}`);
     }

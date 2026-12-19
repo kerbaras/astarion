@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildNarrationContext } from "@astarion/brain/context";
-import { runCase, validateCase } from "../src/plan-dataset.js";
+import { caseContext, runCase, validateCase } from "../src/plan-dataset.js";
 import type { PlanCase } from "../src/plan-dataset.js";
 
 const party: PlanCase["situation"]["party"] = [
@@ -99,4 +99,40 @@ test("climbing the rope ladder opens the rooftop stealth route", async () => {
 
 test("private kits are refused", async () => {
   await assert.rejects(validateCase({ ...buyRope, situation: { ...buyRope.situation, kit: "icespire" } }));
+});
+
+const camp: PlanCase["situation"] = {
+  kit: "datasets/brain-plans/kits/paso-del-lobo.json", sceneId: "campamento", seed: 3,
+  party: [{ id: "lu", name: "Lu", job: "guerrero" }, { id: "tomi", name: "Tomi", job: "asesino" }],
+};
+const wolves = "Nahuel, ¿por dónde andan cazando esos lobos?";
+const askWolves: PlanCase["history"] = [{
+  inputs: [{ id: "h1", seat: "lu", text: wolves }],
+  plan: { intents: [{ id: "i1", kind: "talk", actor: "lu", span: wolves, npcId: "guia", dialogueKind: "known", answerId: "los_lobos",
+    questionOutcome: { status: "partially_answered", confirmed: "Es la manada del lobo gris.",
+      unresolved: "Nahuel no dice por qué parte del camino caza la manada." } }] },
+}, {
+  inputs: [{ id: "h2", seat: "tomi", text: "Leo las huellas del claro." }],
+  plan: { intents: [{ id: "i2", kind: "check", actor: "tomi", span: "Leo las huellas del claro.", checkId: "leer_huellas" }] },
+}];
+const payWolves = (answer: string): PlanCase => ({
+  id: "owed", source: { dataset: "test" }, situation: camp, history: askWolves,
+  inputs: [{ id: "m3", seat: "lu", text: "¿Salimos ya?" }],
+  plan: { intents: [], replyAnswers: [{ id: "h1:0:44", span: wolves, answer }],
+    dispositions: [{ input: 0, span: "¿Salimos ya?", status: "table_talk", reason: "Lu propone salir." }] },
+});
+const owedIds = async (planCase: PlanCase) =>
+  ((await caseContext(planCase)) as { owedReplies?: { id: string }[] }).owedReplies?.map(({ id }) => id) ?? [];
+
+test("a question an NPC leaves partly answered stays owed to later beats until a plan pays it", async () => {
+  assert.deepEqual(await owedIds(payWolves("")), ["h1:0:44"]);
+  const paid = payWolves("Las huellas que leyó Tomi lo dicen: la manada caza entre los pinos y un atajo por el pedregal la esquiva.");
+  assert.equal((await validateCase(paid)).accepted, true);
+  assert.deepEqual(await owedIds({ ...paid, history: [...askWolves!, paid], inputs: [{ id: "m4", seat: "tomi", text: "Vamos." }] }), []);
+});
+
+test("an owed answer that names a place the table has not reached never reaches it, so the case is rejected", async () => {
+  const result = await validateCase(payWolves("La manada caza en el Sendero de los Pinos."));
+  assert.equal(result.accepted, false);
+  assert.match(result.problem ?? "", /never reaches the table/);
 });
