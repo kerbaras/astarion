@@ -546,8 +546,10 @@
           },
           {"id": "ir_torno", "from": "claustro", "to": "torno_canasto", "method": "travel", "requires": []},
           {"id": "volver_del_torno", "from": "torno_canasto", "to": "claustro", "method": "travel", "requires": []},
-          {"id": "vencer_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "combat", "npcId": "peregrino", "requires": []},
-          {"id": "trato_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "social", "npcId": "peregrino", "offerId": "devolver_y_bajar", "requires": []},
+          {"id": "vencer_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "combat", "npcId": "peregrino", "requires": [],
+            "crossing": "Vencido, Teodoro señala con el cayado la tabla floja del campanario. Suben, levantan el entablado y sacan del cajoncito la Lágrima de Sal verdadera."},
+          {"id": "trato_peregrino", "from": "claustro", "to": "lagrima_restituida", "method": "social", "npcId": "peregrino", "offerId": "devolver_y_bajar", "requires": [],
+            "crossing": "Siguiendo el dibujo de Teodoro, suben al campanario, levantan la tabla marcada y sacan del cajoncito la Lágrima de Sal verdadera."},
           {"id": "rescatar_lagrima", "from": "campanario", "to": "lagrima_restituida", "method": "investigation", "clueId": "reliquia_escondida", "requires": []}
         ]
       }
