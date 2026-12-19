@@ -13,6 +13,7 @@
     "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js",
     "sim": "pnpm build && node sim/dist/src/run.js",
     "sim:eval": "pnpm build && node sim/dist/src/eval.js",
+    "sim:brain": "pnpm build && node sim/dist/src/brain-data-cli.js",
     "sim:replay": "pnpm build && node sim/dist/src/replay.js",
     "sim:rules": "pnpm build && node sim/dist/src/eval-rules.js",
     "sim:fireball": "pnpm build && node sim/dist/src/fireball-run.js"

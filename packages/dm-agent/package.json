@@ -15,6 +15,7 @@
     "./rulekeeper": "./dist/src/rulekeeper.js",
     "./rules-index": "./dist/src/rules-index.js",
     "./rules-manual": "./dist/src/rules-manual.js",
+    "./scene-outcome": "./dist/src/scene-outcome.js",
     "./serve": "./dist/src/serve.js",
     "./turn-plan": "./dist/src/turn-plan.js",
     "./turn-plan-executor": "./dist/src/turn-plan-executor.js"
