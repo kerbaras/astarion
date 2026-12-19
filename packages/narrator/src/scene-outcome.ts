@@ -379,6 +379,8 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
         if (!beat.handoffLead && !beat.playerCallout && !beat.crossingQuote && repliesInRun !== 2 && !part.lead) {
           problems.push(`${ref}: falta un enlace antes de la réplica.`);
         }
+        // A led reply restarts the run: the same NPC's next reply may follow it without a lead of its own.
+        if (part.lead) repliesInRun = 1;
         if (beat.handoffLead && part.lead) problems.push(`${ref}: la entrega ya trae su enlace; no agregues lead.`);
         if (beat.crossingQuote && part.lead) problems.push(`${ref}: el cruce ya trae su contexto; no agregues lead.`);
         if (part.lead && !beat.playerCallout) {
