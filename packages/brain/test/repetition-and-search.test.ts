@@ -1304,3 +1304,32 @@ test("an NPC who already told the table the letter is for Mireya does not tell t
   assert.deepEqual(lucholines(store, ctx.sessionId).map(({ kind, gist }) => kind ?? gist),
     ["answer", holdsForVespera.questionOutcome?.status === "social" ? holdsForVespera.questionOutcome.reply : ""]);
 });
+
+test("an NPC about to tell two heroes he does not know what he already told the table is reviewed on both", async (t) => {
+  const { store, ctx } = setupFloodedGate(t);
+  executeTurnPlan({ runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "hero_2", text: brunoAsks }], intents: [tellsBruno] }, store, ctx, { manualRolls: false });
+  const brunoAsksAgain = "¿Y a quién se la tenés que dar?";
+  const deniesBruno: TurnPlanIntent = { ...deniesVespera, id: "bruno_destinatario", actor: "hero_2", span: brunoAsksAgain,
+    questionOutcome: { status: "unknown", reason: "Ni idea a quién se la tengo que dar, Bruno." } };
+  const holdsForBruno: TurnPlanIntent = { ...holdsForVespera, id: "bruno_destinatario", actor: "hero_2", span: brunoAsksAgain,
+    questionOutcome: { status: "social", reply: "A Mireya, Bruno, como te dije." } };
+
+  const critiques: PlanCritique[] = [];
+  const prompts: string[] = [];
+  const drafts = [[deniesVespera, deniesBruno], [holdsForVespera, holdsForBruno]];
+  await planTurn({
+    async generate(_system, messages) {
+      prompts.push(messages.map((message) => "text" in message ? message.text : "").join("\n"));
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: drafts.shift() } }] };
+    },
+  }, {
+    runId: "run_1", turn: 2, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "hero_1", text: vesperaAsks }, { seat: "hero_2", text: brunoAsksAgain }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["contradicted_npc_reply", true]]);
+  assert.match(prompts[1], /, vespera_destinatario\)/u);
+  assert.match(prompts[1], /, bruno_destinatario\)/u);
+});
