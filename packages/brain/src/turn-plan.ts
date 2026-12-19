@@ -2476,24 +2476,22 @@ function critiqueTurnPlan(
     }
     advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
   }
-  return contradictedNpcReply(intents, state, sessionId, scene.id);
+  return contradictedNpcReply(intents, state, sessionId, scene.id, partyIds);
 }
 
 const CONTRADICTION_QUOTES = 3;
 
-/** A line this plan has the NPC say: the canonical answer of a clue or of one of its known answers. */
-function plannedNpcLine(state: Projection, sceneId: string, intent: TurnPlanIntent): string | undefined {
-  const world = state.sceneWorld;
-  if (!world || intent.kind !== "talk" || !intent.npcId) return undefined;
-  if (intent.dialogueKind === "answer" && intent.clueId) {
-    return world.clues.get(intent.clueId)?.definition.discoveries.flatMap((discovery) => discovery.method === "ask"
-      && discovery.topologyId === world.topology.id && discovery.sceneId === sceneId && discovery.npcId === intent.npcId
-      && discovery.answer ? [discovery.answer] : [])[0];
+/** A line this plan has the NPC say: what the engine resolves for its clue answer or known answer. */
+function plannedNpcLine(
+  state: Projection, sessionId: string, sceneId: string, recipients: readonly string[], intent: TurnPlanIntent,
+): string | undefined {
+  const response = plannedRepeatableDialogue(intent);
+  if (!intent.npcId || (response?.kind !== "answer" && response?.kind !== "known")) return undefined;
+  try {
+    return resolveNpcDialogue(state, sessionId, { sceneId, npcId: intent.npcId, response, recipients: [...recipients] }).gist;
+  } catch {
+    return undefined;
   }
-  if (intent.dialogueKind === "known" && intent.answerId) {
-    return world.npcs.get(intent.npcId)?.answers?.find(({ id }) => id === intent.answerId)?.line;
-  }
-  return undefined;
 }
 
 /** An NPC who already gave the table an answer, earlier or in this same plan, must not tell another hero he does not know. */
@@ -2502,27 +2500,30 @@ function contradictedNpcReply(
   state: Projection,
   sessionId: string,
   sceneId: string,
+  partyIds: readonly string[],
 ): { key: string; kind: PlanCritique["kind"]; intentId: string; detail: string; nudge: string } | undefined {
-  for (const intent of intents) {
-    if (intent.kind !== "talk" || intent.dialogueKind !== "refusal_unknown" || !intent.npcId) continue;
+  const contradictions = intents.flatMap((intent) => {
+    if (intent.kind !== "talk" || intent.dialogueKind !== "refusal_unknown" || !intent.npcId) return [];
     const npc = state.sceneWorld?.npcs.get(intent.npcId);
-    if (!npc) continue;
+    if (!npc) return [];
     const told = npc.utterances.filter((entry) => entry.sessionId === sessionId
       && (entry.response?.kind === "answer" || entry.response?.kind === "known")).map(({ gist }) => gist);
-    const planned = intents.flatMap((other) => other.npcId === intent.npcId ? [plannedNpcLine(state, sceneId, other)] : [])
+    const planned = intents.flatMap((other) => other.npcId === intent.npcId
+      ? [plannedNpcLine(state, sessionId, sceneId, partyIds, other)] : [])
       .filter((line): line is string => Boolean(line));
     const lines = [...new Set([...told, ...planned])].slice(-CONTRADICTION_QUOTES);
-    if (!lines.length) continue;
-    const { name } = npc;
-    return {
-      key: `contradicted_npc_reply:${intent.npcId}`,
-      kind: "contradicted_npc_reply",
-      intentId: intent.id,
-      detail: `${name} diría que no sabe (${intent.span}) después de contarle a la mesa ${lines.length} respuesta(s)`,
-      nudge: `${name} le cuenta a la mesa ${lines.map((line) => `«${line}»`).join(" y ")}. Antes de que diga que no sabe lo que pregunta ${intent.actor} («${intent.span}», ${intent.id}), compará la pregunta con esas líneas: si la contestan aunque sea en parte, no lo contradigas; usá dialogueKind:"banter" con questionOutcome.status:"social" y un reply breve en su voz que sostenga lo que ya dijo. Si esas líneas no tocan la pregunta o el canon le da un motivo para mentir, devolvé el mismo intent.`,
-    };
-  }
-  return undefined;
+    return lines.length ? [{ intent, name: npc.name, lines }] : [];
+  });
+  if (!contradictions.length) return undefined;
+  return {
+    key: `contradicted_npc_reply:${contradictions.map(({ intent }) => intent.id).join(",")}`,
+    kind: "contradicted_npc_reply",
+    intentId: contradictions[0].intent.id,
+    detail: contradictions.map(({ intent, name, lines }) =>
+      `${name} diría que no sabe (${intent.span}) después de contarle a la mesa ${lines.length} respuesta(s)`).join("; "),
+    nudge: `${contradictions.map(({ intent, name, lines }) =>
+      `${name} le cuenta a la mesa ${lines.map((line) => `«${line}»`).join(" y ")}; antes de que diga que no sabe lo que pregunta ${intent.actor} («${intent.span}», ${intent.id}), compará la pregunta con esas líneas.`).join(" ")} Si la contestan aunque sea en parte, no lo contradigas; usá dialogueKind:"banter" con questionOutcome.status:"social" y un reply breve en su voz que sostenga lo que ya dijo. Si esas líneas no tocan la pregunta o el canon le da un motivo para mentir, devolvé el mismo intent.`,
+  };
 }
 
 export async function planTurn(
