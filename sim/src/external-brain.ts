@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DmModel, Message, Tool } from "@astarion/dm-agent";
@@ -10,11 +10,12 @@ const planTool = "submit_turn_plan";
  * A Brain played by an outside agent (e.g. a Devin session) through files in `dir`.
  * Each turn-plan request becomes `NNNN.request.json`, whose `system` and `tools` name files
  * written once per distinct content; the agent answers with the submit_turn_plan arguments in
- * `NNNN.reply.json`. A validator rejection arrives as the next request with the reason appended.
+ * `NNNN.reply.json`, or calls another offered tool with `{"call": "<tool>", "args": {...}}`, whose result
+ * arrives in the next request. A validator rejection arrives as the next request with the reason appended.
+ * `dir` must be new or empty, so replies from an earlier run are never reused.
  * Every other call (intent checks, storyteller, cartographer) goes to `fallback`.
  */
 export function externalBrain(dir: string, fallback: DmModel, options: { timeoutMs: number; pollMs?: number }): DmModel {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const write = (name: string, data: string) => {
     const path = join(dir, name);
     writeFileSync(`${path}.tmp`, data, { mode: 0o600 });
@@ -31,6 +32,10 @@ export function externalBrain(dir: string, fallback: DmModel, options: { timeout
     ...fallback,
     async generate(system: string, messages: readonly Message[], tools: readonly Tool[]) {
       if (!tools.some(({ name }) => name === planTool)) return fallback.generate(system, messages, tools);
+      if (requests === 0) {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        if (readdirSync(dir).length) throw new Error(`External brain directory ${dir} is not empty`);
+      }
       const request = ++requests;
       const id = String(request).padStart(4, "0");
       write(`${id}.request.json`, JSON.stringify({
@@ -51,7 +56,14 @@ export function externalBrain(dir: string, fallback: DmModel, options: { timeout
       } catch {
         return { text: raw, model: "external" };
       }
-      return { calls: [{ id: `external_${request}`, name: planTool, args }], model: "external" };
+      const call = isToolCall(args) && args.call !== planTool && tools.some(({ name }) => name === args.call)
+        ? { name: args.call, args: args.args }
+        : { name: planTool, args };
+      return { calls: [{ id: `external_${request}`, ...call }], model: "external" };
     },
   };
+}
+
+function isToolCall(value: unknown): value is { call: string; args: unknown } {
+  return typeof value === "object" && value !== null && typeof (value as { call?: unknown }).call === "string" && "args" in value;
 }

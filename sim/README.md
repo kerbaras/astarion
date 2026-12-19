@@ -40,8 +40,10 @@ Only the redacted `summary.md` and `summary.json` are intended for comparison or
 To have an outside agent (for example a Devin session) play the Brain, add `--external-brain <dir>`
 (and a longer `--timeout-ms`, up to 7,200,000). Each turn-plan request is written to
 `<dir>/<scene>-<play>/NNNN.request.json`; its `system` and `tools` fields name files written once per
-distinct content. The agent answers with the `submit_turn_plan` arguments as `NNNN.reply.json`; a
-plan the validator rejects comes back as the next request with the reason appended. Intent checks,
+distinct content. The agent answers with the `submit_turn_plan` arguments as `NNNN.reply.json`, or
+calls another offered tool (memory, storyteller) with `{"call": "<tool>", "args": {...}}` and gets its
+result in the next request; a plan the validator rejects comes back as the next request with the reason
+appended. Each exchange directory must be new or empty. Intent checks,
 narration and players still use OpenAI. `log.jsonl` records when each request was asked and answered.
 The single-game `--live` mode below takes the same flag, with plan files directly in `<dir>`.
 

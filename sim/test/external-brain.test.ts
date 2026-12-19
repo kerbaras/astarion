@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -47,4 +47,24 @@ test("external brain gives up after its timeout", async () => {
   const dir = join(mkdtempSync(join(tmpdir(), "external-brain-")), "brain");
   const brain = externalBrain(dir, { async generate() { return {}; } }, { timeoutMs: 30, pollMs: 5 });
   await assert.rejects(brain.generate("planner", [], [planTool]), /did not answer request 1/u);
+});
+
+test("external brain can call another offered tool", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "external-brain-")), "brain");
+  const brain = externalBrain(dir, { async generate() { return {}; } }, { timeoutMs: 5_000, pollMs: 5 });
+  const recall = { name: "recall_memory", description: "recall", parameters: { type: "object" } };
+  const [reply] = await Promise.all([
+    brain.generate("planner", [], [planTool, recall]),
+    answer(dir, "0001", JSON.stringify({ call: "recall_memory", args: { query: "sello" } })),
+  ]);
+  assert.deepEqual(reply.calls, [{ id: "external_1", name: "recall_memory", args: { query: "sello" } }]);
+});
+
+test("external brain creates its directory lazily and refuses one left by an earlier run", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "external-brain-")), "brain");
+  const brain = externalBrain(dir, { async generate() { return {}; } }, { timeoutMs: 30, pollMs: 5 });
+  assert.equal(existsSync(dir), false);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "0001.reply.json"), "{}");
+  await assert.rejects(brain.generate("planner", [], [planTool]), /is not empty/u);
 });
