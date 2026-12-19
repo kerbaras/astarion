@@ -19,7 +19,6 @@ export const BRAIN_SAMPLE_SCHEMA = "astarion.brain-sample.v1";
 
 type Journal = {
   turn: number; stage: string; startSeq: number; timedOut?: boolean; combatActor?: string; outcomeNarrated?: true;
-  inputs?: [string, string][];
   inboxInputs?: { id: string; playerId: string; text: string; carriedOver?: true }[];
   plan?: TurnPlan; planResults?: IntentResult[]; replyLedger?: MessageReply[]; clarificationReadings?: string[];
 };
@@ -64,11 +63,9 @@ function readSave(save: string) {
   }
 }
 
-/** The inputs `MultiplayerGame` hands `planTurn`: combat declarations first, then inbox messages. */
-const inputsOf = (journal: Journal): TurnPlan["inputs"] => [
-  ...(journal.inputs ?? []).map(([seat, text]) => ({ seat, text })),
-  ...(journal.inboxInputs ?? []).map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) })),
-];
+/** The inputs the live Brain planned (combat declarations included); journal inputs are later reused for roll answers. */
+const inputsOf = (journal: Journal): TurnPlan["inputs"] => journal.plan?.inputs ?? (journal.inboxInputs ?? [])
+  .map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) }));
 
 /** Beats where the live Brain planned player messages; held-confirmation and empty beats never reach the model. */
 export function savedTurns(save: string): SavedTurn[] {
