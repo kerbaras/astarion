@@ -7,6 +7,7 @@ test("the table hears «al» and «del», never «a el» or «de el»", () => {
   assert.equal(contracted("Llegan a la Bóveda de Raíces junto a el mensajero, con la carta de el vigía."),
     "Llegan a la Bóveda de Raíces junto al mensajero, con la carta del vigía.");
   assert.equal(contracted("Ya el día llega a El Paso."), "Ya el día llega a El Paso.");
+  assert.equal(contracted("Lucho dice: «Voy a el puente», y vuelve a el agua."), "Lucho dice: «Voy a el puente», y vuelve al agua.");
 });
 
 test("an NPC speaks to the table with vos and ustedes, never vosotros", () => {

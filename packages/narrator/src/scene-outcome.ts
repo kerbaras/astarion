@@ -105,9 +105,10 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
 export const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 export const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
 export const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
-/** Spanish contracts «a el» and «de el» before a common noun: «junto al mensajero», «la carta del vigía». */
-export const contracted = (text: string) => text.replace(/(?<![\p{L}\p{M}\p{N}])([Aa]|[Dd]e) el(?![\p{L}\p{M}\p{N}])/gu,
-  (_, word: string) => `${word[0]}${word.length === 1 ? "l" : "el"}`);
+/** Spanish contracts «a el» and «de el» before a common noun: «junto al mensajero», «la carta del vigía». Quoted speech stays verbatim. */
+export const contracted = (text: string) => text.split(/(«[^«»]*»)/u).map((part, i) => i % 2 ? part
+  : part.replace(/(?<![\p{L}\p{M}\p{N}])([Aa]|[Dd]e) el(?![\p{L}\p{M}\p{N}])/gu, (_, word: string) => `${word[0]}${word.length === 1 ? "l" : "el"}`))
+  .join("");
 export const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
 
 const QUESTION_STOPWORDS = new Set([
@@ -281,7 +282,7 @@ export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[]
     const prompt = invitationPrompt(invitation);
     narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
   }
-  return splitSpokenSegments(speech.map((segment) => ({ ...segment, text: contracted(segment.text) })));
+  return splitSpokenSegments(speech.map((segment) => segment.npcId ? segment : { ...segment, text: contracted(segment.text) }));
 }
 
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
@@ -612,7 +613,8 @@ export function proseGateEvidence(outcome: SceneOutcome) {
 export function assembleNarration({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) {
   const prose: string[] = [];
   const speech: SpokenSegment[] = [];
-  const narrate = (text: string, delivery?: SpokenSegment["delivery"]) => {
+  const narrate = (told: string, delivery?: SpokenSegment["delivery"]) => {
+    const text = contracted(told);
     prose.push(text);
     const last = speech.at(-1);
     if (!delivery && last && !last.delivery && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
@@ -637,7 +639,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: contracted(prose.join(" ")), speech: splitSpokenSegments(speech.map((segment) => ({ ...segment, text: contracted(segment.text) }))) };
+  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
 }
 
 export function mentionsPhrase(text: string, phrase: string): boolean {
