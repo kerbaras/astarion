@@ -2317,14 +2317,17 @@ test("a promise voiced as banter stays an open item, due once the party comes ba
   assert.deepEqual(promises(), [], "returning the prop does not reopen a kept promise");
 });
 
-test("an NPC line that only discloses a clue about a prop it holds is not a promise", (t) => {
+test("an NPC line that only discloses a clue about a prop it holds, or refuses it, is not a promise", (t) => {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
   const { store, ctx } = setup(t, campaign);
   play(store, ctx, 1, [{ id: "ask", kind: "talk", actor: "ana", span: "¿Qué abre la llave de hierro?", npcId: "herbalist",
     dialogueKind: "answer", clueId: "latch" }]);
+  play(store, ctx, 2, [{ id: "beg", kind: "talk", actor: "ana", span: "¿Me prestás la llave de hierro al volver?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "No te presto la llave de hierro ni al volver." } }]);
   const state = replay(store.read(), d20Ruleset);
-  assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), []);
+  assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), [],
+    "neither a disclosure nor a refusal that names the return is a promise");
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {
