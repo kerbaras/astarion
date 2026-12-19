@@ -2225,6 +2225,54 @@ test("Mireya's disclosed tile clue stays visible while the flooded tile is physi
   assert.match(renderSceneOutcome(outcome), /el agua tapa la baldosa del umbral/iu);
 });
 
+test("a legal move blocked by the flooded tile hints at what is missing instead of stalling (playtest turns 6-7)", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const stall = /no llega a (?:hacer|actuar)|no es su momento|ahora sí queda al alcance/iu;
+  const latch = (id: string, span: string): TurnPlanIntent =>
+    ({ id, kind: "interact", actor: "bea", span, featureId: "baldosa_umbral", transitionId: "desactivar_baldosa" });
+  const undisclosed = renderSceneOutcome(play(store, ctx, 1, [latch("latch", "Trabo el pasador de la izquierda")]).outcome);
+  assert.doesNotMatch(undisclosed, stall);
+  assert.match(undisclosed, /antes hay que examinar el lugar/iu);
+  assert.doesNotMatch(undisclosed, /baldosa|trampa|campana|pasador/iu);
+  play(store, ctx, 2, [{ id: "proof", kind: "handoff", actor: "ana", span: "Lucho, dale el tubo a la vigía",
+    clueId: "carta_de_contencion", fromId: "mensajero", targetId: "vigia" }]);
+  play(store, ctx, 3, [{ id: "warning", kind: "talk", actor: "bea", span: "¿Qué hay bajo el agua?", npcId: "vigia",
+    dialogueKind: "answer", clueId: "mecanismo_baldosa" }]);
+  const six = play(store, ctx, 6, [
+    latch("brunela-traba", "—Primero trabo el pasador de la izquierda para que la campana no suene,"),
+    { id: "brunela-fuerza", kind: "interact", actor: "bea", dependsOn: ["brunela-traba"], featureId: "reja_boveda",
+      transitionId: "forzar_reja", span: "y después agarro los barrotes con las dos manos y hago fuerza para abrir la reja." },
+  ]);
+  assert.deepEqual(six.execution.results.map(({ rejection }) => rejection?.code), ["invalid_timing", "dependency_not_met"]);
+  const seven = play(store, ctx, 7, [
+    latch("brunela_traba_pasador", "Insisto: trabo el pasador"),
+    { id: "brunela_fuerza_reja", kind: "interact", actor: "bea", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
+      transitionId: "forzar_reja", span: "y fuerzo los barrotes con todo." },
+    { id: "ramira_empuja_reja", kind: "interact", actor: "ana", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
+      transitionId: "abrir_reja", span: "y después empujo la reja con el hombro, firme pero despacito, para que no rechine." },
+  ]);
+  for (const { outcome } of [six, seven]) {
+    const text = renderSceneOutcome(outcome);
+    assert.doesNotMatch(text, stall);
+    assert.match(text, /Bea\b.*antes hay que ubicar la baldosa trampa bajo el agua del umbral/iu);
+    assert.ok(outcome.beats.some(({ requiredText }) => requiredText === "ubicar la baldosa trampa bajo el agua del umbral"));
+  }
+  assert.match(renderSceneOutcome(seven.outcome), /Reja de la Bóveda todavía no cede: antes hay que forzar los barrotes/iu);
+  const eight = play(store, ctx, 8, [
+    { ...latch("ramira_traba", "Trabo el pasador"), actor: "ana" },
+    { id: "brunela_espera", kind: "interact", actor: "bea", dependsOn: ["ramira_traba"], featureId: "reja_boveda",
+      transitionId: "forzar_reja", span: "Cuando Ramira lo trabe, fuerzo los barrotes." },
+  ]).outcome;
+  const waiting = renderSceneOutcome(eight);
+  assert.deepEqual(eight.beats.flatMap(({ requiredText }) => requiredText ?? []),
+    ["ubicar la baldosa trampa bajo el agua del umbral", "forzar los barrotes resbaladizos de la Bóveda"]);
+  assert.match(waiting, /Ana: Baldosa del Umbral sigue sin aparecer: antes hay que ubicar la baldosa trampa/iu);
+  assert.match(waiting, /Bea: deja para después forzar los barrotes resbaladizos de la Bóveda: antes hay que ubicar la baldosa trampa/iu);
+});
+
 test("asking for help in the Vault offers no exits, features or NPCs to try", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
