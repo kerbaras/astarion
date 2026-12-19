@@ -687,7 +687,7 @@ test("an NPC can defer a new question in the beat its opened clue pays the old o
     table.submit(ana, line, `msg-${turn}`);
     await table.until((state) => state.turn === turn + 2);
   }
-  assert.ok(!table.seen.at(-1)?.owedReplies?.some(({ span }) => span === question), "the opened clue pays the old debt");
+  assert.deepEqual(table.seen.at(-1)?.owedReplies?.map(({ span }) => span), [next], "the opened clue pays the old debt and the new question stays owed");
   assert.ok(table.state().narration.some(({ turn, text }) => turn === 3 && text.toLowerCase().includes(fact.toLowerCase())), "the herbolaria says the clue to the asker");
 });
 

@@ -2006,11 +2006,10 @@ export function turnReplyLedger(execution: PlanExecutionResult, events: readonly
     const event = bySeq.get(seq);
     return event?.type === "npc_utterance" ? [event.payload.gist] : [];
   });
-  const paidSeats = new Set(paid.map(({ seat }) => seat));
-  const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, actor, dialogueKind, questionOutcome }) =>
+  const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, dialogueKind, questionOutcome }) =>
     questionOutcome?.status === "partially_answered"
       ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]]
-      : kind === "talk" && questionOutcome?.status === "unknown" && !paidSeats.has(actor)
+      : kind === "talk" && questionOutcome?.status === "unknown"
         ? [[id, unspokenUnknownReasons.has(dialogueKind ?? "") ? [] : [questionOutcome.reason]]] : []));
   const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
     if (reply.status !== "intent") return [reply];
