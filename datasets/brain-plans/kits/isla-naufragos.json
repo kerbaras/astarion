@@ -1,0 +1,1486 @@
+{
+ "schemaVersion": 2,
+ "id": "isla_naufragos",
+ "title": "La Isla de los Náufragos",
+ "ruleset": {
+  "id": "astarion-d20",
+  "version": "0.3.0"
+ },
+ "language": "es-AR",
+ "toneNotes": [
+  "Isla de naufragio: náufragos rivales del mismo barco, una pira de señal en un risco, un cofre en el arrecife, una cueva con agua dulce y una pasajera que sabe más de lo que dice; supervivencia e intriga con humor de mesa.",
+  "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+ ],
+ "contentToAvoid": [
+  "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+  "Violencia gráfica."
+ ],
+ "kit": {
+  "regions": [
+   {
+    "id": "garza_sola",
+    "name": "Isla de la Garza Sola"
+   }
+  ],
+  "topologies": [
+   {
+    "id": "naufragio_golondrina",
+    "entrySceneId": "playa_restos",
+    "scenes": [
+     {
+      "id": "playa_restos",
+      "name": "Playa de los Restos",
+      "regionId": "garza_sola",
+      "x": 0,
+      "y": 0,
+      "question": "¿Cómo salen de la isla antes de que el velero del correo pase de largo, y quién no quiere que salgan todavía?",
+      "sensoryFrame": "La Playa de los Restos amanece cubierta de tablas, cabos y barriles de La Golondrina. El casco volcado del bote mayor asoma de la arena como el lomo de una ballena, una hoguera humea entre piedras, Nina junta cocos mojados y Amparo cuida un baúl de cuero que el mar dejó en la orilla. Hacia el este, la espuma marca el arrecife; al norte, un palmar sube hacia una cueva y, más allá, el risco del vigía.",
+      "npcIds": [
+       "grumete",
+       "pasajera"
+      ],
+      "features": [
+       {
+        "id": "casco_volcado",
+        "name": "Casco Volcado",
+        "zone": "cerca",
+        "approach": "caminar por la arena mojada hasta el casco",
+        "initialState": "volcado",
+        "states": [
+         "volcado",
+         "revisado"
+        ],
+        "transitions": [
+         {
+          "id": "mirar_casco",
+          "from": "volcado",
+          "to": "revisado",
+          "action": "Agacharse y mirar por debajo del casco volcado",
+          "observation": true,
+          "finding": "El costado del casco está abierto por el coral y la rueda del timón quedó trabada, con restos de un cabo enroscado entre los rayos."
+         }
+        ]
+       },
+       {
+        "id": "baul_pasajera",
+        "name": "Baúl de Cuero",
+        "zone": "cerca",
+        "approach": "acercarse al baúl que cuida la pasajera",
+        "initialState": "cerrado",
+        "states": [
+         "cerrado",
+         "abierto"
+        ],
+        "transitions": [
+         {
+          "id": "abrir_baul",
+          "from": "cerrado",
+          "to": "abierto",
+          "action": "Soltar las correas del baúl de cuero y levantar la tapa",
+          "observation": true,
+          "finding": "Entre vestidos empapados hay una carpeta de cuero con el sello de la naviera y un nombramiento de inspectora con tinta corrida."
+         }
+        ]
+       },
+       {
+        "id": "orilla_este",
+        "name": "Orilla del Este",
+        "zone": "lejos",
+        "approach": "caminar por la orilla hacia la espuma del arrecife",
+        "initialState": "mojada",
+        "states": [
+         "mojada"
+        ]
+       },
+       {
+        "id": "hoguera_playa",
+        "name": "Hoguera de la Playa",
+        "zone": "cerca",
+        "approach": "sentarse junto a las piedras de la hoguera",
+        "initialState": "humeante",
+        "states": [
+         "humeante"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "marea_playa",
+        "name": "La Marea Sube",
+        "segments": 3,
+        "signal": "El agua llega hasta los barriles y una ola se lleva un cabo suelto.",
+        "onFillComplicationId": "ola_restos"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "gaviotas",
+        "kind": "cue",
+        "cue": "Una bandada de gaviotas baja chillando sobre los restos y pelea por un pescado muerto."
+       },
+       {
+        "id": "ola_larga",
+        "kind": "advance_clock",
+        "clockId": "marea_playa",
+        "cue": "Una ola larga entra hasta la hoguera y la deja chisporroteando."
+       }
+      ],
+      "checks": [
+       {
+        "id": "consolar_grumete",
+        "target": {
+         "type": "npc",
+         "npcId": "grumete"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 12,
+        "reason": "Ganarse la confianza de Nina para que cuente lo que vio la noche del naufragio",
+        "help": "Le alcanzo un coco abierto y me siento a su lado",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "grumete",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "grumete",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [
+         {
+          "type": "clue",
+          "clueId": "timon_atado",
+          "method": "ask",
+          "sourceId": "grumete"
+         }
+        ],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "marea_playa",
+          "amount": 1
+         }
+        ]
+       },
+       {
+        "id": "revisar_casco",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "timon_atado"
+        },
+        "stat": "INT",
+        "skill": "investigar",
+        "dc": 12,
+        "reason": "Revisar el timón del casco volcado para entender cómo encalló el barco",
+        "help": "Levanto el borde del casco para que entre luz",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "timon_atado",
+          "method": "inspect",
+          "sourceId": "casco_volcado"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "marea_playa",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "marea_playa",
+          "amount": 2
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "mareas_de_coral",
+        "subject": "Recordar cómo se comporta la marea en un arrecife de coral",
+        "stat": "INT",
+        "skill": "supervivencia",
+        "difficulty": "facil",
+        "finding": "En los arrecifes de estas aguas la bajamar del mediodía deja al aire las rocas más altas; con la pleamar, el coral queda tapado y corta como vidrio."
+       }
+      ]
+     },
+     {
+      "id": "campamento_caleta",
+      "name": "Campamento de la Caleta",
+      "regionId": "garza_sola",
+      "x": 1,
+      "y": 0,
+      "question": "¿Qué esconde el contramaestre en su campamento y quién de su gente está dispuesto a contarlo?",
+      "sensoryFrame": "En la caleta, al reparo del viento, los marineros de La Golondrina levantaron una tienda con la vela mayor. Benigna revuelve un guiso de pescado en una olla abollada, Tobías afila un cuchillo sentado en un barril, y en la arena alguien dibujó la isla con un palo. Un sendero de cabras sube desde la caleta hacia el risco.",
+      "npcIds": [
+       "marinero",
+       "cocinera"
+      ],
+      "features": [
+       {
+        "id": "tienda_vela",
+        "name": "Tienda de la Vela Mayor",
+        "zone": "cerca",
+        "approach": "rodear la olla hasta la entrada de la tienda",
+        "initialState": "armada",
+        "states": [
+         "armada",
+         "revuelta"
+        ],
+        "transitions": [
+         {
+          "id": "levantar_vela",
+          "from": "armada",
+          "to": "revuelta",
+          "action": "Levantar el borde de la vela y meter la cabeza en la tienda"
+         }
+        ]
+       },
+       {
+        "id": "mapa_arena",
+        "name": "Mapa en la Arena",
+        "zone": "cerca",
+        "approach": "agacharse junto al dibujo en la arena",
+        "initialState": "dibujado",
+        "states": [
+         "dibujado",
+         "estudiado"
+        ],
+        "transitions": [
+         {
+          "id": "estudiar_mapa",
+          "from": "dibujado",
+          "to": "estudiado",
+          "action": "Estudiar el dibujo de la isla trazado en la arena",
+          "observation": true,
+          "finding": "Es la isla vista desde arriba: una cruz marcada sobre el arrecife y una flecha que va de la cruz al risco, con un círculo encima."
+         }
+        ]
+       },
+       {
+        "id": "olla_comun",
+        "name": "Olla del Guiso",
+        "zone": "cerca",
+        "approach": "acercarse al fuego de la cocinera",
+        "initialState": "hirviendo",
+        "states": [
+         "hirviendo"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "sospecha_caleta",
+        "name": "Sospecha en la Caleta",
+        "segments": 3,
+        "signal": "Tobías deja de afilar y sigue al grupo con la mirada.",
+        "onFillComplicationId": "tobias_cierra_paso"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "guiso_listo",
+        "kind": "cue",
+        "cue": "Benigna golpea la olla con el cucharón y grita que el guiso está listo para el que traiga plato."
+       },
+       {
+        "id": "tobias_se_para",
+        "kind": "advance_clock",
+        "clockId": "sospecha_caleta",
+        "cue": "Tobías se para, guarda el cuchillo y se planta frente a la tienda."
+       }
+      ],
+      "checks": [
+       {
+        "id": "ganarse_cocinera",
+        "target": {
+         "type": "npc",
+         "npcId": "cocinera"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 12,
+        "reason": "Convencer a Benigna de que el grupo no trabaja para el contramaestre",
+        "help": "Le ayudo a limpiar el pescado mientras charlan",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "cocinera",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "cocinera",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [
+         {
+          "type": "clue",
+          "clueId": "aceite_escondido",
+          "method": "ask",
+          "sourceId": "cocinera"
+         }
+        ],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "sospecha_caleta",
+          "amount": 1
+         }
+        ]
+       },
+       {
+        "id": "hurgar_tienda",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "aceite_escondido"
+        },
+        "stat": "INT",
+        "skill": "investigar",
+        "dc": 13,
+        "reason": "Revisar la tienda de la vela mayor sin que Tobías se dé cuenta",
+        "help": "Le pido a Tobías que me muestre cómo afila",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "aceite_escondido",
+          "method": "inspect",
+          "sourceId": "tienda_vela"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "sospecha_caleta",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "sospecha_caleta",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "pulseada_tobias",
+        "target": {
+         "type": "npc",
+         "npcId": "marinero"
+        },
+        "stat": "FUE",
+        "skill": "atletismo",
+        "dc": 13,
+        "reason": "Ganarle una pulseada a Tobías sobre el barril para que los respete",
+        "help": "Le sostengo el barril firme y canto la cuenta",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "marinero",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "marinero",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "sospecha_caleta",
+          "amount": 1
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "arrecife_cofre",
+      "name": "Arrecife del Cofre",
+      "regionId": "garza_sola",
+      "x": 1,
+      "y": 1,
+      "question": "¿Pueden sacar el cofre del capitán del coral antes de que suba la marea?",
+      "sensoryFrame": "Con la bajamar, el arrecife queda al aire: coral rosado y filoso, charcos tibios llenos de cangrejos y, encajado entre dos rocas, el cofre del capitán de La Golondrina con los herrajes verdes de sal. Más allá, la proa partida del barco se mece en el agua honda.",
+      "npcIds": [],
+      "features": [
+       {
+        "id": "cofre_capitan",
+        "name": "Cofre del Capitán",
+        "zone": "cerca",
+        "approach": "pisar con cuidado entre el coral hasta las dos rocas",
+        "initialState": "trabado",
+        "states": [
+         "trabado",
+         "liberado"
+        ],
+        "transitions": [
+         {
+          "id": "soltar_cofre",
+          "from": "trabado",
+          "to": "liberado",
+          "action": "Hacer palanca y soltar el cofre de entre las rocas"
+         }
+        ]
+       },
+       {
+        "id": "proa_partida",
+        "name": "Proa Partida",
+        "zone": "lejos",
+        "approach": "saltar de roca en roca hasta el borde del agua honda",
+        "initialState": "hundida",
+        "states": [
+         "hundida",
+         "revisada"
+        ],
+        "transitions": [
+         {
+          "id": "mirar_proa",
+          "from": "hundida",
+          "to": "revisada",
+          "action": "Asomarse sobre la proa partida y mirar el agua",
+          "observation": true,
+          "finding": "El mascarón de la proa, una golondrina de madera, quedó mirando al cielo; debajo, la quilla tiene el coral clavado de frente, como si el barco hubiera venido derecho."
+         }
+        ]
+       },
+       {
+        "id": "charcos_coral",
+        "name": "Charcos del Coral",
+        "zone": "cerca",
+        "approach": "acercarse a los charcos tibios",
+        "initialState": "tranquilos",
+        "states": [
+         "tranquilos"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "marea_arrecife",
+        "name": "La Pleamar Tapa el Arrecife",
+        "segments": 4,
+        "signal": "El agua empieza a correr entre las rocas y los charcos se unen.",
+        "onFillComplicationId": "ola_arrecife"
+       }
+      ],
+      "pressureAfterTurns": 2,
+      "pressureMoves": [
+       {
+        "id": "cangrejos",
+        "kind": "cue",
+        "cue": "Un ejército de cangrejos sale de los charcos y corre de costado hacia el agua."
+       },
+       {
+        "id": "agua_sube",
+        "kind": "advance_clock",
+        "clockId": "marea_arrecife",
+        "cue": "Una ola rompe contra la proa y el agua les llega a los tobillos."
+       }
+      ],
+      "checks": [
+       {
+        "id": "desencajar_cofre",
+        "requiresReach": true,
+        "target": {
+         "type": "feature",
+         "featureId": "cofre_capitan"
+        },
+        "stat": "FUE",
+        "skill": "atletismo",
+        "dc": 13,
+        "reason": "Soltar el cofre de entre las rocas sin cortarse con el coral",
+        "help": "Meto un remo como palanca del otro lado",
+        "success": [
+         {
+          "type": "feature",
+          "featureId": "cofre_capitan",
+          "transitionId": "soltar_cofre"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "marea_arrecife",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "marea_arrecife",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "examinar_cofre",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "bitacora_cofre"
+        },
+        "stat": "INT",
+        "skill": "investigar",
+        "dc": 12,
+        "reason": "Revisar el cofre del capitán y lo que guarda sin que el agua lo arruine",
+        "help": "Le tapo el cofre del viento y la espuma con mi cuerpo",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "bitacora_cofre",
+          "method": "inspect",
+          "sourceId": "cofre_capitan"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "marea_arrecife",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "marea_arrecife",
+          "amount": 1
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "cueva_agua",
+      "name": "Cueva del Agua Dulce",
+      "regionId": "garza_sola",
+      "x": 0,
+      "y": 1,
+      "question": "¿Qué sabe el viejo de la cueva sobre la isla y qué pide a cambio?",
+      "sensoryFrame": "Al fondo del palmar, la Cueva del Agua Dulce huele a humo y a musgo. Un manantial cae en una pileta de piedra, la pared está llena de rayas de carbón, hay una pila de leña seca bajo una saliente y, junto a un fogón chico, Abelardo remienda una red con dedos lentos. Del fondo baja una corriente de aire por una grieta en la roca.",
+      "npcIds": [
+       "ermitano"
+      ],
+      "features": [
+       {
+        "id": "manantial",
+        "name": "Manantial",
+        "zone": "cerca",
+        "approach": "arrodillarse junto a la pileta de piedra",
+        "initialState": "claro",
+        "states": [
+         "claro"
+        ]
+       },
+       {
+        "id": "rayas_pared",
+        "name": "Rayas de la Pared",
+        "zone": "cerca",
+        "approach": "acercarse a la pared de rayas de carbón",
+        "initialState": "sin_contar",
+        "states": [
+         "sin_contar",
+         "contadas"
+        ],
+        "transitions": [
+         {
+          "id": "contar_rayas",
+          "from": "sin_contar",
+          "to": "contadas",
+          "action": "Contar las rayas de carbón de la pared",
+          "observation": true,
+          "finding": "Hay cientos de rayas en grupos de cinco, y cada tanto una luna llena dibujada junto a un barquito de vela que apunta al risco."
+         }
+        ]
+       },
+       {
+        "id": "pila_lena",
+        "name": "Pila de Leña Seca",
+        "zone": "cerca",
+        "approach": "agacharse bajo la saliente de roca",
+        "initialState": "apilada",
+        "states": [
+         "apilada",
+         "cargada"
+        ],
+        "transitions": [
+         {
+          "id": "cargar_lena",
+          "from": "apilada",
+          "to": "cargada",
+          "action": "Atar un haz de leña seca y cargarlo al hombro"
+         }
+        ]
+       },
+       {
+        "id": "grieta_roca",
+        "name": "Grieta de la Roca",
+        "zone": "lejos",
+        "approach": "meterse hasta el fondo de la cueva, donde baja el aire",
+        "passageTo": "risco_vigia",
+        "initialState": "oscura",
+        "states": [
+         "oscura",
+         "trepada"
+        ],
+        "transitions": [
+         {
+          "id": "trepar_grieta",
+          "from": "oscura",
+          "to": "trepada",
+          "action": "Trepar por la grieta de la roca hacia la luz de arriba"
+         }
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "paciencia_ermitano",
+        "name": "Se Acaba la Paciencia del Viejo",
+        "segments": 3,
+        "signal": "Abelardo deja la red y tamborilea los dedos sobre la piedra.",
+        "onFillComplicationId": "ermitano_se_encierra"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "murcielagos",
+        "kind": "cue",
+        "cue": "Un remolino de murciélagos sale de la grieta del fondo y apaga una brasa del fogón."
+       },
+       {
+        "id": "viejo_grune",
+        "kind": "advance_clock",
+        "clockId": "paciencia_ermitano",
+        "cue": "Abelardo gruñe que en su cueva no se toca nada sin permiso."
+       }
+      ],
+      "checks": [
+       {
+        "id": "ganarse_ermitano",
+        "target": {
+         "type": "npc",
+         "npcId": "ermitano"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 11,
+        "reason": "Ganarse al viejo de la cueva para que comparta lo que sabe de la isla",
+        "help": "Le ayudo a remendar la red",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "ermitano",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "ermitano",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [
+         {
+          "type": "clue",
+          "clueId": "paso_marea",
+          "method": "ask",
+          "sourceId": "ermitano"
+         }
+        ],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "paciencia_ermitano",
+          "amount": 1
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "senales_de_humo",
+        "subject": "Recordar cómo se hace una señal que se vea desde el mar",
+        "stat": "INT",
+        "skill": "supervivencia",
+        "difficulty": "media",
+        "finding": "De día no se ve la llama sino el humo: una pira seca a la que se le echa aceite o hojas verdes larga un humo negro que se ve a leguas."
+       }
+      ]
+     },
+     {
+      "id": "risco_vigia",
+      "name": "Risco del Vigía",
+      "regionId": "garza_sola",
+      "x": 1,
+      "y": 2,
+      "question": "¿Prenden la pira de señal a tiempo, y qué hacen con el contramaestre que la custodia?",
+      "sensoryFrame": "En lo alto del Risco del Vigía el viento silba sin parar. Una pira de troncos espera apilada al borde del acantilado, y a su lado Rufino Aldao mira el horizonte con los brazos cruzados. Lejos, sobre el mar, apenas se distingue una vela blanca.",
+      "npcIds": [
+       "contramaestre"
+      ],
+      "features": [
+       {
+        "id": "pira_senal",
+        "name": "Pira de Señal",
+        "zone": "lejos",
+        "approach": "rodear al contramaestre hasta el borde del acantilado",
+        "passageTo": "velero_correo",
+        "initialState": "apagada",
+        "states": [
+         "apagada",
+         "encendida"
+        ],
+        "transitions": [
+         {
+          "id": "encender_pira",
+          "from": "apagada",
+          "to": "encendida",
+          "action": "Prender la pira con yesca y leña seca mientras nadie mira"
+         }
+        ]
+       },
+       {
+        "id": "borde_acantilado",
+        "name": "Borde del Acantilado",
+        "zone": "cerca",
+        "approach": "asomarse al borde del risco",
+        "initialState": "ventoso",
+        "states": [
+         "ventoso"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "velero_pasa",
+        "name": "El Velero Pasa de Largo",
+        "segments": 4,
+        "signal": "La vela blanca del horizonte avanza y empieza a quedar a un costado de la isla.",
+        "onFillComplicationId": "rufino_llama_tobias"
+       }
+      ],
+      "pressureAfterTurns": 2,
+      "pressureMoves": [
+       {
+        "id": "vela_horizonte",
+        "kind": "cue",
+        "cue": "La vela blanca del horizonte se ve un poco más grande; alguien en cubierta podría ver humo."
+       },
+       {
+        "id": "viento_cambia",
+        "kind": "advance_clock",
+        "clockId": "velero_pasa",
+        "cue": "El viento rola y el velero gira un poco, alejándose de la isla."
+       }
+      ],
+      "checks": [
+       {
+        "id": "convencer_contramaestre",
+        "target": {
+         "type": "npc",
+         "npcId": "contramaestre"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 14,
+        "reason": "Convencer a Rufino de que el rescate le conviene más que el cofre",
+        "help": "Le recuerdo que la tripulación tiene hambre y quiere volver",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "contramaestre",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "velero_pasa",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "velero_pasa",
+          "amount": 1
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "velero_correo",
+      "name": "Cubierta del Velero Correo",
+      "regionId": "garza_sola",
+      "x": 2,
+      "y": 2,
+      "terminal": true,
+      "question": "¿Qué cuentan del naufragio cuando el velero del correo los sube a bordo?",
+      "sensoryFrame": "El humo negro todavía sube del risco cuando el bote del velero correo los iza a cubierta. Huele a brea y a pan recién horneado, los marineros les tiran mantas secas y, desde la borda, la Isla de la Garza Sola se achica sobre el mar.",
+      "npcIds": [],
+      "features": []
+     }
+    ],
+    "routes": [
+     {
+      "id": "ir_caleta",
+      "from": "playa_restos",
+      "to": "campamento_caleta",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "volver_playa",
+      "from": "campamento_caleta",
+      "to": "playa_restos",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "ir_cueva",
+      "from": "playa_restos",
+      "to": "cueva_agua",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "salir_cueva",
+      "from": "cueva_agua",
+      "to": "playa_restos",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "vadear_arrecife",
+      "from": "playa_restos",
+      "to": "arrecife_cofre",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "por_las_rocas_negras",
+      "from": "playa_restos",
+      "to": "arrecife_cofre",
+      "method": "investigation",
+      "clueId": "paso_marea",
+      "requires": []
+     },
+     {
+      "id": "volver_del_arrecife",
+      "from": "arrecife_cofre",
+      "to": "playa_restos",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "subir_risco",
+      "from": "campamento_caleta",
+      "to": "risco_vigia",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "bajar_caleta",
+      "from": "risco_vigia",
+      "to": "campamento_caleta",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "por_la_grieta",
+      "from": "cueva_agua",
+      "to": "risco_vigia",
+      "method": "stealth",
+      "featureId": "grieta_roca",
+      "requires": [],
+      "crossing": "Trepan de a uno por la grieta, con la leña atada a la espalda, y asoman entre las piedras del risco a espaldas del contramaestre."
+     },
+     {
+      "id": "vencer_contramaestre",
+      "from": "risco_vigia",
+      "to": "velero_correo",
+      "method": "combat",
+      "npcId": "contramaestre",
+      "requires": []
+     },
+     {
+      "id": "trato_contramaestre",
+      "from": "risco_vigia",
+      "to": "velero_correo",
+      "method": "social",
+      "npcId": "contramaestre",
+      "offerId": "cofre_por_fuego",
+      "requires": []
+     },
+     {
+      "id": "por_la_pira",
+      "from": "risco_vigia",
+      "to": "velero_correo",
+      "method": "stealth",
+      "featureId": "pira_senal",
+      "requires": [],
+      "crossing": "Mientras el contramaestre mira el mar, prenden la pira con yesca y leña seca; el humo negro sube derecho y el velero vira hacia la isla."
+     }
+    ]
+   }
+  ],
+  "npcs": [
+   {
+    "id": "grumete",
+    "name": "Nina",
+    "archetype": "Grumete flaca con el pelo atado con un cabo",
+    "want": "Volver a puerto y no tener que embarcarse nunca más.",
+    "fear": "Que el contramaestre la castigue por hablar de más.",
+    "boundary": "No dice nada malo del contramaestre delante de sus marineros.",
+    "voice": "Bajito y rápido; se muerde el labio y termina las frases con «¿no?».",
+    "answers": [
+     {
+      "id": "sobre_naufragio",
+      "topic": "El naufragio o cómo se hundió el barco",
+      "line": "Fue de noche, con la tormenta. El barco crujió entero y de golpe estábamos en el agua. Me salvé agarrada a un barril, ¿no?"
+     },
+     {
+      "id": "sobre_contramaestre",
+      "topic": "El contramaestre o quién manda en la isla",
+      "line": "Don Rufino manda en la caleta. Dice que nadie prende fuego en el risco hasta que él diga."
+     },
+     {
+      "id": "sobre_catalejo",
+      "topic": "El catalejo o qué tiene en la mano",
+      "line": "Es el catalejo del capitán. Lo saqué yo del agua; desde el risco se ve todo el mar con esto."
+     }
+    ],
+    "offers": []
+   },
+   {
+    "id": "pasajera",
+    "name": "Amparo Lezcano",
+    "archetype": "Pasajera elegante de sombrero roto",
+    "want": "Que el cofre del capitán llegue entero a puerto.",
+    "fear": "Que el contramaestre descubra quién es en realidad.",
+    "boundary": "No dice para qué viajaba mientras su baúl siga cerrado.",
+    "voice": "Educada y medida; contesta con otra pregunta y se acomoda el sombrero cuando miente.",
+    "answers": [
+     {
+      "id": "sobre_ella",
+      "topic": "Quién es o a qué viajaba",
+      "line": "Soy maestra, iba a dar clases a la colonia del sur. Nada que valga la pena contar."
+     },
+     {
+      "id": "sobre_cofre",
+      "topic": "El cofre del capitán",
+      "line": "Quedó en el arrecife, se lo ve brillar cuando baja la marea. Yo que ustedes llegaría antes que el contramaestre."
+     },
+     {
+      "id": "sobre_velero",
+      "topic": "El velero del correo o el rescate",
+      "line": "El velero del correo pasa por esta ruta. Si nadie le hace una señal desde la isla, sigue de largo."
+     }
+    ],
+    "offers": [
+     {
+      "id": "pago_naviera",
+      "terms": "Si me traen la bitácora del cofre entera, la naviera les paga veinte monedas en puerto.",
+      "cost": "Darle la bitácora a Amparo y no al contramaestre."
+     }
+    ]
+   },
+   {
+    "id": "marinero",
+    "name": "Tobías",
+    "archetype": "Marinero grandote de brazos tatuados",
+    "want": "Cobrar su parte del cofre y no volver a ver el mar por un año.",
+    "fear": "Quedarse solo en la isla si los demás se van.",
+    "boundary": "No desobedece al contramaestre delante de testigos.",
+    "voice": "Lento y grave; repite las órdenes como si fueran ley.",
+    "answers": [
+     {
+      "id": "sobre_ordenes",
+      "topic": "Las órdenes del contramaestre o subir al risco",
+      "line": "El contramaestre dijo que nadie sube al risco sin permiso. Y yo cumplo."
+     },
+     {
+      "id": "sobre_reparto",
+      "topic": "El cofre o la paga de la tripulación",
+      "line": "El cofre es de la tripulación, no de los pasajeros. Rufino lo va a repartir parejo."
+     },
+     {
+      "id": "sobre_guiso",
+      "topic": "La comida o la cocinera",
+      "line": "Lo único bueno de esta isla es el guiso de Benigna. Pidan plato, que alcanza."
+     }
+    ],
+    "offers": [],
+    "loot": [
+     {
+      "kind": "coins",
+      "amount": 3
+     },
+     {
+      "kind": "item",
+      "id": "cuchillo_marinero",
+      "name": "Cuchillo de marinero",
+      "quantity": 1
+     }
+    ]
+   },
+   {
+    "id": "cocinera",
+    "name": "Benigna",
+    "archetype": "Cocinera del barco, de cucharón en mano",
+    "want": "Que todos coman caliente hasta que llegue el rescate.",
+    "fear": "Que el contramaestre la deje sin cocina si lo contradice.",
+    "boundary": "No le sirve a nadie que le falte el respeto a su olla.",
+    "voice": "Mandona y maternal; llama «criatura» a todos y señala con el cucharón.",
+    "answers": [
+     {
+      "id": "sobre_caleta",
+      "topic": "El campamento o qué comen",
+      "line": "Acá se come lo que trae la red y lo que encuentro entre las rocas, criatura. Y se agradece."
+     },
+     {
+      "id": "sobre_rufino",
+      "topic": "El contramaestre o qué trama",
+      "line": "Rufino no quiere que nos vengan a buscar todavía. Algo trama con ese cofre, criatura, te lo digo yo."
+     },
+     {
+      "id": "sobre_cueva",
+      "topic": "El agua dulce o la cueva",
+      "line": "En la cueva del palmar hay agua dulce. Vive un viejo raro ahí, pero el agua es buena."
+     }
+    ],
+    "offers": [],
+    "wares": [
+     {
+      "id": "guiso",
+      "name": "Plato de guiso de pescado",
+      "price": 1
+     },
+     {
+      "id": "galleta",
+      "name": "Galleta marinera",
+      "price": 1
+     },
+     {
+      "id": "odre",
+      "name": "Odre de agua",
+      "price": 2
+     }
+    ]
+   },
+   {
+    "id": "ermitano",
+    "name": "Abelardo",
+    "archetype": "Viejo náufrago de barba blanca",
+    "want": "Salir de la isla antes de morirse en ella.",
+    "fear": "Que lo dejen atrás otra vez.",
+    "boundary": "No suelta nada suyo sin que le juren llevarlo con ellos.",
+    "voice": "Pausado y burlón; habla con la isla como si fuera una persona.",
+    "answers": [
+     {
+      "id": "sobre_isla",
+      "topic": "La isla o cómo sobrevivir",
+      "line": "La isla es buena si la respetás: agua en la cueva, cocos en el palmar y un arrecife que no perdona a nadie."
+     },
+     {
+      "id": "promesa_yesquero",
+      "topic": "El yesquero o cómo prender la pira",
+      "line": "Si me juran que me suben al barco con ustedes cuando venga, te doy el yesquero de pedernal."
+     },
+     {
+      "id": "sobre_grieta",
+      "topic": "La grieta del fondo o cómo subir al risco",
+      "line": "Por la grieta del fondo se sube al risco sin pasar por la caleta. Yo ya no tengo rodillas para eso."
+     }
+    ],
+    "offers": [],
+    "wares": [
+     {
+      "id": "antorcha",
+      "name": "Antorcha de resina",
+      "price": 1
+     },
+     {
+      "id": "red_remendada",
+      "name": "Red de pesca remendada",
+      "price": 2
+     }
+    ]
+   },
+   {
+    "id": "contramaestre",
+    "name": "Rufino Aldao",
+    "archetype": "Contramaestre de voz de trueno",
+    "want": "Tener el cofre del capitán en la mano antes de que llegue cualquier rescate.",
+    "fear": "Que alguien lea la bitácora del capitán.",
+    "boundary": "No deja prender la pira mientras el cofre no esté en su poder.",
+    "voice": "Tronante y seco; da órdenes aunque nadie le haya preguntado.",
+    "answers": [
+     {
+      "id": "sobre_pira",
+      "topic": "La pira o la señal",
+      "line": "La pira está lista. Se prende cuando yo diga, no antes."
+     },
+     {
+      "id": "sobre_tormenta",
+      "topic": "El naufragio o la culpa",
+      "line": "Fue la tormenta, nada más. El capitán no supo leer el cielo, y lo pagamos todos."
+     },
+     {
+      "id": "sobre_cofre_r",
+      "topic": "El cofre del capitán",
+      "line": "Ese cofre tiene la paga de la tripulación. Primero el cofre, después el rescate."
+     }
+    ],
+    "offers": [
+     {
+      "id": "cofre_por_fuego",
+      "terms": "Prendo la pira con ustedes si me traen el cofre del capitán sin abrir.",
+      "cost": "Entregarle el cofre a Rufino y callar lo que haya adentro."
+     }
+    ],
+    "loot": [
+     {
+      "kind": "coins",
+      "amount": 10
+     },
+     {
+      "kind": "item",
+      "id": "llave_cofre",
+      "name": "Llave de bronce del cofre",
+      "quantity": 1
+     }
+    ]
+   }
+  ],
+  "clues": [
+   {
+    "id": "timon_atado",
+    "fact": "La Golondrina no encalló por la tormenta: alguien ató la rueda del timón con un cabo para que el barco fuera derecho al arrecife.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "playa_restos",
+      "method": "inspect",
+      "featureId": "casco_volcado",
+      "stakes": "Meterse bajo el casco con la marea subiendo es mojarse hasta el cuello."
+     },
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "playa_restos",
+      "method": "ask",
+      "npcId": "grumete",
+      "stakes": "Nina solo lo cuenta si confía en el grupo.",
+      "answer": "—Yo vi la rueda del timón atada con un cabo cuando nos vino el golpe, ¿no? Alguien la dejó así, derecho al arrecife."
+     }
+    ]
+   },
+   {
+    "id": "bitacora_cofre",
+    "fact": "La bitácora del cofre anota que la noche del naufragio la guardia del timón era del contramaestre Rufino Aldao.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "arrecife_cofre",
+      "method": "inspect",
+      "featureId": "cofre_capitan",
+      "stakes": "Abrir el cofre en el coral es arriesgarse a que el agua se lleve los papeles."
+     }
+    ]
+   },
+   {
+    "id": "aceite_escondido",
+    "fact": "El contramaestre escondió el barril de aceite de ballena de la pira bajo la vela de su tienda en la caleta.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "campamento_caleta",
+      "method": "inspect",
+      "featureId": "tienda_vela",
+      "stakes": "Tobías vigila la tienda desde su barril."
+     },
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "campamento_caleta",
+      "method": "ask",
+      "npcId": "cocinera",
+      "stakes": "Benigna solo lo cuenta a quien le cae bien.",
+      "answer": "—Mirá, criatura: el barril de aceite para la pira lo tiene Rufino debajo de la vela de su tienda. Sin aceite, ese humo no lo ve nadie."
+     }
+    ]
+   },
+   {
+    "id": "paso_marea",
+    "fact": "Con la bajamar del mediodía, una fila de rocas negras lleva de la playa al arrecife sin tener que nadar.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "playa_restos",
+      "method": "inspect",
+      "featureId": "orilla_este",
+      "stakes": "Caminar la orilla con la marea subiendo es perder tiempo que no sobra."
+     },
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "cueva_agua",
+      "method": "ask",
+      "npcId": "ermitano",
+      "stakes": "Abelardo solo lo cuenta a quien lo trata con respeto.",
+      "answer": "—Al mediodía, cuando baja el agua, asoman unas rocas negras en fila. Pisando esas se llega al arrecife sin nadar una brazada."
+     }
+    ]
+   },
+   {
+    "id": "yesquero_pedernal",
+    "fact": "El yesquero de Abelardo es una caja de lata con pedernal, eslabón y yesca seca envuelta en hule.",
+    "prop": {
+     "name": "Yesquero de pedernal",
+     "holderNpcId": "ermitano",
+     "releases": [
+      {
+       "topologyId": "naufragio_golondrina",
+       "sceneId": "cueva_agua"
+      }
+     ]
+    },
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "cueva_agua",
+      "method": "ask",
+      "npcId": "ermitano"
+     }
+    ]
+   },
+   {
+    "id": "catalejo_capitan",
+    "fact": "El catalejo del capitán es de bronce, tiene una golondrina grabada y una lente rajada que igual se ve bien.",
+    "prop": {
+     "name": "Catalejo del capitán",
+     "holderNpcId": "grumete",
+     "releases": [
+      {
+       "topologyId": "naufragio_golondrina",
+       "sceneId": "playa_restos"
+      }
+     ]
+    },
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "playa_restos",
+      "method": "ask",
+      "npcId": "grumete"
+     }
+    ]
+   },
+   {
+    "id": "cuenta_del_viejo",
+    "fact": "Las rayas de la cueva cuentan los años de Abelardo en la isla, y las lunas dibujadas marcan que el velero del correo pasa en luna llena por el lado del risco.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "cueva_agua",
+      "method": "ask",
+      "npcId": "ermitano",
+      "answer": "—Ya las contaron, ¿vieron? Cada luna dibujada es un velero que pasó de largo por el lado del risco. Siempre en luna llena.",
+      "gate": {
+       "featureId": "rayas_pared",
+       "state": "contadas",
+       "refusal": "—Los años no se dicen, se cuentan. Cuenten las rayas de la pared y después hablamos."
+      }
+     }
+    ]
+   },
+   {
+    "id": "secreto_pasajera",
+    "fact": "Amparo Lezcano no es maestra: es inspectora de la naviera y viajaba para revisar la bitácora del contramaestre.",
+    "discoveries": [
+     {
+      "topologyId": "naufragio_golondrina",
+      "sceneId": "playa_restos",
+      "method": "ask",
+      "npcId": "pasajera",
+      "answer": "—Bueno, ya vieron el sello. Soy inspectora de la naviera y viajaba para revisar las cuentas del contramaestre. Por eso quiere ese cofre antes que nadie.",
+      "gate": {
+       "featureId": "baul_pasajera",
+       "state": "abierto",
+       "refusal": "—Lo que hay en mi baúl es asunto mío. Ábranlo si se atreven, y después pregunten."
+      }
+     }
+    ]
+   }
+  ],
+  "objectives": [
+   {
+    "id": "senal_al_velero",
+    "topologyId": "naufragio_golondrina",
+    "goal": "Hacer que el velero del correo vea la isla y los suba a bordo.",
+    "routeIds": [
+     "vencer_contramaestre",
+     "trato_contramaestre",
+     "por_la_pira"
+    ]
+   }
+  ],
+  "complications": [
+   {
+    "id": "ola_restos",
+    "topologyId": "naufragio_golondrina",
+    "sceneId": "playa_restos",
+    "cue": "Una ola grande barre la playa, se lleva dos barriles y deja al grupo empapado y tiritando."
+   },
+   {
+    "id": "tobias_cierra_paso",
+    "topologyId": "naufragio_golondrina",
+    "sceneId": "campamento_caleta",
+    "cue": "Tobías se cruza en el sendero del risco con un remo al hombro y dice que de acá no pasa nadie."
+   },
+   {
+    "id": "ola_arrecife",
+    "topologyId": "naufragio_golondrina",
+    "sceneId": "arrecife_cofre",
+    "cue": "La pleamar entra de golpe: el agua les llega a la cintura y el coral desaparece bajo la espuma."
+   },
+   {
+    "id": "ermitano_se_encierra",
+    "topologyId": "naufragio_golondrina",
+    "sceneId": "cueva_agua",
+    "cue": "Abelardo apaga el fogón de un soplido y se mete al fondo de la cueva a rezongar con la isla."
+   },
+   {
+    "id": "rufino_llama_tobias",
+    "topologyId": "naufragio_golondrina",
+    "sceneId": "risco_vigia",
+    "cue": "Rufino silba fuerte y Tobías sube jadeando por el sendero de cabras con un remo en la mano."
+   }
+  ],
+  "twists": [
+   {
+    "id": "inspectora",
+    "topologyId": "naufragio_golondrina",
+    "clueId": "secreto_pasajera",
+    "description": "La pasajera no es maestra: trabaja para la naviera y también quiere el cofre, aunque por otras razones que el contramaestre."
+   }
+  ],
+  "bosses": [
+   {
+    "id": "rufino_pelea",
+    "npcId": "contramaestre",
+    "motive": "Quedarse con el cofre y que nadie lea la bitácora.",
+    "stats": {
+     "rank": "C",
+     "hp": 20,
+     "def": 14,
+     "attackBonus": 4,
+     "damageDice": {
+      "count": 1,
+      "sides": 8
+     },
+     "damageBonus": 1,
+     "attackRange": "cuerpo_a_cuerpo",
+     "actionsPerRound": 1,
+     "agi": 1,
+     "traits": [
+      "Pelea con un garfio de abordaje y conoce cada piedra del risco."
+     ]
+    },
+    "tactics": [
+     {
+      "cue": "Engancha el garfio en el cinturón del más cercano y tira con fuerza.",
+      "tactic": "Arrastra al héroe hacia el borde del risco para sacarlo de la pira.",
+      "effect": {
+       "kind": "push"
+      }
+     },
+     {
+      "cue": "Patea los troncos de la pira para desarmarla.",
+      "tactic": "Retrasa la señal mientras el velero se aleja.",
+      "effect": {
+       "kind": "advance_clock",
+       "clockId": "velero_pasa"
+      }
+     }
+    ]
+   },
+   {
+    "id": "tobias_pelea",
+    "npcId": "marinero",
+    "motive": "Cumplir las órdenes del contramaestre y cuidar su parte del cofre.",
+    "stats": {
+     "rank": "D",
+     "hp": 16,
+     "def": 12,
+     "attackBonus": 3,
+     "damageDice": {
+      "count": 1,
+      "sides": 6
+     },
+     "damageBonus": 2,
+     "attackRange": "cuerpo_a_cuerpo",
+     "actionsPerRound": 1
+    },
+    "tactics": [
+     {
+      "cue": "Revolea una red de pesca por encima de la cabeza.",
+      "tactic": "Enreda al héroe más ágil para que no corra hacia el risco.",
+      "effect": {
+       "kind": "entangle"
+      }
+     }
+    ]
+   }
+  ],
+  "palettes": [
+   {
+    "id": "sal_y_humo",
+    "regionId": "garza_sola",
+    "details": [
+     "Sal seca que tira la piel de la cara.",
+     "Gaviotas peleando por restos en la orilla.",
+     "Tablas de La Golondrina con la pintura azul descascarada.",
+     "Olor a coco, a algas y a humo de leña húmeda."
+    ]
+   }
+  ]
+ }
+}
