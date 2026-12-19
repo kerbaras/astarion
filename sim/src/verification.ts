@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { replay } from "@astarion/engine";
+import { replay, rulesetFor } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 
 export function fingerprint(state: Projection): string {
@@ -16,11 +15,12 @@ export function fingerprint(state: Projection): string {
 }
 
 export function verifyReplay(path: string, recorded?: Projection): Projection {
-  const reader = new SqliteCanonLog(path, d20Ruleset);
+  const reader = new SqliteCanonLog(path);
   try {
-    const projected = reader.project();
-    assert.deepEqual(projected.run.ruleset, { id: d20Ruleset.id, version: d20Ruleset.version });
-    assert.deepEqual(replay(reader.read(), d20Ruleset), projected);
+    const ruleset = rulesetFor(reader.project().run.ruleset);
+    assert.ok(ruleset, "The canon's ruleset is not registered");
+    const projected = reader.project(ruleset);
+    assert.deepEqual(replay(reader.read(), ruleset), projected);
     if (recorded) assert.deepEqual(projected, recorded);
     return projected;
   } finally {
