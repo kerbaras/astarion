@@ -1,0 +1,315 @@
+{
+  "schemaVersion": 2,
+  "id": "fragua_huelga",
+  "title": "La Fragua en Huelga",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Villa de herreros bajo la montaña: los forjadores están en huelga, alguien tajeó los fuelles grandes, falta un aprendiz y la campana encargada para el puente de Cerroalto tiene que fundirse antes de que llegue el inspector; intriga obrera con olor a hollín y humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Burlas a sindicatos o movimientos obreros reales."],
+  "kit": {
+    "regions": [{ "id": "hondavena", "name": "Villa de Hondavena" }],
+    "topologies": [{
+      "id": "campana_del_puente",
+      "entrySceneId": "plaza_yunques",
+      "scenes": [
+        {
+          "id": "plaza_yunques", "name": "Plaza de los Yunques", "regionId": "hondavena", "x": 0, "y": 0,
+          "question": "¿Quién tajeó los fuelles, dónde está el aprendiz perdido y cómo se funde la campana antes de que llegue el inspector?",
+          "sensoryFrame": "La Plaza de los Yunques es una caverna enorme iluminada por faroles de aceite: los yunques están fríos y tapados con lonas, los forjadores en huelga se amontonan en asamblea y una olla popular humea en un rincón. la delegada de la huelga habla parada sobre un cajón; en la pared de roca hay un pliego clavado con clavos de herradura y una cocinera revuelve la olla con un cucharón largo.",
+          "npcIds": ["delegada", "cantinera"],
+          "features": [
+            { "id": "pliego_reclamos", "name": "Pliego de Reclamos", "zone": "cerca", "approach": "abrirse paso entre los forjadores hasta la pared de roca", "initialState": "clavado", "states": ["clavado", "leido"],
+              "transitions": [{ "id": "leer_pliego", "from": "clavado", "to": "leido", "action": "Leer el pliego de reclamos clavado en la roca", "observation": true,
+                "finding": "El pliego pide turnos de ocho horas, aire fresco en la galería vieja y que vuelvan los dos forjadores despedidos; al pie dice que la asamblea encenderá los hornos para la campana si el mayordomo firma." }] },
+            { "id": "olla_popular", "name": "Olla Popular", "zone": "cerca", "approach": "acercarse al rincón donde humea la olla", "initialState": "humeando", "states": ["humeando"] },
+            { "id": "yunques_tapados", "name": "Yunques Tapados", "zone": "cerca", "approach": "caminar entre las lonas de los yunques", "initialState": "frios", "states": ["frios"] }
+          ],
+          "clocks": [{ "id": "animos_asamblea", "name": "Ánimos de la Asamblea", "segments": 3, "signal": "Alguien grita «¡carneros!» desde el fondo y la asamblea se da vuelta a mirar al grupo.", "onFillComplicationId": "piquete_cerrado" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "votacion", "kind": "cue", "cue": "La delegada golpea un martillo contra el cajón y llama a votar si la huelga sigue mañana." },
+            { "id": "rumor_carneros", "kind": "advance_clock", "clockId": "animos_asamblea", "cue": "Corre el rumor de que el mayordomo trajo herreros de afuera y los ánimos se calientan." }
+          ],
+          "checks": [
+            { "id": "ganarse_delegada", "target": { "type": "npc", "npcId": "delegada" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a la delegada de que el grupo no trabaja para el mayordomo", "help": "Me pongo a servir la olla mientras hablás",
+              "success": [{ "type": "npc", "npcId": "delegada", "from": "neutral", "disposition": "helpful" }, { "type": "clue", "clueId": "paradero_aprendiz", "method": "ask", "sourceId": "delegada" }],
+              "failure": [{ "type": "npc", "npcId": "delegada", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "animos_asamblea", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "campanas_de_puente", "subject": "Recordar cómo se funde una campana grande", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Una campana grande se cuela de una sola vez: si el bronce se enfría a mitad de la colada, la campana sale rajada y suena a lata." }]
+        },
+        {
+          "id": "sala_fuelles", "name": "Sala de los Fuelles", "regionId": "hondavena", "x": 1, "y": 0,
+          "question": "¿Quién tajeó el fuelle mayor y adónde llevan las huellas?",
+          "sensoryFrame": "La Sala de los Fuelles retumba con el goteo del agua. El fuelle mayor, grande como una carreta, cuelga desinflado bajo una lona; sus correas de cuero están cortadas y un fuellero viejo las mira sentado en un banco. El piso está negro de hollín y, en la pared del fondo, una rejilla de ventilación da a la oscuridad de la galería vieja.",
+          "npcIds": ["fuellero"],
+          "features": [
+            { "id": "fuelle_mayor", "name": "Fuelle Mayor", "zone": "cerca", "approach": "rodear el banco del fuellero hasta el fuelle", "initialState": "tapado", "states": ["tapado", "destapado"],
+              "transitions": [{ "id": "destapar_fuelle", "from": "tapado", "to": "destapado", "action": "Correr la lona y revisar el cuero del fuelle mayor", "observation": true,
+                "finding": "El cuero del fuelle tiene un tajo largo y derecho, hecho de un solo golpe con una hoja filosa: no se rompió de viejo." }] },
+            { "id": "correas_fuelle", "name": "Correas del Fuelle", "zone": "cerca", "approach": "agacharse bajo el fuelle hasta las correas", "initialState": "cortadas", "states": ["cortadas", "cosidas"],
+              "transitions": [{ "id": "coser_correas", "from": "cortadas", "to": "cosidas", "action": "Coser las correas cortadas con tiento y brea" }] },
+            { "id": "rejilla_ventilacion", "name": "Rejilla de Ventilación", "zone": "lejos", "approach": "cruzar el piso de hollín hasta la pared del fondo", "passageTo": "galeria_vieja", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_rejilla", "from": "cerrada", "to": "abierta", "action": "Sacar los pernos flojos de la rejilla y correrla" }] }
+          ],
+          "clocks": [{ "id": "hornos_enfrian", "name": "Los Hornos se Enfrían", "segments": 3, "signal": "El resplandor de los hornos de abajo se pone anaranjado y el fuellero chasquea la lengua.", "onFillComplicationId": "fuelle_revienta" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "goteo", "kind": "cue", "cue": "Una gota grande cae del techo sobre el hollín y deja un círculo limpio." },
+            { "id": "frio_de_horno", "kind": "advance_clock", "clockId": "hornos_enfrian", "cue": "Sube un aire tibio por el pozo del foso: los hornos pierden calor." }
+          ],
+          "checks": [
+            { "id": "seguir_huellas", "observation": true, "target": { "type": "clue", "clueId": "huellas_hollin" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Leer las huellas marcadas en el hollín del piso", "help": "Te alumbro el piso con el farol bien bajo",
+              "success": [{ "type": "clue", "clueId": "huellas_hollin", "method": "inspect", "sourceId": "rejilla_ventilacion" }],
+              "failure": [{ "type": "clock", "clockId": "hornos_enfrian", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hornos_enfrian", "amount": 2 }] },
+            { "id": "remendar_correas", "requiresReach": true, "target": { "type": "feature", "featureId": "correas_fuelle" }, "stat": "AGI", "skill": "acrobacia", "dc": 11,
+              "reason": "Coser las correas del fuelle con tiento antes de que se enfríen los hornos", "help": "Te sostengo el cuero tirante mientras cosés",
+              "success": [{ "type": "feature", "featureId": "correas_fuelle", "transitionId": "coser_correas" }],
+              "failure": [{ "type": "clock", "clockId": "hornos_enfrian", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hornos_enfrian", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "escritorio_mina", "name": "Escritorio de la Mina", "regionId": "hondavena", "x": 0, "y": 1,
+          "question": "¿Qué esconden las cuentas del dueño de la mina?",
+          "sensoryFrame": "El Escritorio de la Mina es una sala tallada en la roca, con alfombra gastada y olor a tinta. un contable flaco anota números con pluma detrás de un mostrador; sobre un atril descansa un libro de cuentas grueso con broche de bronce y, en la pared, cuelga el retrato de un señor de bigote que nadie mira.",
+          "npcIds": ["contable"],
+          "features": [
+            { "id": "libro_cuentas", "name": "Libro de Cuentas", "zone": "cerca", "approach": "rodear el mostrador hasta el atril", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_libro", "from": "cerrado", "to": "abierto", "action": "Soltar el broche del libro de cuentas y buscar la última semana", "observation": true,
+                "finding": "En la columna de gastos varios hay una línea reciente con la letra del contable: veinte monedas pagadas «por trabajo nocturno en los fuelles», con el visto bueno del mayordomo." }] },
+            { "id": "retrato_patron", "name": "Retrato del Patrón", "zone": "cerca", "approach": "acercarse a la pared del retrato", "initialState": "colgado", "states": ["colgado"] },
+            { "id": "caja_sueldos", "name": "Caja de Sueldos", "zone": "lejos", "approach": "pasar detrás del mostrador hasta el fondo", "initialState": "cerrada", "states": ["cerrada"] }
+          ],
+          "clocks": [{ "id": "sospecha_contable", "name": "Sospecha del Contable", "segments": 3, "signal": "El contable deja la pluma y mira de reojo la campanilla que llama a la guardia de la mina.", "onFillComplicationId": "llaman_guardia_mina" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "pluma_rasca", "kind": "cue", "cue": "La pluma del contable rasca el papel cada vez más rápido." },
+            { "id": "mano_campanilla", "kind": "advance_clock", "clockId": "sospecha_contable", "cue": "El contable apoya la mano cerca de la campanilla, como sin querer." }
+          ],
+          "checks": [
+            { "id": "revisar_libro", "observation": true, "target": { "type": "clue", "clueId": "pago_al_capataz" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Buscar en las cuentas un pago raro de la noche del sabotaje", "help": "Le pregunto al contable por los sueldos para que no mire el atril",
+              "success": [{ "type": "clue", "clueId": "pago_al_capataz", "method": "inspect", "sourceId": "libro_cuentas" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_contable", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "sospecha_contable", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "galeria_vieja", "name": "Galería Vieja", "regionId": "hondavena", "x": 2, "y": 0,
+          "question": "¿Sacan al aprendiz de la galería vieja antes de que el capataz los encuentre?",
+          "sensoryFrame": "La Galería Vieja es un túnel bajo y polvoriento, apuntalado con vigas que crujen. Hay vagonetas oxidadas volcadas contra la pared y, al fondo, una compuerta de madera trabada con una tranca de hierro; del otro lado alguien golpea despacio. Un capataz corpulento espera sentado sobre una vagoneta con una cuchilla de mango de hueso en el cinto.",
+          "npcIds": ["capataz", "aprendiz"],
+          "features": [
+            { "id": "compuerta_ventilador", "name": "Compuerta del Ventilador", "zone": "cerca", "approach": "pasar entre las vagonetas hasta la compuerta", "initialState": "trabada", "states": ["trabada", "abierta"],
+              "transitions": [{ "id": "destrabar_compuerta", "from": "trabada", "to": "abierta", "action": "Levantar la tranca de hierro y abrir la compuerta" }] },
+            { "id": "vagonetas_oxidadas", "name": "Vagonetas Oxidadas", "zone": "cerca", "approach": "acercarse a las vagonetas volcadas", "initialState": "volcadas", "states": ["volcadas"] },
+            { "id": "vigas_crujientes", "name": "Vigas que Crujen", "zone": "cerca", "approach": "caminar bajo los puntales", "initialState": "firmes", "states": ["firmes"] }
+          ],
+          "clocks": [{ "id": "derrumbe_galeria", "name": "La Galería Cede", "segments": 3, "signal": "Una viga cruje largo y cae una lluvia de polvo sobre el grupo.", "onFillComplicationId": "techo_cede" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "golpes_compuerta", "kind": "cue", "cue": "Del otro lado de la compuerta, alguien golpea tres veces y se calla." },
+            { "id": "viga_cruje", "kind": "advance_clock", "clockId": "derrumbe_galeria", "cue": "Una viga se queja y un puntal se corre un dedo." }
+          ],
+          "checks": [
+            { "id": "forzar_compuerta", "requiresReach": true, "target": { "type": "feature", "featureId": "compuerta_ventilador" }, "stat": "FUE", "skill": "atletismo", "dc": 13,
+              "reason": "Levantar la tranca oxidada de la compuerta sin sacudir los puntales", "help": "Calzo una barreta debajo de la tranca y empujo con vos",
+              "success": [{ "type": "feature", "featureId": "compuerta_ventilador", "transitionId": "destrabar_compuerta" }],
+              "failure": [{ "type": "clock", "clockId": "derrumbe_galeria", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "derrumbe_galeria", "amount": 2 }] },
+            { "id": "intimidar_capataz", "target": { "type": "npc", "npcId": "capataz" }, "stat": "FUE", "skill": "intimidar", "dc": 14,
+              "reason": "Hacerle entender al capataz que le conviene correrse de la compuerta", "help": "Me paro al lado tuyo con los brazos cruzados",
+              "success": [{ "type": "npc", "npcId": "capataz", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "derrumbe_galeria", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "capataz", "from": "neutral", "disposition": "hostile" }] }
+          ],
+          "recalls": [{ "id": "galerias_viejas", "subject": "Recordar los peligros de una galería abandonada", "stat": "INT", "skill": "saber_de_mazmorras", "difficulty": "media",
+            "finding": "En las galerías viejas el aire se junta abajo: una compuerta cerrada mucho tiempo deja sin aire al que quedó del otro lado." }]
+        },
+        {
+          "id": "foso_fundicion", "name": "Foso de Fundición", "regionId": "hondavena", "x": 1, "y": 1,
+          "question": "¿Se cuela la campana a tiempo, y quién da la cara por el sabotaje?",
+          "sensoryFrame": "El Foso de Fundición es un pozo redondo con escalones tallados. En el centro espera el molde de la campana, enterrado en arena; al costado, el horno de colada apenas brilla. una maestra fundidora, cruzada de brazos, no deja que nadie toque el crisol, y un mayordomo de levita gris mira un reloj de agua que gotea junto a la escalera.",
+          "npcIds": ["fundidora", "mayordomo"],
+          "features": [
+            { "id": "horno_colada", "name": "Horno de Colada", "zone": "cerca", "approach": "bajar los escalones hasta la boca del horno", "initialState": "tibio", "states": ["tibio", "al_rojo"],
+              "transitions": [{ "id": "avivar_horno", "from": "tibio", "to": "al_rojo", "action": "Cargar carbón y avivar el horno hasta que el bronce se ponga al rojo" }] },
+            { "id": "molde_campana", "name": "Molde de la Campana", "zone": "cerca", "approach": "caminar hasta el centro del foso", "initialState": "enterrado", "states": ["enterrado", "revisado"],
+              "transitions": [{ "id": "revisar_molde", "from": "enterrado", "to": "revisado", "action": "Barrer la arena y revisar el molde de la campana", "observation": true,
+                "finding": "El molde está entero y bien apisonado: la campana todavía puede salir limpia si la colada se hace de una sola vez." }] },
+            { "id": "reloj_agua", "name": "Reloj de Agua", "zone": "cerca", "approach": "acercarse a la escalera del foso", "initialState": "goteando", "states": ["goteando"] }
+          ],
+          "clocks": [{ "id": "plazo_campana", "name": "Plazo de la Campana", "segments": 4, "signal": "El reloj de agua baja otra marca y el mayordomo sonríe sin ganas.", "onFillComplicationId": "inspector_llega" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "gota_reloj", "kind": "cue", "cue": "Una gota cae en el cuenco del reloj de agua y suena como un martillito." },
+            { "id": "marca_reloj", "kind": "advance_clock", "clockId": "plazo_campana", "cue": "El mayordomo da vuelta el cuenco del reloj: otra marca menos." }
+          ],
+          "checks": [
+            { "id": "avivar_fuego", "requiresReach": true, "target": { "type": "feature", "featureId": "horno_colada" }, "stat": "VIT", "skill": "atletismo", "dc": 12,
+              "reason": "Aguantar el calor y palear carbón hasta poner el horno al rojo", "help": "Te paso las paladas mientras vos cargás",
+              "success": [{ "type": "feature", "featureId": "horno_colada", "transitionId": "avivar_horno" }],
+              "failure": [{ "type": "clock", "clockId": "plazo_campana", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "plazo_campana", "amount": 2 }] },
+            { "id": "acorralar_mayordomo", "target": { "type": "clue", "clueId": "pago_al_capataz" }, "stat": "PER", "skill": "enganar", "dc": 14,
+              "reason": "Hacerle creer al mayordomo que ya saben quién pagó por los fuelles", "help": "Me quedo callado mirándolo fijo al lado de la fundidora",
+              "success": [{ "type": "clue", "clueId": "pago_al_capataz", "method": "ask", "sourceId": "mayordomo" }],
+              "failure": [{ "type": "clock", "clockId": "plazo_campana", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "plazo_campana", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "pozo_izado", "name": "Pozo de Izado", "regionId": "hondavena", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué cuentan cuando la campana nueva sube por el pozo hacia Cerroalto?",
+          "sensoryFrame": "En el Pozo de Izado, las cadenas chirrían y la campana nueva sube despacio hacia la luz de arriba, todavía tibia. Los forjadores la miran en silencio y, cuando alguien la roza con un nudillo, da una nota limpia que llena la caverna.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_fuelles", "from": "plaza_yunques", "to": "sala_fuelles", "method": "travel", "requires": [] },
+        { "id": "volver_plaza", "from": "sala_fuelles", "to": "plaza_yunques", "method": "travel", "requires": [] },
+        { "id": "ir_escritorio", "from": "plaza_yunques", "to": "escritorio_mina", "method": "travel", "requires": [] },
+        { "id": "salir_escritorio", "from": "escritorio_mina", "to": "plaza_yunques", "method": "travel", "requires": [] },
+        { "id": "seguir_hollin", "from": "sala_fuelles", "to": "galeria_vieja", "method": "investigation", "clueId": "huellas_hollin", "requires": [] },
+        { "id": "por_la_rejilla", "from": "sala_fuelles", "to": "galeria_vieja", "method": "stealth", "featureId": "rejilla_ventilacion", "requires": [],
+          "crossing": "Se escurren de a uno por la rejilla, gatean por el conducto lleno de hollín y caen sin ruido detrás de las vagonetas de la galería vieja." },
+        { "id": "salir_galeria", "from": "galeria_vieja", "to": "sala_fuelles", "method": "travel", "requires": [] },
+        { "id": "bajar_foso", "from": "sala_fuelles", "to": "foso_fundicion", "method": "travel", "requires": [] },
+        { "id": "subir_fuelles", "from": "foso_fundicion", "to": "sala_fuelles", "method": "travel", "requires": [] },
+        { "id": "vencer_mayordomo", "from": "foso_fundicion", "to": "pozo_izado", "method": "combat", "npcId": "mayordomo", "requires": [] },
+        { "id": "colada_pactada", "from": "foso_fundicion", "to": "pozo_izado", "method": "social", "npcId": "fundidora", "offerId": "colada_con_la_asamblea", "requires": [] },
+        { "id": "desenmascarar_sabotaje", "from": "foso_fundicion", "to": "pozo_izado", "method": "investigation", "clueId": "pago_al_capataz", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "delegada", "name": "Brígida Tornero", "archetype": "Delegada de los forjadores en huelga", "want": "Que el mayordomo firme el pliego sin que nadie pierda el trabajo.", "fear": "Que la huelga cargue con la culpa del sabotaje.",
+        "boundary": "No vuelve a encender un horno sin que vote la asamblea.", "voice": "Firme y ronca de tanto gritar en asamblea; llama «compañero» a todos y golpea la palma con el puño.",
+        "answers": [
+          { "id": "sobre_huelga", "topic": "La huelga o qué reclaman", "line": "Ocho horas, compañero, aire en la galería vieja y que vuelvan los dos que echaron. Está todo en el pliego de la pared." },
+          { "id": "sobre_fuelles", "topic": "Los fuelles tajeados o el sabotaje", "line": "Nos acusan a nosotros de tajear los fuelles. Ningún forjador le hace eso a un fuelle; es como cortarse la mano." },
+          { "id": "sobre_nilo", "topic": "El aprendiz perdido", "line": "Nilo, el aprendiz de Teófilo, no vino a la asamblea de anoche. Ese pibe no falta nunca." }
+        ],
+        "offers": [ { "id": "hornos_por_nilo", "terms": "Si me traen a Nilo sano, la asamblea vota encender los hornos para la campana esta misma noche.", "cost": "Traer al aprendiz con vida y contar en asamblea quién lo encerró." } ] },
+      { "id": "cantinera", "name": "Cata", "archetype": "Cocinera de la olla popular", "want": "Que nadie de la huelga se acueste sin comer.", "fear": "Que se acabe la harina antes de que termine la huelga.",
+        "boundary": "No le sirve un plato a un mandado del mayordomo.", "voice": "Cariñosa y mandona; reta a todos como a hijos y nunca suelta el cucharón.",
+        "answers": [
+          { "id": "sobre_olla", "topic": "La olla o la comida", "line": "Guiso de lentejas con lo que trae cada uno. A ver, ¿trajeron algo o vienen con las manos vacías?" },
+          { "id": "sobre_capataz", "topic": "El capataz o la noche del sabotaje", "line": "Anoche vi al capataz Gaspar cruzar la plaza tarde, con la cuchilla en el cinto y sin farol. Raro, porque ese no camina a oscuras ni para ir al baño." },
+          { "id": "sobre_campana", "topic": "La campana del puente o el encargo", "line": "La campana es para la torre del puente nuevo de Cerroalto. Si no sale antes de que llegue el inspector, el patrón pierde el contrato y nosotros la paga." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "guiso", "name": "Plato de guiso de lentejas", "price": 1 }, { "id": "pan_negro", "name": "Pan negro de la olla", "price": 1 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "fuellero", "name": "Teófilo", "archetype": "Fuellero viejo de manos tiznadas", "want": "Que el fuelle mayor vuelva a soplar y que aparezca su aprendiz.", "fear": "Que le echen la culpa a Nilo por los fuelles.",
+        "boundary": "No deja que nadie toque el fuelle con herramientas de forastero.", "voice": "Lento y gruñón; resopla como sus fuelles y habla del cuero como si estuviera vivo.",
+        "answers": [
+          { "id": "sobre_fuelle", "topic": "El fuelle mayor o cómo se arregla", "line": "Sin las correas cosidas, el fuelle mayor no sopla. Y sin fuelle, el horno de colada no llega al rojo." },
+          { "id": "sobre_aprendiz", "topic": "Su aprendiz o cuándo lo vio", "line": "Nilo se quedó anoche a engrasar las correas. A la mañana encontré el fuelle tajeado y al pibe ni el rastro." },
+          { "id": "promesa_lampara", "topic": "Su lámpara de minero", "line": "Te prometo mi lámpara de minero si me cosen las correas del fuelle; con eso ven en la galería más oscura." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "soga", "name": "Soga de cáñamo", "price": 1 }, { "id": "tiento", "name": "Rollo de tiento y brea", "price": 1 }, { "id": "barreta", "name": "Barreta de hierro", "price": 2 } ] },
+      { "id": "contable", "name": "Ulises Barrán", "archetype": "Contable flaco de anteojos redondos", "want": "Conservar el puesto sin meterse en problemas.", "fear": "Que el mayordomo lo use de chivo expiatorio.",
+        "boundary": "No dice en voz alta lo que el libro no muestre.", "voice": "Nervioso y prolijo; se acomoda los anteojos antes de cada frase y habla en cifras.",
+        "answers": [
+          { "id": "sobre_sueldos", "topic": "Los sueldos o lo que se debe", "line": "Se deben tres semanas de jornal a cuarenta y dos forjadores. Yo solo anoto, ¿eh? No decido nada." },
+          { "id": "sobre_mayordomo", "topic": "El mayordomo o el patrón", "line": "El patrón vive arriba y no baja nunca. Acá manda don Anselmo, el mayordomo; él firma todo lo que sale de la caja." },
+          { "id": "sobre_contrato", "topic": "El contrato de la campana", "line": "Si la campana no está colada antes de que llegue el inspector de Cerroalto, el contrato se cae y hay que devolver el adelanto entero." }
+        ],
+        "offers": [ { "id": "copia_por_silencio", "terms": "Les copio la página que buscan si juran que nadie va a saber que salió de mí.", "cost": "No nombrar al contable delante del mayordomo ni de la asamblea." } ] },
+      { "id": "capataz", "name": "Gaspar Rendón", "archetype": "Capataz corpulento de botas claveteadas", "want": "Cobrar lo prometido y que nadie abra la compuerta.", "fear": "Que el aprendiz cuente lo que vio.",
+        "boundary": "No se aparta de la compuerta mientras no le paguen.", "voice": "Grave y burlón; mastica un palito y contesta con refranes de mina.",
+        "answers": [
+          { "id": "sobre_galeria", "topic": "Qué hace en la galería vieja", "line": "Cuido que nadie se meta donde no debe. Galería vieja, techo flojo: el que entra no sale." },
+          { "id": "sobre_compuerta", "topic": "La compuerta o los golpes del otro lado", "line": "Son las ratas, que golpean. Mina vieja, ratas grandes." },
+          { "id": "sobre_huelga_capataz", "topic": "La huelga o los forjadores", "line": "Los huelguistas tajean fuelles y después lloran que no hay trabajo. Que no me vengan con cuentos." }
+        ],
+        "offers": [ { "id": "paso_por_plata", "terms": "Les abro la compuerta si me pagan el doble de lo que me pagó el otro.", "cost": "Cuarenta monedas, y dejarlo irse de Hondavena sin preguntas." } ],
+        "loot": [ { "kind": "coins", "amount": 20 }, { "kind": "item", "id": "cuchilla_hueso", "name": "Cuchilla de mango de hueso", "quantity": 1 } ] },
+      { "id": "aprendiz", "name": "Nilo", "archetype": "Aprendiz de fuellero, flaco y tiznado", "want": "Salir de la galería y volver con su maestro.", "fear": "Que el capataz vuelva con la cuchilla.",
+        "boundary": "No vuelve a la galería vieja aunque se lo pidan.", "voice": "Voz ronca de tanto polvo; tose entre palabras y habla atropellado.",
+        "introduction": "—¡Eh! ¿Hay alguien? ¡Acá, detrás de la compuerta, me falta el aire!",
+        "answers": [
+          { "id": "que_vio", "topic": "Qué vio la noche del sabotaje", "line": "Estaba engrasando las correas y entró el capataz con la cuchilla. Me vio, me agarró del cuello y me trajo acá." },
+          { "id": "sobre_teofilo", "topic": "Su maestro o el fuelle", "line": "¿Don Teófilo está bien? Ese fuelle es su vida. Si lo cosen con tiento doble, aguanta otra colada." },
+          { "id": "sobre_dinero", "topic": "Si alguien le pagó al capataz", "line": "Lo oí contar monedas mientras trancaba la compuerta. Decía que el de levita gris pagaba bien por una noche." }
+        ],
+        "offers": [ { "id": "testimonio_de_nilo", "terms": "Si me sacan de acá, cuento delante de la asamblea lo que hizo el capataz.", "cost": "Sacarlo de la galería y protegerlo del capataz." } ] },
+      { "id": "fundidora", "name": "Dorotea Alcorta", "archetype": "Maestra fundidora de delantal de cuero", "want": "Colar la campana limpia, de una sola vez, como manda el oficio.", "fear": "Que la apuren y la campana salga rajada.",
+        "boundary": "No toca el crisol sin el horno al rojo y sin el visto bueno de la asamblea.", "voice": "Seca y precisa; habla poco, mide todo con los dedos y huele el aire antes de contestar.",
+        "answers": [
+          { "id": "sobre_colada", "topic": "La colada o qué falta para fundir", "line": "Horno al rojo, fuelle soplando y gente en los crisoles. Me faltan las tres cosas." },
+          { "id": "sobre_molde", "topic": "El molde de la campana", "line": "El molde lo apisoné yo y está sano. Si el bronce entra de una vez, la campana canta." },
+          { "id": "sobre_inspector", "topic": "El inspector o el plazo", "line": "El inspector baja cuando el reloj de agua se vacía. Para entonces la campana tiene que estar enfriándose en la arena." }
+        ],
+        "offers": [ { "id": "colada_con_la_asamblea", "terms": "Cuelo la campana esta noche si la asamblea pone gente en los crisoles y el mayordomo firma el pliego delante de todos.", "cost": "Conseguir el voto de la asamblea y la firma del mayordomo antes de que se vacíe el reloj de agua." } ] },
+      { "id": "mayordomo", "name": "Anselmo Ferrán", "archetype": "Mayordomo de levita gris que administra la mina", "want": "Que la campana fracase y la culpa caiga sobre la huelga.", "fear": "Que el patrón se entere de quién pagó por los fuelles.",
+        "boundary": "Antes de firmar el pliego, deja que se enfríe el horno.", "voice": "Suave y educado; sonríe con los labios apretados y habla de «lamentables malentendidos».",
+        "answers": [
+          { "id": "sobre_plazo", "topic": "El plazo o el reloj de agua", "line": "Cuando el reloj se vacíe, baja el inspector. Una lástima que los huelguistas hayan arruinado los fuelles, ¿no les parece?" },
+          { "id": "sobre_pliego", "topic": "El pliego de reclamos", "line": "Ese papel es un lamentable malentendido. El patrón no firma bajo presión, y yo tampoco." },
+          { "id": "sobre_capataz_mayordomo", "topic": "El capataz Gaspar", "line": "¿Gaspar? Un empleado de confianza. Hace semanas que no lo veo, si quieren que les diga." }
+        ],
+        "offers": [ { "id": "bolsa_por_silencio", "terms": "Les doy una bolsa de treinta monedas si se van de Hondavena antes de que baje el inspector.", "cost": "Abandonar a la huelga y al aprendiz." } ],
+        "loot": [ { "kind": "coins", "amount": 30 }, { "kind": "item", "id": "sello_mayordomo", "name": "Sello de lacre de la mina", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "huellas_hollin", "fact": "Unas huellas de botas claveteadas, marcadas en el hollín, van del fuelle tajeado hasta la rejilla de la galería vieja, y vuelven solas.",
+        "discoveries": [
+          { "topologyId": "campana_del_puente", "sceneId": "sala_fuelles", "method": "inspect", "featureId": "rejilla_ventilacion", "stakes": "Agacharse a leer el hollín lleva tiempo mientras los hornos se enfrían." },
+          { "topologyId": "campana_del_puente", "sceneId": "sala_fuelles", "method": "ask", "npcId": "fuellero", "stakes": "El fuellero solo lo cuenta si cree que el grupo quiere encontrar al aprendiz.",
+            "answer": "—Botas con clavos, como las del capataz. Van del fuelle a la rejilla del fondo, y de ahí a la galería vieja. Volvieron de a uno solo." }
+        ] },
+      { "id": "pago_al_capataz", "fact": "El libro de cuentas registra veinte monedas pagadas «por trabajo nocturno en los fuelles» la noche del sabotaje, con el visto bueno del mayordomo.",
+        "discoveries": [
+          { "topologyId": "campana_del_puente", "sceneId": "escritorio_mina", "method": "inspect", "featureId": "libro_cuentas", "stakes": "El contable vigila el atril y tiene la campanilla a mano." },
+          { "topologyId": "campana_del_puente", "sceneId": "escritorio_mina", "method": "ask", "npcId": "contable",
+            "answer": "—Esa línea la anoté yo, con el visto bueno de don Anselmo: veinte monedas por trabajo nocturno en los fuelles, la misma noche del tajo.",
+            "gate": { "featureId": "libro_cuentas", "state": "abierto", "refusal": "—Yo no digo de memoria lo que hay en los libros. Si quieren saber algo, el libro está ahí; ábranlo ustedes." } },
+          { "topologyId": "campana_del_puente", "sceneId": "foso_fundicion", "method": "ask", "npcId": "mayordomo", "stakes": "El mayordomo solo se quiebra si lo acorralan delante de la maestra fundidora.",
+            "answer": "—Está bien, está bien: le pagué veinte monedas al capataz por una noche en los fuelles. Era para apurar el acuerdo, nada más. Nadie tenía que salir lastimado." }
+        ] },
+      { "id": "paradero_aprendiz", "fact": "Nilo fue visto por última vez anoche en la Sala de los Fuelles, engrasando las correas, justo antes de que el capataz bajara sin farol.",
+        "discoveries": [
+          { "topologyId": "campana_del_puente", "sceneId": "plaza_yunques", "method": "ask", "npcId": "delegada", "stakes": "La delegada solo lo cuenta a quien no parezca mandado del mayordomo.",
+            "answer": "—Lo vieron anoche en la sala de los fuelles, engrasando las correas. Y al ratito bajó el capataz, sin farol. Saquen la cuenta." }
+        ] },
+      { "id": "tajo_del_fuelle", "fact": "El tajo del fuelle mayor es largo y derecho, de un solo golpe de hoja filosa: alguien lo cortó a propósito.",
+        "discoveries": [
+          { "topologyId": "campana_del_puente", "sceneId": "sala_fuelles", "method": "ask", "npcId": "fuellero",
+            "answer": "—¿Ven ese corte derecho? Eso no es desgaste, es una hoja bien afilada, de un solo golpe. Alguien vino a matarme el fuelle.",
+            "gate": { "featureId": "fuelle_mayor", "state": "destapado", "refusal": "—No hablo del fuelle tapado como si fuera un muerto. Corran la lona y mírenlo ustedes primero." } }
+        ] },
+      { "id": "lampara_teofilo", "fact": "La lámpara de minero del fuellero es de bronce, con una rejilla fina que no deja escapar la llama.", "prop": { "name": "Lámpara de minero", "holderNpcId": "fuellero", "releases": [{ "topologyId": "campana_del_puente", "sceneId": "sala_fuelles" }] }, "discoveries": [{ "topologyId": "campana_del_puente", "sceneId": "sala_fuelles", "method": "ask", "npcId": "fuellero" }] },
+      { "id": "martillo_delegada", "fact": "El martillo de asamblea de la delegada tiene el mango gastado y las iniciales de todos los delegados anteriores grabadas a cuchillo.", "prop": { "name": "Martillo de asamblea", "holderNpcId": "delegada", "releases": [{ "topologyId": "campana_del_puente", "sceneId": "plaza_yunques" }] }, "discoveries": [{ "topologyId": "campana_del_puente", "sceneId": "plaza_yunques", "method": "ask", "npcId": "delegada" }] }
+    ],
+    "objectives": [ { "id": "fundir_campana", "topologyId": "campana_del_puente", "goal": "Colar la campana del puente antes de que llegue el inspector y aclarar quién saboteó los fuelles.", "routeIds": ["vencer_mayordomo", "colada_pactada", "desenmascarar_sabotaje"] } ],
+    "complications": [
+      { "id": "piquete_cerrado", "topologyId": "campana_del_puente", "sceneId": "plaza_yunques", "cue": "La asamblea cierra un piquete con los brazos entrelazados: nadie sale de la plaza hasta explicar de qué lado está." },
+      { "id": "fuelle_revienta", "topologyId": "campana_del_puente", "sceneId": "sala_fuelles", "cue": "El fuelle mayor suelta un resoplido y otra costura se abre de punta a punta." },
+      { "id": "llaman_guardia_mina", "topologyId": "campana_del_puente", "sceneId": "escritorio_mina", "cue": "Suena la campanilla: dos guardias de la mina, con garrotes, entran a pedir explicaciones." },
+      { "id": "techo_cede", "topologyId": "campana_del_puente", "sceneId": "galeria_vieja", "cue": "Un puntal se quiebra y medio techo baja de golpe: el polvo tapa la salida hacia la sala de los fuelles." },
+      { "id": "inspector_llega", "topologyId": "campana_del_puente", "sceneId": "foso_fundicion", "cue": "Se oyen pasos en la escalera: el inspector de Cerroalto baja con su libreta y pregunta dónde está la campana." }
+    ],
+    "twists": [ { "id": "saboteador_de_levita", "topologyId": "campana_del_puente", "clueId": "pago_al_capataz", "description": "No fue la huelga: el mayordomo pagó al capataz para tajear los fuelles y que la culpa cayera sobre los forjadores." } ],
+    "bosses": [
+      { "id": "capataz_pelea", "npcId": "capataz", "motive": "Que nadie abra la compuerta antes de cobrar.",
+        "stats": { "rank": "D", "hp": 16, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 1, "traits": ["Pelea sucio: patea polvo a los ojos."] },
+        "tactics": [
+          { "cue": "El capataz patea una nube de hollín y se agacha detrás de una vagoneta.", "tactic": "Ciega un momento al héroe más cercano y busca su flanco.", "effect": { "kind": "frighten" } },
+          { "cue": "El capataz le da un empujón a un puntal con el hombro.", "tactic": "Sacude las vigas para que el grupo dude.", "effect": { "kind": "advance_clock", "clockId": "derrumbe_galeria" } }
+        ] },
+      { "id": "mayordomo_duelo", "npcId": "mayordomo", "motive": "Que el horno se enfríe antes de que alguien lo desenmascare.",
+        "stats": { "rank": "D", "hp": 18, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 2, "traits": ["Bastón con estoque escondido."] },
+        "tactics": [
+          { "cue": "El mayordomo desenvaina un estoque fino de su bastón y hace una reverencia.", "tactic": "Tira estocadas cortas y retrocede hacia el reloj de agua.", "effect": { "kind": "push" } },
+          { "cue": "El mayordomo patea un balde de agua hacia la boca del horno.", "tactic": "Enfría el horno mientras los héroes lo persiguen.", "effect": { "kind": "advance_clock", "clockId": "plazo_campana" } }
+        ] }
+    ],
+    "palettes": [ { "id": "hollin_y_bronce", "regionId": "hondavena", "details": ["Hollín que se pega a la ropa y a las pestañas.", "Eco de martillos lejanos aunque nadie esté trabajando.", "Olor a bronce caliente y a cuero engrasado."] } ]
+  }
+}
