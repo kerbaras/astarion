@@ -8,7 +8,7 @@ A Devin session runs the table the way a human game master would; the harness on
 pnpm build
 pnpm sim:gm start ~/table --long-horizon                      # public long-horizon fixture, 42 scripted turns, no model spend
 pnpm sim:gm start ~/table --kit "$PWD/campaigns/lantern-watch/kit.json" --topology mill --personas cautious,social --turns 12 --cap-usd 0.5
-pnpm sim:gm roll ~/table --actor sora --check "PER (percibir)" --bonus 3 --dc 12 --why "busca la libreta"
+pnpm sim:gm roll ~/table --actor sora --check "PER (percibir)" --bonus=3 --dc 12 --why "busca la libreta"
 pnpm sim:gm narrate ~/table --file beat.json                  # {"narration": "...", "notes": "...", "end"?: true}
 ```
 
@@ -16,7 +16,7 @@ Kit tables seat model-played personas (`gpt-6.1-terra` medium); `--cap-usd` caps
 
 ## What a table leaves
 
-- `game.json`: source tag (`devin-human-gm`), scenario, kit id and sha256, topology, seed, seats (id, job, persona, stats, trained skills), session breaks, player spend.
+- `game.json`: source tag (`devin-human-gm`), scenario, kit id and sha256, topology, seed, seats (id, job, persona, and the character sheet the kit's ruleset seats), session breaks, player spend.
 - `module.json`: the kit the GM ran.
 - `transcript.jsonl`, one line per event:
   - `player`: `{turn, seat, speaker, text}`, the line the Brain would receive as an input.

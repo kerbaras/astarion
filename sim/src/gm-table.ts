@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { rulesetFor } from "@astarion/engine";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
@@ -21,11 +22,12 @@ const terra = "gpt-6.1-terra";
 const usage = `Usage:
   pnpm sim:gm start <new dir> (--long-horizon | --kit <absolute path> --topology <id> --personas a,b[,c,d])
                     [--turns N] [--seed N] [--cap-usd 0.5]
-  pnpm sim:gm roll <dir> --actor <seat id> --check "<stat/skill>" --bonus N --dc N [--why "<reason>"]
+  pnpm sim:gm roll <dir> --actor <seat id> --check "<stat/skill>" --bonus=N --dc N [--why "<reason>"]   (--bonus=-1 for negatives)
   pnpm sim:gm narrate <dir> --file <beat.json>   (beat: {"narration": "...", "notes": "...", "end"?: true})
   pnpm sim:gm show <dir>`;
 
-type Seat = { id: string; name: string; job: string; persona: Persona; stats: Record<string, number>; trainedSkills: string[] };
+/** `sheet` is the character the hosted game seats for this job under the kit's ruleset, so the GM rolls what the replay plays. */
+type Seat = { id: string; name: string; job: string; persona: Persona; sheet: unknown };
 type Game = {
   source: "devin-human-gm"; scenario: string; provenance: string; kit: { id: string; title: string; sha256: string; path: string | null };
   topologyId: string; seed: number; turns: number; sessionBreaks: number[]; scripted: boolean; capUsd: number; spentUsd: number;
@@ -66,6 +68,8 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   const campaign = long ? longCampaign : loadExternalKit(kitPath!, "--kit");
   if (campaign.schemaVersion !== 2) throw new Error("The GM table needs a runtime 2 kit");
   if (/icespire/iu.test(`${campaign.id} ${campaign.title} ${kitPath ?? ""}`)) throw new Error("Icespire is private; use a public kit.");
+  const table = rulesetFor(campaign.ruleset)?.system?.table;
+  if (table && table.die !== 20) throw new Error(`The GM table rolls d20s; ${table.label} rolls d${table.die}.`);
   const topologyId = long ? longScene.topologyId : String(values.topology ?? "");
   if (!campaign.kit.topologies.some(({ id }) => id === topologyId)) throw new Error(`Unknown topology ${topologyId}\n${usage}`);
   const personas = (long ? longScene.personas : String(values.personas ?? "").split(",")) as Persona[];
@@ -80,7 +84,7 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const seats = personas.map((persona, i) => {
     const { id, name, job, stats, trainedSkills } = players[i];
-    return { id, name, job, persona, stats: stats as Record<string, number>, trainedSkills: [...trainedSkills] };
+    return { id, name, job, persona, sheet: table?.starter(id, name, job) ?? { stats, trainedSkills } };
   });
   const game: Game = {
     source: "devin-human-gm", scenario: long ? longScene.id : `${campaign.id}/${topologyId}`,
@@ -95,7 +99,7 @@ function start(dir: string, values: Record<string, string | boolean | undefined>
   save(files(dir).module, campaign);
   writeFileSync(files(dir).transcript, "", { mode: 0o600 });
   console.log(`Table ready in ${dir}. Module: ${files(dir).module} (topology ${topologyId}). Seats:`);
-  for (const seat of seats) console.log(`  ${seat.id} ${seat.name} (${seat.job}, ${seat.persona}) ${JSON.stringify(seat.stats)} trained: ${seat.trainedSkills.join(", ")}`);
+  for (const seat of seats) console.log(`  ${seat.id} ${seat.name} (${seat.job}, ${seat.persona}) ${JSON.stringify(seat.sheet)}`);
   console.log("Turn 0: no player has spoken yet. Narrate the opening with `narrate`.");
 }
 
@@ -115,9 +119,9 @@ function roll(dir: string, values: Record<string, string | boolean | undefined>)
   console.log(`${seat.name} · ${line.check}: d20 ${die} ${bonus < 0 ? "-" : "+"} ${Math.abs(bonus)} = ${total} vs CD ${dc} → ${line.success ? "éxito" : "fallo"}`);
 }
 
-async function nextInputs(dir: string, game: Game): Promise<{ seat: string; text: string }[]> {
+async function nextInputs(lines: GmLine[], game: Game, turn: number): Promise<{ seat: string; text: string }[]> {
   if (game.scripted) {
-    const beat = longScene.scripted[game.turn - 1];
+    const beat = longScene.scripted[turn - 1];
     return game.seats.map(({ id }, i) => ({ seat: id, text: beat?.[i] ?? "Paso." }));
   }
   const remaining = game.capUsd - game.spentUsd;
@@ -126,7 +130,6 @@ async function nextInputs(dir: string, game: Game): Promise<{ seat: string; text
   if (!key) throw new Error("Missing OPENAI_API_KEY");
   const budget = new EvalBudget(remaining);
   const model = openai(key, terra, "medium", budget.intercept("player", terra));
-  const lines = readTranscript(dir);
   const opening = lines.find((line) => line.kind === "gm");
   const recent = lines.slice(-14).map((line) => line.kind === "gm" ? { speaker: "DM", text: line.narration }
     : line.kind === "roll" ? { speaker: "Dados", text: `${line.speaker} · ${line.check}: ${line.total} vs CD ${line.dc} (${line.success ? "éxito" : "fallo"})` }
@@ -139,7 +142,7 @@ Contestá en español rioplatense con una sola intención o pregunta, en una o d
 Elegí qué hacer según lo que viste y tu personaje. No conocés la historia preparada. Podés negociar, dudar, pasar o preguntar.`,
         [{ role: "user", text: JSON.stringify({
           opening: opening?.kind === "gm" ? opening.narration : undefined, recent,
-          ownSheet: { name: seat.name, job: seat.job, stats: seat.stats, trainedSkills: seat.trainedSkills },
+          ownSheet: { name: seat.name, job: seat.job, sheet: seat.sheet },
           companions: game.seats.filter(({ id }) => id !== seat.id).map(({ name, job }) => ({ name, job })),
         }) }], [],
       );
@@ -161,24 +164,28 @@ async function narrate(dir: string, values: Record<string, string | boolean | un
     throw new Error("The beat needs a non-empty \"narration\" string and an optional \"notes\" string.");
   }
   const end = beat.end === true || game.turn >= game.turns;
-  append(dir, { turn: game.turn, kind: "gm", narration: beat.narration.trim(), notes: String(beat.notes ?? "").trim(), ...(end && { end: true }) });
+  const told: GmLine[] = [{ turn: game.turn, kind: "gm", narration: beat.narration.trim(), notes: String(beat.notes ?? "").trim(), ...(end && { end: true }) }];
   if (end) {
+    append(dir, told[0]);
     game.finished = true;
     save(files(dir).game, game);
     console.log(`Game over after ${game.turn} turns. Transcript: ${files(dir).transcript}`);
     return;
   }
-  if (game.sessionBreaks.includes(game.turn)) {
-    append(dir, { turn: game.turn, kind: "table", text: "Fin de la sesión. La mesa vuelve otro día." });
-    console.log("— Session break: the table stops here and meets again; open the next turn as a new session would. —");
-  }
-  game.turn++;
+  const sessionBreak = game.sessionBreaks.includes(game.turn);
+  if (sessionBreak) told.push({ turn: game.turn, kind: "table", text: "Fin de la sesión. La mesa vuelve otro día." });
+  // Players answer before anything is recorded, so a failed call (spend cap, provider error) leaves the turn to retry as is.
+  let pending: Game["pending"];
   try {
-    game.pending = await nextInputs(dir, game);
+    pending = await nextInputs([...readTranscript(dir), ...told], game, game.turn + 1);
   } finally {
     save(files(dir).game, game);
   }
-  for (const { seat, text } of game.pending) {
+  for (const line of told) append(dir, line);
+  if (sessionBreak) console.log("— Session break: the table stops here and meets again; open the next turn as a new session would. —");
+  game.turn++;
+  game.pending = pending;
+  for (const { seat, text } of pending) {
     const { name } = game.seats.find(({ id }) => id === seat)!;
     append(dir, { turn: game.turn, kind: "player", seat, speaker: name, text });
   }

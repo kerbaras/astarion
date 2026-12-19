@@ -27,9 +27,9 @@ test("a GM table records the scripted lines, rolls and beats, and derived plans 
     const beat = join(root, "beat.json");
     writeFileSync(beat, JSON.stringify({ narration: "Inés levanta la vista del mostrador.", notes: "Opening in registro." }));
     run("gm-table", "narrate", dir, "--file", beat);
-    assert.match(run("gm-table", "roll", dir, "--actor", "sora", "--check", "PER (percibir)", "--bonus", "3", "--dc", "12"), /vs CD 12/u);
+    assert.match(run("gm-table", "roll", dir, "--actor", "sora", "--check", "PER (percibir)", "--bonus=3", "--dc", "12"), /vs CD 12/u);
     run("gm-table", "narrate", dir, "--file", beat);
-    assert.throws(() => run("gm-table", "roll", dir, "--actor", "nadie", "--check", "PER", "--bonus", "0", "--dc", "10"));
+    assert.throws(() => run("gm-table", "roll", dir, "--actor", "nadie", "--check", "PER", "--bonus=0", "--dc", "10"));
 
     const lines = readTranscript(dir);
     assert.deepEqual(lines.map(({ turn, kind }) => `${turn}:${kind}`),
