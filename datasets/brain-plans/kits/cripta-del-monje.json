@@ -53,7 +53,7 @@
               "initialState": "armadas", "states": ["armadas", "trabadas"],
               "transitions": [{ "id": "trabar_baldosas", "from": "armadas", "to": "trabadas", "action": "Trabar el mecanismo de las baldosas con una cuña" }] },
             { "id": "nicho_hueco", "name": "Nicho Hueco", "zone": "lejos", "approach": "caminar pegado al muro izquierdo hasta el nicho vacío",
-              "passageTo": "osario", "initialState": "tapiado", "states": ["tapiado"] },
+              "passageTo": "osario", "initialState": "tapiado", "states": ["tapiado", "abierto"], "transitions": [{"id": "abrir_nicho", "from": "tapiado", "to": "abierto", "action": "Romper el tapiado del nicho vacío"}] },
             { "id": "nichos_huesos", "name": "Nichos con Huesos", "zone": "cerca", "approach": "acercarse a la pared de nichos", "initialState": "intactos", "states": ["intactos"] }
           ],
           "checks": [

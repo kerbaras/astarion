@@ -110,7 +110,7 @@
           "features": [
             { "id": "vitrina", "name": "Vitrina de Cristal", "zone": "cerca", "approach": "cruzar el salón entre los invitados hasta la vitrina", "initialState": "cerrada", "states": ["cerrada", "abierta"],
               "transitions": [{ "id": "abrir_vitrina", "from": "cerrada", "to": "abierta", "action": "Destrabar el cierre de la vitrina y levantar el vidrio" }] },
-            { "id": "balcon", "name": "Balcón del Ventanal", "zone": "lejos", "approach": "deslizarse por detrás de los músicos hasta el ventanal", "passageTo": "estrado_cosecha", "initialState": "abierto", "states": ["abierto"] },
+            { "id": "balcon", "name": "Balcón del Ventanal", "zone": "lejos", "approach": "deslizarse por detrás de los músicos hasta el ventanal", "passageTo": "estrado_cosecha", "initialState": "abierto", "states": ["abierto", "alcanzado"], "transitions": [{"id": "alcanzar_balcon", "from": "abierto", "to": "alcanzado", "action": "Deslizarse por detrás de los músicos hasta el balcón"}] },
             { "id": "mesa_banquete", "name": "Mesa del Banquete", "zone": "cerca", "approach": "acercarse a la mesa larga del banquete", "initialState": "servida", "states": ["servida"] }
           ],
           "clocks": [{ "id": "alarma_fiesta", "name": "Alarma en la Fiesta", "segments": 3, "signal": "Los criados de librea verde cuchichean y uno corre a buscar al marqués.", "onFillComplicationId": "criados_armados" }],

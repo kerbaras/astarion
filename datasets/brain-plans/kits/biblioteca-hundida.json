@@ -87,7 +87,7 @@
           "npcIds": ["custodio"],
           "features": [
             { "id": "estanteria_volcada", "name": "Estantería Volcada", "zone": "cerca", "approach": "trepar a los lomos de la estantería caída", "passageTo": "scriptorium",
-              "initialState": "atravesada", "states": ["atravesada"] },
+              "initialState": "atravesada", "states": ["atravesada", "afirmada"], "transitions": [{"id": "afirmar_estanteria", "from": "atravesada", "to": "afirmada", "action": "Afirmar la estantería caída para cruzar por sus lomos"}] },
             { "id": "compuerta_bronce", "name": "Compuerta de Bronce", "zone": "lejos", "approach": "vadear hasta la rueda de la compuerta", "initialState": "cerrada", "states": ["cerrada", "abierta"],
               "transitions": [{ "id": "abrir_compuerta", "from": "cerrada", "to": "abierta", "action": "Girar la rueda de la compuerta y dejar entrar el agua limpia del canal" }] },
             { "id": "placa_bronce", "name": "Placa de Bronce de la Puerta", "zone": "lejos", "approach": "acercarse a la puerta del scriptorium, bajo el custodio", "initialState": "verdinosa", "states": ["verdinosa"] }

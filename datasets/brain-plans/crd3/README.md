@@ -15,6 +15,14 @@ Rebuild the training records (exact Brain prompt, tool schemas, target plan and 
 pnpm build && node sim/dist/src/plan-dataset.js export datasets/brain-plans/crd3/cases out/crd3
 ```
 
+The 6,704 cases were validated and judged against the kits at commit `fa00240` (#283). Later kit edits change the Brain prompt,
+so to rebuild the records with the prompt context they were judged on, export from that revision:
+
+```sh
+git worktree add ../astarion-crd3 fa00240 && cd ../astarion-crd3 && pnpm install && pnpm build \
+  && node sim/dist/src/plan-dataset.js export datasets/brain-plans/crd3/cases out/crd3
+```
+
 ## License
 
 CRD3 is released under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); its transcripts come from the
