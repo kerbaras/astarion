@@ -6,6 +6,9 @@
 !tsconfig.base.json
 !packages/
 !packages/**
+!apps/
+!apps/cli/
+!apps/cli/**
 !sim/
 !sim/**
 !campaigns/
