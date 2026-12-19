@@ -39,6 +39,23 @@ test("a replayed case hands the Narrator its earlier beats as current-scene dial
   ]);
 });
 
+test("a replayed case files the dialogue that left a scene under previous scenes", async () => {
+  const say = "Vamos al mercado.";
+  const { run } = await runCase({
+    ...buyRope,
+    situation: { ...buyRope.situation, sceneId: "taberna_ancla" },
+    inputs: [{ id: "m1", seat: "lu", text: say }, { id: "m2", seat: "tomi", text: "Voy con vos." }],
+    plan: { intents: [
+      { id: "i1", kind: "travel", actor: "lu", span: say, routeId: "ir_mercado" },
+      { id: "i2", kind: "travel", actor: "tomi", span: "Voy con vos.", routeId: "ir_mercado" },
+    ] },
+  });
+  assert.ok(run);
+  const context = buildNarrationContext(run.transcript, () => true);
+  assert.deepEqual(context.currentSceneMessages, []);
+  assert.deepEqual(context.previousScenesSummary, [{ speaker: "Lu", text: say }, { speaker: "Tomi", text: "Voy con vos." }]);
+});
+
 test("a plan the validator sends back for another attempt is rejected", async () => {
   const result = await validateCase({ ...buyRope, plan: { intents: [] } });
   assert.equal(result.accepted, false);

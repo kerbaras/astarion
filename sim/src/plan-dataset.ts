@@ -194,9 +194,12 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       continue;
     }
     const finalEvents = store.read();
+    const finalState = replay(finalEvents);
+    // Like the hosted table, the Narrator files dialogue against the scene the turn ended in.
+    const enteredAt = finalState.sceneWorld?.visits.get(sessionId)?.at(-1)?.entered.seq ?? transcript.enteredAt;
     return {
       result: { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] },
-      run: { sessionId, events: finalEvents, state: replay(finalEvents), execution, transcript },
+      run: { sessionId, events: finalEvents, state: finalState, execution, transcript: { ...transcript, enteredAt } },
     };
   }
   throw new Error("unreachable");
