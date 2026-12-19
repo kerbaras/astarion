@@ -1,5 +1,5 @@
-import type { DmModel } from "./model.js";
-import { withModelRole } from "./observability.js";
+import type { DmModel } from "@astarion/sdk/model";
+import { withModelRole } from "@astarion/sdk/observability";
 
 type NarrationEntry = { cursor: number; seq?: number; text: string; recipients?: readonly string[] };
 type PlayerEntry = { afterNarration: number; afterRoll: number; playerId: string; text: string };

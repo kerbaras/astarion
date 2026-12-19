@@ -1,13 +1,13 @@
 import { projectScene, routeBlocker, sceneEditCommandSchema } from "@astarion/engine";
 import type { Projection } from "@astarion/engine";
 import { z } from "zod";
+import type { ChimeInCues } from "@astarion/narrator/chime-in";
 import {
   createDefaultContextSystem,
   sanitizePublicValue,
 } from "./context-system.js";
 import type {
   ChimeInCueRequest,
-  ChimeInCues,
   BrainContextRequest,
   ContextBundle,
   ContextSyncRequest,

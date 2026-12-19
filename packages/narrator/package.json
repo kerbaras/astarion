@@ -1,0 +1,16 @@
+{
+  "name": "@astarion/narrator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./chime-in": "./dist/src/chime-in.js",
+    "./narration-audio": "./dist/src/narration-audio.js",
+    "./narration-context": "./dist/src/narration-context.js",
+    "./prose-gate": "./dist/src/prose-gate.js"
+  },
+  "dependencies": {
+    "@astarion/sdk": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

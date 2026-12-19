@@ -1,4 +1,4 @@
-import type { SpokenSegment } from "./narration-audio.js";
+import type { SpokenSegment } from "@astarion/narrator/narration-audio";
 import { isDeepStrictEqual } from "node:util";
 import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
@@ -20,7 +20,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel, Message } from "./model.js";
 import { lootLabel, lootNamed } from "./loot.js";
 import { narrateSceneOutcome } from "./narrator.js";
-import { proseJson } from "./prose-gate.js";
+import { proseJson } from "@astarion/narrator/prose-gate";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { citesPublicRules } from "./rules-manual.js";
