@@ -192,6 +192,11 @@ export function lintAdventureKit(kit: Kit): string[] {
             issues.push(`${owner} references unreachable reveal gate state ${gate.state} for Feature ${gate.featureId}`);
           }
         }
+        const settledBy = discovery.settledBy;
+        if (settledBy && reference(features, settledBy.featureId, owner, "settling Feature")
+          && !features.get(settledBy.featureId)!.transitions?.some(({ id }) => id === settledBy.transitionId)) {
+          issues.push(`${owner} references unknown settling transition ${settledBy.transitionId} for Feature ${settledBy.featureId}`);
+        }
       } else {
         if (!features.has(discovery.featureId)) {
           issues.push(`${owner} references unknown Feature ${discovery.featureId} in scene ${scene.id}`);

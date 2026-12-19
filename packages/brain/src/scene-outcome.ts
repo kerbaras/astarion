@@ -913,16 +913,19 @@ function crossingBeats(text: string): Omit<OutcomeBeat, "ref">[] {
 /** What settled, since an NPC's clue answer, about a feature that clue is read from: that answer no longer holds as spoken. */
 function settledSince(state: Projection, events: readonly CanonEvent[],
   utterance: Extract<CanonEvent, { type: "npc_utterance" }>, until: number): string | undefined {
-  const { response, sceneId } = utterance.payload;
-  const clue = response?.kind === "answer" ? state.sceneWorld?.clues.get(response.clueId)?.definition : undefined;
-  const features = new Set(clue?.discoveries.flatMap((discovery) => "featureId" in discovery ? [discovery.featureId] : []));
-  const scene = state.sceneWorld?.scenes.get(sceneId)?.definition;
-  const change = [...events].reverse().find((event): event is Extract<CanonEvent, { type: "feature_transitioned" }> =>
-    event.type === "feature_transitioned" && event.seq > utterance.seq && event.seq <= until
-    && event.sessionId === utterance.sessionId && event.payload.sceneId === sceneId && features.has(event.payload.featureId));
-  const action = change && scene?.features.find(({ id }) => id === change.payload.featureId)?.transitions
-    ?.find(({ id }) => id === change.payload.transitionId)?.action;
-  return action && action.charAt(0).toLowerCase() + action.slice(1);
+  const { response, sceneId, npcId } = utterance.payload;
+  const world = state.sceneWorld;
+  const clue = response?.kind === "answer" ? world?.clues.get(response.clueId)?.definition : undefined;
+  const settledBy = clue?.discoveries.flatMap((discovery) => discovery.method === "ask" && discovery.npcId === npcId
+    && discovery.sceneId === sceneId && discovery.topologyId === world?.topology.id && discovery.settledBy ? [discovery.settledBy] : [])[0];
+  if (!settledBy) return undefined;
+  const settled = events.some((event) => event.type === "feature_transitioned"
+    && event.seq > utterance.seq && event.seq <= until && event.sessionId === utterance.sessionId
+    && event.payload.sceneId === sceneId && event.payload.featureId === settledBy.featureId
+    && event.payload.transitionId === settledBy.transitionId);
+  const action = settled && world?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === settledBy.featureId)
+    ?.transitions?.find(({ id }) => id === settledBy.transitionId)?.action;
+  return action ? action.charAt(0).toLowerCase() + action.slice(1) : undefined;
 }
 
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */

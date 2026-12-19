@@ -745,9 +745,9 @@
         "fact": "Una runa partida al pie del arco permite invertir el pulso del portal sin derramar sangre; matar a la Reina vuelve hostiles a todos los Druidas.",
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "Un error al leer el glifo acelera la brecha." },
-          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "ask", "npcId": "herbalista", "stakes": "Nerea revela la grieta si el grupo busca cerrar sin masacre.", "answer": "—Al pie del arco hay una runa partida. Si la cierran sin matar a la Reina, el bosque los deja ir; si la matan, los Druidas no los van a perdonar nunca." },
+          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "ask", "npcId": "herbalista", "stakes": "Nerea revela la grieta si el grupo busca cerrar sin masacre.", "answer": "—Al pie del arco hay una runa partida. Si la cierran sin matar a la Reina, el bosque los deja ir; si la matan, los Druidas no los van a perdonar nunca.", "settledBy": { "featureId": "sello_de_raices", "transitionId": "invertir_sello" } },
           { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "El agua helada sobre las runas exige pulso firme." },
-          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "ask", "npcId": "rastreador", "stakes": "Tomás vio qué runa chisporroteó primero cuando cayó el pilar.", "answer": "—Vi chispear la runa partida del borde izquierdo. Si la cierran a tiempo no hace falta pelear; si cae la Reina, nos comemos a todos los Druidas encima." }
+          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "ask", "npcId": "rastreador", "stakes": "Tomás vio qué runa chisporroteó primero cuando cayó el pilar.", "answer": "—Vi chispear la runa partida del borde izquierdo. Si la cierran a tiempo no hace falta pelear; si cae la Reina, nos comemos a todos los Druidas encima.", "settledBy": { "featureId": "sello_de_raices", "transitionId": "invertir_sello" } }
         ]
       }
     ],
