@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { DmModel, Message, Tool } from "@astarion/dm-agent";
 
 const planTool = "submit_turn_plan";
+const exchangeFile = /^\d{4}\.(?:request|reply)\.json$/u;
 
 /**
  * A Brain played by an outside agent (e.g. a Devin session) through files in `dir`.
@@ -12,7 +13,7 @@ const planTool = "submit_turn_plan";
  * written once per distinct content; the agent answers with the submit_turn_plan arguments in
  * `NNNN.reply.json`, or calls another offered tool with `{"call": "<tool>", "args": {...}}`, whose result
  * arrives in the next request. A validator rejection arrives as the next request with the reason appended.
- * `dir` must be new or empty, so replies from an earlier run are never reused.
+ * `dir` must hold no earlier run's request or reply files, so a stale reply is never reused.
  * Every other call (intent checks, storyteller, cartographer) goes to `fallback`.
  */
 export function externalBrain(dir: string, fallback: DmModel, options: { timeoutMs: number; pollMs?: number }): DmModel {
@@ -34,7 +35,9 @@ export function externalBrain(dir: string, fallback: DmModel, options: { timeout
       if (!tools.some(({ name }) => name === planTool)) return fallback.generate(system, messages, tools);
       if (requests === 0) {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
-        if (readdirSync(dir).length) throw new Error(`External brain directory ${dir} is not empty`);
+        if (readdirSync(dir).some((name) => exchangeFile.test(name))) {
+          throw new Error(`External brain directory ${dir} holds an earlier run's requests or replies`);
+        }
       }
       const request = ++requests;
       const id = String(request).padStart(4, "0");

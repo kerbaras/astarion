@@ -60,11 +60,20 @@ test("external brain can call another offered tool", async () => {
   assert.deepEqual(reply.calls, [{ id: "external_1", name: "recall_memory", args: { query: "sello" } }]);
 });
 
-test("external brain creates its directory lazily and refuses one left by an earlier run", async () => {
+test("external brain creates its directory lazily and refuses replies left by an earlier run", async () => {
   const dir = join(mkdtempSync(join(tmpdir(), "external-brain-")), "brain");
   const brain = externalBrain(dir, { async generate() { return {}; } }, { timeoutMs: 30, pollMs: 5 });
   assert.equal(existsSync(dir), false);
   mkdirSync(dir);
+  writeFileSync(join(dir, "game.sqlite"), "");
   writeFileSync(join(dir, "0001.reply.json"), "{}");
-  await assert.rejects(brain.generate("planner", [], [planTool]), /is not empty/u);
+  await assert.rejects(brain.generate("planner", [], [planTool]), /earlier run/u);
+});
+
+test("external brain shares a directory with other run output", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "external-brain-"));
+  writeFileSync(join(dir, "game.sqlite"), "");
+  const brain = externalBrain(dir, { async generate() { return {}; } }, { timeoutMs: 5_000, pollMs: 5 });
+  const [reply] = await Promise.all([brain.generate("planner", [], [planTool]), answer(dir, "0001", "{}")]);
+  assert.equal(reply.calls?.[0]?.name, "submit_turn_plan");
 });

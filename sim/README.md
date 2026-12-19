@@ -43,7 +43,7 @@ To have an outside agent (for example a Devin session) play the Brain, add `--ex
 distinct content. The agent answers with the `submit_turn_plan` arguments as `NNNN.reply.json`, or
 calls another offered tool (memory, storyteller) with `{"call": "<tool>", "args": {...}}` and gets its
 result in the next request; a plan the validator rejects comes back as the next request with the reason
-appended. Each exchange directory must be new or empty. Intent checks,
+appended. An exchange directory holding an earlier run's request or reply files is refused. Intent checks,
 narration and players still use OpenAI. `log.jsonl` records when each request was asked and answered.
 The single-game `--live` mode below takes the same flag, with plan files directly in `<dir>`.
 
