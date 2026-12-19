@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { useReturnFocus } from "../hooks/useReturnFocus";
-import { Icon } from "./Icon";
+import { Icon } from "../../design/Icon";
 
 type Props = {
   label: string;

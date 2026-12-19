@@ -2,7 +2,7 @@ import { useState } from "react";
 import { SEATS } from "../data/party";
 import { CAMPAIGN } from "../data/story";
 import { Disc } from "../ui/Disc";
-import { Wordmark } from "../ui/Wordmark";
+import { Wordmark } from "../../design/Wordmark";
 
 const PLAYABLE = new Set(["brenna", "ilse"]);
 

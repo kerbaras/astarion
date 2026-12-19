@@ -1,4 +1,3 @@
-import { Minus, Plus, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { STAT_IDS, keptDie } from "../protocol/table";
 import type { RollMode, RollRequest, RollTerm, Sheet, StatId } from "../protocol/table";
@@ -6,7 +5,7 @@ import { DIE_SIDES, rollCheck, rollDice, signed } from "../dice/dice";
 import type { DieRoll } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
-import { BottomSheet } from "./BottomSheet";
+import { BottomSheet, SheetHead } from "./BottomSheet";
 import { DieGlyph } from "./Die";
 import { MODE_INFO } from "./glossary";
 import { modeNote, rollFormula, rollMath } from "./rolls";
@@ -116,17 +115,24 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
   const math = result ? rollMath({ ...result, terms }) : null;
   const reset = () => { setResult(null); setFaces(null); };
 
+  const title = request ? request.label : (preset?.label ?? "Dados");
   return (
-    <BottomSheet label="Dados" className="dice-tray" onClose={onClose}>
-      <header className="tray-head">
-        <span className="eyebrow">{request ? "El DM te pide una tirada" : "Tirada libre"}</span>
-        <h2>{request ? request.label : (preset?.label ?? "Dados")}</h2>
-        <p className="tray-formula">
-          <span className="dice-notation">{rollFormula(sides, terms, modifier)}</span>
-          {request?.dc !== undefined && <span className="tray-dc">CD {request.dc}</span>}
-          {request?.mode && request.mode !== "normal" && <span className="tray-dc">Con {request.mode === "ventaja" ? "Ventaja" : "Desventaja"}</span>}
-        </p>
-      </header>
+    <BottomSheet label={title} head={<SheetHead kicker={request ? "El narrador te pide una tirada" : "Tirada libre"} title={title} />}
+      className="dice-tray" onClose={onClose}
+      footer={request ? (
+        result && !rolling ? <button type="button" className="a-btn a-btn--primary a-btn--block" onClick={onClose}>Volver a la mesa</button> : null
+      ) : (
+        <div className="stepper" role="group" aria-label="Otro modificador">
+          <button type="button" className="a-iconbtn a-iconbtn--outlined" disabled={rolling} onClick={() => { setExtra((value) => value - 1); reset(); }} aria-label="Restar uno">−</button>
+          <span className="a-label">{extra === 0 ? "Otro modificador" : `Otro ${signed(extra)}`}</span>
+          <button type="button" className="a-iconbtn a-iconbtn--outlined" disabled={rolling} onClick={() => { setExtra((value) => value + 1); reset(); }} aria-label="Sumar uno">+</button>
+        </div>
+      )}>
+      <p className="tray-formula">
+        <span className="a-chip a-chip--dice">{rollFormula(sides, terms, modifier)}</span>
+        {request?.dc !== undefined && <span className="a-chip">Necesitás {request.dc}</span>}
+        {request?.mode && request.mode !== "normal" && <span className="a-chip">Con {request.mode === "ventaja" ? "Ventaja" : "Desventaja"}</span>}
+      </p>
 
       {!request && (
         <fieldset className="tray-options" disabled={rolling}>
@@ -134,29 +140,30 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
             {DIE_SIDES.map((option) => (
               <button key={option} type="button" role="radio" aria-checked={option === sides} onClick={() => { setSides(option); reset(); }}>
                 <DieGlyph sides={option} />
-                <span className="dice-notation">d{option}</span>
+                <span>d{option}</span>
               </button>
             ))}
           </div>
           {sides === 20 && (
-            <div className="segmented" role="radiogroup" aria-label="Ventaja o Desventaja">
+            <div className="a-tabs" role="radiogroup" aria-label="Ventaja o Desventaja">
               {MODES.map((option) => (
-                <button key={option.id} type="button" role="radio" aria-checked={mode === option.id} onClick={() => { setMode(option.id); reset(); }}>
+                <button key={option.id} type="button" className="a-tab" role="radio" aria-checked={mode === option.id} aria-selected={mode === option.id}
+                  onClick={() => { setMode(option.id); reset(); }}>
                   {option.label}
                 </button>
               ))}
             </div>
           )}
           {sheet && (
-            <div className="bonus-row" aria-label="Qué sumás">
+            <div className="bonus-row" role="group" aria-label="Qué sumás">
               {STAT_IDS.map((id) => (
-                <button key={id} type="button" aria-pressed={stat === id} onClick={() => { setStat(stat === id ? null : id); reset(); }}>
-                  <span>{id}</span><b>{signed(sheet.stats[id])}</b>
+                <button key={id} type="button" className="a-btn a-btn--secondary a-btn--sm" aria-pressed={stat === id} onClick={() => { setStat(stat === id ? null : id); reset(); }}>
+                  {id} {signed(sheet.stats[id])}
                 </button>
               ))}
               {sheet.rank !== undefined && (
-                <button type="button" aria-pressed={rank} onClick={() => { setRank(!rank); reset(); }}>
-                  <span>Rango</span><b>{signed(sheet.rank)}</b>
+                <button type="button" className="a-btn a-btn--secondary a-btn--sm" aria-pressed={rank} onClick={() => { setRank(!rank); reset(); }}>
+                  Rango {signed(sheet.rank)}
                 </button>
               )}
             </div>
@@ -179,35 +186,23 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
       <div className="tray-result" aria-live="assertive">
         {result && (verdict || math?.includes("=")) ? (
           <>
-            {verdict ? <strong className={`verdict-word ${outcome}`}>{verdict}</strong> : <strong className="total">{result.total}</strong>}
-            <span className="dice-notation">
+            {verdict ? <strong className={`verdict-word ${outcome}`}>{verdict}</strong> : <strong className="t-num total">{result.total}</strong>}
+            <span className="a-caption">
               {math}
-              {request?.dc !== undefined && ` · CD ${request.dc}`}
+              {request?.dc !== undefined && ` · necesitás ${request.dc}`}
             </span>
           </>
         ) : result ? (
           <>
             <span className="visually-hidden">Sacaste {natural}.</span>
-            <span className="tray-hint">{modeNote(result) ?? "Tocá el dado para tirar de nuevo"}</span>
+            <span className="a-caption">{modeNote(result) ?? "Tocá el dado para tirar de nuevo"}</span>
           </>
         ) : twoDice ? (
-          <span className="tray-hint">{MODE_INFO[mode as "ventaja" | "desventaja"]}</span>
+          <span className="a-caption">{MODE_INFO[mode as "ventaja" | "desventaja"]}</span>
         ) : (
           <MotionHint motion={motion} />
         )}
       </div>
-
-      <footer className="tray-foot">
-        {request ? (
-          result && !rolling && <button type="button" className="cta" onClick={onClose}>Volver a la mesa</button>
-        ) : (
-          <div className="stepper" aria-label="Otro modificador">
-            <button type="button" disabled={rolling} onClick={() => { setExtra((value) => value - 1); reset(); }} aria-label="Restar uno"><Minus size={16} /></button>
-            <span>{extra === 0 ? "Otro" : signed(extra)}</span>
-            <button type="button" disabled={rolling} onClick={() => { setExtra((value) => value + 1); reset(); }} aria-label="Sumar uno"><Plus size={16} /></button>
-          </div>
-        )}
-      </footer>
     </BottomSheet>
   );
 }
@@ -215,16 +210,12 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
 function MotionHint({ motion }: { motion: Motion }) {
   switch (motion.state) {
     case "on":
-      return <span className="tray-hint"><Smartphone size={15} /> Agitá el teléfono o tocá el dado</span>;
+      return <span className="a-caption">Agitá el teléfono o tocá el dado</span>;
     case "ask":
-      return (
-        <button type="button" className="motion-ask" onClick={motion.enable}>
-          <Smartphone size={16} /> Activar agitar para tirar
-        </button>
-      );
+      return <button type="button" className="a-btn a-btn--tertiary a-btn--sm" onClick={motion.enable}>Activar agitar para tirar</button>;
     case "insecure":
-      return <span className="tray-hint">Tocá el dado para tirar. Para agitar, abrí la mesa con https://</span>;
+      return <span className="a-caption">Tocá el dado para tirar. Para agitar, abrí la mesa con https://</span>;
     default:
-      return <span className="tray-hint">Tocá el dado para tirar</span>;
+      return <span className="a-caption">Tocá el dado para tirar</span>;
   }
 }

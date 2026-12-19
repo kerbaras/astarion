@@ -6,7 +6,7 @@ import { useTable } from "../state/context";
 import type { PersonajeTab } from "../state/table";
 import { Disc } from "../ui/Disc";
 import { EmptyBolso } from "../ui/EmptyArt";
-import { Icon, type IconName } from "../ui/Icon";
+import { Icon, type IconName } from "../../design/Icon";
 import { Meter } from "../ui/Meter";
 
 export const signed = (value: number) => (value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : "0");

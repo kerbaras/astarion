@@ -2,7 +2,7 @@ import { actorName } from "../data/party";
 import { OBJECTIVES } from "../data/story";
 import { useTable } from "../state/context";
 import { currentActor, isMyTurn } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 
 /** Scene and goal (or round in a fight), opening Capítulos; the menu at the far right. Nothing else. */
 export function TopBar({ sceneTitle }: { sceneTitle: string }) {

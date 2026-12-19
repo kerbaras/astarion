@@ -1,7 +1,7 @@
 /* Kerb's font files (SIL Open Font License 1.1, texts in ../fonts). Latin range only: the table speaks Spanish. */
 @font-face {
   font-family: "Fraunces";
-  src: url("../fonts/Fraunces-Variable.woff2") format("woff2");
+  src: url("./fonts/Fraunces-Variable.woff2") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -10,7 +10,7 @@
 
 @font-face {
   font-family: "Literata";
-  src: url("../fonts/Literata-Variable.woff2") format("woff2");
+  src: url("./fonts/Literata-Variable.woff2") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -19,7 +19,7 @@
 
 @font-face {
   font-family: "Literata";
-  src: url("../fonts/Literata-Italic-Variable.woff2") format("woff2");
+  src: url("./fonts/Literata-Italic-Variable.woff2") format("woff2");
   font-weight: 400 700;
   font-style: italic;
   font-display: swap;
@@ -28,7 +28,7 @@
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
-  src: url("../fonts/AtkinsonHyperlegibleNext-Variable.woff2") format("woff2");
+  src: url("./fonts/AtkinsonHyperlegibleNext-Variable.woff2") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;

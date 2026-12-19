@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { Icon } from "../design/Icon";
 import { cryptoRandom } from "../dice/dice";
 import type { Random } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import type { HostedIntent, HostedRoll, HostedTurn, PlayerIntent, Receipt } from "../protocol/table";
 import type { TableSource } from "../sources/source";
-import { BottomSheet } from "./BottomSheet";
-import { DieGlyph } from "./Die";
+import { BottomSheet, SheetHead } from "./BottomSheet";
 
 type Intent = PlayerIntent | HostedIntent;
 type Submission<T = Intent> = T extends Intent ? Omit<T, "inputId" | "turn" | "playerId"> : never;
@@ -66,7 +66,7 @@ export function useTurnClock(deadline: number | null) {
 const PHASES: Record<HostedTurn["phase"], string> = {
   lobby: "Esperando al grupo",
   waiting: "Recibiendo acciones",
-  resolving: "El DM está resolviendo",
+  resolving: "El narrador está pensando…",
   retryable: "Turno en pausa",
   finished: "Partida terminada",
 };
@@ -75,52 +75,75 @@ function pauseName(state: HostedTurn) {
   return state.pause?.cause === "narration" ? "Pausa del narrador" : "Mesa en pausa";
 }
 
-type TurnBarProps = { state: HostedTurn; playerId: string; seconds: number | null; offline?: boolean };
+type StripProps = {
+  state: HostedTurn;
+  playerId: string;
+  seconds: number | null;
+  offline?: boolean;
+  /** The narrator is reading aloud: the strip says so instead of the turn. */
+  narrating?: boolean;
+  children?: ReactNode;
+};
 
-export function HostedTurnBar({ state, playerId, seconds, offline = false }: TurnBarProps) {
-  const phaseLabel = offline
+/** The line under the top bar: what the table is doing now, and the one action that belongs to it. */
+export function HostedStrip({ state, playerId, seconds, offline = false, narrating = false, children }: StripProps) {
+  const combat = state.combat;
+  const mine = combat?.actorId === playerId;
+  const collecting = !offline && !state.paused && state.phase === "waiting";
+  const label = offline
     ? state.paused ? `${pauseName(state)} · Sin conexión` : "Sin conexión con el anfitrión"
     : state.paused ? `${pauseName(state)} · Tu asiento sigue activo`
-      : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
-  const collecting = !offline && !state.paused && state.phase === "waiting";
+      : narrating ? "El narrador está hablando"
+        : combat ? (mine ? "Combate · Tu turno" : `Combate · ${combat.actorName ?? "el narrador"} · Acción bloqueada`)
+          : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
+  const tone = offline || state.paused ? " a-strip--error" : narrating ? " a-strip--narrating" : mine ? " hosted-strip--now" : "";
+  const thinking = !offline && !state.paused && state.phase === "resolving";
   return (
-    <div className="hosted-turn">
-      <span>{phaseLabel}{collecting && !state.freeFlow && state.ready && " · Confirmaste"}</span>
-      {state.combat && <strong>{state.combat.actorId === playerId ? "Combate · Tu turno" : `Combate · ${state.combat.actorName ?? "DM"} · Acción bloqueada`}</strong>}
-      {state.combat?.initiative && state.combat.actorId !== playerId && <span>Iniciativa: {state.combat.initiative}</span>}
-      {collecting && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
+    <div className="hosted-strip">
+      <div className={`a-strip${tone}`}>
+        <span className="a-strip__state" role="status">
+          {offline || state.paused ? <Icon name="alert" size="sm" /> : <span className={`a-strip__dot${thinking ? " is-thinking" : ""}`} />}
+          {label}
+          {collecting && !state.freeFlow && state.ready && " · Confirmaste"}
+        </span>
+        {collecting && seconds !== null && !narrating && <span className="strip-clock">{seconds} s</span>}
+        {children}
+      </div>
+      {combat?.initiative && !mine && !offline && <p className="strip-detail">Iniciativa: {combat.initiative}</p>}
     </div>
   );
 }
 
-export function HostedPauseBanner({ state }: { state: HostedTurn }) {
+/** A pause, told in the story where the next narration would land. */
+export function HostedPauseNote({ state, children }: { state: HostedTurn; children?: ReactNode }) {
   if (!state.paused) return null;
   const narration = state.pause?.cause === "narration";
   const retryNote = state.pause?.narrationOnly
     ? "El anfitrión puede reintentar solo la narración desde el estado guardado, sin repetir acciones ni tiradas."
     : "El anfitrión puede reintentar el turno desde el estado guardado, sin repetir acciones.";
   return (
-    <section className={`pause-banner${narration ? " narration" : ""}`} role="status" aria-live="polite" tabIndex={0}>
-      <span className="eyebrow">{narration ? "Pausa del narrador · Asiento conectado" : "Mesa en pausa · Asiento conectado"}</span>
-      <strong>{narration ? "Tu asiento y tus acciones están a salvo" : "Tu asiento sigue activo"}</strong>
-      <p>
+    <section className="table-card" role="status" aria-live="polite" tabIndex={0}>
+      <p className="a-label">{narration ? "Pausa del narrador · Asiento conectado" : "Mesa en pausa · Asiento conectado"}</p>
+      <h2 className="t-strong">{narration ? "Tu asiento y tus acciones están a salvo" : "Tu asiento sigue activo"}</h2>
+      <p className="t-body t-muted">
         {narration
           ? `El narrador no pudo validar el relato de este turno y la mesa se pausó para no inventar nada. No te desconectaste ni tenés que volver a entrar. ${retryNote}`
           : "El anfitrión pausó la mesa por un momento. Tus acciones están a salvo; no hace falta volver a entrar ni reenviar nada."}
       </p>
+      {children}
     </section>
   );
 }
 
 /** Shown while polls fail: the last known pause stays on screen instead of the table looking resumed. */
-export function HostedOfflineBanner({ state }: { state: HostedTurn }) {
+export function HostedOfflineNote({ state }: { state: HostedTurn }) {
   const title = !state.paused ? "La mesa no responde"
     : state.pause?.cause === "narration" ? "La mesa sigue en pausa del narrador" : "La mesa sigue en pausa";
   return (
-    <section className="pause-banner offline" role="status" aria-live="polite" tabIndex={0}>
-      <span className="eyebrow">Sin conexión con el anfitrión · Reconectando</span>
-      <strong>{title}</strong>
-      <p>
+    <section className="table-card" role="status" aria-live="polite" tabIndex={0}>
+      <p className="a-label">Sin conexión con el anfitrión · Reconectando</p>
+      <h2 className="t-strong">{title}</h2>
+      <p className="t-body t-muted">
         Perdimos contacto con la mesa y seguimos intentando solo. Lo que ya enviaste quedó guardado; no hace falta volver a entrar.
         {state.paused && " La pausa sigue hasta que el anfitrión la retome."}
       </p>
@@ -168,23 +191,30 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
   });
   const submit = (event: FormEvent) => { event.preventDefault(); void roll(answer.trim() || undefined); };
   return (
-    <BottomSheet label="Tirada pendiente" className="info-sheet hosted-roll-sheet" onClose={onClose}>
-      <span className="eyebrow">El DM te pide una tirada</span>
-      <h2>{request.label}</h2>
-      <p className="dice-notation">{request.roll}</p>
-      {error && <p className="composer-notice" role="alert">{error}</p>}
+    <BottomSheet label={request.label} head={<SheetHead kicker="El narrador te pide una tirada" title={request.label} />}
+      className="hosted-roll-sheet" onClose={onClose}>
+      <p className="tray-formula"><span className="a-chip a-chip--dice">{request.roll}</span></p>
+      {error && <p className="a-note" role="alert">{error}</p>}
+      <div className="roll-choices">
+        {manual && (
+          <button type="button" className="a-btn a-btn--primary a-btn--block" disabled={sending} onClick={fromPhone}>
+            <Icon name="d20" size="sm" /> Tirar con el teléfono
+          </button>
+        )}
+        <button type="button" className={`a-btn ${manual ? "a-btn--secondary" : "a-btn--primary"} a-btn--block`} disabled={sending} onClick={() => void roll()}>
+          {manual ? "Que tire la mesa" : "Tirar"}
+        </button>
+        {motion.state === "ask" && <button type="button" className="a-btn a-btn--tertiary a-btn--sm" onClick={motion.enable}>Activar agitar para tirar</button>}
+      </div>
       {manual && (
-        <form className="gate-fields hosted-roll-form" onSubmit={submit}>
-          <label>Respuesta de los dados<input autoComplete="off" value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} /></label>
-          <p>{rollAnswerHint(request.dice)}</p>
-          <button type="submit" className="cta" disabled={sending || !answer.trim()}>Enviar resultado</button>
+        <form className="physical" onSubmit={submit}>
+          <h3 className="a-section">¿Tiraste dados de verdad?</h3>
+          <label className="a-label" htmlFor="roll-answer">Lo que salió</label>
+          <input id="roll-answer" className="a-field" inputMode="numeric" autoComplete="off" value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} />
+          <p className="a-caption">{rollAnswerHint(request.dice)}</p>
+          <button type="submit" className="a-btn a-btn--secondary a-btn--block" disabled={sending || !answer.trim()}>Enviar resultado</button>
         </form>
       )}
-      <div className="sheet-actions">
-        {manual && <button type="button" className="ghost" disabled={sending} onClick={fromPhone}><DieGlyph sides={request.dice.sides} /> Tirar con el teléfono</button>}
-        <button type="button" className={manual ? "ghost" : "cta"} disabled={sending} onClick={() => void roll()}>Tirar en la mesa</button>
-      </div>
-      {motion.state === "ask" && <button type="button" className="ghost" onClick={motion.enable}>Activar agitar para tirar</button>}
     </BottomSheet>
   );
 }

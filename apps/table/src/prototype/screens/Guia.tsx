@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { SEATS } from "../data/party";
 import { Engraving } from "../ui/Engraving";
-import { Icon, ICONS } from "../ui/Icon";
+import { Icon, ICONS } from "../../design/Icon";
 import { Meter } from "../ui/Meter";
 import { Disc } from "../ui/Disc";
 import { PLATE_IDS, Plate } from "../ui/Plate";
-import { Ribbon } from "../ui/Ribbon";
-import { Wordmark } from "../ui/Wordmark";
+import { Ribbon } from "../../design/Ribbon";
+import { Wordmark } from "../../design/Wordmark";
 
 const COLORS: [string, string][] = [
   ["ground", "Fondo y lector"],
