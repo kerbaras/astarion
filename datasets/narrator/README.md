@@ -59,7 +59,30 @@ runtime checks, the prose gate and the blind judge; scores are judge means over 
 
 The models above were trained before three dataset fixes: ten second-draft narrations were dropped (846 to 836),
 `build_sft.py` now keeps tool rounds and passes the Narrator tools to the chat template, and the table dialogue the
-teacher saw under `previousScenesSummary` is now filed by scene the way the hosted table does it. Retrain to pick them up.
+teacher saw under `previousScenesSummary` is now filed by scene the way the hosted table does it.
+
+### After the dataset fixes
+
+The same 100 cases, rerun with the corrected inputs (dialogue filed by scene) and the stricter count: a narration that
+only passed after a repair round is dropped as `repaired` instead of kept. `v3` models are retrained on the 836 fixed
+records with the same recipe; the older models are rerun as they were.
+
+| Narrator | GGUF | kept | repaired | fallback | fidelity | voice | craft | agency | economy | p50 | p90 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| OpenAI `gpt-6.1-terra` (today) | - | 44 | 6 | 2 | 4.87 | 4.64 | 2.87 | 4.71 | 4.83 | 3.0 s | 4.5 s |
+| fast, Qwen3.5-2B, 846 records | 1.3 GB | 32 | 13 | 14 | 4.71 | 4.31 | 2.87 | 4.63 | 4.53 | 2.1 s* | 3.9 s* |
+| fast v3, Qwen3.5-2B, 836 fixed records | 1.3 GB | 28 | 15 | 13 | 4.83 | 4.31 | 2.81 | 4.61 | 4.63 | 2.0 s* | 4.0 s* |
+| lite reasoning, Qwen3.5-4B, 554 records | 2.7 GB | 37 | 11 | 7 | 4.77 | 4.49 | 2.88 | 4.61 | 4.67 | 3.9 s* | 6.9 s* |
+| lite reasoning v3, Qwen3.5-4B, 836 fixed records | 2.7 GB | **42** | 10 | 9 | 4.92 | 4.57 | 3.05 | 4.78 | 4.75 | 1.8 s | 2.9 s |
+
+\* served while the lite v3 LoRA trained on the same A100, so these latencies are inflated; the lite v3 and OpenAI
+rows ran without contention. Source: `eval/eval-{terra-v3,fast2b-v2-fixedinputs,fast2b-v3,lite4b-fixedinputs,lite4b-v3}`.
+
+Retraining on the fixed set lifts the lite model from 37 to 42 kept, two short of OpenAI, with higher craft and
+fidelity; the fast 2B does not improve (32 to 28 is within run-to-run noise) and still needs a repair round on 15 cases.
+
+Serve a non-reasoning model with thinking off, or llama.cpp files its whole answer as reasoning and every case falls
+back: `llama-server -m <gguf> --jinja --chat-template-kwargs '{"enable_thinking":false}'`.
 
 `train/bench.py` times a model served by Ollama on the target machine (latency, decode speed, JSON validity):
 
