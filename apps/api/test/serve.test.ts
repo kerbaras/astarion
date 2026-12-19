@@ -842,6 +842,55 @@ test("a listening table synthesizes only the narration the prose gate accepted",
   assert.deepEqual(bodies, [{ text: `${accepted} ¿Qué hacen ahora?`, model_id: "eleven_v4_turbo", language_code: "es" }]);
 });
 
+test("a listening table synthesizes the faithful draft published after stubs-only prose rejections, once", async (t) => {
+  const leads = ["Ana se asoma a la plaza: va una prueba de Percepción.", "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda."];
+  const scores = { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 };
+  let drafts = 0;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+        { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+      ] } }] };
+    },
+    narrator: { async generate(_system, [message]) {
+      const { beats } = JSON.parse((message as { text: string }).text) as { beats: unknown[] };
+      const lead = leads[Math.min(drafts++, leads.length - 1)];
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
+        segments: beats.map((_, index) => ({ kind: "narration", text: index === 0 ? lead : "El viento se lleva el eco." })),
+      }) };
+    } },
+    proseGate: { async generate() {
+      return { text: JSON.stringify({ scores, reasons: { stubs: "Anuncia una prueba." } }) };
+    } },
+  };
+  const bodies: { text: string; model_id: string }[] = [];
+  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    return new Response("audio");
+  });
+  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+    { defaultRuntime: 2, narrationAudio, strictNarration: true });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+  const opening = await fetch(base + game + "/narration-audio?cursor=1&segment=0", { headers: { authorization: `Bearer ${ana.token}` } });
+  assert.equal(opening.status, 200);
+  bodies.splice(0);
+  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  assert.equal(drafts, 2);
+  const published = state.narration.at(-1);
+  assert.ok(published.text.startsWith(leads[1]));
+  assert.deepEqual(bodies, [{ text: `${leads[1]} ¿Qué hacen ahora?`, model_id: "eleven_v4_turbo", language_code: "es" }]);
+  const clip = await fetch(base + game + `/narration-audio?cursor=${published.cursor}&segment=0`, { headers: { authorization: `Bearer ${ana.token}` } });
+  assert.equal(clip.status, 200);
+  assert.equal(await clip.text(), "audio");
+  assert.equal(bodies.length, 1);
+});
+
 test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {
   const plans: { inputs: { seat: string; text: string }[] }[] = [];
   const model: DmModel = {
