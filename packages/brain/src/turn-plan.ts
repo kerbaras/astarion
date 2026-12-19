@@ -416,8 +416,8 @@ const messageReplySchema = replySourceSchema.extend({
   clarification: z.literal(true).optional(),
 });
 
-/** A held reply still owed to its seat, with the NPC who owes it when an NPC's partial answer left it open. */
-export type OwedReply = z.infer<typeof replySourceSchema> & { npcId?: string };
+/** A held reply still owed to its seat, with the NPC who owes it when an NPC's partial answer left it open, and the clue it waits on when the NPC deferred it behind a gate. */
+export type OwedReply = z.infer<typeof replySourceSchema> & { npcId?: string; clueId?: string };
 export type MessageReply = z.infer<typeof messageReplySchema>;
 
 const heldDepartureSchema = z.strictObject({
@@ -698,13 +698,16 @@ type PendingClarification = Clarification & { originalText: string; plannedSpans
 export function owedReplies(turns: Iterable<{ replyLedger: readonly MessageReply[]; intents?: readonly TurnPlanIntent[] }>): OwedReply[] {
   const owed = new Map<string, OwedReply>();
   for (const { replyLedger, intents = [] } of turns) {
-    const talks = new Map(intents.flatMap(({ id, kind, npcId }) => kind === "talk" && npcId ? [[id, npcId] as const] : []));
+    const talks = new Map(intents.flatMap(({ id, kind, npcId, dialogueKind, clueId }) => kind === "talk" && npcId
+      ? [[id, { npcId, ...(dialogueKind === "refusal_gated" && clueId && { clueId }) }] as const] : []));
     for (const { status, intentIds, clarification: _clarification, ...reply } of replyLedger) {
       if (status !== "held") owed.delete(reply.id);
       else {
         const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
-        const npcId = intentIds?.map((id) => talks.get(id)).find(Boolean) ?? owed.get(reply.id)?.npcId;
-        owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }) });
+        const talk = intentIds?.map((id) => talks.get(id)).find(Boolean);
+        const npcId = talk?.npcId ?? owed.get(reply.id)?.npcId;
+        const clueId = talk ? talk.clueId : owed.get(reply.id)?.clueId;
+        owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }), ...(clueId && { clueId }) });
       }
     }
   }
@@ -2306,6 +2309,20 @@ function redeferredOwedReply(
   return [...owedReplies.values()].find(({ id, npcId }) => npcId && deferring.has(npcId) && !paid.has(id));
 }
 
+/** A reply an NPC present here deferred behind a gate is paid with its clue once the gate opens and the table heard it, unless the plan already pays it. */
+function openedReplyAnswers(
+  owedReplies: ReadonlyMap<string, OwedReply>,
+  npcs: readonly { id: string; askClues: readonly { clueId: string; fact: string; gateOpen: boolean }[] }[],
+  isPublic: (text: string) => boolean,
+  replyAnswers: readonly { id: string; span: string; answer: string }[] = [],
+): { id: string; span: string; answer: string }[] {
+  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => retellsHeard(answer, owedReplies.get(id)?.heard) ? [] : [id]));
+  return [...owedReplies.values()].flatMap(({ id, span, npcId, clueId }) => {
+    const clue = clueId && !paid.has(id) ? npcs.find((npc) => npc.id === npcId)?.askClues.find((ask) => ask.clueId === clueId) : undefined;
+    return clue?.gateOpen && isPublic(clue.fact) ? [{ id, span, answer: clue.fact }] : [];
+  });
+}
+
 function critiqueTurnPlan(
   intents: readonly TurnPlanIntent[],
   state: Projection,
@@ -2454,6 +2471,7 @@ export async function planTurn(
     params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const owedReplies = new Map(params.owedReplies?.map((reply) => [reply.id, reply]));
+  const knowledge = tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration);
   const assets = params.canShowAssets
     ? availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }))
     : [];
@@ -2470,7 +2488,7 @@ export async function planTurn(
       inputs: params.inputs,
       planContext,
       transcript: params.transcript,
-      knowledge: tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration),
+      knowledge,
       ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
     })
     : undefined);
@@ -2603,8 +2621,10 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      const freshAnswers = (parsed.data.replyAnswers ?? []).flatMap(({ id, answer }) => {
-        const { npcId: _npcId, ...owed } = owedReplies.get(id)!;
+      const plannedAnswers = parsed.data.replyAnswers ?? [];
+      const freshAnswers = [...plannedAnswers,
+        ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, plannedAnswers)].flatMap(({ id, answer }) => {
+        const { npcId: _npcId, clueId: _clueId, ...owed } = owedReplies.get(id)!;
         return retellsHeard(answer, owed.heard) ? [] : [{ ...owed, answer }];
       });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
@@ -2616,7 +2636,7 @@ export async function planTurn(
           return reply?.seat === intent.actor && reply.span.includes(option.span) ? [reply] : [];
         });
         if (matching.length !== 1) continue;
-        const { npcId: _npcId, ...source } = matching[0];
+        const { npcId: _npcId, clueId: _clueId, ...source } = matching[0];
         messageReplies.push({ ...source, status: "intent", intentIds: [intent.id], clarification: true });
       }
       const candidatePlan = turnPlanSchema.parse({
