@@ -1,6 +1,6 @@
 import { Agent, fetch as undiciFetch } from "undici";
 import { ProviderRejection, withActionIntentCheck } from "./model.js";
-import type { DmModel, ToolCall } from "./model.js";
+import type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 import { observeGeneration } from "./observability.js";
 
 export type RequestInterceptor = <T>(
@@ -200,6 +200,85 @@ export function openaiCompatible(
 ): DmModel {
   return chatCompletions("Local", `${baseUrl.replace(/\/+$/u, "")}/chat/completions`, "local", model, reasoningEffort,
     undefined, intercept, undefined, timeoutMs, true);
+}
+
+// Qwen's recommended Instruct sampling, which the tuned Brain was measured with.
+const qwenSampling = { n_predict: 4096, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, stop: ["<|im_end|>"], cache_prompt: true };
+
+/** JSON with Python `json.dumps` spacing, as the chat template's `tojson` renders it. */
+function pythonJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(pythonJson).join(", ")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value).flatMap(([key, item]) => item === undefined ? []
+      : [`${JSON.stringify(key)}: ${pythonJson(item)}`]).join(", ")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function qwenAssistantContent({ providerData, text, calls }: Reply) {
+  if (typeof providerData === "string") return providerData;
+  return [text ?? "", ...(calls ?? []).map(({ name, args }) =>
+    `<tool_call>\n{"name": "${name}", "arguments": ${pythonJson(args)}}\n</tool_call>`)].filter(Boolean).join("\n");
+}
+
+/** The stock Qwen3 Instruct chat template, ready for the assistant turn: the prompt format the tuned Brain was trained on. */
+export function qwenPrompt(system: string, messages: readonly Message[], tools: readonly Tool[]) {
+  let prompt = tools.length
+    ? `<|im_start|>system\n${system}\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n`
+      + "You are provided with function signatures within <tools></tools> XML tags:\n<tools>"
+      + tools.map((tool) => `\n${pythonJson({ type: "function", function: tool })}`).join("")
+      + "\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n"
+      + '<tool_call>\n{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call><|im_end|>\n'
+    : `<|im_start|>system\n${system}<|im_end|>\n`;
+  messages.forEach((message, i) => {
+    if (message.role === "user") prompt += `<|im_start|>user\n${message.text}<|im_end|>\n`;
+    else if (message.role === "assistant") prompt += `<|im_start|>assistant\n${qwenAssistantContent(message.reply)}<|im_end|>\n`;
+    else {
+      if (messages[i - 1]?.role !== "tool") prompt += "<|im_start|>user";
+      prompt += `\n<tool_response>\n${JSON.stringify(message.result)}\n</tool_response>`;
+      if (messages[i + 1]?.role !== "tool") prompt += "<|im_end|>\n";
+    }
+  });
+  return `${prompt}<|im_start|>assistant\n`;
+}
+
+function qwenToolCalls(content: string) {
+  const calls: ToolCall[] = [];
+  const text = content.replace(/<tool_call>([\s\S]*?)<\/tool_call>/gu, (block, json: string) => {
+    try {
+      const { name, arguments: args } = JSON.parse(json);
+      if (typeof name !== "string") return block;
+      calls.push({ id: `call_${calls.length}`, name, args: args ?? {} });
+      return "";
+    } catch {
+      return block;
+    }
+  }).trim();
+  return { calls, text };
+}
+
+/**
+ * A Qwen3 Instruct fine-tune, such as the tuned Brain, on a local llama.cpp server. Its OpenAI tools API constrains a
+ * tool call with a grammar that walks the schema's properties in order, which makes the tuned Brain drop plan fields,
+ * so this sends the raw training-format prompt to `/completion` and parses the `<tool_call>` itself.
+ */
+export function llamaCppQwen(baseUrl: string, model: string, intercept?: RequestInterceptor, timeoutMs?: number): DmModel {
+  const url = `${baseUrl.replace(/\/+$/u, "").replace(/\/v1$/u, "")}/completion`;
+  const { stop: _stop, cache_prompt: _cachePrompt, ...traceParameters } = qwenSampling;
+  return withActionIntentCheck({
+    generate: observeGeneration("Local", model, traceParameters, async (system, messages, tools) => {
+      const data = await request(url, {}, { model, ...qwenSampling, prompt: qwenPrompt(system, messages, tools) },
+        "Local", intercept, timeoutMs, true);
+      if (typeof data.content !== "string") throw new ProviderRejection("Local no devolvió contenido", "empty response");
+      const { calls, text } = qwenToolCalls(data.content);
+      return {
+        model, providerData: data.content, calls, text,
+        ...(Number.isSafeInteger(data.tokens_evaluated) && { usage: {
+          inputTokens: data.tokens_evaluated, outputTokens: data.tokens_predicted ?? 0, cachedTokens: data.timings?.cache_n,
+        } }),
+      };
+    }),
+  });
 }
 
 function chatCompletions(

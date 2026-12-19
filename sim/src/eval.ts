@@ -25,6 +25,7 @@ async function main() {
     quality: { type: "boolean" }, "long-horizon": { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
     sessions: { type: "boolean" }, "long-context-tokens": { type: "string" },
     "local-brain": { type: "string" }, "local-narrator": { type: "string" }, "local-url": { type: "string" },
+    "local-brain-completion": { type: "boolean" },
     "external-brain": { type: "string" },
   } });
   const live = values.live === true;
@@ -44,11 +45,13 @@ async function main() {
       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
       || [values["local-brain"], values["local-narrator"], externalBrain].some((name) => name === "")
       || (externalBrain !== undefined && values["local-brain"] !== undefined)
-      || (values["local-url"] !== undefined && !values["local-brain"] && !values["local-narrator"])) {
-      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model>] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1] [--external-brain <dir>]");
+      || (values["local-url"] !== undefined && !values["local-brain"] && !values["local-narrator"])
+      || (values["local-brain-completion"] && !values["local-brain"])) {
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model> [--local-brain-completion]] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1] [--external-brain <dir>]");
     }
     const local = values["local-brain"] || values["local-narrator"] ? {
       url: values["local-url"] ?? "http://127.0.0.1:11434/v1", brain: values["local-brain"], narrator: values["local-narrator"],
+      brainCompletion: values["local-brain-completion"],
     } : undefined;
     await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
       judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs, sessions: values.sessions,
@@ -57,7 +60,8 @@ async function main() {
   }
   if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]
     || values.sessions || values["long-context-tokens"] !== undefined
-    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined) {
+    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined
+    || values["local-brain-completion"] !== undefined) {
     throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens and --local-* require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
