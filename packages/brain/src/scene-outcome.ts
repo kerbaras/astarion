@@ -1718,13 +1718,14 @@ export function buildSceneOutcome(params: {
         ? featureObstacle(state, sessionId, intent, result.rejection.code, knowledge) : undefined;
       const priorCause = result.rejection.code === "dependency_not_met" && featureNeed?.ready
         ? intent?.dependsOn?.map((id) => refusalCauses.get(id)).find(Boolean) : undefined;
-      const prior = priorCause && refusals.get(priorCause);
-      if (prior) {
-        if (!prior.actors.includes(result.actor)) prior.actors.push(result.actor);
-        refusalCauses.set(result.intentId, priorCause);
+      const prior = priorCause ? refusals.get(priorCause) : undefined;
+      if (prior?.actors.includes(result.actor)) {
+        refusalCauses.set(result.intentId, priorCause!);
         continue;
       }
-      let obstacle = result.rejection.obstacle ?? featureNeed?.text;
+      const blocker = prior?.need && featureNeed
+        ? { need: prior.need, text: `deja para después ${featureNeed.need}: antes hay que ${prior.need}` } : featureNeed;
+      let obstacle = result.rejection.obstacle ?? blocker?.text;
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
         && intent?.kind === "support" && intent.supportAction === "cover") {
         const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
@@ -1770,7 +1771,7 @@ export function buildSceneOutcome(params: {
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       if (obstacle) obstacle = knowledge.routeText(obstacle);
       const cause = obstacle ?? knowledge.routeText(refusalLine(result.kind, result.rejection));
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: featureNeed?.need && knowledge.routeText(featureNeed.need),
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: blocker?.need && knowledge.routeText(blocker.need),
         spent: result.rejection.code === "action_budget_exhausted" };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
