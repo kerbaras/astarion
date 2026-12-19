@@ -858,6 +858,25 @@ test("an NPC that cannot answer yet leaves the question owed until it pays it", 
   assert.deepEqual(table.seen[2].owedReplies ?? [], [], "the answer given on return pays the debt");
 });
 
+test("an owed answer that only promises to tell it later leaves the question owed", async (t) => {
+  const question = "¿Quién recibe el envío?";
+  const reason = "Todavía no lo sé; falta abrir el sobre.";
+  const stall = "Aún no se sabe: cuando abramos el sobre, te lo digo.";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs[0].text === question
+    ? { intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist", dialogueKind: "refusal_unknown",
+      questionOutcome: { status: "unknown", reason } }] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer: stall })) }, 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo.", "next");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "Sigo.", "after");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.seen[1].owedReplies?.[0]?.span, question);
+  assert.equal(table.seen[2].owedReplies?.[0]?.span, question, "promising to tell it later does not pay the debt");
+});
+
 test("a question an NPC deflects stays owed without recording the unspoken reason as heard", async (t) => {
   const question = "¿Qué hacés acá a esta hora?";
   const reason = "No quiere contar que espera al contrabandista.";

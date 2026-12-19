@@ -51,6 +51,13 @@ export function retellsHeard(answer: string, heard: readonly string[] = []): boo
   return sentences.length > 0 && sentences.every((sentence) => told.has(sentence));
 }
 
+const putOff = /\bcuando\b[^.!?;]{0,80}\b(?:te|le|les|se) (?:lo |la |los |las )?(?:digo|dire|aviso|avisare|contesto|contestare|respondo|respondere|cuento|contare)\b/u;
+
+/** Whether an owed answer only promises to tell it later ("Aún no se sabe: cuando lo abramos, te lo digo."). */
+export function putsOffAnswer(answer: string): boolean {
+  return putOff.test(normalizeProse(answer));
+}
+
 export function repeatsPreviousNarration(text: string, previous?: string): boolean {
   if (!previous?.trim()) return false;
   const current = normalizeProse(text);

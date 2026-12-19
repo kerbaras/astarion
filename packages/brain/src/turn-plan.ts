@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
-import { retellsHeard } from "./guard.js";
+import { putsOffAnswer, retellsHeard } from "./guard.js";
 import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "@astarion/narrator/narration-context";
@@ -2297,6 +2297,9 @@ function advanceProjectedFeatures(
   }
 }
 
+/** An owed answer that retells what the table heard or puts the question off again leaves it owed. */
+const settlesNothing = (answer: string, heard?: readonly string[]) => retellsHeard(answer, heard) || putsOffAnswer(answer);
+
 /** An NPC who left a reply owed must settle it before deferring another answer, or the table hears the same stall every beat. */
 function redeferredOwedReply(
   intents: readonly TurnPlanIntent[],
@@ -2305,7 +2308,7 @@ function redeferredOwedReply(
 ): OwedReply | undefined {
   const deferring = new Set(intents.flatMap(({ kind, npcId, questionOutcome }) => kind === "talk" && npcId
     && (questionOutcome?.status === "unknown" || questionOutcome?.status === "partially_answered") ? [npcId] : []));
-  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => retellsHeard(answer, owedReplies.get(id)?.heard) ? [] : [id]));
+  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => settlesNothing(answer, owedReplies.get(id)?.heard) ? [] : [id]));
   return [...owedReplies.values()].find(({ id, npcId }) => npcId && deferring.has(npcId) && !paid.has(id));
 }
 
@@ -2316,7 +2319,7 @@ function openedReplyAnswers(
   isPublic: (text: string) => boolean,
   replyAnswers: readonly { id: string; span: string; answer: string }[] = [],
 ): { id: string; span: string; answer: string }[] {
-  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => retellsHeard(answer, owedReplies.get(id)?.heard) ? [] : [id]));
+  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => settlesNothing(answer, owedReplies.get(id)?.heard) ? [] : [id]));
   return [...owedReplies.values()].flatMap(({ id, span, npcId, clueId }) => {
     const clue = clueId && !paid.has(id) ? npcs.find((npc) => npc.id === npcId)?.askClues.find((ask) => ask.clueId === clueId) : undefined;
     return clue?.gateOpen && isPublic(clue.fact) && replyAnswerSchema.shape.answer.safeParse(clue.fact).success
@@ -2626,7 +2629,7 @@ export async function planTurn(
       const freshAnswers = [...plannedAnswers,
         ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, plannedAnswers)].flatMap(({ id, answer }) => {
         const { npcId: _npcId, clueId: _clueId, ...owed } = owedReplies.get(id)!;
-        return retellsHeard(answer, owed.heard) ? [] : [{ ...owed, answer }];
+        return settlesNothing(answer, owed.heard) ? [] : [{ ...owed, answer }];
       });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
         parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);

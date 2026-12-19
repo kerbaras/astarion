@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
-import { guardNarration, repeatsPreviousNarration, retellsHeard } from "../src/guard.js";
+import { guardNarration, putsOffAnswer, repeatsPreviousNarration, retellsHeard } from "../src/guard.js";
 
 const entities = new Map([["hero_1", { id: "hero_1", name: "Mira", allowLiteral: true }]]);
 const guard = (draft: string) => guardNarration(draft, entities, new Set(), new Set(["hero_1"]));
@@ -207,4 +207,13 @@ test("an owed answer retells what was heard only when each sentence was said as 
   assert.equal(retellsHeard("La olla está caliente.", heard), false, "a confirmation inside an earlier doubt is new");
   assert.equal(retellsHeard("Sobre las brasas hay una olla tapada. Huele a cebolla.", heard), false);
   assert.equal(retellsHeard("Sobre las brasas hay una olla tapada."), false);
+});
+
+test("an owed answer that promises to tell it later only puts the question off", () => {
+  assert.equal(putsOffAnswer("Aún no se sabe, Kael: el sobre de despacho no está abierto. Cuando lo abramos, te lo digo."), true);
+  assert.equal(putsOffAnswer("Cuando lo abramos, yo misma le contesto."), true);
+  assert.equal(putsOffAnswer("Todavía no saben quién tiene la llave."), false, "a plain not-known-yet is a final answer");
+  assert.equal(putsOffAnswer("No lo sé, y nadie en el registro lo sabe."), false, "a final I-don't-know settles it");
+  assert.equal(putsOffAnswer("La destinataria es Mara del Molino."), false);
+  assert.equal(putsOffAnswer("Aún no salió el barco; sigue amarrado en el muelle."), false, "a not-yet that is the answer settles it");
 });
