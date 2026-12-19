@@ -2307,8 +2307,10 @@ function redeferredOwedReply(
   npcs: readonly { id: string; askClues: readonly { clueId: string; gateOpen: boolean }[] }[],
   replyAnswers: readonly { id: string; answer: string }[] = [],
 ): OwedReply | undefined {
-  const stillGated = ({ npcId, dialogueKind, clueId }: TurnPlanIntent) => dialogueKind === "refusal_gated"
-    && npcs.find(({ id }) => id === npcId)?.askClues.some((clue) => clue.clueId === clueId && !clue.gateOpen);
+  const stillGated = ({ npcId, dialogueKind, clueId }: TurnPlanIntent) => {
+    const routes = npcs.find(({ id }) => id === npcId)?.askClues.filter((clue) => clue.clueId === clueId) ?? [];
+    return dialogueKind === "refusal_gated" && routes.length > 0 && routes.every(({ gateOpen }) => !gateOpen);
+  };
   const deferring = new Set(intents.flatMap((intent) => intent.kind === "talk" && intent.npcId && !stillGated(intent)
     && (intent.questionOutcome?.status === "unknown" || intent.questionOutcome?.status === "partially_answered") ? [intent.npcId] : []));
   const paid = new Set(replyAnswers.flatMap(({ id, answer }) => settlesNothing(answer, owedReplies.get(id)?.heard) ? [] : [id]));
