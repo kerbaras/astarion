@@ -161,7 +161,7 @@ export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
       players.push({ afterNarration: narration.length, afterRoll: 0, playerId: seat, text });
     }
     if (index < beats.length - 1) {
-      if (beat.narration) narration.push({ cursor: narration.length, turn: index + 1, kind: "dm", text: beat.narration });
+      if (beat.narration) narration.push({ cursor: narration.length + 1, turn: index + 1, kind: "dm", text: beat.narration });
       continue;
     }
     return { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] };
