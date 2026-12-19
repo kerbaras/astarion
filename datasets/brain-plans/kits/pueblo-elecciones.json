@@ -232,14 +232,7 @@
           "disposition": "guarded"
          }
         ],
-        "natural20": [
-         {
-          "type": "clue",
-          "clueId": "custodia_nocturna",
-          "method": "ask",
-          "sourceId": "presidenta"
-         }
-        ],
+        "natural20": [],
         "natural1": [
          {
           "type": "clock",
