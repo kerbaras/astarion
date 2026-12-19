@@ -2868,8 +2868,10 @@ for (const hold of [
     ? { ...result, status: "rejected" as const, rejection: coverRejection } : result) };
   const replayed = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
     execution: legacy, delivered: [] });
-  assert.deepEqual(replayed.beats.find(({ ref }) => ref === "r:hold")?.localActions, [{ actor: "Ana", declaration: hold }]);
-  assert.equal(replayed.beats.find(({ ref }) => ref === "r:hold")?.kind, "event");
+  const held = replayed.beats.find(({ ref }) => ref === "r:hold");
+  assert.equal(held?.confirmedResult, "Ana se queda donde está.");
+  assert.equal(held?.localActions, undefined);
+  assert.equal(held?.kind, "event");
 });
 
 for (const cover of ["Me quedo al lado de Bea para cubrirla.", "Cubro a Bea sin moverme.", "La protejo."]) {

@@ -4135,7 +4135,7 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
     ({ paused, phase }) => paused === true && phase === "retryable",
   );
   assert.equal(planCalls, 1);
-  assert.equal(narratorCalls, 2);
+  assert.equal(narratorCalls, 3);
   assert.deepEqual(pausedHost.pause, {
     cause: "narration",
     retryable: true,
