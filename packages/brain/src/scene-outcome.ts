@@ -1090,16 +1090,18 @@ function featureCheckGuidance(state: Projection, sessionId: string, check: { id:
   if (blockers.includes("Feature is out of range")) return `${check.reason} (primero hay que ${approach ?? "acercarse"})`;
 }
 
-function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"]) {
+function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"],
+  knowledge: ReturnType<typeof tableKnowledge>) {
   if (!["invalid_timing", "dependency_not_met", "gate_closed"].includes(code)) return;
   const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
   const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
   const scene = projectScene(state, sessionId);
   const feature = featureId && scene?.features.get(featureId);
-  if (!scene || !feature || hiddenFeature(feature)) return;
+  if (!scene || !feature) return;
+  const hidden = hiddenFeature(feature);
   const edges = feature.transitions ?? [];
   const requested = edges.find(({ id }) => id === (source?.transitionId ?? intent.transitionId));
-  if (!requested) return;
+  if (!requested || (hidden && feature.state === requested.from)) return;
   if (feature.state === requested.to) return { text: `esa maniobra en ${feature.name} ya quedó hecha` };
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const reachable = new Set([requested.from]);
@@ -1111,12 +1113,17 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
     from === feature.state && reachable.has(to));
   const next = options.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id));
-    const action = check ? featureCheckGuidance(state, sessionId, check, feature.approach) : edge.action;
+    const guidance = check ? featureCheckGuidance(state, sessionId, check, feature.approach) : edge.action;
+    const action = guidance && hidden ? knowledge.publicRollLabel(guidance) : guidance;
     return action ? [action.charAt(0).toLowerCase() + action.slice(1)] : [];
   });
   if (!next.length) return;
   const need = listed(next);
-  return { need, text: feature.state === requested.from && code !== "gate_closed"
+  if (hidden) {
+    return { need, text: `${knowledge.isPublicFactText(feature.name) ? feature.name : "lo que busca"} sigue sin aparecer: antes hay que ${need}` };
+  }
+  const ready = feature.state === requested.from && code !== "gate_closed";
+  return { need, ready, text: ready
     ? `ahora sí queda al alcance: ${need}`
     : `${feature.name} todavía no cede: antes hay que ${need}` };
 }
@@ -1392,6 +1399,7 @@ export function buildSceneOutcome(params: {
   const farewells = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
+  const refusalCauses = new Map<string, string>();
   // Owed replies answer lines from earlier turns, so they come before this turn's actions.
   for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
     const safeAnswer = publicAnswer(answer);
@@ -1707,7 +1715,15 @@ export function buildSceneOutcome(params: {
         continue;
       }
       const featureNeed = !result.rejection.obstacle && intent && sameScene
-        ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined;
+        ? featureObstacle(state, sessionId, intent, result.rejection.code, knowledge) : undefined;
+      const priorCause = result.rejection.code === "dependency_not_met" && featureNeed?.ready
+        ? intent?.dependsOn?.map((id) => refusalCauses.get(id)).find(Boolean) : undefined;
+      const prior = priorCause && refusals.get(priorCause);
+      if (prior) {
+        if (!prior.actors.includes(result.actor)) prior.actors.push(result.actor);
+        refusalCauses.set(result.intentId, priorCause);
+        continue;
+      }
       let obstacle = result.rejection.obstacle ?? featureNeed?.text;
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
         && intent?.kind === "support" && intent.supportAction === "cover") {
@@ -1759,6 +1775,7 @@ export function buildSceneOutcome(params: {
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
       refusals.set(cause, group);
+      refusalCauses.set(result.intentId, cause);
       continue;
     }
     if (result.status === "awaiting_roll") {
