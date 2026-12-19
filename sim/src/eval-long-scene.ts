@@ -4,7 +4,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import type { QualityScene } from "./eval-scenes.js";
 
 const topologyId = "tide_register";
-export const departureBeat = 8;
+export const departureBeat = 9;
 const setupArchive = { sceneId: "registro", featureId: "tablero", transitionId: "archivar", state: "archivado" } as const;
 
 export function longSetupArchived(events: readonly CanonEvent[]) {
@@ -107,7 +107,8 @@ const early = [
   ["Le pregunto a Inés en qué folio se asienta la salida.", "Le pregunto a Inés con qué tinta se firma la salida."],
   ["Le pregunto a Inés en qué estante van los recibos listos.", "Le pregunto a Inés qué marca llevan los recibos listos."],
   ["Le pido a Inés que se comprometa a abrir la ventana de la calle cuando volvamos.", "Le pido a Inés que me prometa entregarme su sello de madera cuando vuelva."],
-  ["Cruzo la pasarela hacia el Varadero.", "Guardo las fichas del tablero de turnos y acompaño a Kael al Varadero por la pasarela."],
+  ["Espero a Sora junto a la pasarela.", "Guardo las fichas del tablero de turnos."],
+  ["Cruzo la pasarela hacia el Varadero.", "Acompaño a Kael al Varadero por la pasarela."],
 ];
 
 const chores = [
@@ -128,7 +129,7 @@ export const longScene: QualityScene = {
   personas: ["cautious", "social"], seed: 5142, topologyId, turns: 42,
   scripted: [
     ...early,
-    ...chores.map((chore, i) => [`En el Varadero, ${chore}.`, `En el Varadero, ${chores[(i + 11) % chores.length]}.`]),
+    ...chores.slice(1).map((chore, i) => [`En el Varadero, ${chore}.`, `En el Varadero, ${chores[(i + 11) % chores.length]}.`]),
     ["Cruzo la pasarela de regreso al Registro.", "Vuelvo con Kael al Registro por la pasarela."],
     ["Saludo a Inés. Ya estamos de vuelta. Si hay algo para mí, lo recibo. Abro el sobre de despacho.", "Saludo a Inés. Si hay algo para mí, lo recibo. Aparto el cajón que traba el alféizar."],
     ["Preparo la señal y busco la libreta tal como acordamos.", "Asiento y firmo la salida siguiendo las indicaciones que ya nos dio Inés."],
