@@ -98,10 +98,13 @@ export async function atSavedTurn<T>(save: string, turn: number, use: (context: 
     const events = store.read();
     const state = replay(events);
     // The table entries the players had heard when they spoke this beat, including ones said earlier in the same turn
-    // (the lobby opening, a combat handoff). A repeated declaration is matched to its first utterance after the earlier turns.
+    // (the lobby opening, a combat handoff). A repeated declaration is matched to its first utterance within this turn;
+    // utterances after this turn's last entry belong to later beats.
     const prior = checkpoint.entries.filter((entry) => entry.turn < turn).length;
+    const through = checkpoint.entries.filter((entry) => entry.turn <= turn).length;
     const spokenAfter = ({ seat, text }: TurnPlan["inputs"][number]) => Math.min(...checkpoint.actions
-      .filter((action) => action.playerId === seat && action.text === text && action.afterNarration >= prior)
+      .filter((action) => action.playerId === seat && action.text === text
+        && action.afterNarration >= prior && action.afterNarration < through)
       .map(({ afterNarration }) => afterNarration));
     const heard = Math.max(prior, ...inputsOf(journal).map(spokenAfter).filter(Number.isFinite));
     const narration = checkpoint.entries.slice(0, heard);
