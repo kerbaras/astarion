@@ -524,7 +524,7 @@ test("planTurn falls back to the valid pre-critique plan when retry drafts fail 
     events: store.read(),
     inputs: [{ seat: "ana", text: span }],
   });
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 4);
   assert.equal(plan.intents.length, 1);
   assert.equal(plan.intents[0].id, "search_door");
 });

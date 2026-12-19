@@ -250,6 +250,49 @@ test("a live host pauses rather than publishing deterministic narration when Ter
   assert.ok(!audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
 });
 
+test("a live host publishes a draft the prose gate rejects only for stubs instead of pausing the turn", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-narration-stubs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const reason = "El borrador anuncia una prueba de Percepción con Investigar y aclara que no hace falta tirar Atletismo.";
+  let drafts = 0;
+  let reviews = 0;
+  const model: DmModel = {
+    narrator: { async generate(_system, [first]) {
+      drafts++;
+      assert.equal(first.role, "user");
+      return { text: JSON.stringify(goodDraft(JSON.parse(first.text))) };
+    } },
+    proseGate: { async generate() {
+      reviews++;
+      return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2,
+        droppedAction: 2, flat: 2 }, reasons: { stubs: reason } }) };
+    } },
+    async generate() { return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] }; },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const game = new MultiplayerGame(model, "narration-stubs", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  }, { strictNarration: true, checkpointsDir: dir });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  game.submit(ana.token, 1, "Espero.");
+  game.submit(bea.token, 1, "Espero.");
+  for (let i = 0; i < 200 && !audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1)
+    && !audit.some(({ event }) => event === "turn_error"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const state = game.state(0, 0, 0, null);
+  assert.equal(drafts, 2, "the one repair is still spent before publishing");
+  assert.equal(reviews, 2);
+  assert.ok(!audit.some(({ event }) => event === "turn_error" || event === "narration_fallback"));
+  assert.equal(state.paused, false);
+  assert.notEqual(state.phase, "retryable");
+  assert.equal(state.narration.filter(({ kind }) => kind === "dm").length, 2, "the committed outcome is narrated");
+  assert.ok(audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
+  assert.deepEqual(audit.filter(({ event }) => event === "prose_gate_overridden").map(({ reasons }) => reasons), [{ stubs: reason }]);
+});
+
 test("a host retry hands the narrator the rejection that paused the turn instead of resending the same request", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-narration-retry-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1075,20 +1118,20 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   for (let i = 0; i < 200 && state().turn === 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(state().phase, "waiting");
   assert.equal(state().turn, 2);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   assert.equal(narrationCalls, 1);
   assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm"
     && /Ana y Bea, no llegué a resolver lo que plantearon\. ¿Me lo cuentan de otra forma\?$/.test(text)));
   const [failure] = audit.filter(({ event }) => event === "turn_error");
   assert.equal(failure?.recovered, true);
   assert.match(String(failure?.error), /TurnPlan válido/);
-  assert.equal((failure?.rejections as string[]).length, 3);
-  assert.match((failure?.rejections as string[])[2], /consumedInputIds/);
+  assert.equal((failure?.rejections as string[]).length, 4);
+  assert.match((failure?.rejections as string[])[3], /consumedInputIds/);
   await game.close();
   game = new MultiplayerGame(model, "exhausted", path, () => {});
   game.resume();
   assert.equal(state().turn, 2);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   const store = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
   try {
     const events = store.read();

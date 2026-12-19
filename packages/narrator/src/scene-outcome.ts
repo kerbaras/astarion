@@ -99,6 +99,8 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
   clarification?: string;
   clarificationReadings?: string[];
   proseReviews?: ProseReview[];
+  /** Every draft failed the prose gate on style alone, so the last faithful one was published anyway. */
+  proseGateOverride?: true;
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 export const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 export const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
