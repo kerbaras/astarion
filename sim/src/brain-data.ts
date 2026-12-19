@@ -63,9 +63,14 @@ function readSave(save: string) {
   }
 }
 
-/** The inputs the live Brain planned (combat declarations included); journal inputs are later reused for roll answers. */
-const inputsOf = (journal: Journal): TurnPlan["inputs"] => journal.plan?.inputs ?? (journal.inboxInputs ?? [])
-  .map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) }));
+/**
+ * The inputs the live Brain was asked to plan: combat declarations (the plan's unkeyed inputs; journal inputs are later
+ * reused for roll answers), then the whole inbox (the saved plan keeps only the messages it consumed).
+ */
+const inputsOf = (journal: Journal): TurnPlan["inputs"] => [
+  ...(journal.plan?.inputs ?? []).filter(({ id }) => id === undefined),
+  ...(journal.inboxInputs ?? []).map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) })),
+];
 
 /** Beats where the live Brain planned player messages; held-confirmation and empty beats never reach the model. */
 export function savedTurns(save: string): SavedTurn[] {
