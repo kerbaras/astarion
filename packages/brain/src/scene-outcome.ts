@@ -1487,7 +1487,7 @@ export function buildSceneOutcome(params: {
       continue;
     }
     if (result.status === "applied" && result.kind === "talk" && intent?.dialogueKind === "banter" && intent.npcId
-      && !result.eventSeqs.length && result.repeatOf === undefined) {
+      && result.eventSeqs.every((seq) => bySeq.get(seq)?.type === "npc_utterance") && result.repeatOf === undefined) {
       const reply = (plannedQuestion?.status === "social" && publicAnswer(plannedQuestion.reply)) || "Gracias por el gesto.";
       spokenAnswer(ref, intent.npcId, reply, "social", nameOf(result.actor), currentVisit, sourceQuestion(result));
       continue;

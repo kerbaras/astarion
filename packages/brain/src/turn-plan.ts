@@ -2069,10 +2069,17 @@ export function tableMemory(
       told.set(key, { npcId, line, times: (told.get(key)?.times ?? 0) + 1, seq });
     }
   }
+  const props = [...state.sceneWorld?.clues.values() ?? []].flatMap(({ definition: { prop }, handoffs }) => prop
+    ? [{ name: prop.name, holderId: handoffs?.filter((entry) => entry.sessionId === sessionId).at(-1)?.toId ?? prop.holderNpcId }] : []);
+  // A line about a prop its speaker still holds stays told until the prop changes hands, so a promise is not forgotten.
+  const open = ({ npcId, line }: { npcId: string; line: string }) =>
+    props.some(({ name, holderId }) => holderId === npcId && mentionsTableTerm(line, name));
+  const lines = [...told.values()].sort((a, b) => b.seq - a.seq);
+  const kept = lines.filter(open);
   return {
     recentLines: currentSceneMessages.slice(-RECENT_TABLE_LINES),
-    alreadyTold: [...told.values()].sort((a, b) => b.seq - a.seq).slice(0, ALREADY_TOLD_LINES)
-      .map(({ npcId, line, times }) => ({ npcId, line, times })),
+    alreadyTold: [...kept, ...lines.filter((entry) => !open(entry)).slice(0, Math.max(0, ALREADY_TOLD_LINES - kept.length))]
+      .sort((a, b) => b.seq - a.seq).map(({ npcId, line, times }) => ({ npcId, line, times })),
   };
 }
 

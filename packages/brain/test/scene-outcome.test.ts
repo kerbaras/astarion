@@ -24,7 +24,7 @@ import type { SceneOutcome } from "../src/scene-outcome.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { terminalRewardCommands } from "../src/terminal-reward.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn, tableMemory, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 import { SECRET, kit, checkKit, goodDraft } from "./scene-outcome-fixtures.js";
 
@@ -2262,6 +2262,26 @@ test("an authored prop changes custody and the public outcome must show each han
   assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), segments: [{ kind: "narration", text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
   assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
   assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
+});
+
+test("a promise voiced as banter stays in the Brain's table memory until its prop changes hands", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  const promise = "Te lo prometo, Ana: cuando vuelvas, la llave de hierro será tuya.";
+  const { outcome } = play(store, ctx, 1, [{ id: "ask", kind: "talk", actor: "ana", span: "Prometeme prestarme la llave al volver",
+    npcId: "herbalist", dialogueKind: "banter", questionOutcome: { status: "social", reply: promise } }]);
+  assert.deepEqual(outcome.beats.map(({ quote }) => quote), [promise]);
+  for (let turn = 2; turn <= 10; turn++) {
+    play(store, ctx, turn, [{ id: "chat", kind: "talk", actor: "bea", span: `Le comento al centinela la vuelta ${turn}`,
+      npcId: "guard", dialogueKind: "banter", questionOutcome: { status: "social", reply: `Seguimos atentos, vuelta ${turn}.` } }]);
+  }
+  const transcript = { enteredAt: 0, narration: [], players: [], rolls: [], names: new Map<string, string>() };
+  const told = () => tableMemory(replay(store.read(), d20Ruleset), ctx.sessionId, transcript, []).alreadyTold;
+  assert.deepEqual(told().find(({ line }) => line === promise), { npcId: "herbalist", line: promise, times: 1 });
+  assert.equal(told().length, 8);
+  play(store, ctx, 11, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
+  assert.ok(!told().some(({ line }) => line === promise), "a kept promise leaves room for newer lines");
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {

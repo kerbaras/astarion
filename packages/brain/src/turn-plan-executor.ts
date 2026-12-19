@@ -1820,8 +1820,14 @@ function adjudicateIntent(
             spentAction: inCombat, guidanceDestinationId: lead.to } };
         }
         if (mode === "banter" || mode === "callout") {
+          const reply = mode === "banter" && intent.questionOutcome?.status === "social" ? intent.questionOutcome.reply : undefined;
+          const recipients = [...new Set([intent.actor, ...projectPartyCharacters(state).map(({ id }) => id)])];
+          const spoken = reply && (recordIdempotent.previous(intent.id, "banter") ?? recordIdempotent({
+            type: "record_npc_utterance", sceneId: scene.id, npcId: npc.id, recipients, disclosures: [], gist: reply,
+            cause: { sourceId: intent.actor },
+          }, intent.id, "banter"));
           return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
-            eventSeqs: [], spentAction: inCombat && mode !== "callout" } };
+            eventSeqs: spoken ? [spoken.seq] : [], spentAction: inCombat && mode !== "callout" } };
         }
         if (mode === "threat" || mode === "plea") {
           const skill = mode === "threat" ? "intimidar" : "persuadir";
