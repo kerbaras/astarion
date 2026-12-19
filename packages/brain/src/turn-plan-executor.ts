@@ -2906,7 +2906,9 @@ export async function narrateTurnOutcome(
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
-  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return { ...plain, ...followUp };
+  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) {
+    return { ...plain, ...followUp, ...(privateReplies.length && { privateQueries, answeredReplyIds: privateReplyIds }) };
+  }
   let narration: Narration;
   if (params.plannerFallback && !defeated) {
     const forbidden = [...knowledge.withheldNames, ...hidden, ...knowledge.privateNpcTerms];
