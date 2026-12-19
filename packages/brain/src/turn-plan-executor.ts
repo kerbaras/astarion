@@ -1080,6 +1080,10 @@ export function executeTurnPlan(
         : adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
           syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
     outcome.result.heldIntent = intent;
+    if (outcome.result.status === "applied") {
+      const promised = recordPromise(intent, read(), context.sessionId, recordIdempotent);
+      if (promised) outcome.result.eventSeqs.push(promised.seq);
+    }
     if (outcome.result.status === "rejected" || outcome.result.status === "not_chosen") combatSeqs.push(...turns);
     else outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
     results.push(outcome.result);
