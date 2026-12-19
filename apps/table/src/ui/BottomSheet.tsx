@@ -25,10 +25,10 @@ export function BottomSheet({ label, head, lead, className, full, nested, onClos
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
   useEffect(() => {
-    // Escape closes only the sheet on top.
+    // Escape closes only the sheet on top, never one under the handout viewer.
     const onKey = (event: KeyboardEvent) => {
       const layer = ref.current?.parentElement;
-      if (event.key === "Escape" && layer && [...document.querySelectorAll(".sheet-layer")].at(-1) === layer) onClose();
+      if (event.key === "Escape" && layer && [...document.querySelectorAll(".sheet-layer, .viewer")].at(-1) === layer) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
