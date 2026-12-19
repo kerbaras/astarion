@@ -1,7 +1,7 @@
 // Brain-plan dataset tool: rebuilds a situation on a public kit, runs a hand-written plan through the real
 // planner validator (planTurn) and engine (executeTurnPlan), and exports accepted plans as training records.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replay, rulesetFor } from "@astarion/engine";
@@ -182,6 +182,10 @@ export async function caseContext(planCase: PlanCase) {
 }
 
 function readCases(path: string): PlanCase[] {
+  if (statSync(path).isDirectory()) {
+    return readdirSync(path).filter((name) => /\.jsonl?$/.test(name)).sort()
+      .flatMap((name) => readCases(join(path, name)));
+  }
   const text = readFileSync(path, "utf8").trim();
   if (!text) return [];
   return text.startsWith("[") ? JSON.parse(text) as PlanCase[]
@@ -231,7 +235,7 @@ async function main() {
     if (accepted.length !== results.length) process.exitCode = 1;
     return;
   }
-  console.error("Usage: plan-dataset context <cases.jsonl> | validate <cases.jsonl> | export <cases.jsonl> <out-dir>");
+  console.error("Usage: plan-dataset context <cases> | validate <cases> | export <cases> <out-dir> (cases: a .json/.jsonl file or a directory of them)");
   process.exitCode = 2;
 }
 

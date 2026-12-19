@@ -1,6 +1,6 @@
 # Brain plans derived from Critical Role (CRD3)
 
-`cases.jsonl` holds Astarion Brain training cases rebuilt from table moments in
+`cases/` holds Astarion Brain training cases, one file per kit, rebuilt from table moments in
 [CRD3](https://github.com/RevanthRameshkumar/CRD3) (`microsoft/crd3`), the Critical Role transcript corpus.
 
 Each case keeps the moment's provenance in `source` (episode, transcript turns, category). The situation is rebuilt on a
@@ -12,7 +12,7 @@ score 4 or higher). Plans were written by Devin sessions, not by an OpenAI model
 Rebuild the training records (exact Brain prompt, tool schemas, target plan and engine outcome):
 
 ```sh
-pnpm build && node sim/dist/src/plan-dataset.js export datasets/brain-plans/crd3/cases.jsonl out/crd3
+pnpm build && node sim/dist/src/plan-dataset.js export datasets/brain-plans/crd3/cases out/crd3
 ```
 
 ## License
