@@ -809,6 +809,26 @@ test("an owed partial NPC answer remembers the clue the NPC already said", async
   assert.ok(owed.heard?.includes(unresolved));
 });
 
+test("an NPC that cannot answer yet leaves the question owed until it pays it", async (t) => {
+  const question = "¿Quién hizo el pestillo? Si no sabés, contame cuando vuelvas.";
+  const reason = "Todavía no lo sé; te lo digo cuando vuelvan.";
+  const answer = "Lo hizo el herrero del puerto.";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs[0].text === question
+    ? { intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist", dialogueKind: "refusal_unknown",
+      questionOutcome: { status: "unknown", reason } }] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer })) }, 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Volvimos.", "back");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "Gracias.", "thanks");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span, heard }) => ({ span, heard: heard?.includes(reason) })),
+    [{ span: question, heard: true }]);
+  assert.deepEqual(table.seen[2].owedReplies ?? [], [], "the answer given on return pays the debt");
+});
+
 test("an owed reply the NPC answered by pointing back to an earlier line is not paid by retelling it", async (t) => {
   const line = "Vi una costra amarilla en el piso. Cuando volví con una lámpara, ya no estaba.";
   const unresolved = "No sé si la costra tiene que ver con los rastros.";
