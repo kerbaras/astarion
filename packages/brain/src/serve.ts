@@ -12,14 +12,14 @@ import type { Audit } from "./multiplayer.js";
 import type { DmContextSystemOption } from "./context-system.js";
 import type { RulesSearch } from "./rules-index.js";
 import type { DmModel } from "./index.js";
-import { createNarrationAudio } from "@astarion/narrator/narration-audio";
+import { createNarrationAudio } from "@astarion/voices/narration-audio";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { openSeatRevocations } from "./seat-revocations.js";
 import { EvalStop } from "./request-budget.js";
-import { audioExtension, maxAudioBytes } from "./speech.js";
-import type { Transcriber } from "./speech.js";
+import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
+import type { Transcriber } from "@astarion/voices/speech";
 import type { TerminalReward } from "./terminal-reward.js";
 
 const help = `Astarion multiplayer playtest

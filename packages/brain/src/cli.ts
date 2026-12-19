@@ -22,7 +22,7 @@ import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses
 import type { ServiceTier } from "./providers.js";
 import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
-import { openaiTranscriber } from "./speech.js";
+import { openaiTranscriber } from "@astarion/voices/speech";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 import { terminalRewardConfig } from "./terminal-reward.js";
