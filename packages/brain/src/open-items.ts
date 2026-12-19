@@ -72,8 +72,9 @@ function clueGate(state: Projection, npcId: string, clueId: string) {
 
 /** Words that make an NPC line a commitment for later rather than a remark; widen it when a new phrasing slips through. */
 const promiseCue = /\bprome(?:to|temos|tí|timos)\b|\bal volver\b|\bcuando vuelv|\ben cuanto vuelv|\ba la vuelta\b/iu;
-/** A refusal that names the same moment («no te lo presto ni al volver») is not a commitment. */
+/** A clause that negates the commitment («no te lo presto ni al volver») is a refusal; «ahora no; te lo presto al volver» still promises. */
 const refusalCue = /\b(?:no|nunca|jamás)\b/iu;
+const promises = (line: string) => line.split(/[.;:!?¡¿]/u).some((clause) => promiseCue.test(clause) && !refusalCue.test(clause));
 
 /** What an NPC committed to about a prop it held or a feature it can still change; the promise stays open until its prop reaches whoever it was promised to. */
 function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem[] {
@@ -86,7 +87,7 @@ function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem
     for (const { sessionId: id, gist, recipients, seq, response, disclosures, propIds = [], sceneId, cause } of npc.utterances) {
       const line = knowledge.visibleText(gist);
       if (id !== sessionId || disclosures.length || (response && response.kind !== "known")
-        || !promiseCue.test(line) || refusalCue.test(line) || !knowledge.isPublicTranscriptText(line) || (!response && knowledge.routeText(line) !== line)) continue;
+        || !promises(line) || !knowledge.isPublicTranscriptText(line) || (!response && knowledge.routeText(line) !== line)) continue;
       const owedTo = party.has(cause.sourceId) ? [cause.sourceId] : recipients.filter((recipient) => party.has(recipient));
       if (!owedTo.length) continue;
       const status = !present.has(npcId) ? "waiting" : arrivedSeq > seq ? "due" : "open";
@@ -97,8 +98,11 @@ function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem
         const heldThen = moves.filter((move) => move.seq < seq).at(-1)?.toId ?? prop?.holderNpcId;
         if (!prop || heldThen !== npcId || moves.some((move) => move.seq > seq && owedTo.includes(move.toId))
           || (!propIds.includes(clueId) && !mentionsTableTerm(line, prop.name))) continue;
+        const holder = moves.at(-1)?.toId ?? npcId;
+        const holderAway = holder !== npcId && !party.has(holder) && !present.has(holder);
         items.set(`promise:${npcId}:${clueId}`, { ...base, id: `promise:${npcId}:${clueId}`,
-          settleWith: { kind: "handoff", clueId, fromId: moves.at(-1)?.toId ?? npcId, ...(owedTo.length === 1 && { targetId: owedTo[0] }) } });
+          ...holderAway && { status: "waiting", waitingOn: `volver a estar con ${world.npcs.get(holder)?.name ?? holder}` },
+          settleWith: { kind: "handoff", clueId, fromId: holder, ...(owedTo.length === 1 && { targetId: owedTo[0] }) } });
       }
       for (const feature of world.scenes.get(sceneId)?.features.values() ?? []) {
         const next = feature.transitions?.filter(({ from }) => from === feature.state) ?? [];

@@ -2328,6 +2328,11 @@ test("an NPC line that only discloses a clue about a prop it holds, or refuses i
   const state = replay(store.read(), d20Ruleset);
   assert.deepEqual(openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) }), [],
     "neither a disclosure nor a refusal that names the return is a promise");
+  play(store, ctx, 3, [{ id: "later", kind: "talk", actor: "ana", span: "¿Y si volvemos?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "Ahora no; te presto la llave de hierro al volver." } }]);
+  const later = replay(store.read(), d20Ruleset);
+  assert.deepEqual(openItems({ state: later, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(later, ctx.sessionId) })
+    .map(({ id, kind }) => ({ id, kind })), [{ id: "promise:herbalist:latch", kind: "promise" }], "a «not now» before the promise still promises");
 });
 
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {
