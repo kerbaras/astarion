@@ -424,3 +424,15 @@ test("NPC wares carry a positive whole price in po and unique ids named like any
   Object.assign(renamed.kit.npcs[0], { wares });
   assert.throws(() => parseAdventurePackage(renamed), /ration in NPC porter is named Hardtack, elsewhere Ration/);
 });
+
+test("rejects an NPC answer settled by an unknown Feature transition", () => {
+  const input = kit();
+  const feature = input.kit.topologies[0].scenes[0].features[0];
+  const to = feature.states.find((state) => state !== feature.initialState)!;
+  feature.transitions = [{ id: "open", from: feature.initialState, to, action: "Push it open" }];
+  const settledBy = { featureId: feature.id, transitionId: "slam" };
+  input.kit.clues[0].discoveries.push({ topologyId: "sluice", sceneId: "yard", method: "ask", npcId: "guard", settledBy });
+  assert.throws(() => parseAdventurePackage(input), /unknown settling transition slam for Feature door/);
+  settledBy.transitionId = "open";
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});

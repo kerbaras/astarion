@@ -17,7 +17,7 @@ import { attackCallout, projectCharacterSheets, projectPartyCharacters, refusedS
 import type { IntentRejection, IntentResult, MessageReply, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 import {
-  combatDescriptors, contentWords, dialogueMark, escapeRegex, listed, maxNarrationLine, mentionsPhrase, numbersIn,
+  combatDescriptors, contentWords, contracted, dialogueMark, escapeRegex, listed, maxNarrationLine, mentionsPhrase, numbersIn,
   plainReply, playerCalloutLead, replyIdentity, sentence,
 } from "@astarion/narrator/scene-outcome";
 import type {
@@ -43,6 +43,17 @@ const withoutAttribution = (span: string, speaker: string) => {
   const text = span.normalize("NFD");
   const lead = speechAttribution(speaker).exec(text);
   return (lead ? text.slice(lead[0].length) : text).normalize("NFC");
+};
+const QUOTED_SPEECH = /(?<=^|[\s:;,(—-])['‘"“«]([^'’"”»]+?)['’"”»](?=$|[\s.,;:!?)—-])/gu;
+const FRAMED_SPEECH = /^(?:(?:[^'‘"“«¿]|¿[^?'‘"“«]*\?)*(?:[:—]|,(?=\s*['‘"“«][^'’"”»]+['’"”»][.!?]*\s*$))\s*)?(?=['‘"“«])/u;
+const STRAY_CLOSING_QUOTE = /(?<=\S)['’"”»](?=$|[\s.,;:!?])/gu;
+/** The words a hero says aloud: only the quoted part of "Le grito: '¡Vamos!'" or "Grito, '¡Vamos!'", without its quote marks; a quoted word inside an open question stays put. */
+const spokenWords = (span: string) => {
+  const framing = FRAMED_SPEECH.exec(span);
+  if (!framing) return span.trim();
+  const speech = span.slice(framing[0].length);
+  const quoted = [...speech.matchAll(QUOTED_SPEECH)].map(([, words]) => words.trim()).filter(Boolean);
+  return quoted.length ? quoted.join(" ") : speech.slice(1).replace(STRAY_CLOSING_QUOTE, "").trim();
 };
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [
@@ -99,6 +110,26 @@ export function safeTargetlessObservation(
 const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
   kind: "event" as const, fact: sentence(fact), numbers: numbersIn(fact), ...extra,
 });
+
+/** What a hero who already used their action does not get to do, as the table hears it: "no llega a darle una mano a Tomasa". */
+function unreachedAction(intent: TurnPlanIntent, nameOf: (id: string) => string, publicText: (text: string) => string | undefined) {
+  if (intent.kind === "improvise") {
+    const maneuver = intent.improvisation?.name && publicText(intent.improvisation.name.replace(/[.!?]+$/u, ""));
+    return maneuver ? `no llega a ${maneuver.charAt(0).toLowerCase()}${maneuver.slice(1)}` : undefined;
+  }
+  if (intent.kind === "skill") {
+    const skill = intent.abilityId && JOB_SKILLS[intent.abilityId]?.name;
+    return skill ? `no llega a usar ${skill}` : undefined;
+  }
+  if (intent.kind !== "support") return undefined;
+  switch (intent.supportAction) {
+    case "assist": return intent.helpedPlayerId ? `no llega a darle una mano a ${nameOf(intent.helpedPlayerId)}` : "no llega a dar una mano";
+    case "watch": return "no llega a quedarse de vigía";
+    case "listen": return "no llega a ponerse a escuchar";
+    case "guard": return "no llega a montar guardia";
+    default: return undefined;
+  }
+}
 
 function names(state: Projection, sessionId: string) {
   const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
@@ -301,7 +332,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const target = sceneDef(event.type === "scene_traveled" ? arrivedAt ?? route?.to ?? "" : event.payload.sceneId);
       if (!target) return undefined;
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
-      const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
+      const together = escorts.length ? contracted(`junto a ${listed(escorts)}`) : undefined;
       const travelers = event.type === "scene_traveled" ? event.payload.actorIds : undefined;
       const travelerSet = travelers ? new Set(travelers) : undefined;
       const unmoved = travelerSet ? [...state.party.keys()].filter((id) => !travelerSet.has(id)) : [];
@@ -912,6 +943,24 @@ function crossingBeats(text: string): Omit<OutcomeBeat, "ref">[] {
   return beats;
 }
 
+/** What settled, since an NPC's clue answer, about a feature that clue is read from: that answer no longer holds as spoken. */
+function settledSince(state: Projection, events: readonly CanonEvent[],
+  utterance: Extract<CanonEvent, { type: "npc_utterance" }>, until: number): string | undefined {
+  const { response, sceneId, npcId } = utterance.payload;
+  const world = state.sceneWorld;
+  const clue = response?.kind === "answer" ? world?.clues.get(response.clueId)?.definition : undefined;
+  const settledBy = clue?.discoveries.flatMap((discovery) => discovery.method === "ask" && discovery.npcId === npcId
+    && discovery.sceneId === sceneId && discovery.topologyId === world?.topology.id && discovery.settledBy ? [discovery.settledBy] : [])[0];
+  if (!settledBy) return undefined;
+  const settled = events.some((event) => event.type === "feature_transitioned"
+    && event.seq > utterance.seq && event.seq <= until && event.sessionId === utterance.sessionId
+    && event.payload.sceneId === sceneId && event.payload.featureId === settledBy.featureId
+    && event.payload.transitionId === settledBy.transitionId);
+  const action = settled && world?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === settledBy.featureId)
+    ?.transitions?.find(({ id }) => id === settledBy.transitionId)?.action;
+  return action ? action.charAt(0).toLowerCase() + action.slice(1) : undefined;
+}
+
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
 function tell(
   event: CanonEvent, state: Projection, sessionId: string, privatePayoffs: PrivatePayoff[] | undefined, events: readonly CanonEvent[],
@@ -1402,7 +1451,8 @@ export function buildSceneOutcome(params: {
     else beats.push(beat);
     spokenAnswers.set(key, shared);
   };
-  const farewells = new Set<string>();
+  const farewells = new Map<string, string[]>();
+  const talkSummaries = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
   const refusalCauses = new Map<string, string>();
@@ -1496,7 +1546,7 @@ export function buildSceneOutcome(params: {
       || legacyAllyCallout
       || recoveredCallout(result))) {
       const speaker = nameOf(result.actor);
-      const span = publicQuestionText(withoutAttribution(intent.span, speaker));
+      const span = publicQuestionText(spokenWords(withoutAttribution(intent.span, speaker)));
       const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
       const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
       const lead = playerCalloutLead(playerCallout);
@@ -1742,7 +1792,9 @@ export function buildSceneOutcome(params: {
       if (result.rejection.code === "action_budget_exhausted" && intent) {
         const actor = nameOf(result.actor);
         const declaration = publicQuestionText(intent.span);
-        const fact = sentence(`${actor} ${obstacle ?? "se concentra en lo primero y deja lo demás pendiente"}`);
+        const unreached = obstacle ? undefined : unreachedAction(intent, nameOf, publicQuestionText);
+        const fact = sentence(obstacle ? `${actor} ${obstacle}`
+          : unreached ? `Entre una cosa y otra, ${actor} ${unreached}` : `${actor} se concentra en lo primero y deja lo demás pendiente`);
         beats.push({ ref, ...eventBeat(fact, { kind: "rejected", occupiedActors: [actor],
           rejectedAction: { actor, reason: "action_used", ...(declaration && { declaration }) },
         }) });
@@ -1790,8 +1842,7 @@ export function buildSceneOutcome(params: {
     if (result.status === "awaiting_roll") {
       const pending = execution.pendingRoll?.intentId === result.intentId ? execution.pendingRoll : undefined;
       if (pending) {
-        const fact = `${nameOf(pending.playerId)} tira ${pending.roll} (${pending.label}).`;
-        beats.push({ ref, kind: "pending", fact, numbers: numbersIn(fact) });
+        beats.push({ ref, kind: "pending", fact: pending.fact, numbers: numbersIn(pending.fact) });
       }
       continue;
     }
@@ -1799,6 +1850,14 @@ export function buildSceneOutcome(params: {
       if (told.has(result.repeatOf) || repeated.has(result.repeatOf)) continue;
       repeated.add(result.repeatOf);
       const previous = bySeq.get(result.repeatOf);
+      const settled = previous?.type === "npc_utterance" ? settledSince(state, events, previous, currentSeq) : undefined;
+      if (previous?.type === "npc_utterance" && settled) {
+        const npc = nameOf(previous.payload.npcId);
+        const fact = sentence(`${npc} ya les había contado lo que sabía antes de ${settled}`);
+        beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact, ...questionsFor(result.repeatOf) }) });
+        onRepetition?.({ kind: "stale_npc_line", detail: `${npc}: se omitió repetir una línea dicha antes de ${settled}.` });
+        continue;
+      }
       if (previous?.type === "npc_utterance" && structuredAnswers.has(previous.seq)) {
         beats.push(...tell(previous, state, sessionId, privatePayoffs, events)
           .flatMap((beat) => sealAnswer(previous.seq, { ...beat, ...questionsFor(previous.seq) })));
@@ -1836,10 +1895,20 @@ export function buildSceneOutcome(params: {
       if (event && !told.has(seq)) {
         const utterance = event.type === "npc_utterance" ? event.payload : undefined;
         if (utterance?.response?.kind === "farewell") {
-          const key = JSON.stringify([utterance.npcId, utterance.gist, [...utterance.recipients].sort()]);
-          if (farewells.has(key)) suppressed = true;
-          else beats.push(...tell(event, state, sessionId, privatePayoffs, events));
-          farewells.add(key);
+          const key = JSON.stringify([utterance.gist, [...utterance.recipients].sort()]);
+          const speakers = farewells.get(key);
+          if (!speakers) {
+            beats.push(...tell(event, state, sessionId, privatePayoffs, events));
+            farewells.set(key, [utterance.npcId]);
+          } else {
+            suppressed = true;
+            const npc = nameOf(utterance.npcId);
+            if (!speakers.includes(utterance.npcId)) {
+              speakers.push(utterance.npcId);
+              beats.push({ ref: `e${seq}`, ...eventBeat(sentence(`${npc} también se despide`)) });
+            }
+            onRepetition?.({ kind: "repeated_npc_line", detail: `${npc}: se omitió repetir «${utterance.gist}», ya dicho en este turno.` });
+          }
         } else if (utterance?.response?.kind === "acknowledge") {
           const key = JSON.stringify([utterance.npcId, utterance.response.offerId, [...utterance.recipients].sort()]);
           if (substantiveNpcs.has(utterance.npcId) || acknowledgments.has(key)) suppressed = true;
@@ -1893,6 +1962,11 @@ export function buildSceneOutcome(params: {
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
       const fact = sentence(summary);
       const confirmedStep = allyStep && result.status === "applied" && !result.eventSeqs.length;
+      if (result.kind === "talk" && talkSummaries.has(fact)) {
+        onRepetition?.({ kind: "repeated_npc_line", detail: `Se omitió repetir «${fact}», ya dicho en este turno.` });
+        continue;
+      }
+      if (result.kind === "talk") talkSummaries.add(fact);
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(summary),

@@ -4152,7 +4152,7 @@ test("a committed escort crossing is staged before arrival without repeated ackn
     { id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda", routeId: "escoltar_mensajero" },
   ]));
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /pasarela alta.*grupo llega a Bóveda de Raíces junto a el mensajero/isu);
+  assert.match(text, /pasarela alta.*grupo llega a Bóveda de Raíces junto al mensajero/isu);
   assert.doesNotMatch(text, /Seguimos como quedamos/u);
 });
 
@@ -5665,4 +5665,70 @@ test("a seal that still needs steadying, once the steadying failed, asks for the
     text: "El agua helada sube por la grieta y Ana entiende que antes tiene que estabilizar el Sello de Raíces antes de que ceda por la crecida." }
     : segment);
   assert.deepEqual(checkNarration(outcome, draft), []);
+});
+
+// The 19 Dec flooded-gate save (canon-demo, turns 2, 5, 11, 17, 19): what the table read and heard.
+test("a roll request names the check and what rides on it, never the engine syntax", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const { store, ctx } = setup(t, campaign, campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada"));
+  const request = (turn: number, intent: TurnPlanIntent) => {
+    const { pendingRoll, results } = executeTurnPlan(plan(store, turn, [intent]), store, ctx, { manualRolls: true });
+    assert.ok(pendingRoll, JSON.stringify(results));
+    executeTurnPlan(plan(store, turn, [intent]), store, ctx, { manualRolls: true, existingResults: results,
+      resumedRoll: { rollId: pendingRoll.rollId, answer: { faces: [3] } } });
+    return pendingRoll;
+  };
+  const calm = request(2, { id: "calmar", kind: "check", actor: "ana", span: "Le digo: 'Dale, querido, mostrá el tubo'", checkId: "calmar_mensajero" });
+  assert.equal(calm.prompt, "Ana, a ver si lográs tranquilizar al mensajero para que muestre el tubo sellado de corteza: tirá Persuadir.");
+  assert.equal(calm.fact, "Ana tiene que tirar Persuadir para tranquilizar al mensajero para que muestre el tubo sellado de corteza.");
+  assert.match(calm.instructions, /^Respondé \/tirar con el total/u);
+  assert.doesNotMatch(`${calm.prompt} ${calm.fact}`, /roll\(|\/tirar|1d20|Lucho/u);
+});
+
+test("an action a hero no longer reaches reads like a person told it", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    { id: "senalar_donde_no_pisar", kind: "support", actor: "bea", span: "y le marco con el dedo dónde no pisar.", supportAction: "assist", helpedPlayerId: "ana" },
+    { id: "escurrir_falda", kind: "improvise", actor: "ana", span: "Me escurro la falda", improvisation: {
+      id: "escurrir_falda", name: "Escurrirse la falda", target: "self", roll: "none" } },
+    { id: "tomar_del_brazo", kind: "improvise", actor: "ana", span: "Agarro a Bea del brazo:", targetId: "bea", improvisation: {
+      id: "tomar_del_brazo", name: "Agarrar del brazo a Bea", target: "any", roll: "none" } },
+  ]);
+  const refusals = outcome.beats.filter(({ kind }) => kind === "rejected");
+  assert.equal(refusals.length, 2, JSON.stringify(execution.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code])));
+  assert.deepEqual(refusals.map(({ fact }) => fact), [
+    "Entre una cosa y otra, Bea no llega a darle una mano a Ana.",
+    "Entre una cosa y otra, Ana no llega a agarrar del brazo a Bea.",
+  ]);
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.indexOf(refusals[0]);
+  draft.segments[index] = { kind: "narration", text: "Bea deja sin señalar dónde no pisar." };
+  assert.match(checkNarration(outcome, draft).join(), /no llega a hacer Bea/u);
+});
+
+test("a player's shout is quoted once, without the table framing or its own quote marks", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "shout", kind: "talk", actor: "ana", span: "Allá le grito a quien quiera escuchar: '¡Abran, que venimos en paz!'", npcId: "guard", dialogueKind: "callout" },
+    { id: "cheer", kind: "talk", actor: "bea", span: "'Dale, Ana.'", npcId: "guard", dialogueKind: "callout" },
+    { id: "call", kind: "talk", actor: "cai", span: "Grito con todas mis fuerzas, '¡Somos amigos!'", npcId: "guard", dialogueKind: "callout" },
+  ]);
+  assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
+    "Ana le grita a centinela: «¡Abran, que venimos en paz!»",
+    "Bea le grita a centinela: «Dale, Ana.»",
+    "Caio le grita a centinela: «¡Somos amigos!»",
+  ]);
+});
+
+test("a quoted word inside a player's question keeps the whole question", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "ana", span: "¿Qué quiere decir 'paz' en tu idioma?", npcId: "guard", dialogueKind: "callout" },
+    { id: "word", kind: "talk", actor: "bea", span: "¿Qué significa esa palabra, 'paz'?", npcId: "guard", dialogueKind: "callout" },
+  ]);
+  assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
+    "Ana le grita a centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
+    "Bea le grita a centinela: «¿Qué significa esa palabra, 'paz'?»",
+  ]);
 });
