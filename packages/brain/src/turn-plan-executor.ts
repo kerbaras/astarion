@@ -692,7 +692,7 @@ export function executeTurnPlan(
       if (intent?.kind === "interact") {
         waiting.eventSeqs.push(...completeFeatureTransition(intent, replay(store.read(), ruleset),
           context.sessionId, recordIdempotent).map(({ seq }) => seq));
-        if (!maneuverReached(intent, replay(store.read(), ruleset), context.sessionId)) waiting.gateFailed = true;
+        if (!maneuverReached(intent, resumedEvent, replay(store.read(), ruleset), context.sessionId)) waiting.gateFailed = true;
       }
       if (intent) Object.assign(waiting, theftAfter(intent, waiting, resumedEvent, () => replay(store.read(), ruleset), recordIdempotent));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
@@ -2143,7 +2143,7 @@ function adjudicateIntent(
             result: {
               intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
               eventSeqs: [event.seq, ...completed.map(({ seq }) => seq)], summary: summarizeRuleOutcome(event), spentAction: true,
-              ...(!maneuverReached(intent, read(), sessionId) && { gateFailed: true as const }),
+              ...(!maneuverReached(intent, event, read(), sessionId) && { gateFailed: true as const }),
             },
           };
         }
@@ -2596,8 +2596,10 @@ function recordFeatureTransition(intent: TurnPlanIntent, sceneId: string, featur
   }, intent.id, "feature");
 }
 
-/** Whether the feature stands at or past the state the interact asked for (a critical success can carry it further). */
-function maneuverReached(intent: TurnPlanIntent, state: Projection, sessionId: string) {
+/** Whether the gating check succeeded and left the feature at or past the state the interact asked for (a critical can carry it further). */
+function maneuverReached(intent: TurnPlanIntent, check: CanonEvent, state: Projection, sessionId: string) {
+  const outcome = check.type === "rule_resolved" ? check.payload.outcome : undefined;
+  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return false;
   const feature = intent.featureId ? projectScene(state, sessionId)?.features.get(intent.featureId) : undefined;
   const edges = feature?.transitions ?? [];
   const requested = edges.find(({ id }) => id === intent.transitionId);
