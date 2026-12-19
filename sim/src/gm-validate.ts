@@ -21,15 +21,29 @@ type DerivedPlan = { turn: number; plan: unknown };
 
 type Rejection = { turn: number; feedback: string };
 
+/** The player lines the planner is asked to plan, from the beat request (not the table memory, which repeats earlier turns). */
+function requestInputs(messages: readonly Message[]): string[] {
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    try {
+      const request = JSON.parse(message.text) as { inputs?: { text: string }[] };
+      if (Array.isArray(request.inputs)) return request.inputs.map(({ text }) => text);
+    } catch {
+      continue;
+    }
+  }
+  return [];
+}
+
 function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[]>, rejections: Rejection[]): DmModel {
   let current = 0;
   const unavailable = async () => ({ text: "" });
   return {
     async generate(_system: string, messages: readonly Message[], tools) {
       if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
-      const context = JSON.stringify(messages);
+      const asked = requestInputs(messages);
       const turn = [...inputs.keys()].filter((turn) => turn >= current)
-        .find((turn) => inputs.get(turn)!.every((text) => context.includes(JSON.stringify(text).slice(1, -1))));
+        .find((turn) => inputs.get(turn)!.every((text) => asked.includes(text)));
       if (turn === undefined || !plans.has(turn)) return { text: "" };
       current = turn;
       const last = messages.at(-1);
