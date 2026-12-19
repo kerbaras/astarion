@@ -5692,14 +5692,16 @@ test("an action a hero no longer reaches reads like a person told it", (t) => {
     { id: "senalar_donde_no_pisar", kind: "support", actor: "bea", span: "y le marco con el dedo dónde no pisar.", supportAction: "assist", helpedPlayerId: "ana" },
     { id: "escurrir_falda", kind: "improvise", actor: "ana", span: "Me escurro la falda", improvisation: {
       id: "escurrir_falda", name: "Escurrirse la falda", target: "self", roll: "none" } },
-    { id: "tomar_del_brazo", kind: "improvise", actor: "ana", span: "Agarro a Bea del brazo:", targetId: "bea", improvisation: {
-      id: "tomar_del_brazo", name: "Agarrar del brazo a Bea", target: "any", roll: "none" } },
+    { id: "saltar_zanja", kind: "improvise", actor: "ana", span: "salto la zanja", improvisation: {
+      id: "saltar_zanja", name: "Saltar la zanja", target: "self", roll: "check", stat: "AGI", difficulty: "media" } },
+    { id: "trepar_paredon", kind: "improvise", actor: "ana", span: "y trepo el paredón.", improvisation: {
+      id: "trepar_paredon", name: "Trepar el paredón", target: "self", roll: "check", stat: "FUE", difficulty: "media" } },
   ]);
   const refusals = outcome.beats.filter(({ kind }) => kind === "rejected");
   assert.equal(refusals.length, 2, JSON.stringify(execution.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code])));
   assert.deepEqual(refusals.map(({ fact }) => fact), [
     "Entre una cosa y otra, Bea no llega a darle una mano a Ana.",
-    "Entre una cosa y otra, Ana no llega a agarrar del brazo a Bea.",
+    "Entre una cosa y otra, Ana no llega a trepar el paredón.",
   ]);
   const draft = goodDraft(outcome);
   const index = outcome.beats.indexOf(refusals[0]);
