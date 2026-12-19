@@ -1,18 +1,13 @@
-import { Mic, SendHorizontal } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import type { Voice } from "../hooks/useVoice";
+import { Icon } from "../design/Icon";
 
 type Props = {
   name: string;
   text: string;
   onText: (text: string) => void;
-  voice: Voice;
-  callMode: boolean;
-  /** Why the composer is closed, shown in place of the prompt; null when open. */
+  /** Why writing is closed, shown in place of the prompt; null when open. */
   closed: string | null;
-  /** Changes when something else filled the draft and wants the player to keep typing. */
-  focusToken: number;
   onFocus: (focused: boolean) => void;
   onSend: (text: string) => Promise<void>;
   query?: boolean;
@@ -20,35 +15,26 @@ type Props = {
   reportFailure?: boolean;
 };
 
-const MAX_HEIGHT_PX = 120;
 const MAX_TEXT = 1000;
 
-export function Composer({ name, text, onText, voice, callMode, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
+/** Escribir: the typed way to act, for when talking is not an option. Enter sends, Shift+Enter breaks the line. */
+export function Composer({ name, text, onText, closed, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [tooLong, setTooLong] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef(text);
-
-  useLayoutEffect(() => {
-    latest.current = text;
-  }, [text]);
-
-  useLayoutEffect(() => {
-    const element = field.current!;
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
-  }, [text]);
+  const id = useId();
 
   useEffect(() => {
-    if (!focusToken) return;
-    const element = field.current!;
-    element.focus();
+    const element = field.current;
+    if (!element || element.disabled) return;
+    element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
-  }, [focusToken]);
+  }, [query]);
 
-  const submit = async (event?: FormEvent, action = text.trim()) => {
+  const submit = async (event?: FormEvent) => {
     event?.preventDefault();
+    const action = text.trim();
     if (!action || sending || closed) return;
     setTooLong(action.length > MAX_TEXT);
     if (action.length > MAX_TEXT) return;
@@ -63,76 +49,39 @@ export function Composer({ name, text, onText, voice, callMode, closed, focusTok
     }
   };
 
-  // A transcribed clip joins whatever is typed by the time it returns and goes out exactly like a typed message.
-  const releaseMic = async () => {
-    const heard = await voice.release();
-    if (!heard) return;
-    const spoken = [latest.current.trim(), heard].filter(Boolean).join(" ");
-    onText(spoken);
-    await submit(undefined, spoken);
-  };
-  const cancelMic = () => void voice.release(true);
-
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) void submit(event);
   };
 
-  const notice = voice.error ?? (tooLong ? `Tu mensaje supera los ${MAX_TEXT} caracteres: recortalo y envialo.`
-    : failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
+  const notice = tooLong ? `Tu mensaje supera los ${MAX_TEXT} caracteres: recortalo y envialo.`
+    : failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null;
 
   return (
-    <form className="composer" onSubmit={submit}>
-      {notice && (
-        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : (setFailed(false), setTooLong(false)))}>
-          {notice}
-        </p>
-      )}
-      <div className="composer-row">
-        {voice.available && !callMode && (
-          <button
-            type="button"
-            className={`mic${voice.talking ? " on" : ""}${voice.transcribing ? " busy" : ""}`}
-            disabled={Boolean(closed) || voice.settling || voice.transcribing || sending}
-            onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              voice.press();
-            }}
-            onPointerUp={releaseMic}
-            onPointerCancel={cancelMic}
-            onKeyDown={(event) => {
-              if ((event.key === " " || event.key === "Enter") && !event.repeat) {
-                event.preventDefault();
-                voice.press();
-              }
-            }}
-            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && void releaseMic()}
-            onBlur={cancelMic}
-            onContextMenu={(event) => event.preventDefault()}
-            aria-pressed={voice.talking}
-            aria-label="Mantené apretado para hablarle al DM"
-          >
-            <Mic size={20} />
-          </button>
-        )}
-        <textarea
-          ref={field}
-          rows={1}
-          value={text}
-          onChange={(event) => onText(event.target.value)}
-          onKeyDown={onKeyDown}
-          onFocus={() => onFocus(true)}
-          onBlur={() => onFocus(false)}
-          placeholder={closed ?? (voice.transcribing ? "Pasando tu voz a texto…" : voice.talking ? "Te escucha el DM…" : prompt
-            ?? (query ? "Consultá tu ficha o las reglas…" : `Contá qué hace ${name}`))}
-          aria-label={query ? "Tu consulta" : "Tu acción"}
-          maxLength={MAX_TEXT}
-          enterKeyHint="send"
-          disabled={Boolean(closed)}
-        />
-        <button type="submit" className="send" disabled={Boolean(closed) || sending || !text.trim()} aria-label={query ? "Enviar consulta" : "Enviar acción"}>
-          <SendHorizontal size={19} />
-        </button>
-      </div>
+    <form className="escribir" onSubmit={submit}>
+      <label htmlFor={id} className="a-label">
+        {closed ?? (query ? "Tu consulta: solo vos ves la respuesta" : `Lo que dice o hace ${name}`)}
+      </label>
+      <textarea
+        ref={field}
+        id={id}
+        className="a-field field-area"
+        rows={4}
+        value={text}
+        onChange={(event) => onText(event.target.value)}
+        onKeyDown={onKeyDown}
+        onFocus={() => onFocus(true)}
+        onBlur={() => onFocus(false)}
+        placeholder={closed ?? prompt ?? (query ? "¿Cuántos PM me quedan?" : "Me acerco despacio a la puerta…")}
+        aria-label={query ? "Tu consulta" : "Tu acción"}
+        maxLength={MAX_TEXT}
+        enterKeyHint="send"
+        disabled={Boolean(closed)}
+      />
+      {notice && <p className="a-note" role="alert" onClick={() => { setFailed(false); setTooLong(false); }}>{notice}</p>}
+      <button type="submit" className="a-btn a-btn--primary a-btn--block" disabled={Boolean(closed) || sending || !text.trim()}>
+        <Icon name="send" size="sm" />
+        {sending ? "Enviando…" : query ? "Enviar consulta" : "Enviar"}
+      </button>
     </form>
   );
 }

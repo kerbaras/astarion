@@ -99,6 +99,8 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
   clarification?: string;
   clarificationReadings?: string[];
   proseReviews?: ProseReview[];
+  /** Every draft failed the prose gate on style alone, so the last faithful one was published anyway. */
+  proseGateOverride?: true;
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 export const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 export const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
@@ -191,7 +193,12 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
     const reply = await withModelRole("group-speech", () => model.generate(groupSpeechInstructions, [{
       role: "user", text: JSON.stringify({ speaker, voice: group.find((beat) => beat.npc)?.npc?.voice, questions: identified, evidence, repair }),
     }], []));
-    const speeches = readGroupSpeech(proseJson(reply.text), identified.map(({ id }) => id), publicText);
+    let speeches: ReturnType<typeof readGroupSpeech>;
+    try {
+      speeches = readGroupSpeech(proseJson(reply.text), identified.map(({ id }) => id), publicText);
+    } catch (cause) {
+      throw new GroupSpeechRejectedError("group speech rejected", { cause });
+    }
     for (const [index, speech] of speeches.entries()) {
       const quoteParts = speech.map(({ text }) => text);
       const quote = quoteParts.join(" ");
@@ -205,6 +212,9 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
   }
   return result;
 }
+
+/** A grouped NPC reply came back but failed its check, unlike a provider failure. */
+export class GroupSpeechRejectedError extends Error {}
 
 export async function composeNarrationOutcome(model: DmModel, outcome: SceneOutcome, publicText: (text: string) => boolean,
   repair: string | undefined): Promise<SceneOutcome> {
@@ -369,6 +379,8 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
         if (!beat.handoffLead && !beat.playerCallout && !beat.crossingQuote && repliesInRun !== 2 && !part.lead) {
           problems.push(`${ref}: falta un enlace antes de la réplica.`);
         }
+        // A led reply restarts the run: the same NPC's next reply may follow it without a lead of its own.
+        if (part.lead) repliesInRun = 1;
         if (beat.handoffLead && part.lead) problems.push(`${ref}: la entrega ya trae su enlace; no agregues lead.`);
         if (beat.crossingQuote && part.lead) problems.push(`${ref}: el cruce ya trae su contexto; no agregues lead.`);
         if (part.lead && !beat.playerCallout) {
@@ -423,7 +435,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push(`${ref}: nombrá a ${beat.unansweredBy}, que deja la pregunta sin respuesta`);
     }
     if (beat.occupiedActors && (beat.occupiedActors.some((name) => !mentionsPhrase(text, name))
-      || !/\b(?:no|sin|ni)\b/iu.test(text))) {
+      || !/\b(?:no|sin|ni|tampoco)\b/iu.test(text))) {
       problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
     }
     checkSettledText(beat, text);

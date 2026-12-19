@@ -1,13 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Prototype } from "./Prototype";
-import "./styles/fonts.css";
-import "./styles/tokens.css";
-import "./styles/components.css";
-import "./styles/base.css";
-import "./styles/mesa.css";
-import "./styles/sheets.css";
-import "./styles/screens.css";
+import "../design/fonts.css";
+import "../design/tokens.css";
+import "../design/components.css";
+import "../design/base.css";
+import "../design/mesa.css";
+import "../design/sheets.css";
+import "../design/screens.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root");

@@ -9,10 +9,10 @@ import type { HostedRoll, TableEvent } from "../src/protocol/table";
 import { applyTableEvent, emptyTable } from "../src/state/table";
 import { Feed } from "../src/ui/Feed";
 import { RollCard } from "../src/ui/RollCard";
-import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
+import { HostedRollTray, HostedStrip, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
 import { Table } from "../src/ui/Table";
 import { SheetPanel } from "../src/ui/Panels";
-import { Vitals } from "../src/ui/Vitals";
+import { Vitals, sheetCaption } from "../src/ui/Vitals";
 import * as tableHooks from "../src/hooks/useTable";
 
 const game = "game_" + "a".repeat(32);
@@ -44,14 +44,14 @@ describe("Hosted Mesa", () => {
     const onInfo = vi.fn();
     const html = renderToStaticMarkup(createElement(SheetPanel, { sheet, onInfo, onRoll: vi.fn(), onUse: vi.fn(), party: [], seats: [] }));
     expect(html).toContain("Blades in the Dark");
-    expect(html).toContain('stat-value">2</span><span class="stat-id">PROWL');
+    expect(html).toContain('a-stat__value">2</span><span class="a-stat__label">Prowl');
     expect(html).toContain("Magullado");
-    expect(html).toContain("Estrés: 2/9");
-    expect(html).toContain("Trauma: 0/4");
+    expect(html).toMatch(/Estrés<\/span>.*2\/9/);
+    expect(html).toMatch(/Trauma<\/span>.*0\/4/);
     expect(html).not.toContain("Puntos de vida");
-    const vitals = renderToStaticMarkup(createElement(Vitals, { sheet, speaking: false, onInfo }));
-    expect(vitals).toContain("Lurk");
-    expect(vitals).not.toMatch(/def-chip|Puntos de vida|Nivel/);
+    const vitals = renderToStaticMarkup(createElement(Vitals, { sheet, onInfo }));
+    expect(sheetCaption(sheet)).toBe("Lurk");
+    expect(vitals).not.toMatch(/Defensa|Puntos de vida|nivel/);
   });
 
   it("collects shown assets for reconnecting seats and spotlights a live reveal just once", () => {
@@ -342,9 +342,8 @@ describe("Hosted Mesa", () => {
     expect(reload).toContainEqual({ ...resultEvents[1], snapshot: true });
     const markup = (entry: typeof resultEvents[number]) => renderToStaticMarkup(createElement(RollCard, { entry, fresh: true }));
     expect(markup(resultEvents[0])).not.toContain("live-roll");
-    expect(markup(resultEvents[0])).toContain("20 natural");
+    expect(markup(resultEvents[0])).toContain("Crítico");
     expect(markup(resultEvents[1])).toContain("live-roll");
-    expect(markup(resultEvents[1])).toMatch(/class="die-value"[^>]*>2<.*class="die-value"[^>]*>5</);
     expect(markup(resultEvents[1])).toContain("+ 3 → 10 PV");
   });
 
@@ -352,15 +351,15 @@ describe("Hosted Mesa", () => {
     const entry = { kind: "roll_result" as const, id: "manual-sum", text: "Ana · Daño: 2d6: 7 + 3 → 10 PV",
       dice: [{ count: 2, sides: 6, faces: null, total: 7 }] };
     const markup = renderToStaticMarkup(createElement(RollCard, { entry, fresh: true }));
-    expect(markup.match(/class="die-value"/g)).toHaveLength(1);
-    expect(markup).toMatch(/class="die-value"[^>]*>2d6</);
+    expect(markup).toContain("2d6: 7 + 3 → 10 PV");
+    expect(markup).not.toMatch(/Crítico|Pifia/);
   });
 
   it("shows a waiting seat its place in initiative", () => {
     const order = [turnOrder.current, { id: "hero_3", name: "Nara" }, { id: seat.playerId, name: seat.name }];
     const table = hostedEvents({ ...hostedState(), turnOrder: { ...turnOrder, order } },
       { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
-    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    const bar = renderToStaticMarkup(createElement(HostedStrip, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain(`Iniciativa: Luz → Nara → ${seat.name}`);
   });
 
@@ -372,7 +371,7 @@ describe("Hosted Mesa", () => {
     const table = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId)
       .reduce(applyTableEvent, emptyTable);
     expect(table.hosted).toMatchObject({ ready: true, canAct: true, freeFlow: true });
-    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    const bar = renderToStaticMarkup(createElement(HostedStrip, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain("Recibiendo mensajes");
     expect(bar).not.toContain("Confirmaste");
   });
@@ -380,7 +379,7 @@ describe("Hosted Mesa", () => {
   it("shows an explicit host pause instead of advertising that the table is collecting actions", () => {
     const table = hostedEvents({ ...hostedState(), paused: true, canAct: false, freeFlow: false },
       { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
-    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    const bar = renderToStaticMarkup(createElement(HostedStrip, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain("Mesa en pausa");
     expect(bar).not.toContain("Recibiendo acciones");
   });
@@ -428,13 +427,13 @@ describe("Hosted Mesa", () => {
           seat: { id: playerId, name: seat.name, job: "mago" }, source, recorded: false,
           onLeave: vi.fn(), onRestart: vi.fn(), draftScope: scope,
         };
-        return renderToStaticMarkup(createElement(Table, props)).match(/<textarea[^>]*>[^<]*<\/textarea>/)?.[0];
+        return renderToStaticMarkup(createElement(Table, props));
       };
-      expect(render(true)).toMatch(new RegExp(`disabled[^>]*>${draft}`));
-      expect(render(false)).toContain(draft);
-      expect(render(false)).not.toContain("disabled");
-      expect(render(false, "hero_2")).not.toContain(draft);
-      expect(render(false, seat.playerId, "hosted:another-game")).not.toContain(draft);
+      const saved = 'aria-label="Escribir · tenés un borrador"';
+      expect(render(true)).toContain(saved);
+      expect(render(false)).toContain(saved);
+      expect(render(false, "hero_2")).not.toContain(saved);
+      expect(render(false, seat.playerId, "hosted:another-game")).not.toContain(saved);
     } finally {
       table.mockRestore();
       vi.unstubAllGlobals();
@@ -455,10 +454,10 @@ describe("Hosted Mesa", () => {
         }));
       };
       const enabled = render(true);
-      expect(enabled).toMatch(/<textarea[^>]+aria-label="Tu acción"[^>]*>/);
-      expect(enabled).not.toMatch(/<textarea[^>]*disabled/);
+      expect(enabled).toMatch(/<button[^>]*class="a-talk a-talk--aside"[^>]*aria-label="Escribí un aviso"/);
+      expect(enabled).not.toMatch(/<button[^>]*class="a-talk[^"]*"[^>]*disabled/);
       expect(enabled).toMatch(/<button[^>]*disabled[^>]*>Pasar turno<\/button>/);
-      expect(render()).toMatch(/<textarea[^>]*disabled/);
+      expect(render()).toMatch(/<button[^>]*class="a-talk a-talk--blocked"[^>]*disabled[^>]*aria-label="Esperá tu turno"/);
     } finally {
       table.mockRestore();
       vi.unstubAllGlobals();
@@ -482,10 +481,10 @@ describe("Hosted Mesa", () => {
       const html = renderToStaticMarkup(createElement(Feed, {
         feed: state.feed, seats: state.seats, isMine: () => false, onOpen: () => {}, empty: null,
       }));
-      expect(html).toContain(`<div class="turn-divider"><span>Turno 5</span></div><p class="table-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
+      expect(html).toContain(`<p class="reader-divider">Turno 5</p><p class="a-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
       expect(html.match(/>Turno 5</g)).toHaveLength(1);
-      expect(html).toContain('<div class="turn-divider"><span>Turno 6</span></div><p class="table-note" data-entry="true">El jugador pasó su turno.</p>');
-      expect(html).toContain('<p>Una figura llega.</p>');
+      expect(html).toContain('<p class="reader-divider">Turno 6</p><p class="a-note" data-entry="true">El jugador pasó su turno.</p>');
+      expect(html).toContain('<p class="a-narration">Una figura llega.</p>');
       expect(html).not.toContain("/tirar");
       expect(state.hosted?.roll).toEqual(pendingRolls[0] ?? null);
     }
@@ -523,7 +522,7 @@ describe("Hosted Mesa", () => {
       expect(html).toContain("Terminó en el turno 4.");
       for (const line of recap) expect(html).toContain(line);
       expect(html).toContain("Salir de la mesa");
-      expect(html).toContain("placeholder=\"La partida terminó\"");
+      expect(html).toContain('aria-label="La partida terminó"');
       expect(html).not.toMatch(/Te desconectaste|Saliste de la sala|Ya no estás en la sala|Volver a entrar/);
     });
 
@@ -550,7 +549,7 @@ describe("Hosted Mesa", () => {
       expect(html).toContain("Saliste de la sala");
       expect(html).toContain("Se cortó la conexión con la sala.");
       expect(html).toContain("Volver a entrar");
-      expect(html).toContain("placeholder=\"Ya no estás en la sala\"");
+      expect(html).toContain('aria-label="Ya no estás en la sala"');
       expect(html).not.toContain("Fin de la partida");
     });
   });
@@ -614,7 +613,7 @@ describe("Hosted Mesa", () => {
     try {
       await source.connect({ event, status: () => {} });
       expect(state).toMatchObject({ turn: 4, deadline, hosted: { canAct: false, combat: { actorName: "Luz" } } });
-      expect(renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
+      expect(renderToStaticMarkup(createElement(HostedStrip, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
         .toContain("Combate · Luz · Acción bloqueada");
       expect(state.sheets[seat.playerId]).toMatchObject({ name: "Ana", inspiration: 1 });
       expect(state.scene?.name).toBe("Puerta");
@@ -624,7 +623,7 @@ describe("Hosted Mesa", () => {
         path + "?after=0&afterRoll=0&afterAction=0", path + "?after=1&afterRoll=10&afterAction=1",
       ]);
       expect(state).toMatchObject({ turn: 5, deadline: null, hosted: { canAct: true, roll: { rollId: "pending" } } });
-      const unlocked = renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
+      const unlocked = renderToStaticMarkup(createElement(HostedStrip, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
       expect(unlocked).toContain("Combate · Tu turno");
       expect(unlocked).not.toContain("Acción bloqueada");
       expect(state.scene?.name).toBe("Puerta");

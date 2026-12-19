@@ -3,7 +3,9 @@ import type { FormEvent } from "react";
 import { HostedApi, HostedError, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
 import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
+import { Wordmark } from "../design/Wordmark";
 import { Table } from "./Table";
+import { jobBlurb } from "./seats";
 
 type Job = Parameters<HostedApi["join"]>[1];
 const JOBS: { id: Job; label: string }[] = [
@@ -148,29 +150,53 @@ export function HostedTable({ gameId }: { gameId: string }) {
     );
   }
 
+  const heading = restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa";
   return (
-    <div className="gate">
-      <div className="gate-art" aria-hidden />
-      <header className="gate-title">
-        <p className="eyebrow">Mesa en vivo</p>
-        <h1>Astarion</h1>
-        <p className="gate-sub">{restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa"}</p>
-      </header>
-      {!restoring && <form className="gate-fields" onSubmit={submit}>
-        {api ? (
-          <>
-            <label>Nombre del personaje<input required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <label>Clase<select value={job} onChange={(event) => setJob(event.target.value as Job)}>
-              {JOBS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select></label>
-          </>
-        ) : (
-          <label>Contraseña de la mesa<input required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+    <main className="a-root entrada hosted-entrada">
+      <form className="entrada-form" onSubmit={submit} aria-busy={restoring || busy}>
+        <div className="entrada-body">
+          <Wordmark height={48} />
+          <p className="a-label entrada-chapter">Mesa en vivo</p>
+          <h1 className="a-display">{heading}</h1>
+          {!restoring && (api ? (
+            <>
+              <div className="a-field-group">
+                <label className="a-label" htmlFor="hero-name">Nombre del personaje</label>
+                <input id="hero-name" className="a-field" required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} />
+              </div>
+              <fieldset className="seat-picker">
+                <legend className="a-section">Elegí tu clase</legend>
+                {JOBS.map(({ id, label }) => (
+                  <label key={id} className="a-row seat-row">
+                    <input type="radio" name="job" value={id} checked={job === id} onChange={() => setJob(id)} />
+                    <span className="a-row__text">
+                      <span className="a-row__title">{label}</span>
+                      <span className="a-row__note">{jobBlurb(label)}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            </>
+          ) : (
+            <div className="a-field-group">
+              <label className="a-label" htmlFor="table-password">Contraseña de la mesa</label>
+              <input id="table-password" className="a-field" required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
+              <p className="a-caption">{recovery ? "Con la contraseña recuperás tu personaje donde lo dejaste." : "Te la pasa quien abrió la mesa."}</p>
+            </div>
+          ))}
+          {error && <p className="a-note" role="alert">{error}</p>}
+        </div>
+        {!restoring && (
+          <div className="entrada-foot">
+            <button type="submit" className="a-btn a-btn--primary a-btn--block" disabled={busy}>{api ? "Sentarme a la mesa" : "Entrar"}</button>
+            {!api && recovery && (
+              <button type="button" className="a-btn a-btn--tertiary a-btn--block" disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>
+                Usar la invitación sin recuperar asiento
+              </button>
+            )}
+          </div>
         )}
-        {error && <p className="composer-notice" role="alert">{error}</p>}
-        <button type="submit" className="cta" disabled={busy}>{api ? "Sentarme a la mesa" : "Entrar"}</button>
-        {!api && recovery && <button type="button" className="ghost" disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</button>}
-      </form>}
-    </div>
+      </form>
+    </main>
   );
 }

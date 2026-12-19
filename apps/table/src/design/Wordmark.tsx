@@ -1,5 +1,5 @@
-import appIcon from "../brand/astarion-app-icon.svg?raw";
-import wordmark from "../brand/astarion-wordmark.svg?raw";
+import appIcon from "./brand/astarion-app-icon.svg?raw";
+import wordmark from "./brand/astarion-wordmark.svg?raw";
 
 const dataUri = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 

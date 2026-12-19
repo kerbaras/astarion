@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { actorName } from "../data/party";
 import { useTable } from "../state/context";
 import { isMyTurn } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 
 export function Escribir() {
   const { state, dispatch, back } = useTable();

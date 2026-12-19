@@ -5,9 +5,9 @@ import type { Entry } from "../data/types";
 import { readingTime } from "../hooks/useSimulation";
 import { useTable } from "../state/context";
 import { rollOutcome, visibleParagraphs } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 import { Plate } from "../ui/Plate";
-import { Ribbon } from "../ui/Ribbon";
+import { Ribbon } from "../../design/Ribbon";
 
 /** A modifier as the table says it: «+ 2», «− 1». */
 export const spaced = (value: number) => `${value < 0 ? "−" : "+"} ${Math.abs(value)}`;

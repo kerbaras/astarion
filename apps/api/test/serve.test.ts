@@ -736,7 +736,7 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   throw new Error("Game state did not advance");
 }
 
-test("hosted feed stays plain while a cue selects Spanish v3 for the whole narration", async (t) => {
+test("hosted feed stays plain while cued clips are synthesized with their delivery tag", async (t) => {
   const text = "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda.";
   const followup = "El viento se lleva el eco de sus pasos.";
   const invitation = "¿Qué hacen ahora?";
@@ -792,6 +792,103 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     assert.equal(opening.length, listening ? 1 : 0);
     assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v4_turbo", language_code: "es" }]);
   }
+});
+
+test("a listening table synthesizes only the narration the prose gate accepted", async (t) => {
+  const rejected = "Ana y Bea encuentran un cofre dorado bajo la fuente.";
+  const accepted = "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda.";
+  const scores = { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 };
+  let drafts = 0;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+        { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+      ] } }] };
+    },
+    narrator: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { beats } = JSON.parse(message.text) as { beats: unknown[] };
+      const lead = drafts++ === 0 ? rejected : accepted;
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
+        segments: beats.map((_, index) => ({ kind: "narration", text: index === 0 ? lead : "El viento se lleva el eco." })),
+      }) };
+    } },
+    proseGate: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      return { text: JSON.stringify(message.text.includes("cofre")
+        ? { scores: { ...scores, grounding: 0 }, reasons: { grounding: "Inventa un cofre." } } : { scores }) };
+    } },
+  };
+  const bodies: { text: string; model_id: string }[] = [];
+  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    return new Response("audio");
+  });
+  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+    { defaultRuntime: 2, narrationAudio, strictNarration: true });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+  const opening = await fetch(base + game + "/narration-audio?cursor=1&segment=0", { headers: { authorization: `Bearer ${ana.token}` } });
+  assert.equal(opening.status, 200);
+  bodies.splice(0);
+  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  assert.equal(drafts, 2);
+  assert.ok(state.narration.at(-1).text.startsWith(accepted));
+  assert.deepEqual(bodies, [{ text: `${accepted} ¿Qué hacen ahora?`, model_id: "eleven_v4_turbo", language_code: "es" }]);
+});
+
+test("a listening table synthesizes the faithful draft published after stubs-only prose rejections, once", async (t) => {
+  const leads = ["Ana se asoma a la plaza: va una prueba de Percepción.", "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda."];
+  const scores = { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 };
+  let drafts = 0;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+        { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+      ] } }] };
+    },
+    narrator: { async generate(_system, [message]) {
+      const { beats } = JSON.parse((message as { text: string }).text) as { beats: unknown[] };
+      const lead = leads[Math.min(drafts++, leads.length - 1)];
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
+        segments: beats.map((_, index) => ({ kind: "narration", text: index === 0 ? lead : "El viento se lleva el eco." })),
+      }) };
+    } },
+    proseGate: { async generate() {
+      return { text: JSON.stringify({ scores, reasons: { stubs: "Anuncia una prueba." } }) };
+    } },
+  };
+  const bodies: { text: string; model_id: string }[] = [];
+  const narrationAudio = createNarrationAudio("test-key", async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    return new Response("audio");
+  });
+  const { request, base } = await setup(t, model, 3_000, undefined, false, undefined, 7, undefined, undefined,
+    { defaultRuntime: 2, narrationAudio, strictNarration: true });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ana = await request(game + "/join", 201, { name: "Ana", job: "guerrero" });
+  const bea = await request(game + "/join", 201, { name: "Bea", job: "sanador" });
+  const opening = await fetch(base + game + "/narration-audio?cursor=1&segment=0", { headers: { authorization: `Bearer ${ana.token}` } });
+  assert.equal(opening.status, 200);
+  bodies.splice(0);
+  await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
+  await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
+  const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
+  assert.equal(drafts, 3);
+  const published = state.narration.at(-1);
+  assert.ok(published.text.startsWith(leads[1]));
+  assert.deepEqual(bodies, [{ text: `${leads[1]} ¿Qué hacen ahora?`, model_id: "eleven_v4_turbo", language_code: "es" }]);
+  const clip = await fetch(base + game + `/narration-audio?cursor=${published.cursor}&segment=0`, { headers: { authorization: `Bearer ${ana.token}` } });
+  assert.equal(clip.status, 200);
+  assert.equal(await clip.text(), "audio");
+  assert.equal(bodies.length, 1);
 });
 
 test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {
@@ -4053,7 +4150,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });
 
-test("narrator-failure pause distinguishes itself from disconnect and host retry never reruns mechanics or skips hard failures", async (t) => {
+test("narrator-failure pause distinguishes itself from disconnect and host retry never reruns mechanics", async (t) => {
   const password = "pause-test-password-1";
   let planCalls = 0;
   let narratorCalls = 0;
@@ -4143,7 +4240,6 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
     seatSafe: true,
     actionsSaved: true,
   });
-  const canonSeqAtPause = pausedHost.rollCursor;
 
   // Both seats stay connected (HTTP 200) and receive the reassuring narrator-pause metadata.
   for (const seat of [ana, bea]) {
@@ -4201,37 +4297,23 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
   // Wrong turn is rejected.
   assert.equal((await authed2("/retry", { turn: 2 }, hostToken, false)).status, 409);
 
-  // Host retry when narrator still hits a hard validation failure does NOT bypass it or rerun mechanics.
+  // Host retry when the narrator's drafts keep failing validation narrates the recap of saved canon without rerunning mechanics.
   narratorMode = "invalid";
-  const failedRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
-  assert.equal(failedRetry.status, 202);
-  assert.deepEqual(await failedRetry.json(), { accepted: true, turn: 1, narrationOnly: true, retryFromCanon: true });
-  const stillPaused = await poll(
-    async () => (await authed2("", undefined, hostToken)).json(),
-    ({ paused, phase }) => paused === true && phase === "retryable",
-  );
-  assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
-  assert.equal(stillPaused.rollCursor, canonSeqAtPause, "canon mechanics never rerun on host retry");
-  assert.equal(stillPaused.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 1, "hard failure never publishes fallback narration");
-  assert.deepEqual(stillPaused.pause, {
-    cause: "narration",
-    retryable: true,
-    narrationOnly: true,
-    seatSafe: true,
-    actionsSaved: true,
-  });
-
-  // Once the narrator delivers valid prose, host retry finishes the turn from saved canon without rerunning mechanics.
-  narratorMode = "ok";
-  const okRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
-  assert.equal(okRetry.status, 202);
+  const callsBeforeRetry = narratorCalls;
+  const retry = await authed2("/retry", { turn: 1 }, hostToken, false);
+  assert.equal(retry.status, 202);
+  assert.deepEqual(await retry.json(), { accepted: true, turn: 1, narrationOnly: true, retryFromCanon: true });
   const recovered = await poll(
     async () => (await authed2("", undefined, hostToken)).json(),
     ({ turn, phase, paused }) => turn === 2 && phase === "waiting" && paused === false,
   );
-  assert.equal(planCalls, 1, "planner still never reran");
+  assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
+  assert.equal(narratorCalls - callsBeforeRetry, 6, "Terra gets a second round before the recap");
+  assert.ok(second.audit.some(({ event, turn }) => event === "narration_recap_published" && turn === 1));
   assert.equal(recovered.pause, undefined);
-  assert.equal(recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 2);
+  const turnOne = recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm");
+  assert.equal(turnOne.length, 2);
+  assert.doesNotMatch(turnOne[1].text, /rompe la validación/u, "a rejected draft never reaches the table");
   assert.ok(second.audit.some(({ event, narrationOnly }) => event === "host_retry" && narrationOnly === true));
   assert.equal((await authed2("/retry", { turn: 1 }, hostToken, false)).status, 409);
 });

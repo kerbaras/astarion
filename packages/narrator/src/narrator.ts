@@ -8,7 +8,7 @@ import type { NarrationContext, NarratorContextResult } from "./narration-contex
 import { proseJson, reviewProse } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import {
-  assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome,
+  assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome, GroupSpeechRejectedError,
   maxDialogueLead, narrationSchema, proseGateEvidence, renderedOutcomeKeys, renderSceneOutcome, renderSceneOutcomeSpeech,
 } from "./scene-outcome.js";
 import type { Narration, SceneOutcome } from "./scene-outcome.js";
@@ -81,7 +81,8 @@ export async function narrateSceneOutcome(
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
-  onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
+  /** Receives the speech of the draft that passed every check, before it is returned for publication. */
+  onAcceptedSpeech?: (speech: readonly SpokenSegment[]) => void,
   /** Why each earlier draft of this same outcome was rejected, so a host retry never resends a request that failed. */
   priorRejections: readonly string[] = [],
 ): Promise<Narration> {
@@ -89,6 +90,7 @@ export async function narrateSceneOutcome(
   const messageHistory: Message[] = [];
   const fallbackReasons: NonNullable<Narration["fallbackReasons"]> = [];
   const proseReviews: ProseReview[] = [];
+  let styleRejected: Narration | undefined;
   const forbidden = [...withheld, ...hidden, ...privateNpcTerms];
   const publicText = (text: string) => (publicFactText?.(text) ?? true) && !forbidden.some((term) => mentionsTableTerm(text, term));
   const sanitizedBundle = contextBundle ? sanitizeNarratorBundle(contextBundle, publicText, publicFactText ?? publicText) : undefined;
@@ -114,7 +116,11 @@ export async function narrateSceneOutcome(
       if (model.proseGate) {
         try {
           current = await composeNarrationOutcome(model, current, publicText, repair);
-        } catch {
+        } catch (error) {
+          if (!(error instanceof GroupSpeechRejectedError)) {
+            fallbackReasons.push({ stage: "provider" });
+            return undefined;
+          }
           repair = "Entregá el JSON de la intervención con todas las preguntas cubiertas, sin repetir muletillas ni sumar hechos.";
           fallbackReasons.push({ stage: "validator", reasons: [repair] });
           return undefined;
@@ -162,12 +168,12 @@ export async function narrateSceneOutcome(
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
           .filter((id) => id !== undefined);
         const { text, speech } = assembleNarration(draft, current);
-        onDraftSpeech?.(speech);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt, publicText);
           proseReviews.push(review);
           if (!review.accepted) {
             model.captureRejectedDraft?.({ ...draftContext, attempt, stage: "prose_gate", draft: text });
+            if (review.styleOnly) styleRejected = { text, speech, motifIds, fallback: false };
             const failed = Object.entries(review.hard ?? {}).map(([key, reason]) => `${key}: ${reason}`);
             repair = failed.length ? `La revisión detectó estos defectos: ${failed.join("; ")}`
               : "La revisión de prosa no completó. Entregá otro borrador fiel y fluido.";
@@ -175,6 +181,7 @@ export async function narrateSceneOutcome(
             return undefined;
           }
         }
+        onAcceptedSpeech?.(speech);
         return { text, speech, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
       }
       const draftText = [reply.text, ...problems].join(" ");
@@ -209,6 +216,11 @@ export async function narrateSceneOutcome(
       return narration ? { ok: true as const, narration } : { ok: false as const };
     }));
     if (result.ok) return result.narration;
+  }
+  // A style-only finding never costs the table its narration: the faithful draft beats the engine recap.
+  if (styleRejected) {
+    if (styleRejected.speech) onAcceptedSpeech?.(styleRejected.speech);
+    return { ...styleRejected, proseGateOverride: true, proseReviews };
   }
   return { text: renderSceneOutcome(outcome), speech: renderSceneOutcomeSpeech(outcome), motifIds: renderedOutcomeKeys(outcome),
     fallback: true, fallbackReasons, ...(proseReviews.length && { proseReviews }) };

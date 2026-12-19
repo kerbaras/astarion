@@ -224,6 +224,28 @@ test("only after exhausting planner repair does an uncovered clause get held", a
   assert.ok(!narration.includes(inputs[0].text));
 });
 
+test("a prose reply without a plan leaves every correction round to the drafts", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ seat: "ana", text: "¿Por qué vino Bea?" }, { seat: "bea", text: "Examino la puerta trabada." }];
+  const look = { id: "look", kind: "observe", actor: "bea", span: inputs[1].text, featureId: "door" };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      if (++attempts === 1) return { text: "Primero miro la escena y después armo el plan." };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [look],
+        declarations: [{ kind: "observe", actor: "bea", span: inputs[1].text }],
+        ...(attempts === 4 && { dispositions: [
+          { input: 0, span: inputs[0].text, status: "table_talk", reason: "Bea puede contarte por qué vino cuando quiera." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 4);
+  assert.deepEqual(plan.dispositions?.map(({ status }) => status), ["table_talk"]);
+});
+
 test("exhausted repairs keep the partial draft with the most covered input", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

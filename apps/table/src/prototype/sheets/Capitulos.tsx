@@ -3,8 +3,8 @@ import { CAMPAIGN, HANDOUTS, OBJECTIVES, SCENES } from "../data/story";
 import { useTable } from "../state/context";
 import { Disc } from "../ui/Disc";
 import { Engraving } from "../ui/Engraving";
-import { Icon } from "../ui/Icon";
-import { Ribbon } from "../ui/Ribbon";
+import { Icon } from "../../design/Icon";
+import { Ribbon } from "../../design/Ribbon";
 
 export function Capitulos({ currentScene, onJump }: { currentScene: number; onJump: (entryId: string) => void }) {
   const { open } = useTable();

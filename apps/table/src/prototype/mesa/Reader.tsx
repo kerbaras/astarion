@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { Entry } from "../data/types";
 import { useTable } from "../state/context";
 import { type TableState, visibleParagraphs } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 import { LiveLine, Narration, PlayerLine, Recap, RollLedger, RollRequest, SceneBreak, TableNote } from "./Entries";
 
 const NEAR_BOTTOM = 48;

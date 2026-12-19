@@ -259,6 +259,7 @@ message ReplyAnswer {
   string span = 5;
   repeated string heard = 6;
   string answer = 7;
+  optional string npc_id = 8;
 }
 
 message MessageReply {

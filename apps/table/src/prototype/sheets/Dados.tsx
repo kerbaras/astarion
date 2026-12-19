@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { spaced } from "../mesa/Entries";
 import { useTable } from "../state/context";
 import { type Request, rollOutcome, rollSucceeds } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 
 type Result = { request: Request; die: number; physical: boolean; earnsInspiration: boolean };
 

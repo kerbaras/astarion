@@ -12,7 +12,7 @@ import { VoiceDock } from "../mesa/VoiceDock";
 import { SheetHost } from "../sheets/SheetHost";
 import { type Table, TableContext } from "../state/context";
 import { initialState, isMyTurn, reducer } from "../state/table";
-import { Ribbon } from "../ui/Ribbon";
+import { Ribbon } from "../../design/Ribbon";
 
 /** Historia: TopBar, NarratorStrip, feed, VoiceDock. Combate swaps the strip for initiative. */
 export function Mesa({ seatId }: { seatId: string }) {

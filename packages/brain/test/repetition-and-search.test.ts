@@ -11,6 +11,7 @@ import type { RepetitionAudit } from "../src/scene-outcome.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { PlanCritique, TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
 import { templeKit, goodDraft } from "./repetition-and-search-fixtures.js";
 
 function makeSheet(id: string, name: string): CharacterSheet {
@@ -524,7 +525,7 @@ test("planTurn falls back to the valid pre-critique plan when retry drafts fail 
     events: store.read(),
     inputs: [{ seat: "ana", text: span }],
   });
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 4);
   assert.equal(plan.intents.length, 1);
   assert.equal(plan.intents[0].id, "search_door");
 });
@@ -1221,4 +1222,114 @@ test("critiqueTurnPlan still flags a repeat when an earlier interact is out of r
   });
   assert.equal(inRangeAttempts, 1, "move_local into reach followed by interact must allow the fresh afterFeature reply");
   assert.deepEqual(inRangeCritiques, []);
+});
+
+function setupFloodedGate(t: TestContext) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(loadDemoKitCampaign(), 7, ctx, { topologyId: "compuerta_inundada" });
+  store.record({ type: "enter_scene", sceneId: "crossroads", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "hero_1", sheet: makeSheet("hero_1", "Vespera") }, ctx);
+  store.record({ type: "set_sheet", playerId: "hero_2", sheet: makeSheet("hero_2", "Bruno") }, ctx);
+  return { store, ctx };
+}
+
+const brunoAsks = "¿Qué llevás en ese tubo?";
+const vesperaAsks = "Y ese tubo que apretás como si fuera tu vida... ¿para quién es?";
+const tellsBruno: TurnPlanIntent = { id: "bruno_tubo", kind: "talk", actor: "hero_2", span: brunoAsks,
+  npcId: "mensajero", dialogueKind: "answer", clueId: "carta_de_contencion", questionOutcome: { status: "answered" } };
+const deniesVespera: TurnPlanIntent = { id: "vespera_destinatario", kind: "talk", actor: "hero_1", span: vesperaAsks,
+  npcId: "mensajero", dialogueKind: "refusal_unknown",
+  questionOutcome: { status: "unknown", reason: "La carta va sellada. No te sé decir quién tiene que recibirla." } };
+const holdsForVespera: TurnPlanIntent = { id: "vespera_destinatario", kind: "talk", actor: "hero_1", span: vesperaAsks,
+  npcId: "mensajero", dialogueKind: "banter",
+  questionOutcome: { status: "social", reply: "Para Mireya, ya se lo dije a Bruno. Cúbranme hasta la Bóveda y se la entrego." } };
+const mireyaLine = /se lo entrego a Mireya/u;
+
+function lucholines(store: SqliteCanonLog, sessionId: string) {
+  return store.project().sceneWorld!.npcs.get("mensajero")!.utterances
+    .filter((entry) => entry.sessionId === sessionId).map(({ gist, response }) => ({ gist, kind: response?.kind }));
+}
+
+test("an NPC who tells one hero the letter is for Mireya does not tell the other hero in the same turn he does not know", async (t) => {
+  const { store, ctx } = setupFloodedGate(t);
+  const critiques: PlanCritique[] = [];
+  const prompts: string[] = [];
+  const drafts = [[tellsBruno, deniesVespera], [tellsBruno, holdsForVespera]];
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      prompts.push(messages.map((message) => "text" in message ? message.text : "").join("\n"));
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: drafts.shift() } }] };
+    },
+  }, {
+    runId: "run_1", turn: 1, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "hero_2", text: brunoAsks }, { seat: "hero_1", text: vesperaAsks }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  const lucho = JSON.parse(prompts[0].split("\n")[0]).scene.npcs.find(({ id }: { id: string }) => id === "mensajero");
+  assert.match(lucho.askClues.find(({ clueId }: { clueId: string }) => clueId === "carta_de_contencion").line, mireyaLine,
+    "the Brain sees what Lucho actually says when he answers about the letter");
+  assert.deepEqual(critiques.map(({ kind, intentId, nudged }) => [kind, intentId, nudged]),
+    [["contradicted_npc_reply", "vespera_destinatario", true]]);
+  assert.match(prompts[1], mireyaLine);
+  executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(lucholines(store, ctx.sessionId).map(({ kind, gist }) => kind ?? gist),
+    ["answer", holdsForVespera.questionOutcome?.status === "social" ? holdsForVespera.questionOutcome.reply : ""]);
+});
+
+test("an NPC who already told the table the letter is for Mireya does not tell the other hero next turn he does not know", async (t) => {
+  const { store, ctx } = setupFloodedGate(t);
+  executeTurnPlan({ runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "hero_2", text: brunoAsks }], intents: [tellsBruno] }, store, ctx, { manualRolls: false });
+
+  const critiques: PlanCritique[] = [];
+  const prompts: string[] = [];
+  const drafts = [[deniesVespera], [holdsForVespera]];
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      prompts.push(messages.map((message) => "text" in message ? message.text : "").join("\n"));
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: drafts.shift() } }] };
+    },
+  }, {
+    runId: "run_1", turn: 2, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "hero_1", text: vesperaAsks }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["contradicted_npc_reply", true]]);
+  assert.match(prompts[1], mireyaLine);
+  executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(lucholines(store, ctx.sessionId).map(({ kind, gist }) => kind ?? gist),
+    ["answer", holdsForVespera.questionOutcome?.status === "social" ? holdsForVespera.questionOutcome.reply : ""]);
+});
+
+test("an NPC about to tell two heroes he does not know what he already told the table is reviewed on both", async (t) => {
+  const { store, ctx } = setupFloodedGate(t);
+  executeTurnPlan({ runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "hero_2", text: brunoAsks }], intents: [tellsBruno] }, store, ctx, { manualRolls: false });
+  const brunoAsksAgain = "¿Y a quién se la tenés que dar?";
+  const deniesBruno: TurnPlanIntent = { ...deniesVespera, id: "bruno_destinatario", actor: "hero_2", span: brunoAsksAgain,
+    questionOutcome: { status: "unknown", reason: "Ni idea a quién se la tengo que dar, Bruno." } };
+  const holdsForBruno: TurnPlanIntent = { ...holdsForVespera, id: "bruno_destinatario", actor: "hero_2", span: brunoAsksAgain,
+    questionOutcome: { status: "social", reply: "A Mireya, Bruno, como te dije." } };
+
+  const critiques: PlanCritique[] = [];
+  const prompts: string[] = [];
+  const drafts = [[deniesVespera, deniesBruno], [holdsForVespera, holdsForBruno]];
+  await planTurn({
+    async generate(_system, messages) {
+      prompts.push(messages.map((message) => "text" in message ? message.text : "").join("\n"));
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: drafts.shift() } }] };
+    },
+  }, {
+    runId: "run_1", turn: 2, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "hero_1", text: vesperaAsks }, { seat: "hero_2", text: brunoAsksAgain }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["contradicted_npc_reply", true]]);
+  assert.match(prompts[1], /, vespera_destinatario\)/u);
+  assert.match(prompts[1], /, bruno_destinatario\)/u);
 });

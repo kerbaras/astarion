@@ -1,10 +1,11 @@
-import { ChevronRight, Radio, ScrollText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Seat, Sheet } from "../protocol/table";
 import type { SavedSeat } from "../App";
 import type { Recording } from "../sources/recording";
 import type { LiveKitGrant } from "../sources/livekit";
-import { jobBlurb, jobIcon, jobLabel } from "./seats";
+import { Wordmark } from "../design/Wordmark";
+import { Disc } from "./Vitals";
+import { jobBlurb, jobLabel, seatClass } from "./seats";
 
 export type SourceKind = "replay" | "livekit";
 
@@ -58,75 +59,64 @@ export function Gate({ saved, onSit }: Props) {
   };
 
   return (
-    <div className="gate">
-      <div className="gate-art" aria-hidden />
-      <header className="gate-title">
-        <p className="eyebrow">Mesa de juego</p>
-        <h1>Astarion</h1>
-        <p className="gate-sub">{recording?.title ?? "La Puerta del Musgo"}</p>
-        <p className="gate-meta">{turns > 0 ? `Partida real · ${seats.length} jugadores · ${turns} turnos` : " "}</p>
-      </header>
+    <main className="a-root entrada">
+      <div className="entrada-body">
+        <Wordmark height={48} />
+        <p className="a-label entrada-chapter">{turns > 0 ? `Partida real · ${seats.length} jugadores · ${turns} turnos` : "Mesa de práctica"}</p>
+        <h1 className="a-display">{recording?.title ?? "La Puerta del Musgo"}</h1>
 
-      <section className="gate-seats" aria-label="Elegí tu personaje" aria-busy={!recording && !failed}>
-        <h2 className="section-label">Elegí tu personaje</h2>
-        {failed && (
-          <p className="empty">
-            No pudimos cargar la partida. <button type="button" className="link" onClick={() => location.reload()}>Reintentar</button>
-          </p>
-        )}
-        {!recording && !failed && [0, 1, 2].map((slot) => <span key={slot} className="seat-card skeleton" aria-hidden />)}
-        {seats.map((option) => {
-          const sheet = sheets.get(option.id);
-          const Icon = jobIcon(option.job);
-          return (
-            <button
-              key={option.id}
-              type="button"
-              className="seat-card"
-              aria-pressed={option.id === seatId}
-              onClick={() => setSeatId(option.id)}
-            >
-              <span className="seat-sigil"><Icon size={22} strokeWidth={1.6} /></span>
-              <span className="seat-text">
-                <strong>{option.name}</strong>
-                <span>{jobLabel(option.job, sheet?.gender)}{sheet && ` · Nivel ${sheet.level}`}</span>
-                <span className="seat-blurb">{jobBlurb(option.job)}</span>
-              </span>
-              {sheet && (
-                <span className="seat-vitals">
-                  <span className="hp">{sheet.maxHp} PV</span>
-                  <span className="mp">{sheet.maxMp} PM</span>
+        <fieldset className="seat-picker" aria-busy={!recording && !failed}>
+          <legend className="a-section">Elegí tu personaje</legend>
+          {failed && (
+            <p className="a-note">
+              No pudimos cargar la partida. <button type="button" className="a-btn a-btn--tertiary a-btn--sm" onClick={() => location.reload()}>Reintentar</button>
+            </p>
+          )}
+          {!recording && !failed && [0, 1, 2].map((slot) => <span key={slot} className="a-row seat-row skeleton" aria-hidden />)}
+          {seats.map((option) => {
+            const sheet = sheets.get(option.id);
+            return (
+              <label key={option.id} className="a-row seat-row">
+                <input type="radio" name="seat" value={option.id} checked={option.id === seatId} onChange={() => setSeatId(option.id)} />
+                <Disc name={option.name} seat={seatClass(seats, option.id)} />
+                <span className="a-row__text">
+                  <span className="a-row__title">{option.name}</span>
+                  <span className="a-row__note">
+                    {jobLabel(option.job, sheet?.gender)}{sheet && ` · nivel ${sheet.level}`} · {jobBlurb(option.job)}
+                  </span>
                 </span>
-              )}
-            </button>
-          );
-        })}
-      </section>
+              </label>
+            );
+          })}
+        </fieldset>
 
-      <section className="gate-source" aria-label="Cómo jugar">
-        <h2 className="section-label">Cómo jugar</h2>
-        <div className="segmented" role="radiogroup">
-          <button type="button" role="radio" aria-checked={kind === "replay"} onClick={() => setKind("replay")}>
-            <ScrollText size={16} /> Partida grabada
-          </button>
-          <button type="button" role="radio" aria-checked={kind === "livekit"} onClick={() => setKind("livekit")}>
-            <Radio size={16} /> Sala en vivo
-          </button>
-        </div>
-        <p className="hint">{SOURCE_HINT[kind]}</p>
-        {kind === "livekit" && (
-          <div className="gate-fields">
-            <label>Servidor LiveKit<input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="wss://…" /></label>
-            <label>Token de personaje<input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} /></label>
+        <section className="gate-source" aria-labelledby="gate-source">
+          <h2 id="gate-source" className="a-section">Cómo jugar</h2>
+          <div className="a-tabs" role="radiogroup" aria-label="Cómo jugar">
+            <button type="button" className="a-tab" role="radio" aria-checked={kind === "replay"} aria-selected={kind === "replay"} onClick={() => setKind("replay")}>Partida grabada</button>
+            <button type="button" className="a-tab" role="radio" aria-checked={kind === "livekit"} aria-selected={kind === "livekit"} onClick={() => setKind("livekit")}>Sala en vivo</button>
           </div>
-        )}
-      </section>
+          <p className="a-caption">{SOURCE_HINT[kind]}</p>
+          {kind === "livekit" && (
+            <>
+              <div className="a-field-group">
+                <label className="a-label" htmlFor="livekit-url">Servidor LiveKit</label>
+                <input id="livekit-url" className="a-field" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="wss://…" />
+              </div>
+              <div className="a-field-group">
+                <label className="a-label" htmlFor="livekit-token">Token de personaje</label>
+                <input id="livekit-token" className="a-field" type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+              </div>
+            </>
+          )}
+        </section>
+      </div>
 
-      <div className="gate-cta">
-        <button type="button" className="cta" disabled={!seat || !recording || joining || (kind === "livekit" && !validGrant)} onClick={() => void sit()}>
-          {seat ? `Sentarte como ${seat.name}` : "Elegí un personaje"} <ChevronRight size={18} />
+      <div className="entrada-foot">
+        <button type="button" className="a-btn a-btn--primary a-btn--block" disabled={!seat || !recording || joining || (kind === "livekit" && !validGrant)} onClick={() => void sit()}>
+          {seat ? `Sentarte como ${seat.name}` : "Elegí un personaje"}
         </button>
       </div>
-    </div>
+    </main>
   );
 }

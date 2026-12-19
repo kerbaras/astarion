@@ -1,73 +1,47 @@
 import { useState } from "react";
-import type { CSSProperties } from "react";
+import { Icon } from "../design/Icon";
 import { keptDie } from "../protocol/table";
-import type { RollDiceGroup, TableEvent } from "../protocol/table";
-import { DieGlyph } from "./Die";
+import type { TableEvent } from "../protocol/table";
 import { modeNote, rollLine } from "./rolls";
 
 type Entry = Extract<TableEvent, { kind: "roll" | "roll_result" }>;
 
-function rollGroups(entry: Entry): RollDiceGroup[] {
-  if (entry.kind === "roll_result") return entry.dice;
-  const { rolls, sides, mode } = entry;
-  const total = keptDie(rolls, mode);
-  const natural = sides === 20 && (rolls.length === 1 || mode && mode !== "normal")
-    && (total === 1 || total === 20) ? total : undefined;
-  return [{ count: rolls.length, sides, faces: rolls, total, mode, natural }];
-}
-
-function DiceFaces({ groups }: { groups: RollDiceGroup[] }) {
-  let slot = 0;
-  return (
-    <div className="roll-dice" aria-hidden>
-      {groups.map(({ count, sides, faces, total, mode, natural }, index) => (
-        <span className="roll-dice-group" key={index}>
-          {(faces ?? [`${count}d${sides}`]).map((value, i) => (
-            <span
-              key={i}
-              className={`roll-die${mode && mode !== "normal" && value !== total ? " dropped" : ""}${value === natural ? ` natural-${natural}` : ""}`}
-              style={{ "--stagger": `${Math.min(slot++, 4) * 55}ms` } as CSSProperties}
-            >
-              <DieGlyph sides={sides} value={value} />
-            </span>
-          ))}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export function RollCard({ entry, fresh, actor, hue }: { entry: Entry; fresh: boolean; actor?: string; hue?: string }) {
-  const [animate] = useState(() => fresh && !entry.snapshot);
-  const rolled = entry.kind === "roll" ? entry : null;
-  const groups = rollGroups(entry);
-  const spotlight = groups.find((group) => group.natural)?.natural;
-  const outcome = rolled?.success === undefined ? "" : rolled.success ? " success" : " fail";
-  const note = rolled && modeNote(rolled);
-  return (
-    <article className={`roll-card${animate ? " live-roll" : ""}${outcome}${spotlight === 20 ? " crit" : spotlight === 1 ? " fumble" : ""}`} data-entry>
-      <DiceFaces groups={groups} />
-      <div className="roll-text">
-        {entry.kind === "roll_result" ? (
-          <>
-            <span className="eyebrow">Tirada de la mesa</span>
-            <span className="roll-math dice-notation">{entry.text}</span>
-          </>
-        ) : (
-          <>
-            <span className="roll-who" style={{ color: hue }}>{actor}</span>
-            <span className="roll-label">{entry.label}</span>
-            <span className="roll-math dice-notation">{rollLine(entry)}{entry.dc !== undefined && ` · CD ${entry.dc}`}</span>
-            {note && <span className="roll-math">{note}</span>}
-          </>
-        )}
-      </div>
-      {(spotlight || rolled?.success !== undefined) && (
-        <div className="roll-badges">
-          {spotlight && <span className="verdict natural">{spotlight} natural</span>}
-          {rolled?.success !== undefined && <span className="verdict">{rolled.success ? "Éxito" : "Falla"}</span>}
+/** A roll in the story: who rolled what, the maths in small type, the total in ochre. */
+export function RollCard({ entry, fresh, actor }: { entry: Entry; fresh: boolean; actor?: string }) {
+  const [reveal] = useState(() => fresh && !entry.snapshot);
+  if (entry.kind === "roll_result") {
+    const natural = entry.dice.find((group) => group.natural)?.natural;
+    return (
+      <div className={`a-roll${natural === 20 ? " a-roll--critical" : ""}${reveal ? " live-roll" : ""}`} role="group" aria-label="Tirada de la mesa" data-entry>
+        <Icon name="d20" size="sm" />
+        <div className="a-roll__what">
+          Tirada de la mesa
+          <span className="a-roll__maths">{entry.text}</span>
         </div>
-      )}
-    </article>
+        {natural && <span className="a-roll__outcome">{natural === 20 ? "Crítico" : "Pifia"}</span>}
+      </div>
+    );
+  }
+  const natural = entry.sides === 20 && (entry.rolls.length === 1 || (entry.mode && entry.mode !== "normal")) ? keptDie(entry.rolls, entry.mode) : null;
+  const crit = natural === 20;
+  const fumble = natural === 1;
+  const outcome = entry.success === undefined
+    ? (crit ? "Crítico" : fumble ? "Pifia" : null)
+    : entry.success ? (crit ? "Crítico" : "Éxito") : (fumble ? "Pifia" : "Falla");
+  const note = modeNote(entry);
+  return (
+    <div className={`a-roll${crit ? " a-roll--critical" : ""}${reveal ? " live-roll" : ""}`} role="group" aria-label={`Tirada de ${actor}`} data-entry>
+      <Icon name="d20" size="sm" />
+      <div className="a-roll__what">
+        {actor} · {entry.label}
+        <span className="a-roll__maths">
+          {rollLine(entry)}
+          {entry.dc !== undefined && ` · necesitás ${entry.dc}`}
+          {note && ` · ${note}`}
+        </span>
+      </div>
+      <span className="a-roll__total">{entry.total}</span>
+      {outcome && <span className="a-roll__outcome">{outcome}</span>}
+    </div>
   );
 }

@@ -818,21 +818,17 @@ export class MultiplayerGame {
     const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
     if (!voice) return;
     this.#narrationHeard = true;
-    return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
+    return { voice, text: part.text, delivery: part.delivery };
   }
 
-  /**
-   * Starts synthesizing a draft's first clip while the prose gate reviews it, once someone at the table listens;
-   * only a published entry's clip is ever served.
-   */
+  /** Starts synthesizing accepted narration's first clip before it is published, once someone at the table listens. */
   #prepareNarrationAudio(speech: readonly SpokenSegment[], state: ReturnType<typeof replay>) {
     const [first] = speech;
     if (!this.host.narrationAudio || !this.#narrationHeard || !first) return;
     const entries = [...this.#entries, ...this.#journal?.entries ?? [], { speech }];
     const voice = castNarration(entries, this.#voiceCasting(state))(first.npcId);
     if (voice) {
-      void this.host.narrationAudio(voice, first.text, {
-        delivery: first.delivery, expressive: speech.some(({ delivery }) => delivery !== undefined) });
+      void this.host.narrationAudio(voice, first.text, { delivery: first.delivery });
     }
   }
 
@@ -1781,20 +1777,28 @@ export class MultiplayerGame {
     const state = replay(events);
     const table = this.#view(events, state);
     const visits = state.sceneWorld?.visits.get(this.id);
-    const narration = await narrateTurnOutcome(this.#model, {
+    const narrate = () => narrateTurnOutcome(this.#model, {
       state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
       onRepetition: (repetition) => this.audit({ event: "repetition_guarded", gameId: this.id, turn: this.#turn, ...repetition }),
       transcript: this.#contextTranscript(events, state, table),
       contextSystem: this.#contextSystem,
       queuedSeats: this.#queuedSeats(journal),
-      onDraftSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
+      onAcceptedSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
       priorRejections: journal.narrationRejections,
     });
-    for (const review of narration.proseReviews ?? []) {
-      this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
-    }
-    if (narration.fallback) {
+    // On a live host, a round whose drafts were all rejected goes back to Terra once with the reasons; a second rejected round narrates the recap.
+    let rejectedRounds = journal.narrationRejections?.length ? 1 : 0;
+    let narration: Awaited<ReturnType<typeof narrateTurnOutcome>>;
+    for (;;) {
+      narration = await narrate();
+      for (const review of narration.proseReviews ?? []) {
+        this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
+      }
+      if (narration.proseGateOverride) {
+        this.audit({ event: "prose_gate_overridden", gameId: this.id, turn: this.#turn, reasons: narration.proseReviews?.at(-1)?.hard });
+      }
+      if (!narration.fallback) break;
       this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
       const rejections = narration.fallbackReasons?.flatMap(({ stage, reasons }) =>
         stage === "validator" && reasons?.length ? [reasons.join("; ")] : []) ?? [];
@@ -1802,7 +1806,13 @@ export class MultiplayerGame {
         journal.narrationRejections = [...journal.narrationRejections ?? [], ...rejections];
         this.#save();
       }
-      if (this.host.strictNarration) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
+      if (!this.host.strictNarration) break;
+      const rejected = Boolean(narration.fallbackReasons?.length) && narration.fallbackReasons!.every(({ stage }) => stage !== "provider");
+      if (!rejected) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
+      if (++rejectedRounds > 1) {
+        this.audit({ event: "narration_recap_published", gameId: this.id, turn: this.#turn });
+        break;
+      }
     }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
