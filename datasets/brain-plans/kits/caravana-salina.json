@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 2,
+  "id": "caravana_salina",
+  "title": "La Caravana de la Sal",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Una caravana de sal cruza un salar rumbo a un oasis: el baqueano desapareció de noche, unos asaltantes de pañuelo blanco quieren la carga, una tormenta de sal se acerca y el maestre todavía les debe la paga; aventura de travesía con intriga de campamento y humor seco.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica."],
+  "kit": {
+    "regions": [{ "id": "salar_ocaso", "name": "Salar del Ocaso" }],
+    "topologies": [{
+      "id": "travesia_salina",
+      "entrySceneId": "campamento_caravana",
+      "scenes": [
+        {
+          "id": "campamento_caravana", "name": "Campamento de la Caravana", "regionId": "salar_ocaso", "x": 0, "y": 0,
+          "question": "¿Adónde fue el baqueano y quién quiere que la caravana se pierda en el salar?",
+          "sensoryFrame": "El campamento amanece al borde del salar: carros cargados de panes de sal, mulas que resoplan y un viento fino que levanta polvo blanco. El maestre de la caravana grita órdenes con un libro de cuentas bajo el brazo; una aguatera de manos agrietadas mira con el ceño fruncido un carro de toneles que gotea, y un arriero joven acomoda las alforjas de las mulas. La carpa del baqueano, al costado, quedó vacía.",
+          "npcIds": ["maestre", "aguatera", "arriero"],
+          "features": [
+            { "id": "carro_toneles", "name": "Carro de los Toneles", "zone": "cerca", "approach": "rodear los carros de sal hasta el carro del agua", "initialState": "goteando", "states": ["goteando", "revisado"],
+              "transitions": [{ "id": "revisar_tapones", "from": "goteando", "to": "revisado", "action": "Revisar los tapones de los toneles que gotean", "observation": true,
+                "finding": "Los tapones de dos toneles están flojos y tienen marcas de guantes de cuero de arriero: alguien los aflojó de noche para que la caravana saliera con poca agua." }] },
+            { "id": "carpa_baqueano", "name": "Carpa del Baqueano", "zone": "cerca", "approach": "cruzar entre las mulas hasta la carpa vacía", "initialState": "cerrada", "states": ["cerrada", "revisada"],
+              "transitions": [{ "id": "registrar_carpa", "from": "cerrada", "to": "revisada", "action": "Abrir la carpa del baqueano y mirar adentro", "observation": true,
+                "finding": "La manta del baqueano sigue tendida y falta su odre: salió de noche a buscar agua y no pensaba tardar." }] },
+            { "id": "alforjas_mulas", "name": "Alforjas de las Mulas", "zone": "cerca", "approach": "acercarse a las mulas atadas a la estaca", "initialState": "cerradas", "states": ["cerradas", "abiertas"],
+              "transitions": [{ "id": "abrir_alforjas", "from": "cerradas", "to": "abiertas", "action": "Desatar y abrir las alforjas de las mulas" }] },
+            { "id": "libro_pagos", "name": "Libro de Pagos", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_pagos", "from": "cerrado", "to": "leido", "action": "Pedirle el libro al maestre y leer la hoja de pagos", "observation": true,
+                "finding": "La hoja de pagos anota treinta monedas por cabeza para la escolta, a cobrar al llegar al oasis; ninguna está tachada todavía." }] }
+          ],
+          "clocks": [{ "id": "viento_salar", "name": "Viento del Salar", "segments": 4, "signal": "El viento cambia de golpe y las lonas de los carros chasquean como látigos.", "onFillComplicationId": "lona_volada" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "grito_maestre", "kind": "cue", "cue": "Don Fermín golpea la rueda de un carro y grita que la caravana sale en una hora, con baqueano o sin él." },
+            { "id": "franja_blanca", "kind": "advance_clock", "clockId": "viento_salar", "cue": "En el horizonte, una franja color leche crece despacio sobre el salar." }
+          ],
+          "checks": [
+            { "id": "apretar_arriero", "target": { "type": "npc", "npcId": "arriero" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Apretar al arriero lejos del maestre para que cuente lo que sabe", "help": "Me paro entre el arriero y el maestre para que nadie los vea",
+              "success": [{ "type": "npc", "npcId": "arriero", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "arriero", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "soplo_del_arriero", "method": "ask", "sourceId": "arriero" }],
+              "natural1": [{ "type": "clock", "clockId": "viento_salar", "amount": 1 }] },
+            { "id": "revisar_alforjas", "observation": true, "target": { "type": "clue", "clueId": "soplo_del_arriero" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revolver las alforjas de las mulas sin que el arriero se dé cuenta", "help": "Le pido al arriero que me muestre una mula renga, lejos de las alforjas",
+              "success": [{ "type": "clue", "clueId": "soplo_del_arriero", "method": "inspect", "sourceId": "alforjas_mulas" }],
+              "failure": [{ "type": "clock", "clockId": "viento_salar", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "viento_salar", "amount": 2 }] },
+            { "id": "ganarse_aguatera", "target": { "type": "npc", "npcId": "aguatera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse a Rosaura para que confíe en el grupo", "help": "Cargo con ella un tonel hasta la sombra",
+              "success": [{ "type": "npc", "npcId": "aguatera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "aguatera", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "viento_salar", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "costumbre_mojones", "subject": "Recordar cómo se marcan las sendas del salar", "stat": "INT", "skill": "supervivencia", "difficulty": "facil",
+            "finding": "Los viejos salineros marcaban las sendas seguras con mojones de sal apilada, uno cada cien pasos; donde no hay mojones, la costra puede estar hueca." }]
+        },
+        {
+          "id": "pozo_seco", "name": "Pozo de las Tres Piedras", "regionId": "salar_ocaso", "x": 1, "y": 0,
+          "question": "¿Qué pasó en el pozo la noche que desapareció el baqueano?",
+          "sensoryFrame": "Tres piedras negras marcan un pozo en medio de la blancura. Una salinera vieja de sombrero de paja corta panes de sal con una pala junto a su choza de adobe. El brocal está tapado con una losa y en la costra de sal se ven huellas de mulas que se alejan hacia unos acantilados blancos.",
+          "npcIds": ["salinera"],
+          "features": [
+            { "id": "brocal_pozo", "name": "Brocal del Pozo", "zone": "cerca", "approach": "caminar hasta las tres piedras del pozo", "initialState": "tapado", "states": ["tapado", "destapado"],
+              "transitions": [{ "id": "destapar_pozo", "from": "tapado", "to": "destapado", "action": "Correr la losa que tapa el brocal del pozo" }] },
+            { "id": "huellas_sal", "name": "Huellas en la Costra", "zone": "cerca", "approach": "agacharse sobre la costra al costado del pozo", "initialState": "frescas", "states": ["frescas", "leidas"],
+              "transitions": [{ "id": "leer_huellas", "from": "frescas", "to": "leidas", "action": "Seguir con la vista las huellas de la costra" }] },
+            { "id": "choza_salinera", "name": "Choza de Adobe", "zone": "lejos", "approach": "rodear las pilas de panes de sal hasta la choza", "initialState": "cerrada", "states": ["cerrada"] }
+          ],
+          "clocks": [{ "id": "remolino", "name": "Remolino de Sal", "segments": 3, "signal": "Un remolino chico de sal baila sobre la costra y borra el borde de las huellas.", "onFillComplicationId": "huellas_borradas" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "pala_salinera", "kind": "cue", "cue": "Doña Clemira clava la pala en la costra y los mira de arriba abajo sin decir nada." },
+            { "id": "rafaga_pozo", "kind": "advance_clock", "clockId": "remolino", "cue": "Una ráfaga levanta polvo blanco y las huellas pierden filo." }
+          ],
+          "checks": [
+            { "id": "rastrear_huellas", "observation": true, "target": { "type": "clue", "clueId": "rastro_baqueano" }, "stat": "INT", "skill": "supervivencia", "dc": 12,
+              "reason": "Leer las huellas de la costra antes de que el viento las borre", "help": "Me pongo de espaldas al viento para cubrir las huellas",
+              "success": [{ "type": "clue", "clueId": "rastro_baqueano", "method": "inspect", "sourceId": "huellas_sal" }],
+              "failure": [{ "type": "clock", "clockId": "remolino", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "remolino", "amount": 2 }] },
+            { "id": "ganarse_salinera", "target": { "type": "npc", "npcId": "salinera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse a Doña Clemira para que cuente lo que vio de noche", "help": "Le ayudo a apilar los panes de sal",
+              "success": [{ "type": "npc", "npcId": "salinera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "salinera", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "rastro_baqueano", "method": "ask", "sourceId": "salinera" }],
+              "natural1": [{ "type": "clock", "clockId": "remolino", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "agua_del_salar", "subject": "Recordar dónde hay agua en un salar", "stat": "INT", "skill": "supervivencia", "difficulty": "media",
+            "finding": "En los salares el agua dulce está honda y solo aparece donde hay piedra oscura; un pozo con dueño se pide, no se toma, o el dueño lo envenena con sal." }]
+        },
+        {
+          "id": "farallon_blanco", "name": "Farallón Blanco", "regionId": "salar_ocaso", "x": 2, "y": 0,
+          "question": "¿Cómo liberan al baqueano y pasan a los asaltantes sin perder la sal?",
+          "sensoryFrame": "Al pie de un acantilado de sal, los asaltantes de pañuelo blanco tienen su campamento: un fogón, mulas robadas y una pila de panes de sal de otras caravanas. Una mujer alta con pañuelo blanco al cuello afila un cuchillo junto al fuego; un grandote con una honda de cuero vigila desde una roca, y atado a una estaca, un hombre flaco y quemado por el sol levanta la cabeza al verlos. Detrás del acantilado se adivina una cornisa que baja.",
+          "npcIds": ["jefa", "hondero", "baqueano"],
+          "features": [
+            { "id": "estaca_cautivo", "name": "Estaca del Cautivo", "zone": "cerca", "approach": "cruzar el campamento hasta la estaca", "initialState": "atado", "states": ["atado", "suelto"],
+              "transitions": [{ "id": "cortar_sogas", "from": "atado", "to": "suelto", "action": "Cortar las sogas que atan al cautivo a la estaca" }] },
+            { "id": "pila_sal", "name": "Pila de Sal Robada", "zone": "cerca", "approach": "acercarse a la pila de panes de sal", "initialState": "apilada", "states": ["apilada", "contada"],
+              "transitions": [{ "id": "contar_panes", "from": "apilada", "to": "contada", "action": "Contar los panes de sal y mirar sus marcas", "observation": true,
+                "finding": "Los panes tienen marcas de tres caravanas distintas; ninguna de esas caravanas llegó al oasis este año." }] },
+            { "id": "fogon", "name": "Fogón de los Asaltantes", "zone": "cerca", "approach": "acercarse al fuego", "initialState": "encendido", "states": ["encendido", "apagado"],
+              "transitions": [{ "id": "apagar_fogon", "from": "encendido", "to": "apagado", "action": "Tirarle arena al fogón hasta apagarlo" }] }
+          ],
+          "clocks": [{ "id": "alerta_asaltantes", "name": "Alerta de los Asaltantes", "segments": 3, "signal": "El grandote de la honda se pone de pie en su roca y carga una piedra.", "onFillComplicationId": "piedras_desde_arriba" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "cuchillo_jefa", "kind": "cue", "cue": "La mujer del pañuelo blanco prueba el filo del cuchillo con el pulgar y sonríe sin mirarlos." },
+            { "id": "silbido", "kind": "advance_clock", "clockId": "alerta_asaltantes", "cue": "Un silbido largo baja del acantilado y dos mulas se inquietan." }
+          ],
+          "checks": [
+            { "id": "regatear_jefa", "target": { "type": "npc", "npcId": "jefa" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer a la jefa de que le conviene negociar antes que pelear", "help": "Le muestro que somos más de los que parecen",
+              "success": [{ "type": "npc", "npcId": "jefa", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "alerta_asaltantes", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "alerta_asaltantes", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "panuelos_blancos", "subject": "Recordar a los asaltantes de pañuelo blanco", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Los asaltantes de pañuelo blanco no matan caravaneros: cobran en sal y dejan seguir, porque una caravana muerta no vuelve a pasar el año siguiente." }]
+        },
+        {
+          "id": "llanura_espejo", "name": "Llanura del Espejo", "regionId": "salar_ocaso", "x": 1, "y": 1,
+          "question": "¿Encuentran la senda segura antes de que la tormenta tape el salar?",
+          "sensoryFrame": "Más allá del pozo, el salar se vuelve un espejo: el cielo se refleja en una costra lisa que cruje bajo las botas. A lo lejos, la tormenta de sal levanta una pared blanca. Cada tanto asoma una pila de sal medio tapada, como un mojón viejo, y más adelante la costra está quebrada en placas.",
+          "npcIds": [],
+          "features": [
+            { "id": "mojones_tapados", "name": "Mojones Tapados", "zone": "cerca", "approach": "caminar hasta la pila de sal más cercana", "initialState": "tapados", "states": ["tapados", "despejados"],
+              "transitions": [{ "id": "despejar_mojones", "from": "tapados", "to": "despejados", "action": "Escarbar la sal que tapa los mojones viejos" }] },
+            { "id": "costra_quebrada", "name": "Costra Quebrada", "zone": "lejos", "approach": "avanzar con cuidado hasta las placas sueltas", "initialState": "firme", "states": ["firme", "hundida"],
+              "transitions": [{ "id": "hundir_costra", "from": "firme", "to": "hundida", "action": "Tantear la costra quebrada con un palo hasta que cede" }] }
+          ],
+          "clocks": [{ "id": "tormenta_blanca", "name": "Tormenta Blanca", "segments": 4, "signal": "La pared blanca avanza y la sal empieza a picar en la cara.", "onFillComplicationId": "muro_de_sal" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "espejismo", "kind": "cue", "cue": "El espejo del salar muestra una fila de palmeras que tiembla y desaparece." },
+            { "id": "pared_blanca", "kind": "advance_clock", "clockId": "tormenta_blanca", "cue": "Un trueno seco rueda por el salar y la pared blanca se acerca otro tramo." }
+          ],
+          "checks": [
+            { "id": "leer_mojones", "observation": true, "target": { "type": "clue", "clueId": "senda_de_mojones" }, "stat": "INT", "skill": "supervivencia", "dc": 13,
+              "reason": "Encontrar la hilera de mojones viejos entre los reflejos del salar", "help": "Me subo a los hombros de un compañero para ver más lejos",
+              "success": [{ "type": "clue", "clueId": "senda_de_mojones", "method": "inspect", "sourceId": "mojones_tapados" }],
+              "failure": [{ "type": "clock", "clockId": "tormenta_blanca", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "tormenta_blanca", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "espejo_del_salar", "subject": "Recordar los engaños del espejo del salar", "stat": "PER", "skill": "percibir", "difficulty": "media",
+            "finding": "Sobre la costra mojada el salar refleja cosas que están lejos o que no existen; lo único que no engaña es la sombra de un mojón al sol." }]
+        },
+        {
+          "id": "oasis_palmas", "name": "Oasis de las Palmas Blancas", "regionId": "salar_ocaso", "x": 3, "y": 1, "terminal": true,
+          "question": "¿Qué cuentan cuando la caravana llega al oasis con su sal?",
+          "sensoryFrame": "Las palmas del oasis tienen los troncos blanqueados de sal y el agua de la laguna es verde y fría. Detrás del grupo, la caravana entra despacio entre las palmeras mientras la tormenta se deshace sobre el salar.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_pozo", "from": "campamento_caravana", "to": "pozo_seco", "method": "travel", "requires": [] },
+        { "id": "volver_campamento", "from": "pozo_seco", "to": "campamento_caravana", "method": "travel", "requires": [] },
+        { "id": "subir_farallon", "from": "pozo_seco", "to": "farallon_blanco", "method": "travel", "requires": [] },
+        { "id": "seguir_huellas", "from": "pozo_seco", "to": "farallon_blanco", "method": "investigation", "clueId": "rastro_baqueano", "requires": [],
+          "crossing": "Siguen las huellas de mulas herradas por la costra hasta el pie del acantilado blanco, agachados detrás de las placas de sal." },
+        { "id": "bajar_al_pozo", "from": "farallon_blanco", "to": "pozo_seco", "method": "travel", "requires": [] },
+        { "id": "cruzar_llanura", "from": "pozo_seco", "to": "llanura_espejo", "method": "travel", "requires": [] },
+        { "id": "volver_al_pozo", "from": "llanura_espejo", "to": "pozo_seco", "method": "travel", "requires": [] },
+        { "id": "vencer_jefa", "from": "farallon_blanco", "to": "oasis_palmas", "method": "combat", "npcId": "jefa", "requires": [],
+          "crossing": "Sin su jefa, los asaltantes se dispersan por el salar; el grupo trae la caravana por detrás del farallón y llega al oasis antes de la tormenta." },
+        { "id": "trato_jefa", "from": "farallon_blanco", "to": "oasis_palmas", "method": "social", "npcId": "jefa", "offerId": "sal_por_paso", "requires": [],
+          "crossing": "Los asaltantes cargan la mitad de la sal en sus mulas y se apartan; la caravana pasa al pie del farallón y entra al oasis con la tormenta pisándole los talones." },
+        { "id": "seguir_mojones", "from": "llanura_espejo", "to": "oasis_palmas", "method": "investigation", "clueId": "senda_de_mojones", "requires": [],
+          "crossing": "Van de mojón en mojón con la sal golpeándoles la cara, la caravana detrás en fila, hasta que las palmas blancas aparecen entre el polvo." }
+      ]
+    }],
+    "npcs": [
+      { "id": "maestre", "name": "Don Fermín Arrieta", "archetype": "Maestre sudado de la caravana", "want": "Llegar al oasis con toda la sal antes de que cierre la tormenta.", "fear": "Perder la caravana en el salar sin un baqueano que la guíe.",
+        "boundary": "No paga ni una moneda antes de que la sal llegue al oasis.", "voice": "Habla a los gritos, cuenta monedas con los dedos y les dice «muchachos» a todos.",
+        "answers": [
+          { "id": "sobre_baqueano", "topic": "El baqueano desaparecido", "line": "¡Se me fue el baqueano, muchachos! Anoche dormía en su carpa y al alba no estaba. Sin él, este salar te traga vivo." },
+          { "id": "sobre_paga", "topic": "La paga que les debe", "line": "La paga es la paga: treinta monedas por cabeza cuando la sal llegue al oasis. Ni una antes, que así se hace en las caravanas." },
+          { "id": "sobre_tormenta", "topic": "La tormenta o cuándo salen", "line": "¿Ven esa franja blanca en el horizonte? Es la tormenta de sal. Si nos agarra en la llanura abierta, no vemos ni las orejas de las mulas." }
+        ],
+        "offers": [ { "id": "adelanto_por_baqueano", "terms": "Les adelanto diez monedas de la paga si me traen al baqueano de vuelta antes de que cierre la tormenta.", "cost": "Salir al salar abierto a buscar al baqueano con la tormenta encima." } ] },
+      { "id": "aguatera", "name": "Rosaura", "archetype": "Aguatera de manos agrietadas", "want": "Que a nadie de la caravana le falte agua.", "fear": "Quedarse sin agua en medio del salar.",
+        "boundary": "No acusa a nadie de palabra si no hay pruebas a la vista.", "voice": "Mansa y firme; habla bajito y le dice «corazón» a todo el mundo.",
+        "answers": [
+          { "id": "sobre_agua", "topic": "El agua de la caravana", "line": "Agua hay para tres días si nadie la derrama, corazón. Y anoche alguien la derramó." },
+          { "id": "sobre_pozo", "topic": "El pozo o dónde cargar agua", "line": "El pozo de las tres piedras queda a media mañana de acá. Lo cuida una mujer que corta sal; el agua es de ella y la cuida como a un hijo." },
+          { "id": "promesa_odre", "topic": "Su odre para quien cuide los toneles", "line": "Te prometo mi odre sellado si me cuidan los toneles hasta que salga la caravana." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "odre_agua", "name": "Odre de agua", "price": 1 }, { "id": "datiles", "name": "Bolsa de dátiles", "price": 1 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "arriero", "name": "Leandro", "archetype": "Arriero joven que cuida las mulas", "want": "Juntar plata para comprarse su propia recua.", "fear": "Que el maestre lo eche en medio del salar.",
+        "boundary": "No habla de los asaltantes delante del maestre.", "voice": "Nervioso y servicial; contesta «sí, señor» y se rasca la nuca cuando miente.",
+        "answers": [
+          { "id": "sobre_mulas", "topic": "Las mulas o la carga", "line": "Las mulas andan nerviosas desde anoche, señor. Huelen el viento de sal antes que nosotros." },
+          { "id": "sobre_noche", "topic": "Qué hizo o vio anoche", "line": "Yo dormí con las mulas, señor, no vi nada. Nada de nada, se lo juro por mi madre." },
+          { "id": "sobre_salar", "topic": "Cómo se cruza el salar", "line": "Del pozo para allá el salar es todo igual, blanco y chato. Sin baqueano uno camina en redondo hasta caerse." }
+        ],
+        "offers": [ { "id": "soplo_por_silencio", "terms": "Les cuento dónde tienen al baqueano si no le dicen nada al maestre.", "cost": "Callarle al maestre lo que hizo el arriero." } ],
+        "loot": [ { "kind": "coins", "amount": 6 } ] },
+      { "id": "salinera", "name": "Doña Clemira", "archetype": "Salinera ermitaña de sombrero de paja", "want": "Que nadie le robe el agua del pozo.", "fear": "Que la tormenta le entierre la choza.",
+        "boundary": "No da agua a quien se la pide sin ayudar.", "voice": "Seca y desconfiada; habla con refranes y escupe de costado antes de contestar.",
+        "answers": [
+          { "id": "sobre_pozo", "topic": "El pozo o su agua", "line": "Este pozo es mío desde antes que ustedes nacieran. Agua les doy si me dan una mano, no si me la piden." },
+          { "id": "sobre_asaltantes", "topic": "Los asaltantes del salar", "line": "Los del pañuelo blanco viven al pie del acantilado. Bajan cuando pasa una caravana con sal, como los caranchos al olor." },
+          { "id": "sobre_tormenta", "topic": "La tormenta de sal", "line": "Cuando el cielo se pone color leche, viene la tormenta. Si los agarra en el llano, busquen las pilas viejas de sal y no las suelten." }
+        ],
+        "offers": [ { "id": "agua_por_trabajo", "terms": "Les lleno los odres del pozo si me cortan y apilan veinte panes de sal.", "cost": "Una hora de pala bajo el sol con la tormenta acercándose." } ],
+        "wares": [ { "id": "pan_sal", "name": "Pan de sal", "price": 1 }, { "id": "sombrero_paja", "name": "Sombrero de paja", "price": 1 } ] },
+      { "id": "jefa", "name": "Ramona Iturbe", "archetype": "Jefa de los asaltantes del pañuelo blanco", "want": "Quedarse con la sal de la caravana sin perder a nadie de su banda.", "fear": "Que su banda la vea retroceder.",
+        "boundary": "No suelta al cautivo sin cobrar algo a cambio.", "voice": "Tranquila y burlona; habla despacio y les dice «forasteros».",
+        "answers": [
+          { "id": "que_quiere", "topic": "Qué quieren los asaltantes", "line": "Yo no quiero sangre, forasteros, quiero sal. En la ciudad se vende a precio de plata y ustedes la llevan a carradas." },
+          { "id": "sobre_cautivo", "topic": "El hombre atado a la estaca", "line": "¿El flaco de la estaca? Nos sirve: sin él, su caravana no sabe salir del salar. Si lo quieren, paguen." },
+          { "id": "sobre_tormenta", "topic": "La tormenta", "line": "La tormenta es mi aliada, forasteros. Cuando cierra, las caravanas se pierden y nosotros las encontramos." }
+        ],
+        "offers": [ { "id": "sal_por_paso", "terms": "Me dejan la mitad de la sal de la caravana y les suelto al cautivo y les abro paso al oasis.", "cost": "Entregarles a los asaltantes la mitad de la sal del maestre." } ],
+        "loot": [ { "kind": "coins", "amount": 10 }, { "kind": "item", "id": "panuelo_blanco", "name": "Pañuelo blanco de la jefa", "quantity": 1 } ] },
+      { "id": "hondero", "name": "Saturnino", "archetype": "Asaltante grandote con una honda de cuero", "want": "Que la jefa lo deje quedarse con un pan de sal entero.", "fear": "Quedarse sin piedras para la honda.",
+        "boundary": "No negocia nada: eso es cosa de la jefa.", "voice": "Lento y bonachón; se ríe de sus propios chistes antes de terminarlos.",
+        "answers": [
+          { "id": "sobre_honda", "topic": "La honda o qué hace en la roca", "line": "Con esta honda le bajo un pájaro al vuelo, je. A ustedes ni les cuento." },
+          { "id": "sobre_jefa", "topic": "Quién manda o con quién negociar", "line": "La jefa manda y yo tiro piedras. Hablen con ella, que yo no negocio ni el precio del pan." },
+          { "id": "sobre_paga", "topic": "Qué le pagan o qué gana", "line": "¿Paga? Acá se cobra en sal, amigo. Un pan entero por caravana, si la jefa está de buenas." }
+        ],
+        "offers": [],
+        "loot": [ { "kind": "coins", "amount": 3 }, { "kind": "item", "id": "honda_cuero", "name": "Honda de cuero", "quantity": 1 } ] },
+      { "id": "baqueano", "name": "Ciriaco", "archetype": "Hombre flaco y quemado por el sol", "want": "Volver a guiar la caravana y cobrar su parte.", "fear": "Morirse de sed atado a una estaca.",
+        "boundary": "No guía a nadie por la llanura abierta con la tormenta encima.", "voice": "Pausado y seco; mide las palabras como el agua y señala con el mentón.",
+        "answers": [
+          { "id": "que_paso", "topic": "Qué le pasó o cómo lo agarraron", "line": "Me agarraron en el pozo, de noche, cuando fui a buscar agua. Me estaban esperando: alguien de la caravana les dijo a qué hora salíamos." },
+          { "id": "sobre_salar", "topic": "Cómo se cruza el salar", "line": "El salar no se cruza derecho. Se va de mojón en mojón, aunque parezca que uno da vueltas." },
+          { "id": "promesa_cuerno", "topic": "Su cuerno para quien lo libere", "line": "Te prometo mi cuerno de llamada si me sacan de esta estaca: con él, la caravana los sigue aunque no se vea nada." }
+        ],
+        "offers": [ { "id": "guia_de_vuelta", "terms": "Si me sueltan, vuelvo con ustedes a la caravana y la guío yo mismo.", "cost": "Cortarle las sogas al cautivo delante de los asaltantes." } ] }
+    ],
+    "clues": [
+      { "id": "rastro_baqueano", "fact": "Al baqueano se lo llevaron de noche desde el pozo, a la rastra, unas mulas herradas que fueron hacia el acantilado blanco donde acampan los asaltantes.",
+        "discoveries": [
+          { "topologyId": "travesia_salina", "sceneId": "pozo_seco", "method": "inspect", "featureId": "huellas_sal", "stakes": "Agacharse sobre la costra lleva tiempo y el viento sigue borrando las huellas." },
+          { "topologyId": "travesia_salina", "sceneId": "pozo_seco", "method": "ask", "npcId": "salinera", "stakes": "Doña Clemira solo habla con quien le cae bien.",
+            "answer": "—Anoche pasaron mulas herradas con un hombre a la rastra. Iban derecho al acantilado blanco, donde acampan los del pañuelo." }
+        ] },
+      { "id": "soplo_del_arriero", "fact": "El arriero de la caravana les vendió a los asaltantes la hora de salida y guarda en su alforja la bolsa con la que le pagaron.",
+        "discoveries": [
+          { "topologyId": "travesia_salina", "sceneId": "campamento_caravana", "method": "inspect", "featureId": "alforjas_mulas", "stakes": "Revolver las alforjas delante de las mulas pone nervioso al arriero." },
+          { "topologyId": "travesia_salina", "sceneId": "campamento_caravana", "method": "ask", "npcId": "arriero", "stakes": "Leandro solo confiesa si lo aprietan lejos del maestre.",
+            "answer": "—Está bien, está bien... Les dije a los del pañuelo blanco a qué hora salíamos y me pagaron con una bolsa. ¡No sabía que se iban a llevar al baqueano!" }
+        ] },
+      { "id": "senda_de_mojones", "fact": "Una hilera de mojones de sal medio tapados, uno cada cien pasos, marca la senda vieja que cruza el llano hasta el oasis lejos del acantilado.",
+        "discoveries": [
+          { "topologyId": "travesia_salina", "sceneId": "llanura_espejo", "method": "inspect", "featureId": "mojones_tapados", "stakes": "Escarbar mojones con la tormenta encima puede dejar al grupo en el medio del llano." },
+          { "topologyId": "travesia_salina", "sceneId": "farallon_blanco", "method": "ask", "npcId": "baqueano",
+            "answer": "—Pasando el pozo, en el llano que brilla como un espejo, hay mojones viejos de sal, uno cada cien pasos. Síganlos derecho y llegan al oasis sin cruzarse con esta gente.",
+            "gate": { "featureId": "estaca_cautivo", "state": "suelto", "refusal": "—¡Primero córtenme estas sogas, que atado no le marco la senda a nadie!" } }
+        ] },
+      { "id": "tapones_aflojados", "fact": "Los tapones de dos toneles del carro de agua los aflojó de noche alguien con guantes de cuero de arriero, para que la caravana saliera con poca agua.",
+        "discoveries": [{ "topologyId": "travesia_salina", "sceneId": "campamento_caravana", "method": "ask", "npcId": "aguatera",
+          "answer": "—Ya lo vieron, corazón: esas marcas son de guantes de arriero. Y al lado del carro del agua duerme uno solo, el muchacho de las mulas.",
+          "gate": { "featureId": "carro_toneles", "state": "revisado", "refusal": "—No acuso a nadie de palabra, corazón. Miren ustedes los tapones del carro y después hablamos." } }] },
+      { "id": "odre_sellado", "fact": "El odre de Rosaura es de cuero de cabra cosido con tiento y lleva un tapón de cera con su marca.", "prop": { "name": "Odre sellado con tapón de cera", "holderNpcId": "aguatera", "releases": [{ "topologyId": "travesia_salina", "sceneId": "campamento_caravana" }] }, "discoveries": [{ "topologyId": "travesia_salina", "sceneId": "campamento_caravana", "method": "ask", "npcId": "aguatera" }] },
+      { "id": "cuerno_llamada", "fact": "El cuerno del baqueano es de cabra, con la boquilla gastada; su llamada grave se oye a través del viento de sal.", "prop": { "name": "Cuerno de llamada del baqueano", "holderNpcId": "baqueano", "releases": [{ "topologyId": "travesia_salina", "sceneId": "farallon_blanco" }] }, "discoveries": [{ "topologyId": "travesia_salina", "sceneId": "farallon_blanco", "method": "ask", "npcId": "baqueano" }] }
+    ],
+    "objectives": [ { "id": "llegar_al_oasis", "topologyId": "travesia_salina", "goal": "Llevar la caravana y su sal al Oasis de las Palmas Blancas antes de que la tormenta tape el salar.", "routeIds": ["vencer_jefa", "trato_jefa", "seguir_mojones"] } ],
+    "complications": [
+      { "id": "lona_volada", "topologyId": "travesia_salina", "sceneId": "campamento_caravana", "cue": "Una ráfaga arranca la lona de un carro y los panes de sal ruedan por el suelo entre las mulas espantadas." },
+      { "id": "huellas_borradas", "topologyId": "travesia_salina", "sceneId": "pozo_seco", "cue": "El remolino pasa por encima de las huellas y deja la costra lisa como un plato." },
+      { "id": "piedras_desde_arriba", "topologyId": "travesia_salina", "sceneId": "farallon_blanco", "cue": "Una lluvia de piedras de honda cae desde el acantilado y los asaltantes rodean al grupo." },
+      { "id": "muro_de_sal", "topologyId": "travesia_salina", "sceneId": "llanura_espejo", "cue": "La tormenta llega: un muro de sal blanca se traga el cielo y no se ve más allá del brazo estirado." }
+    ],
+    "twists": [],
+    "bosses": [
+      { "id": "jefa_asaltantes", "npcId": "jefa", "motive": "Quedarse con la sal y no quedar como cobarde ante su banda.",
+        "stats": { "rank": "D", "hp": 16, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 2, "agi": 2, "telegraphedSpecial": "Tajo del pañuelo blanco" },
+        "tactics": [ { "cue": "Ramona patea arena del fogón hacia los ojos del más cercano.", "tactic": "Ciega un momento al rival y corta rápido dos veces.", "effect": { "kind": "frighten" } } ] },
+      { "id": "hondero_roca", "npcId": "hondero", "motive": "Cuidar el campamento desde la roca.",
+        "stats": { "rank": "E", "hp": 12, "def": 11, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "lejos", "actionsPerRound": 1, "agi": 1 },
+        "tactics": [ { "cue": "Saturnino hace girar la honda sobre la cabeza con un zumbido grave.", "tactic": "Tira piedras desde lejos y empuja al que se acerque a la estaca.", "effect": { "kind": "push" } } ] },
+      { "id": "arriero_pelea", "npcId": "arriero", "motive": "Escaparse antes de que el maestre se entere.",
+        "stats": { "rank": "E", "hp": 8, "def": 12, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 2 },
+        "tactics": [ { "cue": "Leandro suelta las mulas de un tirón y corre entre ellas.", "tactic": "Usa las mulas espantadas para cubrirse y buscar el salar.", "effect": { "kind": "advance_clock", "clockId": "viento_salar" } } ] }
+    ],
+    "palettes": [ { "id": "blanco_salar", "regionId": "salar_ocaso", "details": ["Sal que cruje bajo las botas como nieve vieja.", "Labios partidos y pañuelos mojados sobre la boca.", "Cencerros de mulas y el silbido del viento entre los carros.", "Reflejos que tiemblan sobre la costra al mediodía."] } ]
+  }
+}

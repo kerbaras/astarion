@@ -1,0 +1,1389 @@
+{
+  "schemaVersion": 2,
+  "id": "observatorio_eclipse",
+  "title": "El Observatorio del Eclipse",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Observatorio de montaña la mañana de un eclipse total: una directora desaparecida, una lente robada, sabios rivales y un cuidador que esconde algo; misterio con reloj, frío de cumbre y humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "cerro_albar",
+        "name": "Cerro Albar"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "lente_robada",
+        "entrySceneId": "patio_mulas",
+        "scenes": [
+          {
+            "id": "patio_mulas",
+            "name": "Patio de las Mulas",
+            "regionId": "cerro_albar",
+            "x": 0,
+            "y": 0,
+            "question": "¿Dónde está la astrónoma que desapareció, quién se llevó la Lente Mayor y cómo la montan en la cúpula antes del eclipse del mediodía?",
+            "sensoryFrame": "El Patio de las Mulas, en la cima del cerro, está barrido por un viento helado que trae olor a bosta y a nieve vieja. Un cuidador de llavero ruidoso barre la escarcha junto a un aljibe tapado con tablones, un arriero de poncho embarrado descarga sus mulas y una escalera de piedra sube a la sala de las cartas celestes. Arriba, la cúpula del gran telescopio sigue cerrada, y el sol de la mañana ya viene mordido por un borde oscuro.",
+            "npcIds": [
+              "cuidador",
+              "arriero"
+            ],
+            "features": [
+              {
+                "id": "aljibe",
+                "name": "Aljibe Tapado",
+                "zone": "cerca",
+                "approach": "cruzar el patio hasta el brocal del aljibe",
+                "initialState": "tapado",
+                "states": [
+                  "tapado",
+                  "destapado"
+                ],
+                "transitions": [
+                  {
+                    "id": "destapar_aljibe",
+                    "from": "tapado",
+                    "to": "destapado",
+                    "action": "Correr los tablones que tapan el aljibe",
+                    "observation": true,
+                    "finding": "Debajo de los tablones, una soga nueva baja por el aljibe seco hasta una canasta con pan, un termo de té y una manta doblada."
+                  }
+                ]
+              },
+              {
+                "id": "carga_mulas",
+                "name": "Carga de las Mulas",
+                "zone": "cerca",
+                "approach": "meterse entre las mulas hasta los bultos",
+                "initialState": "atada",
+                "states": [
+                  "atada",
+                  "revisada"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_carga",
+                    "from": "atada",
+                    "to": "revisada",
+                    "action": "Desatar las lonas y revisar la carga de las mulas",
+                    "observation": true,
+                    "finding": "Entre bolsas de harina y leña hay un cajón vacío forrado de paño azul, con un hueco redondo del tamaño de una lente grande."
+                  }
+                ]
+              },
+              {
+                "id": "campana_patio",
+                "name": "Campana del Patio",
+                "initialState": "quieta",
+                "states": [
+                  "quieta",
+                  "sonando"
+                ],
+                "transitions": [
+                  {
+                    "id": "tocar_campana",
+                    "from": "quieta",
+                    "to": "sonando",
+                    "action": "Tirar de la cuerda de la campana del patio"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "viento_helado",
+                "name": "Viento de la Cumbre",
+                "segments": 3,
+                "signal": "Una ráfaga helada hace relinchar a las mulas y tironear de las riendas.",
+                "onFillComplicationId": "mulas_espantadas"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "sombra_avanza",
+                "kind": "cue",
+                "cue": "La luz del patio se pone rara, como de atardecer a media mañana: el borde oscuro ya le comió un pedazo al sol."
+              },
+              {
+                "id": "rafaga",
+                "kind": "advance_clock",
+                "clockId": "viento_helado",
+                "cue": "Una ráfaga levanta escarcha del suelo y las mulas tiran de las riendas, nerviosas."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_aljibe",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "secreto_cisterna"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 12,
+                "reason": "Revisar el aljibe tapado y las huellas frescas que lo rodean",
+                "help": "Le corro la escarcha del brocal",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "secreto_cisterna",
+                    "method": "inspect",
+                    "sourceId": "aljibe"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_helado",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_helado",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "ablandar_cuidador",
+                "target": {
+                  "type": "npc",
+                  "npcId": "cuidador"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Ganarse la confianza del cuidador para que suelte lo que sabe de la noche anterior",
+                "help": "Le ayudo a barrer la escarcha",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "cuidador",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "cuidador",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_helado",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "mulas_y_eclipses",
+                "subject": "Recordar qué hacen los animales durante un eclipse",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "facil",
+                "finding": "Cuando el sol se apaga en pleno día, los animales creen que llegó la noche: las aves callan y las mulas se espantan o se echan donde están."
+              }
+            ]
+          },
+          {
+            "id": "sala_cartas",
+            "name": "Sala de las Cartas Celestes",
+            "regionId": "cerro_albar",
+            "x": 1,
+            "y": 0,
+            "question": "¿Quién entró anoche al armario de lentes y qué esconden las cuentas de los sabios rivales?",
+            "sensoryFrame": "La Sala de las Cartas Celestes huele a tinta, a cera y a papel húmedo. Una cartógrafa del cielo de lengua afilada anota cifras de pie junto a una mesa de cálculos tapada de papeles, un aprendiz flaco cuenta los minutos en voz alta, el piso está alfombrado de cartas celestes desparramadas y, al fondo, un armario de lentes con vitrina muestra un estante vacío. Una escalera de caracol sube al gabinete del ala norte.",
+            "npcIds": [
+              "rival",
+              "aprendiz"
+            ],
+            "features": [
+              {
+                "id": "mesa_calculos",
+                "name": "Mesa de Cálculos",
+                "zone": "cerca",
+                "approach": "esquivar las cartas del piso hasta la mesa",
+                "initialState": "cubierta",
+                "states": [
+                  "cubierta",
+                  "leida"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_calculos",
+                    "from": "cubierta",
+                    "to": "leida",
+                    "action": "Leer las hojas de cálculo que tapan la mesa",
+                    "observation": true,
+                    "finding": "Entre los papeles hay una hoja con la letra apretada del astrónomo del ala norte: su cuenta adelanta el eclipse media hora respecto de la de la directora, y al margen dice «montar antes que ella»."
+                  }
+                ]
+              },
+              {
+                "id": "armario_lentes",
+                "name": "Armario de Lentes",
+                "zone": "lejos",
+                "approach": "cruzar la sala hasta la vitrina del fondo",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_armario",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Abrir las puertas de vidrio del armario de lentes"
+                  }
+                ]
+              },
+              {
+                "id": "cartas_desparramadas",
+                "name": "Cartas Celestes Desparramadas",
+                "initialState": "desparramadas",
+                "states": [
+                  "desparramadas",
+                  "ordenadas"
+                ],
+                "transitions": [
+                  {
+                    "id": "ordenar_cartas",
+                    "from": "desparramadas",
+                    "to": "ordenadas",
+                    "action": "Juntar las cartas celestes del piso y guardarlas en sus carpetas"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "cuenta_minutos",
+                "name": "Minutos para el Eclipse",
+                "segments": 4,
+                "signal": "El aprendiz canta otra cifra en voz alta y se le quiebra la voz.",
+                "onFillComplicationId": "papeles_al_viento"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "cifra_cantada",
+                "kind": "cue",
+                "cue": "El aprendiz mira el reloj de arena y canta: «¡Falta menos de una hora para el eclipse!»"
+              },
+              {
+                "id": "corriente_de_aire",
+                "kind": "advance_clock",
+                "clockId": "cuenta_minutos",
+                "cue": "Una corriente de aire entra por la escalera de caracol y levanta las cartas del piso como hojas secas."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_armario",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "cera_gris"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar el estante vacío del armario de lentes en busca de rastros del ladrón",
+                "help": "Le acerco una vela al estante",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "cera_gris",
+                    "method": "inspect",
+                    "sourceId": "armario_lentes"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "cuenta_minutos",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "cuenta_minutos",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "calmar_aprendiz",
+                "target": {
+                  "type": "npc",
+                  "npcId": "aprendiz"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Calmar al aprendiz para que deje de contar y diga qué vio anoche",
+                "help": "Le alcanzo un vaso de agua",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "aprendiz",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "cuenta_minutos",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "cera_gris",
+                    "method": "ask",
+                    "sourceId": "aprendiz"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "npc",
+                    "npcId": "aprendiz",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "academia_del_cerro",
+                "subject": "Recordar qué gana quien mide primero un eclipse",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "La Academia del llano le da la dirección del observatorio al sabio que firme la medición de un eclipse total; por eso las mediciones se firman delante de testigos."
+              }
+            ]
+          },
+          {
+            "id": "cisterna_vieja",
+            "name": "Cisterna Vieja",
+            "regionId": "cerro_albar",
+            "x": 0,
+            "y": 1,
+            "question": "¿Qué vio la astrónoma la noche que se escondió y qué necesita para salir?",
+            "sensoryFrame": "La Cisterna Vieja es una bóveda de piedra húmeda bajo el patio, iluminada por un farol de aceite. Hay olor a moho y a té frío. Una astrónoma de anteojos ahumados, envuelta en una manta, tirita sentada sobre un cajón, y en la pared alguien llenó una pizarra de cuentas escritas con tiza.",
+            "npcIds": [
+              "astronoma"
+            ],
+            "features": [
+              {
+                "id": "pizarra_tiza",
+                "name": "Pizarra de Tiza",
+                "zone": "cerca",
+                "approach": "chapotear por el piso mojado hasta la pared",
+                "initialState": "borroneada",
+                "states": [
+                  "borroneada",
+                  "leida"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_pizarra",
+                    "from": "borroneada",
+                    "to": "leida",
+                    "action": "Leer las cuentas de la pizarra a la luz del farol",
+                    "observation": true,
+                    "finding": "La cuenta de la pizarra da el eclipse total al mediodía en punto, con menos de tres minutos de sombra; abajo, subrayado: «sin la Lente Mayor no se mide nada»."
+                  }
+                ]
+              },
+              {
+                "id": "farol_aceite",
+                "name": "Farol de Aceite",
+                "initialState": "bajo",
+                "states": [
+                  "bajo",
+                  "avivado"
+                ],
+                "transitions": [
+                  {
+                    "id": "avivar_farol",
+                    "from": "bajo",
+                    "to": "avivado",
+                    "action": "Subir la mecha del farol de aceite"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "frio_cisterna",
+                "name": "Frío de la Cisterna",
+                "segments": 3,
+                "signal": "A la astrónoma le castañetean los dientes y el farol chisporrotea.",
+                "onFillComplicationId": "farol_apagado"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "pasos_arriba",
+                "kind": "cue",
+                "cue": "Arriba, en el patio, se oyen pasos sobre los tablones del aljibe; la astrónoma contiene la respiración hasta que se alejan."
+              },
+              {
+                "id": "gotera",
+                "kind": "advance_clock",
+                "clockId": "frio_cisterna",
+                "cue": "Una gotera helada cae justo sobre el farol y la llama se achica."
+              }
+            ],
+            "checks": [
+              {
+                "id": "abrigar_astronoma",
+                "target": {
+                  "type": "npc",
+                  "npcId": "astronoma"
+                },
+                "stat": "INT",
+                "skill": "medicina",
+                "dc": 12,
+                "reason": "Hacer entrar en calor a la astrónoma helada para que pueda hablar y caminar",
+                "help": "Le froto las manos y le paso mi abrigo",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "astronoma",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "frio_cisterna",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "escondite_lente",
+                    "method": "ask",
+                    "sourceId": "astronoma"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "frio_cisterna",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "cisternas_del_cerro",
+                "subject": "Recordar para qué servían las cisternas del cerro",
+                "stat": "INT",
+                "skill": "saber_de_mazmorras",
+                "difficulty": "facil",
+                "finding": "Las cisternas de los observatorios de altura juntaban el agua del deshielo; cuando las secaban, quedaban como sótanos fríos que solo conocían los cuidadores."
+              }
+            ]
+          },
+          {
+            "id": "gabinete_norte",
+            "name": "Gabinete del Ala Norte",
+            "regionId": "cerro_albar",
+            "x": 1,
+            "y": 1,
+            "question": "¿Cómo le sacan la Lente Mayor al astrónomo del ala norte antes del mediodía?",
+            "sensoryFrame": "El Gabinete del Ala Norte es un cuarto prolijo y caldeado, con olor a cera de sellar y a tabaco de pipa. Un astrónomo de levita gris acomoda un anteojo propio frente a la ventana, un mozo de cuadra fornido cuida la puerta con los brazos cruzados y, contra la pared, descansa un arcón de roble con cerradura de bronce. Una puerta angosta da a la pasarela que sube a la cúpula.",
+            "npcIds": [
+              "leston",
+              "mozo"
+            ],
+            "features": [
+              {
+                "id": "arcon_roble",
+                "name": "Arcón de Roble",
+                "zone": "cerca",
+                "approach": "rodear el escritorio hasta la pared del arcón",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "abierto"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_arcon",
+                    "from": "cerrado",
+                    "to": "abierto",
+                    "action": "Levantar la tapa del arcón y el fondo falso"
+                  }
+                ]
+              },
+              {
+                "id": "anteojo_propio",
+                "name": "Anteojo de la Ventana",
+                "zone": "lejos",
+                "approach": "cruzar el gabinete hasta la ventana",
+                "initialState": "armado",
+                "states": [
+                  "armado",
+                  "tapado"
+                ],
+                "transitions": [
+                  {
+                    "id": "tapar_anteojo",
+                    "from": "armado",
+                    "to": "tapado",
+                    "action": "Tapar la boca del anteojo con un paño"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "sospecha_gabinete",
+                "name": "Sospecha del Gabinete",
+                "segments": 3,
+                "signal": "El astrónomo de levita gris deja de acomodar su anteojo y los sigue con la mirada.",
+                "onFillComplicationId": "puerta_trancada"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "reloj_gabinete",
+                "kind": "cue",
+                "cue": "Un reloj de péndulo da la media antes del mediodía, y el astrónomo sonríe para sí."
+              },
+              {
+                "id": "mozo_se_acerca",
+                "kind": "advance_clock",
+                "clockId": "sospecha_gabinete",
+                "cue": "El mozo de cuadra se despega de la puerta y se para entre el grupo y el arcón."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_arcon",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "escondite_lente"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 13,
+                "reason": "Revisar el arcón de roble sin que el dueño del gabinete se dé cuenta",
+                "help": "Le doy charla al astrónomo para que no mire",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "escondite_lente",
+                    "method": "inspect",
+                    "sourceId": "arcon_roble"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_gabinete",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_gabinete",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "forzar_arcon",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "arcon_roble"
+                },
+                "stat": "AGI",
+                "skill": "acrobacia",
+                "dc": 13,
+                "reason": "Abrir la cerradura del arcón con una ganzúa antes de que el mozo llegue",
+                "help": "Me paro tapando la vista del mozo",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "arcon_roble",
+                    "transitionId": "abrir_arcon"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_gabinete",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_gabinete",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "cera_de_sellar",
+                "subject": "Recordar quién usa cera gris para sellar",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "media",
+                "finding": "En el observatorio cada sabio sella sus cartas con un color propio de cera; la gris es la del astrónomo del ala norte."
+              }
+            ]
+          },
+          {
+            "id": "cupula_telescopio",
+            "name": "Cúpula del Gran Telescopio",
+            "regionId": "cerro_albar",
+            "x": 2,
+            "y": 1,
+            "terminal": true,
+            "question": "¿Qué ven por el gran telescopio cuando la luna tapa el sol al mediodía?",
+            "sensoryFrame": "La Cúpula del Gran Telescopio se abre con un chirrido de hierro. La Lente Mayor queda calzada en el tubo, el cielo se oscurece en pleno mediodía, aparecen estrellas sobre la nieve y una corona blanca se enciende alrededor del sol tapado.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "subir_sala",
+            "from": "patio_mulas",
+            "to": "sala_cartas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_patio",
+            "from": "sala_cartas",
+            "to": "patio_mulas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_aljibe",
+            "from": "patio_mulas",
+            "to": "cisterna_vieja",
+            "method": "investigation",
+            "clueId": "secreto_cisterna",
+            "requires": [],
+            "crossing": "Bajan de a uno por la soga nueva del aljibe seco y apoyan los pies en el piso mojado de la cisterna."
+          },
+          {
+            "id": "subir_aljibe",
+            "from": "cisterna_vieja",
+            "to": "patio_mulas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "subir_gabinete",
+            "from": "sala_cartas",
+            "to": "gabinete_norte",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_sala",
+            "from": "gabinete_norte",
+            "to": "sala_cartas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "vencer_leston",
+            "from": "gabinete_norte",
+            "to": "cupula_telescopio",
+            "method": "combat",
+            "npcId": "leston",
+            "requires": []
+          },
+          {
+            "id": "trato_leston",
+            "from": "gabinete_norte",
+            "to": "cupula_telescopio",
+            "method": "social",
+            "npcId": "leston",
+            "offerId": "lente_por_firma",
+            "requires": []
+          },
+          {
+            "id": "fondo_del_arcon",
+            "from": "gabinete_norte",
+            "to": "cupula_telescopio",
+            "method": "investigation",
+            "clueId": "escondite_lente",
+            "requires": [],
+            "crossing": "Con la Lente Mayor envuelta en paño contra el pecho, salen por la puerta angosta y suben la pasarela de hierro hasta la cúpula."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "cuidador",
+        "name": "Ramiro Ocaña",
+        "archetype": "Cuidador viejo de llavero ruidoso",
+        "want": "Que el observatorio siga abierto y que a la directora no le pase nada.",
+        "fear": "Que alguien descubra lo que esconde bajo el patio antes del eclipse.",
+        "boundary": "No dice dónde está la directora mientras crea que el que pregunta puede contárselo al ala norte.",
+        "voice": "Habla bajito y entrecortado, mira de reojo al aljibe y dice «mire, joven» antes de cada frase.",
+        "answers": [
+          {
+            "id": "sobre_directora",
+            "topic": "La directora desaparecida",
+            "line": "Mire, joven, la doctora Arriola anoche no bajó a cenar y esta mañana su cuarto estaba vacío. Más no le sé decir."
+          },
+          {
+            "id": "sobre_lente",
+            "topic": "La Lente Mayor robada",
+            "line": "Mire, joven, la Lente Mayor dormía en el armario de la sala de las cartas. Esta mañana el estante estaba pelado y nadie forzó la puerta."
+          },
+          {
+            "id": "sobre_eclipse",
+            "topic": "La hora del eclipse",
+            "line": "Mire, joven, el sol se apaga al mediodía en punto. Si para entonces la lente no está en la cúpula, la doctora pierde diez años de trabajo."
+          },
+          {
+            "id": "sobre_llave",
+            "topic": "La llave de la cúpula",
+            "line": "Mire, joven, esta llave de bronce abre la cúpula y la tengo yo; no se la doy a cualquiera."
+          }
+        ],
+        "offers": [],
+        "wares": [
+          {
+            "id": "te_caliente",
+            "name": "Jarro de té caliente",
+            "price": 1
+          },
+          {
+            "id": "pan_de_campo",
+            "name": "Pan de campo",
+            "price": 1
+          }
+        ]
+      },
+      {
+        "id": "arriero",
+        "name": "Tobías Garmendia",
+        "archetype": "Arriero grandote de poncho embarrado",
+        "want": "Cobrar el flete y bajar el cerro antes de que oscurezca.",
+        "fear": "Quedarse en la cumbre con las mulas espantadas cuando se apague el sol.",
+        "boundary": "No sube a nadie a lomo de mula sin cobrar adelantado.",
+        "voice": "Grave y lento, mastica una ramita y le dice «patrón» a todo el mundo.",
+        "answers": [
+          {
+            "id": "sobre_flete",
+            "topic": "Lo que subió anoche",
+            "line": "Anoche subí harina, leña y un cajón forrado de paño azul que me encargó el señor de levita gris, patrón. El cajón bajó vacío esta mañana."
+          },
+          {
+            "id": "sobre_mulas",
+            "topic": "Las mulas",
+            "line": "Mis mulas no le tienen miedo a nada, patrón, salvo a la noche que cae de golpe. Hoy las ato bien."
+          },
+          {
+            "id": "sobre_camino",
+            "topic": "El camino del cerro",
+            "line": "El camino baja en tres horas, patrón, si no hay hielo. Hoy hay hielo."
+          }
+        ],
+        "offers": [
+          {
+            "id": "bajada_segura",
+            "terms": "Los bajo del cerro a lomo de mula, aunque se apague el sol, si me pagan el flete por adelantado.",
+            "cost": "Pagarle cinco monedas al arriero antes de salir."
+          }
+        ],
+        "wares": [
+          {
+            "id": "soga",
+            "name": "Rollo de soga",
+            "price": 2
+          },
+          {
+            "id": "manta_lana",
+            "name": "Manta de lana",
+            "price": 2
+          },
+          {
+            "id": "farol",
+            "name": "Farol de mano",
+            "price": 3
+          }
+        ]
+      },
+      {
+        "id": "rival",
+        "name": "Petrona Ibarlucea",
+        "archetype": "Cartógrafa del cielo de lengua afilada",
+        "want": "Que el eclipse de hoy pruebe que su calendario es el correcto.",
+        "fear": "Que la acusen del robo por la rivalidad que tiene con la directora.",
+        "boundary": "No comparte sus cálculos con nadie que no le reconozca el crédito.",
+        "voice": "Rápida y filosa, contesta con preguntas y golpea la mesa con el lápiz cuando se impacienta.",
+        "answers": [
+          {
+            "id": "sobre_rivalidad",
+            "topic": "Su rivalidad con la directora",
+            "line": "¿Rivalidad? Clemencia y yo discutimos cifras, no nos robamos lentes. Si yo quisiera ganarle, me alcanza con tener razón."
+          },
+          {
+            "id": "sobre_ala_norte",
+            "topic": "El astrónomo del ala norte",
+            "line": "¿Lestón? Anoche lo vi subir la escalera de caracol con un bulto envuelto en arpillera. Dijo que era leña. ¿Leña, en un gabinete con estufa de hierro?"
+          },
+          {
+            "id": "sobre_calendario",
+            "topic": "Su calendario",
+            "line": "¿Querés saber por qué importa hoy? Porque si el sol se tapa a la hora que dice mi calendario, la Academia tira a la basura el viejo."
+          }
+        ],
+        "offers": [
+          {
+            "id": "cifras_por_credito",
+            "terms": "Les doy mi hora exacta del eclipse si en la medición figura que la calculé yo.",
+            "cost": "Poner el nombre de la cartógrafa en el acta de la medición."
+          }
+        ]
+      },
+      {
+        "id": "aprendiz",
+        "name": "Nilo Barceló",
+        "archetype": "Aprendiz flaco que cuenta los minutos en voz alta",
+        "want": "Que la directora vuelva a tiempo para el eclipse.",
+        "fear": "Que lo culpen por haber dejado abierto el armario de lentes.",
+        "boundary": "No sube al ala norte solo, pase lo que pase.",
+        "voice": "Nervioso y atropellado; corta las frases para cantar cuántos minutos faltan.",
+        "answers": [
+          {
+            "id": "sobre_armario",
+            "topic": "El armario de lentes",
+            "line": "¡Yo lo cerré, lo juro! Anoche dejé el armario con llave y esta mañana estaba entornado. Faltan... faltan menos de dos horas."
+          },
+          {
+            "id": "sobre_directora_nilo",
+            "topic": "La directora",
+            "line": "La doctora Arriola me dijo anoche que si algo raro pasaba, no la buscara. ¡Y ahora pasó algo raro y no sé dónde está!"
+          },
+          {
+            "id": "promesa_anteojo",
+            "topic": "El anteojo de bolsillo de la doctora",
+            "line": "Te prometo el anteojo de bolsillo de la doctora si me ayudan a ordenar las cartas celestes antes del mediodía."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "astronoma",
+        "name": "Clemencia Arriola",
+        "archetype": "Astrónoma de anteojos ahumados y manos manchadas de tinta",
+        "want": "Medir el eclipse con la Lente Mayor montada en el gran telescopio.",
+        "fear": "Que el astrónomo del ala norte la encuentre antes del mediodía.",
+        "boundary": "No sube al patio hasta que la Lente Mayor esté a salvo.",
+        "voice": "Precisa y cansada; habla en cifras aunque tirite, y se acomoda los anteojos antes de cada respuesta.",
+        "answers": [
+          {
+            "id": "que_paso",
+            "topic": "Por qué se escondió",
+            "line": "Anoche encontré al astrónomo del ala norte con la llave de mi armario. Me amenazó con arruinarme ante la Academia si lo delataba antes del eclipse, y le pedí al cuidador que me escondiera."
+          },
+          {
+            "id": "sobre_medicion",
+            "topic": "La medición del eclipse",
+            "line": "Son menos de tres minutos de sombra total. Sin la Lente Mayor en el gran telescopio, esa corona no la mide nadie en cien años."
+          },
+          {
+            "id": "promesa_cuaderno",
+            "topic": "Su cuaderno de efemérides",
+            "line": "Te prometo mi cuaderno de efemérides si me hacen entrar en calor; con estas manos no puedo ni sostenerlo."
+          }
+        ],
+        "offers": [
+          {
+            "id": "firma_compartida",
+            "terms": "Si montan la Lente Mayor en la cúpula antes del mediodía, firmo la medición con sus nombres al lado del mío.",
+            "cost": "Subir la lente a la cúpula y testificar ante la Academia contra el ala norte."
+          }
+        ]
+      },
+      {
+        "id": "leston",
+        "name": "Quirino Lestón",
+        "archetype": "Astrónomo de levita gris y sonrisa medida",
+        "want": "Medir el eclipse primero y quedarse con la dirección del observatorio.",
+        "fear": "Que la directora aparezca y lo desmienta ante la Academia.",
+        "boundary": "No devuelve la Lente Mayor sin que le juren el crédito de la medición.",
+        "voice": "Suave y educado, arrastra las eses y sonríe incluso cuando amenaza.",
+        "answers": [
+          {
+            "id": "sobre_su_anteojo",
+            "topic": "Su anteojo de la ventana",
+            "line": "Mi anteojo es modesto, pero bien calibrado. Con una buena lente, cualquier instrumento ve la corona."
+          },
+          {
+            "id": "sobre_directora_leston",
+            "topic": "La directora desaparecida",
+            "line": "Clemencia siempre fue dramática. Seguro se fue al llano a llorarle a la Academia. Una lástima, justo hoy."
+          },
+          {
+            "id": "sobre_academia",
+            "topic": "La Academia del llano",
+            "line": "La Academia premia al que mide, no al que espera. Así funciona la ciencia, mis queridos."
+          }
+        ],
+        "offers": [
+          {
+            "id": "lente_por_firma",
+            "terms": "Les entrego la Lente Mayor para que la monten en la cúpula si juran que la medición se firma con mi nombre.",
+            "cost": "Firmar el acta del eclipse a nombre de Lestón y callar lo de la directora."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 6
+          },
+          {
+            "kind": "item",
+            "id": "anillo_sellar",
+            "name": "Anillo de sellar de plata",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "mozo",
+        "name": "Brígido Lagos",
+        "archetype": "Mozo de cuadra fornido que no suelta la puerta",
+        "want": "Cobrar lo que le prometió su patrón sin meterse en líos.",
+        "fear": "Que lo echen del cerro y tenga que bajar sin paga.",
+        "boundary": "No deja pasar a nadie hacia el arcón mientras su patrón esté mirando.",
+        "voice": "Monosilábico; contesta «ajá» y «no se puede» y se truena los nudillos.",
+        "answers": [
+          {
+            "id": "sobre_patron",
+            "topic": "Su patrón",
+            "line": "El patrón paga bien. Ajá. Y dijo que nadie toca el arcón."
+          },
+          {
+            "id": "sobre_paga",
+            "topic": "Su paga",
+            "line": "Me prometió diez monedas cuando termine el eclipse. Todavía no vi ninguna."
+          },
+          {
+            "id": "sobre_puerta",
+            "topic": "La puerta de la pasarela",
+            "line": "Esa puerta da a la cúpula. No se puede, dice el patrón."
+          }
+        ],
+        "offers": [
+          {
+            "id": "mirar_para_otro_lado",
+            "terms": "Miro para otro lado un rato si me pagan lo que el patrón me debe.",
+            "cost": "Pagarle diez monedas al mozo."
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "secreto_cisterna",
+        "fact": "La directora no desapareció: el cuidador la escondió en la cisterna vieja bajo el aljibe del patio, a pedido de ella.",
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "patio_mulas",
+            "method": "inspect",
+            "featureId": "aljibe",
+            "stakes": "Hurgar en el aljibe a la vista pone nervioso al cuidador."
+          },
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "patio_mulas",
+            "method": "ask",
+            "npcId": "cuidador",
+            "answer": "—Está bien, mire, joven, está bien... La doctora está abajo, en la cisterna vieja. La escondí yo anoche, me lo pidió ella. Bajen por la soga, pero sin ruido.",
+            "gate": {
+              "featureId": "aljibe",
+              "state": "destapado",
+              "refusal": "—¿El aljibe? Está seco hace años, mire, joven, no hay nada que contar ahí abajo."
+            }
+          }
+        ]
+      },
+      {
+        "id": "cuenta_adelantada",
+        "fact": "El astrónomo del ala norte adelantó media hora su cuenta del eclipse para montar la Lente Mayor en su propio anteojo antes que la directora.",
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "sala_cartas",
+            "method": "ask",
+            "npcId": "rival",
+            "answer": "—¿Viste la hoja? Es la letra de Lestón. Adelantó media hora la cuenta para montar la Lente Mayor en su anteojo y medir antes que Clemencia. Ese no se equivoca en las cifras: miente.",
+            "gate": {
+              "featureId": "mesa_calculos",
+              "state": "leida",
+              "refusal": "—¿Y por qué te voy a discutir cuentas de oído? Leé la mesa de cálculos y después hablamos."
+            }
+          }
+        ]
+      },
+      {
+        "id": "cera_gris",
+        "fact": "En el estante vacío de la Lente Mayor quedaron gotas de cera gris de sellar, la que usa el astrónomo del ala norte.",
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "sala_cartas",
+            "method": "inspect",
+            "featureId": "armario_lentes",
+            "stakes": "Tocar el armario delante del aprendiz lo pone más nervioso."
+          },
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "sala_cartas",
+            "method": "ask",
+            "npcId": "aprendiz",
+            "stakes": "El aprendiz solo lo cuenta si deja de temer que lo culpen.",
+            "answer": "—Había gotitas grises en el estante, como de cera de sellar. Las raspé con la uña antes de que nadie las viera... ¡Perdón! Gris es la cera del ala norte."
+          }
+        ]
+      },
+      {
+        "id": "escondite_lente",
+        "fact": "La Lente Mayor está envuelta en paño azul bajo el fondo falso del arcón de roble del gabinete del ala norte.",
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "gabinete_norte",
+            "method": "inspect",
+            "featureId": "arcon_roble",
+            "stakes": "El mozo de cuadra vigila el arcón."
+          },
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "cisterna_vieja",
+            "method": "ask",
+            "npcId": "astronoma",
+            "stakes": "La astrónoma está demasiado helada para pensar con claridad.",
+            "answer": "—Lestón se hizo traer un arcón de roble con fondo falso el mes pasado; me lo mostró, orgulloso. Ahí la tiene, envuelta en paño azul, apostaría mi telescopio."
+          }
+        ]
+      },
+      {
+        "id": "cajon_azul",
+        "fact": "El cajón forrado de paño azul que el arriero subió anoche era del astrónomo del ala norte y bajó vacío esta mañana.",
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "patio_mulas",
+            "method": "inspect",
+            "featureId": "carga_mulas"
+          },
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "patio_mulas",
+            "method": "ask",
+            "npcId": "arriero",
+            "answer": "—El cajón azul era del señor de levita gris, patrón. Lo subí lleno de paja y esta mañana me lo devolvió vacío, sin la paja."
+          }
+        ]
+      },
+      {
+        "id": "anteojo_bolsillo",
+        "fact": "El anteojo de bolsillo de la directora tiene grabada la hora del eclipse y sirve para seguir la sombra sin quemarse los ojos.",
+        "prop": {
+          "name": "Anteojo de bolsillo",
+          "holderNpcId": "aprendiz",
+          "releases": [
+            {
+              "topologyId": "lente_robada",
+              "sceneId": "sala_cartas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "sala_cartas",
+            "method": "ask",
+            "npcId": "aprendiz",
+            "answer": "—Es el anteojo de bolsillo de la doctora. Tiene el vidrio ahumado: se puede mirar el sol sin quedarse ciego."
+          }
+        ]
+      },
+      {
+        "id": "llave_cupula",
+        "fact": "La llave de bronce del cuidador abre la cúpula del gran telescopio desde la pasarela.",
+        "prop": {
+          "name": "Llave de bronce",
+          "holderNpcId": "cuidador",
+          "releases": [
+            {
+              "topologyId": "lente_robada",
+              "sceneId": "patio_mulas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "patio_mulas",
+            "method": "ask",
+            "npcId": "cuidador",
+            "answer": "—Esta llave de bronce abre la cúpula, mire, joven. Si la lente aparece, alguien la va a necesitar arriba."
+          }
+        ]
+      },
+      {
+        "id": "cuaderno_efemerides",
+        "fact": "El cuaderno de efemérides de la directora tiene la cuenta exacta del eclipse y los ajustes para montar la Lente Mayor.",
+        "prop": {
+          "name": "Cuaderno de efemérides",
+          "holderNpcId": "astronoma",
+          "releases": [
+            {
+              "topologyId": "lente_robada",
+              "sceneId": "cisterna_vieja"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "lente_robada",
+            "sceneId": "cisterna_vieja",
+            "method": "ask",
+            "npcId": "astronoma",
+            "answer": "—Ahí está todo: la hora exacta, la inclinación del tubo y cómo calzar la Lente Mayor sin rayarla."
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "montar_lente",
+        "topologyId": "lente_robada",
+        "goal": "Montar la Lente Mayor en el gran telescopio de la cúpula antes del eclipse del mediodía.",
+        "routeIds": [
+          "vencer_leston",
+          "trato_leston",
+          "fondo_del_arcon"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "mulas_espantadas",
+        "topologyId": "lente_robada",
+        "sceneId": "patio_mulas",
+        "cue": "Las mulas se espantan con el viento, rompen las riendas y desparraman la carga por todo el patio."
+      },
+      {
+        "id": "papeles_al_viento",
+        "topologyId": "lente_robada",
+        "sceneId": "sala_cartas",
+        "cue": "Una ventana se abre de golpe y las cartas celestes salen volando escalera abajo."
+      },
+      {
+        "id": "farol_apagado",
+        "topologyId": "lente_robada",
+        "sceneId": "cisterna_vieja",
+        "cue": "El farol se apaga y la cisterna queda a oscuras, con el agua helada hasta los tobillos."
+      },
+      {
+        "id": "puerta_trancada",
+        "topologyId": "lente_robada",
+        "sceneId": "gabinete_norte",
+        "cue": "El mozo tranca la puerta del gabinete con su espalda y el astrónomo guarda la llave del arcón en el chaleco."
+      }
+    ],
+    "twists": [
+      {
+        "id": "cuidador_complice",
+        "topologyId": "lente_robada",
+        "clueId": "secreto_cisterna",
+        "description": "El cuidador no perdió a la directora: la escondió él mismo para protegerla del ala norte."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "leston_duelo",
+        "npcId": "leston",
+        "motive": "Quedarse con la medición del eclipse y con el observatorio.",
+        "stats": {
+          "rank": "D",
+          "hp": 15,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "agi": 2,
+          "xp": 40,
+          "traits": [
+            "Pelea con un bastón de bronce y no pierde la compostura."
+          ],
+          "telegraphedSpecial": "Levanta el bastón y apunta el reflejo del sol a los ojos del más cercano."
+        },
+        "tactics": [
+          {
+            "cue": "El astrónomo gira el anteojo de la ventana y un reflejo de sol cruza el gabinete.",
+            "tactic": "Encandila al más cercano y retrocede hacia el arcón.",
+            "effect": {
+              "kind": "frighten"
+            }
+          }
+        ]
+      },
+      {
+        "id": "mozo_pelea",
+        "npcId": "mozo",
+        "motive": "Cobrar su paga sin que nadie toque el arcón.",
+        "stats": {
+          "rank": "E",
+          "hp": 12,
+          "def": 11,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "agi": 0,
+          "xp": 20,
+          "traits": [
+            "Fuerte como un toro y lento para girar."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "El mozo baja la cabeza y se tira como un carnero.",
+            "tactic": "Empuja al rival contra la pared para alejarlo del arcón.",
+            "effect": {
+              "kind": "push"
+            }
+          }
+        ]
+      },
+      {
+        "id": "arriero_pelea",
+        "npcId": "arriero",
+        "motive": "Defender sus mulas y su carga.",
+        "stats": {
+          "rank": "E",
+          "hp": 11,
+          "def": 11,
+          "attackBonus": 2,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 0,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "agi": 1,
+          "xp": 15,
+          "traits": [
+            "Maneja el rebenque a la distancia."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "El arriero revolea el rebenque por encima de las mulas.",
+            "tactic": "Chasquea el rebenque para hacer retroceder a quien se acerque a la carga.",
+            "effect": {
+              "kind": "push"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "cumbre_helada",
+        "regionId": "cerro_albar",
+        "details": [
+          "Escarcha que cruje bajo las botas a media mañana.",
+          "Aliento que se hace nube y orejas que arden de frío.",
+          "Cumbres nevadas que brillan alrededor del cerro."
+        ]
+      },
+      {
+        "id": "luz_de_eclipse",
+        "regionId": "cerro_albar",
+        "details": [
+          "Sombras con bordes raros, como medialunas en el piso.",
+          "Pájaros que se callan de golpe en pleno día.",
+          "Una luz gris y fría, como de tormenta sin nubes."
+        ]
+      },
+      {
+        "id": "oficio_astronomo",
+        "regionId": "cerro_albar",
+        "details": [
+          "Olor a tinta, cera de sellar y bronce lustrado.",
+          "Relojes de arena y péndulos que marcan los minutos.",
+          "Cartas celestes llenas de cifras y flechas a lápiz."
+        ]
+      }
+    ]
+  }
+}

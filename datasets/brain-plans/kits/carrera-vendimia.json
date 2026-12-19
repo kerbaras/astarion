@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 2,
+  "id": "carrera_vendimia",
+  "title": "La Carrera de la Vendimia",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Fiesta de la vendimia en un pueblo de viñedos al pie de la sierra: lagares, pizarras de apuestas, un caballo favorito adormecido, un jinete endeudado y un bodeguero que patrocina la carrera; intriga de pueblo con humor de mesa y una carrera como clímax.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Maltrato explícito de animales: a la yegua la adormecieron, no la lastimaron."],
+  "kit": {
+    "regions": [{ "id": "cepas_altas", "name": "Pueblo de Cepas Altas" }],
+    "topologies": [{
+      "id": "yegua_dormida",
+      "entrySceneId": "plaza_vendimia",
+      "scenes": [
+        {
+          "id": "plaza_vendimia", "name": "Plaza de la Vendimia", "regionId": "cepas_altas", "x": 0, "y": 0,
+          "question": "¿Quién quiere que Centella, la yegua favorita, no largue en la carrera de la tarde?",
+          "sensoryFrame": "La Plaza de la Vendimia huele a mosto y a leña de sarmiento. Cuelgan guirnaldas de racimos entre los álamos, una señora de delantal pregona empanadas desde su mesa de caballete, un pibe flaco reparte agua con dos baldes colgados de una vara, y junto al lagar comunitario una pizarra grande anota las apuestas de la carrera.",
+          "npcIds": ["pregonera", "aguatero"],
+          "features": [
+            { "id": "pizarra_apuestas", "name": "Pizarra de Apuestas", "zone": "cerca", "approach": "abrirse paso entre los curiosos hasta la pizarra", "initialState": "sin_leer", "states": ["sin_leer", "leida"],
+              "transitions": [{ "id": "leer_pizarra", "from": "sin_leer", "to": "leida", "action": "Leer las apuestas anotadas con tiza en la pizarra", "observation": true,
+                "finding": "Las apuestas contra Centella saltaron de golpe anoche, todas anotadas con la letra prolija del corredor de apuestas." }] },
+            { "id": "lagar_comunitario", "name": "Lagar Comunitario", "zone": "cerca", "approach": "subir los tres escalones de adobe del lagar", "initialState": "lleno", "states": ["lleno", "pisado"],
+              "transitions": [{ "id": "pisar_uva", "from": "lleno", "to": "pisado", "action": "Sacarse las botas y pisar la uva del lagar comunitario" }] },
+            { "id": "mesa_empanadas", "name": "Mesa de Empanadas", "zone": "cerca", "approach": "acercarse a la mesa de caballete de Doña Celina", "initialState": "servida", "states": ["servida"] }
+          ],
+          "clocks": [{ "id": "rumor_apuestas", "name": "Rumor de las Apuestas", "segments": 3, "signal": "Un murmullo corre por la plaza: «Centella no larga», y la gente se amontona frente a la pizarra.", "onFillComplicationId": "corrida_apuestas" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "banda_pueblo", "kind": "cue", "cue": "La banda del pueblo arranca una cueca y la reina de la vendimia saluda desde un carro de toneles." },
+            { "id": "tiza_nueva", "kind": "advance_clock", "clockId": "rumor_apuestas", "cue": "Alguien borra un número en la pizarra y escribe otro más alto contra Centella." }
+          ],
+          "checks": [
+            { "id": "ganarse_nilo", "target": { "type": "npc", "npcId": "aguatero" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse al aguatero para que cuente a quién le llevó agua anoche", "help": "Le compro un jarro de agua y le dejo el vuelto",
+              "success": [{ "type": "npc", "npcId": "aguatero", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "aguatero", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "encargo_aguatero", "method": "ask", "sourceId": "aguatero" }],
+              "natural1": [{ "type": "clock", "clockId": "rumor_apuestas", "amount": 1 }] },
+            { "id": "estudiar_pizarra", "observation": true, "target": { "type": "clue", "clueId": "apuestas_contra" }, "stat": "INT", "skill": "investigar", "dc": 11,
+              "reason": "Descifrar entre tachones y números quién movió las apuestas contra la favorita", "help": "Le leo los números en voz alta mientras compara",
+              "success": [{ "type": "clue", "clueId": "apuestas_contra", "method": "inspect", "sourceId": "pizarra_apuestas" }],
+              "failure": [{ "type": "clock", "clockId": "rumor_apuestas", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "rumor_apuestas", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "costumbre_carrera", "subject": "Recordar la costumbre de la carrera de la vendimia", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Cada vendimia, la bodega que patrocina la carrera pone a su mejor caballo en la largada; si no larga, la bodega queda mal parada ante todo el valle." }]
+        },
+        {
+          "id": "caballerizas", "name": "Caballerizas de la Bodega Lagos", "regionId": "cepas_altas", "x": 1, "y": 0,
+          "question": "¿Qué le dieron a Centella y se puede despabilar antes de la largada?",
+          "sensoryFrame": "Las caballerizas de la bodega son largas y frescas, con olor a heno y a cuero engrasado. En el último box, Centella, una yegua alazana de crin clara, cabecea con los ojos entrecerrados mientras una curandera de pelo canoso le toca el cuello con la palma abierta; un jinete flaco camina de punta a punta retorciéndose la gorra, y al pie del box un bebedero de madera todavía tiene agua.",
+          "npcIds": ["curandera", "jinete"],
+          "features": [
+            { "id": "box_centella", "name": "Box de Centella", "zone": "cerca", "approach": "caminar por el pasillo de heno hasta el último box", "initialState": "sin_revisar", "states": ["sin_revisar", "revisado"],
+              "transitions": [{ "id": "revisar_yegua", "from": "sin_revisar", "to": "revisado", "action": "Mirarle los ojos y tomarle el pulso a Centella", "observation": true,
+                "finding": "Centella tiene los párpados pesados y el pulso firme: no está enferma, está adormecida con algo suave que se le va a pasar con tiempo o con un buen tónico." }] },
+            { "id": "bebedero", "name": "Bebedero de Madera", "zone": "cerca", "approach": "agacharse junto al box hasta el bebedero", "initialState": "con_agua", "states": ["con_agua", "vaciado"],
+              "transitions": [{ "id": "vaciar_bebedero", "from": "con_agua", "to": "vaciado", "action": "Volcar el agua del bebedero sobre el piso de ladrillo" }] },
+            { "id": "monturero", "name": "Monturero", "zone": "cerca", "approach": "cruzar hasta la pared de las sillas de montar", "initialState": "ordenado", "states": ["ordenado"] }
+          ],
+          "clocks": [{ "id": "sueno_centella", "name": "Sueño de Centella", "segments": 3, "signal": "Centella cabecea más hondo y apoya el peso en una sola pata.", "onFillComplicationId": "centella_echada" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "campana_largada", "kind": "cue", "cue": "Desde la pista suena la campana: falta una hora para la largada." },
+            { "id": "bostezo_yegua", "kind": "advance_clock", "clockId": "sueno_centella", "cue": "Centella suelta un resoplido largo y se le cierran los ojos." }
+          ],
+          "checks": [
+            { "id": "revisar_bebedero", "observation": true, "target": { "type": "clue", "clueId": "hierba_sueno" }, "stat": "INT", "skill": "medicina", "dc": 12,
+              "reason": "Buscar en el bebedero lo que adormeció a Centella antes de que alguien lo tire", "help": "Le acerco el farol y sostengo el balde",
+              "success": [{ "type": "clue", "clueId": "hierba_sueno", "method": "inspect", "sourceId": "bebedero" }],
+              "failure": [{ "type": "clock", "clockId": "sueno_centella", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "sueno_centella", "amount": 1 }] },
+            { "id": "calmar_tano", "target": { "type": "npc", "npcId": "jinete" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Calmar a Tano para que cuente por qué anda tan nervioso", "help": "Le paso la cantimplora y le palmeo la espalda",
+              "success": [{ "type": "npc", "npcId": "jinete", "from": "neutral", "disposition": "helpful" }, { "type": "clue", "clueId": "deuda_tano", "method": "ask", "sourceId": "jinete" }],
+              "failure": [{ "type": "npc", "npcId": "jinete", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "sueno_centella", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "hierbas_de_sueno", "subject": "Recordar qué hierbas adormecen a un caballo", "stat": "INT", "skill": "medicina", "difficulty": "media",
+            "finding": "La hierba de sueño de las sierras huele a anís y calma a un potro arisco en una hora; el efecto se corta con jengibre, miel y café bien cargado." }]
+        },
+        {
+          "id": "bodega_lagos", "name": "Bodega Lagos", "regionId": "cepas_altas", "x": 0, "y": 1,
+          "question": "¿Qué pierde el bodeguero si su yegua no larga, y quién gana con eso?",
+          "sensoryFrame": "La bodega es una nave fresca y oscura de toneles apilados hasta el techo, con olor a roble y a vino nuevo, donde un bodeguero de bigote blanco prueba un vino con la copa a contraluz junto a un escritorio donde descansa un contrato lacrado. Al fondo, un portón de toneles da directo al costado de la pista.",
+          "npcIds": ["bodeguero"],
+          "features": [
+            { "id": "contrato_patrocinio", "name": "Contrato de Patrocinio", "zone": "cerca", "approach": "acercarse al escritorio del bodeguero", "initialState": "sin_leer", "states": ["sin_leer", "leido"],
+              "transitions": [{ "id": "leer_contrato", "from": "sin_leer", "to": "leido", "action": "Leer la cláusula del contrato de patrocinio", "observation": true,
+                "finding": "Una cláusula dice que si el caballo de la bodega no larga, Don Evaristo le paga cien monedas de garantía a la casa de apuestas de Fermín Ledesma." }] },
+            { "id": "tonel_madre", "name": "Tonel Madre", "zone": "cerca", "approach": "caminar entre las hileras hasta el tonel más grande", "initialState": "lleno", "states": ["lleno"] },
+            { "id": "porton_toneles", "name": "Portón de los Toneles", "zone": "lejos", "approach": "cruzar la nave entre las pilas de toneles hasta el portón del fondo", "passageTo": "pista_vendimia", "initialState": "trancado", "states": ["trancado", "destrancado"],
+              "transitions": [{ "id": "destrancar_porton", "from": "trancado", "to": "destrancado", "action": "Levantar la tranca del portón de los toneles que da a la pista" }] }
+          ],
+          "clocks": [{ "id": "hora_largada", "name": "Hora de la Largada", "segments": 4, "signal": "Por las rendijas del portón llegan los gritos de la gente que ya llena la pista.", "onFillComplicationId": "largada_sin_centella" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "capataz_apura", "kind": "cue", "cue": "Un capataz entra sin aliento: los jueces preguntan si la bodega va a largar o no." },
+            { "id": "copa_vacia", "kind": "advance_clock", "clockId": "hora_largada", "cue": "Don Evaristo mira el reloj de bolsillo y se sirve otra copa sin decir nada." }
+          ],
+          "checks": [
+            { "id": "convencer_evaristo", "target": { "type": "npc", "npcId": "bodeguero" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer a Don Evaristo de que alguien le está saboteando la carrera", "help": "Le cuento lo que vimos en las caballerizas mientras él piensa",
+              "success": [{ "type": "npc", "npcId": "bodeguero", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "bodeguero", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "hora_largada", "amount": 1 }] },
+            { "id": "forzar_tranca", "target": { "type": "feature", "featureId": "porton_toneles" }, "requiresReach": true, "stat": "FUE", "skill": "atletismo", "dc": 12,
+              "reason": "Levantar la tranca de roble sin que se venga abajo una pila de toneles", "help": "Sostengo los toneles de arriba con la espalda",
+              "success": [{ "type": "feature", "featureId": "porton_toneles", "transitionId": "destrancar_porton" }],
+              "failure": [{ "type": "clock", "clockId": "hora_largada", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "hora_largada", "amount": 2 }] }
+          ]
+        },
+        {
+          "id": "trastienda_apuestas", "name": "Trastienda de la Pulpería", "regionId": "cepas_altas", "x": -1, "y": 0,
+          "question": "¿Quién mandó adormecer a Centella y qué gana con que pierda?",
+          "sensoryFrame": "Detrás de la pulpería, la trastienda es un cuarto bajo lleno de humo de cigarro, con una mesa de naipes y un farol colgado, donde un corredor de apuestas de chaleco cuenta billetes con los dedos ensalivados, y en la puerta del patio un grandote callado se cruza de brazos. Sobre la mesa hay una libreta de tapas de hule.",
+          "npcIds": ["corredor", "maton"],
+          "features": [
+            { "id": "libreta_deudas", "name": "Libreta de Tapas de Hule", "zone": "cerca", "approach": "rodear la mesa de naipes hasta la libreta", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_libreta", "from": "cerrada", "to": "abierta", "action": "Abrir la libreta de hule y buscar las deudas anotadas", "observation": true,
+                "finding": "En la libreta, la deuda de Tano Quiroga, cuarenta monedas, está tachada con una nota al margen: «perdonada si Centella no gana»." }] },
+            { "id": "mesa_naipes", "name": "Mesa de Naipes", "zone": "cerca", "approach": "sentarse a la mesa de naipes", "initialState": "en_juego", "states": ["en_juego"] },
+            { "id": "puerta_patio", "name": "Puerta del Patio", "zone": "lejos", "approach": "cruzar el cuarto hasta la puerta que cuida el grandote", "initialState": "custodiada", "states": ["custodiada"] }
+          ],
+          "clocks": [{ "id": "paciencia_braulio", "name": "Paciencia del Grandote", "segments": 3, "signal": "El grandote descruza los brazos y se truena los nudillos.", "onFillComplicationId": "trastienda_cerrada" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "billetes_cuenta", "kind": "cue", "cue": "Fermín moja el dedo, cuenta un fajo de billetes y lo guarda en el chaleco con una sonrisa." },
+            { "id": "nudillos", "kind": "advance_clock", "clockId": "paciencia_braulio", "cue": "El grandote da un paso adentro y la puerta del patio queda a sus espaldas." }
+          ],
+          "checks": [
+            { "id": "buscar_libreta", "observation": true, "target": { "type": "clue", "clueId": "deuda_tano" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Hojear la libreta de hule sin que el corredor ni el grandote lo noten", "help": "Le pido a Fermín que me explique las apuestas y le tapo la vista",
+              "success": [{ "type": "clue", "clueId": "deuda_tano", "method": "inspect", "sourceId": "libreta_deudas" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_braulio", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "paciencia_braulio", "amount": 2 }] },
+            { "id": "apretar_fermin", "target": { "type": "npc", "npcId": "corredor" }, "stat": "FUE", "skill": "intimidar", "dc": 14,
+              "reason": "Apretar a Fermín para que afloje lo que sabe de la yegua", "help": "Me paro detrás de él sin decir nada",
+              "success": [{ "type": "npc", "npcId": "corredor", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_braulio", "amount": 1 }], "natural20": [{ "type": "clue", "clueId": "encargo_aguatero", "method": "ask", "sourceId": "corredor" }],
+              "natural1": [{ "type": "npc", "npcId": "corredor", "from": "neutral", "disposition": "hostile" }] }
+          ]
+        },
+        {
+          "id": "pista_vendimia", "name": "Pista de la Vendimia", "regionId": "cepas_altas", "x": 1, "y": 1, "terminal": true,
+          "question": "¿Cómo termina la carrera de la vendimia y qué cuenta el pueblo esa noche?",
+          "sensoryFrame": "La pista de tierra roja corre entre dos hileras de viñedos, con la sierra violeta al fondo. La gente se cuelga de los alambrados, los caballos piafan en la largada y Centella, despabilada, levanta la cabeza entre ellos.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_caballerizas", "from": "plaza_vendimia", "to": "caballerizas", "method": "travel", "requires": [] },
+        { "id": "volver_plaza_establo", "from": "caballerizas", "to": "plaza_vendimia", "method": "travel", "requires": [] },
+        { "id": "ir_bodega", "from": "plaza_vendimia", "to": "bodega_lagos", "method": "travel", "requires": [] },
+        { "id": "volver_plaza_bodega", "from": "bodega_lagos", "to": "plaza_vendimia", "method": "travel", "requires": [] },
+        { "id": "pasillo_bodega", "from": "caballerizas", "to": "bodega_lagos", "method": "travel", "requires": [] },
+        { "id": "pasillo_establo", "from": "bodega_lagos", "to": "caballerizas", "method": "travel", "requires": [] },
+        { "id": "ir_pulperia", "from": "plaza_vendimia", "to": "trastienda_apuestas", "method": "travel", "requires": [] },
+        { "id": "seguir_grandote", "from": "plaza_vendimia", "to": "trastienda_apuestas", "method": "investigation", "clueId": "encargo_aguatero", "requires": [],
+          "crossing": "Siguen la pista del grandote por el callejón de la pulpería, esquivan dos borrachos y empujan la puerta de la trastienda." },
+        { "id": "salir_pulperia", "from": "trastienda_apuestas", "to": "plaza_vendimia", "method": "travel", "requires": [] },
+        { "id": "vencer_braulio", "from": "trastienda_apuestas", "to": "pista_vendimia", "method": "combat", "npcId": "maton", "requires": [] },
+        { "id": "trato_tano", "from": "caballerizas", "to": "pista_vendimia", "method": "social", "npcId": "jinete", "offerId": "correr_limpio", "requires": [] },
+        { "id": "por_los_toneles", "from": "bodega_lagos", "to": "pista_vendimia", "method": "stealth", "featureId": "porton_toneles", "requires": [],
+          "crossing": "Llevan a Centella del cabestro entre las hileras de toneles, salen por el portón al costado de la pista y la meten en la largada antes de que nadie pregunte." }
+      ]
+    }],
+    "npcs": [
+      { "id": "pregonera", "name": "Doña Celina", "archetype": "Organizadora de la fiesta que vende empanadas", "want": "Que la fiesta salga redonda y la carrera largue a horario.", "fear": "Que un escándalo arruine la vendimia del pueblo.",
+        "boundary": "No repite chismes delante de la reina de la vendimia.", "voice": "Mandona y cariñosa; trata a todos de «m'hijo» y no deja de acomodar las empanadas.",
+        "answers": [
+          { "id": "sobre_carrera", "topic": "La carrera de la vendimia o la favorita", "line": "A las cinco largan, m'hijo. Centella, la yegua de la bodega Lagos, es la favorita de todo el valle. Ganó las últimas dos." },
+          { "id": "sobre_tano", "topic": "El jinete Tano", "line": "¿Tano? Buen muchacho y mejor jinete, pero anda con las cuentas flacas. Últimamente se lo ve mucho por la pulpería." },
+          { "id": "promesa_cinta", "topic": "La cinta de honor de la vendimia", "line": "Te prometo la cinta de honor de la vendimia si me ayudan a pisar la uva del lagar antes de la carrera." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "empanada", "name": "Empanada de carne cortada a cuchillo", "price": 1 }, { "id": "mosto", "name": "Jarro de mosto dulce", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "aguatero", "name": "Nilo", "archetype": "Pibe aguatero de la plaza", "want": "Juntar monedas para comprarse unas alpargatas nuevas.", "fear": "Meterse en líos con gente grande.",
+        "boundary": "No dice nada si hay un adulto desconocido mirándolo feo.", "voice": "Rápido y pícaro; habla con la boca llena y termina todo con «¿eh?».",
+        "answers": [
+          { "id": "sobre_agua", "topic": "El agua o cuánto cuesta", "line": "Un jarro, una moneda chica. Agua de la acequia, fresquita, ¿eh?" },
+          { "id": "sobre_plaza", "topic": "Qué pasa en la plaza o la fiesta", "line": "Hoy anda todo el pueblo en la plaza. A la tarde se vacía, porque todos se van a la pista, ¿eh?" },
+          { "id": "sobre_caballerizas", "topic": "Las caballerizas o los caballos", "line": "Yo le llevo agua a todos los establos del pueblo. Al de la bodega Lagos también, aunque anoche no me tocaba, ¿eh?" }
+        ],
+        "offers": [ { "id": "soplo_por_alpargatas", "terms": "Les digo quién me mandó al establo anoche si me pagan unas alpargatas.", "cost": "Tres monedas para el pibe." } ] },
+      { "id": "curandera", "name": "Doña Amparo", "archetype": "Curandera de caballos del valle", "want": "Que Centella se reponga sin que nadie la apure.", "fear": "Que la culpen a ella si la yegua no larga.",
+        "boundary": "No le da nada a un animal sin saber qué tomó antes.", "voice": "Tranquila y seca; habla bajito, como si la yegua la estuviera escuchando.",
+        "answers": [
+          { "id": "sobre_centella", "topic": "Cómo está Centella", "line": "No está enferma, está dormida de pie. Le dieron algo. Se le pasa, pero no a tiempo para la largada." },
+          { "id": "sobre_remedio", "topic": "Cómo despabilarla o qué remedio hace falta", "line": "Con un tónico de jengibre, miel y café bien cargado se despabila en un rato. Pero primero quiero saber qué tomó." },
+          { "id": "promesa_tonico", "topic": "Su tónico para Centella", "line": "Te prometo mi tónico de jengibre para Centella en cuanto me digan qué había en el agua que tomó." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "jinete", "name": "Tano Quiroga", "archetype": "Jinete flaco de la bodega, siempre con la gorra en la mano", "want": "Sacarse de encima lo que debe sin traicionar a la yegua que monta.", "fear": "Que el pueblo sepa en qué anda metido.",
+        "boundary": "No acusa a nadie con nombre y apellido si no le cubren la espalda.", "voice": "Nervioso y atropellado; se come las eses y se ríe cuando miente.",
+        "answers": [
+          { "id": "sobre_yegua", "topic": "Centella o cómo amaneció", "line": "Anoche estaba bárbara. Hoy a la mañana la encontré así, cabeceando. Yo no le di nada, ¡lo juro!" },
+          { "id": "sobre_carrera_tano", "topic": "La carrera o la pista", "line": "Son tres vueltas a la pista de tierra. Con Centella despierta no nos alcanza nadie, eso seguro." },
+          { "id": "sobre_pulperia", "topic": "La pulpería o por qué va tanto", "line": "Voy a jugar unos naipes, como todos. ¿Qué tiene de malo? ... Bueno, pierdo más de lo que gano." }
+        ],
+        "offers": [ { "id": "correr_limpio", "terms": "Corro limpio y le saco todo a Centella si ustedes se paran entre Fermín y yo cuando termine la carrera.", "cost": "Quedar en la mira del corredor de apuestas y de su grandote." } ],
+        "loot": [ { "kind": "coins", "amount": 2 } ] },
+      { "id": "bodeguero", "name": "Don Evaristo Lagos", "archetype": "Bodeguero que patrocina la carrera", "want": "Que su yegua gane delante de todo el valle.", "fear": "Quedar en ridículo y además endeudado.",
+        "boundary": "No suspende la carrera: una bodega seria no se baja.", "voice": "Pausado y orgulloso; habla del vino como de un hijo y del dinero como de un estorbo.",
+        "answers": [
+          { "id": "sobre_bodega", "topic": "La bodega o sus vinos", "line": "Tres generaciones de Lagos en estas cepas. El malbec de este año va a ser el mejor del valle, se lo firmo." },
+          { "id": "sobre_patrocinio", "topic": "Por qué patrocina la carrera", "line": "La carrera es la fiesta del pueblo, y la bodega Lagos siempre la paga. Es tradición, no negocio." },
+          { "id": "sobre_fermin", "topic": "El corredor de apuestas Fermín", "line": "Ledesma lleva las apuestas desde hace años. No me gusta el hombre, pero los papeles con él los firmó mi padre." }
+        ],
+        "offers": [ { "id": "premio_compartido", "terms": "Si Centella larga a horario, les doy la mitad del premio de la carrera.", "cost": "Responder ante el bodeguero si la yegua no corre." } ],
+        "loot": [ { "kind": "coins", "amount": 10 } ] },
+      { "id": "corredor", "name": "Fermín Ledesma", "archetype": "Corredor de apuestas de chaleco y sombrero de paja", "want": "Cobrar la garantía de la bodega y las apuestas contra la favorita.", "fear": "Que el pueblo le dé vuelta la mesa y le cierren la pulpería.",
+        "boundary": "No admite nada que no esté escrito y firmado.", "voice": "Meloso y calculador; cuenta plata mientras habla y nunca termina una frase sin un número.",
+        "answers": [
+          { "id": "sobre_apuestas", "topic": "Las apuestas o cómo se juega", "line": "Tres a uno a la favorita, ocho a uno a cualquier otro. Se paga en el acto, amigo, palabra de Ledesma." },
+          { "id": "sobre_centella_fermin", "topic": "Centella o si va a largar", "line": "Dicen que la yegua amaneció cansada. Una lástima. Las carreras son así, uno nunca sabe." },
+          { "id": "sobre_grandote", "topic": "El grandote de la puerta", "line": "¿Braulio? Me cuida la caja. En un pueblo de fiesta, nunca se sabe quién entra." }
+        ],
+        "offers": [ { "id": "silencio_pagado", "terms": "Les pago veinte monedas si se olvidan de la yegua hasta mañana.", "cost": "Dejar que Centella no largue y callarse lo que saben." } ],
+        "loot": [ { "kind": "coins", "amount": 15 }, { "kind": "item", "id": "libreta_hule", "name": "Libreta de tapas de hule", "quantity": 1 } ] },
+      { "id": "maton", "name": "Braulio", "archetype": "Grandote callado que cuida la puerta de la trastienda", "want": "Que nadie le toque la caja a su patrón.", "fear": "Que lo reconozcan los de la bodega.",
+        "boundary": "No le levanta la mano a un pibe ni a una mujer mayor.", "voice": "Monosilábico y grave; contesta con un gruñido o con una sola palabra.",
+        "answers": [
+          { "id": "sobre_puerta", "topic": "Qué cuida o por qué no deja pasar", "line": "La caja. Nadie pasa." },
+          { "id": "sobre_patron", "topic": "Su patrón o para quién trabaja", "line": "Don Fermín paga. Yo cuido." },
+          { "id": "sobre_anoche", "topic": "Dónde estuvo anoche", "line": "Acá. Toda la noche. Pregúntele a cualquiera." }
+        ],
+        "offers": [],
+        "loot": [ { "kind": "coins", "amount": 6 }, { "kind": "item", "id": "bolsita_anis", "name": "Bolsita de hojas que huelen a anís", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "hierba_sueno", "fact": "En el fondo del bebedero de Centella quedaron hojitas molidas que huelen a anís: hierba de sueño de las sierras, la que se usa para calmar potros ariscos.",
+        "discoveries": [
+          { "topologyId": "yegua_dormida", "sceneId": "caballerizas", "method": "inspect", "featureId": "bebedero", "stakes": "Mientras revuelven el bebedero, Centella se sigue durmiendo." },
+          { "topologyId": "yegua_dormida", "sceneId": "caballerizas", "method": "ask", "npcId": "curandera", "stakes": "Amparo solo lo dice después de oler el agua.",
+            "answer": "—Huelan esto: anís. Hierba de sueño de la sierra, de la que se le da a un potro arisco. Alguien se la echó en el agua." }
+        ] },
+      { "id": "encargo_aguatero", "fact": "Anoche un grandote callado le pagó a Nilo para llevar un balde de agua «de regalo» al box de Centella, y después volvió a la pulpería.",
+        "discoveries": [
+          { "topologyId": "yegua_dormida", "sceneId": "plaza_vendimia", "method": "ask", "npcId": "aguatero", "stakes": "Nilo solo habla si no lo asustan.",
+            "answer": "—Un grandote callado me dio dos monedas para llevarle un balde de agua de regalo a la yegua de los Lagos. Después se metió en la pulpería, ¿eh?" },
+          { "topologyId": "yegua_dormida", "sceneId": "trastienda_apuestas", "method": "ask", "npcId": "corredor", "stakes": "Fermín solo lo suelta si cree que lo van a hundir igual.",
+            "answer": "—Braulio le dio unas monedas al pibe del agua para que llevara un balde al establo. Yo no sé qué tenía el balde, eh." }
+        ] },
+      { "id": "apuestas_contra", "fact": "Las apuestas contra Centella subieron de golpe anoche y todas las anotó el corredor Fermín Ledesma.",
+        "discoveries": [
+          { "topologyId": "yegua_dormida", "sceneId": "plaza_vendimia", "method": "inspect", "featureId": "pizarra_apuestas", "stakes": "Mirar mucho la pizarra hace correr el rumor por la plaza." },
+          { "topologyId": "yegua_dormida", "sceneId": "plaza_vendimia", "method": "ask", "npcId": "pregonera", "stakes": "Celina no quiere chismes en su fiesta.",
+            "answer": "—Anoche, m'hijo, Fermín anotó una apuesta tras otra contra Centella. Todo el pueblo lo vio y nadie dijo nada." }
+        ] },
+      { "id": "deuda_tano", "fact": "Tano Quiroga le debe cuarenta monedas a Fermín Ledesma, y Fermín se las perdona si Centella no gana.",
+        "discoveries": [
+          { "topologyId": "yegua_dormida", "sceneId": "trastienda_apuestas", "method": "inspect", "featureId": "libreta_deudas", "stakes": "El grandote no le saca los ojos de encima a la libreta." },
+          { "topologyId": "yegua_dormida", "sceneId": "caballerizas", "method": "ask", "npcId": "jinete", "stakes": "Tano solo confiesa si siente que alguien lo va a cubrir.",
+            "answer": "—Le debo cuarenta a Fermín. Me dijo que si Centella no ganaba, quedábamos a mano. ¡Pero yo no le di nada a la yegua!" }
+        ] },
+      { "id": "cinta_honor", "fact": "La cinta de honor de la vendimia es de raso morado con un racimo bordado en hilo dorado.", "prop": {"name": "Cinta de honor de la vendimia", "holderNpcId": "pregonera", "releases": [{"topologyId": "yegua_dormida", "sceneId": "plaza_vendimia"}]}, "discoveries": [{"topologyId": "yegua_dormida", "sceneId": "plaza_vendimia", "method": "ask", "npcId": "pregonera"}] },
+      { "id": "tonico_jengibre", "fact": "El tónico de Amparo es un frasco de vidrio marrón con jengibre, miel y café, que despabila a un caballo adormecido en un rato.", "prop": {"name": "Tónico de jengibre", "holderNpcId": "curandera", "releases": [{"topologyId": "yegua_dormida", "sceneId": "caballerizas"}]}, "discoveries": [{"topologyId": "yegua_dormida", "sceneId": "caballerizas", "method": "ask", "npcId": "curandera"}] },
+      { "id": "garantia_contrato", "fact": "El contrato de patrocinio obliga a Don Evaristo a pagarle cien monedas de garantía a la casa de apuestas de Fermín Ledesma si su caballo no larga.", "discoveries": [{"topologyId": "yegua_dormida", "sceneId": "bodega_lagos", "method": "ask", "npcId": "bodeguero", "answer": "—Ahí lo tienen: si mi yegua no larga, le pago cien monedas de garantía a Ledesma. Lo firmó mi padre y lo cumplo yo.", "gate": {"featureId": "contrato_patrocinio", "state": "leido", "refusal": "—Los papeles de la bodega no se recitan de memoria. Si tanto les interesa, léanlo ustedes."}}]},
+      { "id": "nota_libreta", "fact": "En la libreta de Fermín, la deuda de Tano está tachada con la nota «perdonada si Centella no gana».", "discoveries": [{"topologyId": "yegua_dormida", "sceneId": "trastienda_apuestas", "method": "ask", "npcId": "corredor", "answer": "—Bueno, ya la leyeron: le perdono lo de Tano si la yegua no gana. Un trato entre caballeros, nada más.", "gate": {"featureId": "libreta_deudas", "state": "abierta", "refusal": "—Mis cuentas son mías. Lo que no está a la vista no existe, amigo."}}]}
+    ],
+    "objectives": [ { "id": "centella_larga", "topologyId": "yegua_dormida", "goal": "Que Centella largue despierta en la carrera de la vendimia y que el sabotaje no quede impune.", "routeIds": ["vencer_braulio", "trato_tano", "por_los_toneles"] } ],
+    "complications": [
+      { "id": "corrida_apuestas", "topologyId": "yegua_dormida", "sceneId": "plaza_vendimia", "cue": "La plaza se alborota: la gente corre a la pizarra a cambiar sus apuestas y en el empujón alguien vuelca la mesa de empanadas." },
+      { "id": "centella_echada", "topologyId": "yegua_dormida", "sceneId": "caballerizas", "cue": "Centella dobla las patas y se echa en la paja; Amparo dice que así no la levanta nadie en un buen rato." },
+      { "id": "largada_sin_centella", "topologyId": "yegua_dormida", "sceneId": "bodega_lagos", "cue": "Suena la campana de los jueces: llaman a la largada y el lugar de la bodega Lagos sigue vacío." },
+      { "id": "trastienda_cerrada", "topologyId": "yegua_dormida", "sceneId": "trastienda_apuestas", "cue": "Braulio cierra la puerta del patio con llave y se planta delante, garrote en mano." }
+    ],
+    "twists": [],
+    "bosses": [
+      { "id": "braulio_pelea", "npcId": "maton", "motive": "Cuidar la caja de su patrón y que nadie salga con la libreta.",
+        "stats": { "rank": "D", "hp": 16, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 0,
+          "traits": ["Aguanta golpes sin cambiar la cara."] },
+        "tactics": [
+          { "cue": "Braulio agarra la mesa de naipes del borde y la empuja de una.", "tactic": "Arrincona al más cercano contra la pared con la mesa.", "effect": { "kind": "push" } },
+          { "cue": "Braulio golpea el garrote contra la palma de la mano, despacio.", "tactic": "Intimida a quien mire la libreta para que retroceda.", "effect": { "kind": "frighten" } }
+        ] },
+      { "id": "fermin_pelea", "npcId": "corredor", "motive": "Escaparse con la caja de las apuestas.",
+        "stats": { "rank": "E", "hp": 10, "def": 12, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 2 },
+        "tactics": [ { "cue": "Fermín tira un puñado de billetes al aire y manotea un cortaplumas.", "tactic": "Distrae al grupo y busca la puerta del patio.", "effect": { "kind": "advance_clock", "clockId": "paciencia_braulio" } } ] },
+      { "id": "tano_pelea", "npcId": "jinete", "motive": "Que nadie lo entregue antes de la carrera.",
+        "stats": { "rank": "E", "hp": 9, "def": 13, "attackBonus": 2, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 3 },
+        "tactics": [ { "cue": "Tano agarra la fusta del monturero y la revolea.", "tactic": "Golpea para abrirse paso, no para lastimar, y corre hacia la puerta.", "effect": { "kind": "push" } } ] }
+    ],
+    "palettes": [ { "id": "mosto_y_tierra", "regionId": "cepas_altas", "details": ["Olor a mosto y a leña de sarmiento.", "Tierra roja de la pista pegada en las botas.", "Guirnaldas de racimos colgando de los álamos.", "La sierra violeta recortada contra el cielo de la tarde."] } ]
+  }
+}

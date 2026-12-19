@@ -1,0 +1,1496 @@
+{
+  "schemaVersion": 2,
+  "id": "bosque_trueque",
+  "title": "El Bosque del Trueque",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Cuento de hadas rioplatense en un bosque encantado: una nena perdida, un espíritu burlón que cambia favores por secretos, un leñador atado a un trato viejo, adivinanzas y senderos que se mueven si nadie los nombra; misterio amable con humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica.",
+    "Daño real a la nena: el peligro es que olvide, no que la lastimen."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "bosque_tratos",
+        "name": "Bosque de los Tratos"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "hojarasca",
+        "entrySceneId": "lindero",
+        "scenes": [
+          {
+            "id": "lindero",
+            "name": "Lindero de los Abedules",
+            "regionId": "bosque_tratos",
+            "x": 0,
+            "y": 0,
+            "question": "¿Por dónde entró la nena al bosque y cómo se sigue un camino que no se queda quieto?",
+            "sensoryFrame": "En el Lindero de los Abedules, la última casa del pueblo tiene un farol prendido en la ventana. Una tejedora con un pañuelo bordado entre las manos mira los árboles sin pestañear, y una yerbera acomoda frascos sobre una carretilla. Más allá, entre los troncos blancos, tres senderos se cruzan y se descruzan como si respiraran, y un mojón de piedra cubierto de musgo marca el comienzo.",
+            "npcIds": [
+              "madre",
+              "yerbera"
+            ],
+            "features": [
+              {
+                "id": "mojon_musgoso",
+                "name": "Mojón Musgoso",
+                "zone": "cerca",
+                "approach": "acercarse al mojón del cruce de senderos",
+                "initialState": "musgoso",
+                "states": [
+                  "musgoso",
+                  "limpio"
+                ],
+                "transitions": [
+                  {
+                    "id": "limpiar_mojon",
+                    "from": "musgoso",
+                    "to": "limpio",
+                    "action": "Raspar el musgo del mojón con la mano",
+                    "observation": true,
+                    "finding": "Debajo del musgo hay letras talladas: «Al que me llame Senda de las Tres Piedras, me quedo quieta hasta el roble hueco»."
+                  }
+                ]
+              },
+              {
+                "id": "senderos_cambiantes",
+                "name": "Senderos que se Mueven",
+                "zone": "lejos",
+                "approach": "caminar hasta el cruce de senderos",
+                "initialState": "revueltos",
+                "states": [
+                  "revueltos"
+                ]
+              },
+              {
+                "id": "farol_ventana",
+                "name": "Farol de la Ventana",
+                "zone": "cerca",
+                "approach": "acercarse a la ventana de la última casa",
+                "initialState": "prendido",
+                "states": [
+                  "prendido",
+                  "apagado"
+                ],
+                "transitions": [
+                  {
+                    "id": "apagar_farol",
+                    "from": "prendido",
+                    "to": "apagado",
+                    "action": "Soplar el farol de la ventana"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "cae_la_noche",
+                "name": "Cae la Noche",
+                "segments": 4,
+                "signal": "El sol se esconde detrás de los abedules y los senderos empiezan a moverse más rápido.",
+                "onFillComplicationId": "niebla_lindero"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "grillos_callan",
+                "kind": "cue",
+                "cue": "Los grillos se callan todos juntos, como si alguien en el bosque hubiera levantado la mano."
+              },
+              {
+                "id": "sombra_alarga",
+                "kind": "advance_clock",
+                "clockId": "cae_la_noche",
+                "cue": "Las sombras de los abedules se estiran hasta la puerta de la casa."
+              }
+            ],
+            "checks": [
+              {
+                "id": "calmar_madre",
+                "target": {
+                  "type": "npc",
+                  "npcId": "madre"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Calmar a Rosalía lo suficiente para que cuente todo lo que sabe de la nena",
+                "help": "Le sirvo un vaso de agua y le sostengo el pañuelo mientras habla",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "madre",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "madre",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "nombre_de_nina",
+                    "method": "ask",
+                    "sourceId": "madre"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "cae_la_noche",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "leer_mojon",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "nombre_del_sendero"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Descifrar las letras gastadas del mojón antes de que oscurezca",
+                "help": "Le hago luz con el farol y le voy leyendo las letras que se ven",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "nombre_del_sendero",
+                    "method": "inspect",
+                    "sourceId": "mojon_musgoso"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "cae_la_noche",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "cae_la_noche",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "tratos_con_espiritus",
+                "subject": "Recordar cuentos de espíritus que hacen trueques",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "facil",
+                "finding": "En los cuentos de la comarca, un trueque con un espíritu del bosque se deshace si alguien dice en voz alta, completo, el nombre de lo que se entregó."
+              }
+            ]
+          },
+          {
+            "id": "claro_lenador",
+            "name": "Claro del Leñador",
+            "regionId": "bosque_tratos",
+            "x": 1,
+            "y": 0,
+            "question": "¿Qué ata al leñador a este claro y qué sabe del camino al roble hueco?",
+            "sensoryFrame": "En el Claro del Leñador huele a resina y a astilla fresca. Un hombre de barba gris parte troncos sin parar, golpe tras golpe, junto a un tocón enorme cubierto de musgo. Hay una pila de leña sin partir que crece sola cada vez que alguien parpadea, y de una rama baja, del lado del este, cuelga una cinta roja.",
+            "npcIds": [
+              "lenador"
+            ],
+            "features": [
+              {
+                "id": "tocon_tallado",
+                "name": "Tocón Tallado",
+                "zone": "cerca",
+                "approach": "acercarse al tocón grande del centro del claro",
+                "initialState": "cubierto",
+                "states": [
+                  "cubierto",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_tocon",
+                    "from": "cubierto",
+                    "to": "leido",
+                    "action": "Despejar el musgo del tocón y leer lo que tiene tallado",
+                    "observation": true,
+                    "finding": "En el tocón hay un trato tallado: «Gaspar entrega su sombra; recibe leña para un invierno. Pagará partiendo un tronco cada noche hasta que alguien lea esto en voz alta delante del dueño del trueque»."
+                  }
+                ]
+              },
+              {
+                "id": "pila_lena",
+                "name": "Pila de Leña",
+                "zone": "cerca",
+                "approach": "rodear el tocón hasta la pila de leña",
+                "initialState": "sin_partir",
+                "states": [
+                  "sin_partir",
+                  "partida"
+                ],
+                "transitions": [
+                  {
+                    "id": "partir_lena",
+                    "from": "sin_partir",
+                    "to": "partida",
+                    "action": "Partir y apilar la leña de esta noche"
+                  }
+                ]
+              },
+              {
+                "id": "rama_cinta",
+                "name": "Rama de la Cinta",
+                "zone": "cerca",
+                "approach": "cruzar el claro hasta la rama baja del lado del este",
+                "initialState": "colgada",
+                "states": [
+                  "colgada",
+                  "descolgada"
+                ],
+                "transitions": [
+                  {
+                    "id": "descolgar_cinta",
+                    "from": "colgada",
+                    "to": "descolgada",
+                    "action": "Descolgar la cinta roja de la rama",
+                    "observation": true,
+                    "finding": "Es una cinta de trenza, roja y de lana; la rama apunta al este, donde se ven pisadas chiquitas hundidas en el barro."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "hachazos",
+                "name": "Hachazos de la Noche",
+                "segments": 3,
+                "signal": "Gaspar golpea más rápido; cada hachazo hace temblar las copas de los árboles.",
+                "onFillComplicationId": "arbol_cae"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "astilla_vuela",
+                "kind": "cue",
+                "cue": "Una astilla sale volando y se clava en un tronco a un palmo de una cabeza."
+              },
+              {
+                "id": "lena_crece",
+                "kind": "advance_clock",
+                "clockId": "hachazos",
+                "cue": "La pila de leña crece de golpe y Gaspar suspira sin dejar de golpear."
+              }
+            ],
+            "checks": [
+              {
+                "id": "seguir_rastro",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "rastro_de_nina"
+                },
+                "stat": "PER",
+                "skill": "supervivencia",
+                "dc": 11,
+                "reason": "Encontrar en el barro hacia dónde siguió la nena antes de que la pila tape las huellas",
+                "help": "Aparto las ramas bajas y le marco las pisadas que encuentro",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "rastro_de_nina",
+                    "method": "inspect",
+                    "sourceId": "rama_cinta"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "hachazos",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "hachazos",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "convencer_lenador",
+                "target": {
+                  "type": "npc",
+                  "npcId": "lenador"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer a Gaspar de que pare un momento el hacha y los escuche",
+                "help": "Le sostengo el tronco para que el golpe le salga limpio",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "lenador",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "lenador",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "respuesta_adivinanza",
+                    "method": "ask",
+                    "sourceId": "lenador"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "hachazos",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "sombras_vendidas",
+                "subject": "Recordar qué le pasa a quien vende su sombra",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Quien cambia su sombra no puede alejarse del lugar donde la entregó: el claro lo sostiene como un ancla hasta que el trato se rompe."
+              }
+            ]
+          },
+          {
+            "id": "roble_hueco",
+            "name": "Roble Hueco de las Adivinanzas",
+            "regionId": "bosque_tratos",
+            "x": 2,
+            "y": 0,
+            "question": "¿Qué pide el roble hueco para dejar pasar al grupo hacia donde se llevaron a la nena?",
+            "sensoryFrame": "El Roble Hueco de las Adivinanzas es tan ancho que diez personas no lo abrazarían. En el tronco se abre un hueco oscuro, con tallas alrededor del borde, y de adentro sale una voz vieja y lenta. Sus raíces se enredan a los costados como una reja, y entre ellas se cuela un resplandor amarillo de luciérnagas.",
+            "npcIds": [
+              "voz_roble"
+            ],
+            "features": [
+              {
+                "id": "hueco_roble",
+                "name": "Hueco del Roble",
+                "zone": "cerca",
+                "approach": "acercarse al hueco del tronco",
+                "initialState": "oscuro",
+                "states": [
+                  "oscuro",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_tallas",
+                    "from": "oscuro",
+                    "to": "leido",
+                    "action": "Pasar la mano por las tallas del borde del hueco",
+                    "observation": true,
+                    "finding": "Alrededor del hueco hay tallada una boca con un dedo cruzado sobre los labios, y debajo una sola palabra borrada a medias: «sil...»."
+                  }
+                ]
+              },
+              {
+                "id": "raices_enredadas",
+                "name": "Raíces Enredadas",
+                "zone": "cerca",
+                "approach": "llegar hasta las raíces del costado del roble",
+                "initialState": "enredadas",
+                "states": [
+                  "enredadas",
+                  "apartadas"
+                ],
+                "passageTo": "mercado_luciernagas",
+                "transitions": [
+                  {
+                    "id": "apartar_raices",
+                    "from": "enredadas",
+                    "to": "apartadas",
+                    "action": "Separar las raíces lo suficiente para pasar agachado"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "paciencia_roble",
+                "name": "Paciencia del Roble",
+                "segments": 3,
+                "signal": "La voz del roble bosteza y las raíces crujen, apretándose un poco más.",
+                "onFillComplicationId": "raices_cierran"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "hojas_caen",
+                "kind": "cue",
+                "cue": "Una lluvia de hojas secas cae del roble aunque no corre viento."
+              },
+              {
+                "id": "roble_bosteza",
+                "kind": "advance_clock",
+                "clockId": "paciencia_roble",
+                "cue": "Desde el hueco se oye un bostezo larguísimo."
+              }
+            ],
+            "checks": [
+              {
+                "id": "resolver_adivinanza",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "respuesta_adivinanza"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 13,
+                "reason": "Dar con la respuesta de la adivinanza antes de que el roble pierda la paciencia",
+                "help": "Le repito la adivinanza despacito y le marco las tallas del hueco",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "respuesta_adivinanza",
+                    "method": "inspect",
+                    "sourceId": "hueco_roble"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_roble",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_roble",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "forzar_raices",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "raices_enredadas"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 13,
+                "reason": "Separar las raíces a pura fuerza sin que el roble se ofenda",
+                "help": "Tiro de la otra raíz para que ceda junto con la suya",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "raices_enredadas",
+                    "transitionId": "apartar_raices"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_roble",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "paciencia_roble",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "adivinanzas_viejas",
+                "subject": "Recordar adivinanzas viejas de la comarca",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Las adivinanzas de los árboles viejos casi siempre hablan de cosas que no se tocan: el eco, la sombra, el silencio o el nombre."
+              }
+            ]
+          },
+          {
+            "id": "mercado_luciernagas",
+            "name": "Mercado de las Luciérnagas",
+            "regionId": "bosque_tratos",
+            "x": 3,
+            "y": 0,
+            "question": "¿Cómo sacan a la nena del trato que hizo con el espíritu, y qué están dispuestos a cambiar?",
+            "sensoryFrame": "El Mercado de las Luciérnagas es un claro hundido lleno de puestos hechos de hongos y ramas, donde frascos de luz guardan susurros en vez de mercadería. En el centro, una nena de trenzas está sentada dentro de una ronda de hongos blancos, abrazada a un farolito. Detrás de un mostrador de corteza, un personaje con cara de zorro y sombrero de hojas hojea un libro gordo, y a sus pies se enrosca un perro hecho de zarzas.",
+            "npcIds": [
+              "espiritu",
+              "nina",
+              "perro_zarzas"
+            ],
+            "features": [
+              {
+                "id": "libro_trueques",
+                "name": "Libro de Trueques",
+                "zone": "cerca",
+                "approach": "acercarse al mostrador de corteza",
+                "initialState": "cerrado",
+                "states": [
+                  "cerrado",
+                  "hojeado"
+                ],
+                "transitions": [
+                  {
+                    "id": "hojear_libro",
+                    "from": "cerrado",
+                    "to": "hojeado",
+                    "action": "Hojear el libro gordo del mostrador",
+                    "observation": true,
+                    "finding": "En la última página, con tinta verde, dice: «Recibido: el nombre de la nena de las trenzas, firmado N. Alondra Quiroga. Entregado: un farolito de luciérnagas»."
+                  }
+                ]
+              },
+              {
+                "id": "ronda_hongos",
+                "name": "Ronda de Hongos",
+                "zone": "cerca",
+                "approach": "caminar hasta el centro del claro",
+                "initialState": "cerrada",
+                "states": [
+                  "cerrada",
+                  "rota"
+                ],
+                "transitions": [
+                  {
+                    "id": "romper_ronda",
+                    "from": "cerrada",
+                    "to": "rota",
+                    "action": "Patear dos hongos de la ronda para abrirle un hueco"
+                  }
+                ]
+              },
+              {
+                "id": "frascos_susurros",
+                "name": "Frascos de Susurros",
+                "zone": "cerca",
+                "approach": "recorrer los puestos de hongos",
+                "initialState": "tapados",
+                "states": [
+                  "tapados",
+                  "destapado"
+                ],
+                "transitions": [
+                  {
+                    "id": "destapar_frasco",
+                    "from": "tapados",
+                    "to": "destapado",
+                    "action": "Destapar uno de los frascos de luz",
+                    "observation": true,
+                    "finding": "Del frasco sale la voz de un desconocido contando un secreto chiquito; después se apaga y queda vacío."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "nina_olvida",
+                "name": "Nina Olvida",
+                "segments": 4,
+                "signal": "Nina se queda mirando el farolito y tarda un poco más en contestar cuando le hablan.",
+                "onFillComplicationId": "olvido_total"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "luciernagas_giran",
+                "kind": "cue",
+                "cue": "Las luciérnagas giran todas juntas alrededor del grupo, como curiosas."
+              },
+              {
+                "id": "farolito_brilla",
+                "kind": "advance_clock",
+                "clockId": "nina_olvida",
+                "cue": "El farolito de Nina brilla más fuerte y ella sonríe, distraída."
+              }
+            ],
+            "checks": [
+              {
+                "id": "descifrar_libro",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "nombre_de_nina"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 13,
+                "reason": "Encontrar el trato de la nena entre cientos de páginas antes de que el espíritu cierre el libro",
+                "help": "Le doy conversación al espíritu para que no mire el mostrador",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "nombre_de_nina",
+                    "method": "inspect",
+                    "sourceId": "libro_trueques"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "nina_olvida",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "nina_olvida",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "enganar_espiritu",
+                "target": {
+                  "type": "npc",
+                  "npcId": "espiritu"
+                },
+                "stat": "PER",
+                "skill": "enganar",
+                "dc": 14,
+                "reason": "Venderle al espíritu un secreto falso que parezca verdadero",
+                "help": "Pongo cara de que se me escapó un secreto que no quería contar",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "espiritu",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "espiritu",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "nina_olvida",
+                    "amount": 1
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "luz_de_luciernaga",
+                "subject": "Recordar para qué sirven las luciérnagas encerradas",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "dificil",
+                "finding": "Una luciérnaga encerrada en un farolito alumbra lo que uno olvidó; si se la suelta, vuelve sola al lugar donde la atraparon."
+              }
+            ]
+          },
+          {
+            "id": "alba_lindero",
+            "name": "Lindero al Alba",
+            "regionId": "bosque_tratos",
+            "x": 0,
+            "y": 1,
+            "terminal": true,
+            "question": "¿Qué le prometen al bosque al salir, y qué se llevan de él?",
+            "sensoryFrame": "El Lindero al Alba amanece rosado. Los senderos se quedaron quietos, el farol de la ventana se apaga solo y desde la casa se oye un grito de alegría que espanta a los pájaros.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "ir_al_claro",
+            "from": "lindero",
+            "to": "claro_lenador",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Siguen el ruido de los hachazos entre los abedules hasta un claro que huele a resina."
+          },
+          {
+            "id": "volver_al_lindero",
+            "from": "claro_lenador",
+            "to": "lindero",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "nombrar_el_sendero",
+            "from": "lindero",
+            "to": "roble_hueco",
+            "method": "investigation",
+            "clueId": "nombre_del_sendero",
+            "requires": [],
+            "crossing": "Llaman al sendero por su nombre; los árboles dejan de moverse y el camino se estira derecho hasta un roble enorme."
+          },
+          {
+            "id": "seguir_la_cinta",
+            "from": "claro_lenador",
+            "to": "roble_hueco",
+            "method": "investigation",
+            "clueId": "rastro_de_nina",
+            "requires": [],
+            "crossing": "Siguen las pisadas chiquitas hacia el este hasta que el barro se vuelve hojarasca al pie de un roble hueco."
+          },
+          {
+            "id": "senda_del_hacha",
+            "from": "claro_lenador",
+            "to": "roble_hueco",
+            "method": "social",
+            "npcId": "lenador",
+            "offerId": "marcar_camino",
+            "requires": [],
+            "crossing": "Gaspar marca un hachazo en cada tronco del camino y el grupo los sigue, uno por uno, hasta el roble hueco."
+          },
+          {
+            "id": "volver_al_claro",
+            "from": "roble_hueco",
+            "to": "claro_lenador",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "responder_adivinanza",
+            "from": "roble_hueco",
+            "to": "mercado_luciernagas",
+            "method": "investigation",
+            "clueId": "respuesta_adivinanza",
+            "requires": [],
+            "crossing": "Dicen la respuesta; el roble se ríe bajito, las raíces se abren como una cortina y abajo brilla un claro lleno de luciérnagas."
+          },
+          {
+            "id": "trato_del_roble",
+            "from": "roble_hueco",
+            "to": "mercado_luciernagas",
+            "method": "social",
+            "npcId": "voz_roble",
+            "offerId": "secreto_por_paso",
+            "requires": []
+          },
+          {
+            "id": "entre_las_raices",
+            "from": "roble_hueco",
+            "to": "mercado_luciernagas",
+            "method": "stealth",
+            "featureId": "raices_enredadas",
+            "requires": [],
+            "crossing": "Se escurren agachados entre las raíces apartadas y bajan, sin que nadie los anuncie, hasta el borde del mercado."
+          },
+          {
+            "id": "volver_al_roble",
+            "from": "mercado_luciernagas",
+            "to": "roble_hueco",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "vencer_al_espiritu",
+            "from": "mercado_luciernagas",
+            "to": "alba_lindero",
+            "method": "combat",
+            "npcId": "espiritu",
+            "requires": []
+          },
+          {
+            "id": "trato_del_espiritu",
+            "from": "mercado_luciernagas",
+            "to": "alba_lindero",
+            "method": "social",
+            "npcId": "espiritu",
+            "offerId": "nina_por_secreto",
+            "requires": []
+          },
+          {
+            "id": "decir_el_nombre",
+            "from": "mercado_luciernagas",
+            "to": "alba_lindero",
+            "method": "investigation",
+            "clueId": "nombre_de_nina",
+            "requires": [],
+            "crossing": "Dicen en voz alta el nombre completo de la nena; el farolito se apaga, la ronda de hongos se marchita y el bosque entero se acomoda para dejarlos salir."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "madre",
+        "name": "Rosalía",
+        "archetype": "Tejedora de la última casa, con un pañuelo bordado entre las manos",
+        "want": "Que le traigan a su hija antes de que salga el sol.",
+        "fear": "Que el bosque se quede con su hija como se quedó con otros.",
+        "boundary": "No entra al bosque de noche: se lo juró a su madre y no rompe ese juramento.",
+        "voice": "Habla entrecortado, retuerce el pañuelo y dice «por favor» al final de cada frase.",
+        "introduction": "—¿Vienen a ayudar? Mi nena se metió en el bosque al atardecer, por favor.",
+        "answers": [
+          {
+            "id": "sobre_la_nena",
+            "topic": "La nena perdida",
+            "line": "Salió corriendo detrás de unas luciérnagas cuando caía el sol. Tiene ocho años y trenzas con cintas rojas, por favor."
+          },
+          {
+            "id": "sobre_el_bosque",
+            "topic": "El bosque y sus senderos",
+            "line": "De noche los senderos se mueven. Mi abuela decía que solo se quedan quietos si uno los llama por su nombre, pero yo nunca lo supe."
+          },
+          {
+            "id": "promesa_panuelo",
+            "topic": "El pañuelo bordado",
+            "line": "Te prometo el pañuelo de mi nena si me jurás que la vas a buscar: si lo ve, sabe que vienen de mi parte."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "yerbera",
+        "name": "Eusebia",
+        "archetype": "Yerbera ambulante con una carretilla de frascos",
+        "want": "Vender sus remedios y volver al pueblo antes de que cierre la noche.",
+        "fear": "Que el espíritu del bosque le cobre un trato viejo que nunca pagó.",
+        "boundary": "No pisa el bosque más allá del mojón, por nada del mundo.",
+        "voice": "Rápida y chismosa; llama «mi vida» a todos y se ríe de sus propios chistes.",
+        "answers": [
+          {
+            "id": "sobre_el_espiritu",
+            "topic": "El espíritu del trueque",
+            "line": "Ese no quiere plata, mi vida: quiere secretos. Y te los cambia por lo que más te haga falta, pero siempre se queda con algo."
+          },
+          {
+            "id": "sobre_la_sal",
+            "topic": "Para qué sirve la sal gruesa",
+            "line": "Un puñado de sal gruesa en el bolsillo y ningún espíritu te puede tocar la sombra, mi vida. Lo dice mi abuela y mi abuela no mentía."
+          },
+          {
+            "id": "sobre_el_lenador",
+            "topic": "El leñador del claro",
+            "line": "Gaspar parte leña en el claro desde que yo era chica, y no envejece ni un día. Algo cambió, ese hombre, y no fue por leña nomás."
+          }
+        ],
+        "offers": [],
+        "wares": [
+          {
+            "id": "sal_gruesa",
+            "name": "Bolsita de sal gruesa",
+            "price": 1
+          },
+          {
+            "id": "pan_nuez",
+            "name": "Pan de nuez",
+            "price": 1
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          }
+        ]
+      },
+      {
+        "id": "lenador",
+        "name": "Gaspar",
+        "archetype": "Leñador de barba gris que no deja de partir leña",
+        "want": "Terminar de partir la leña de esta noche antes de que cante el primer pájaro.",
+        "fear": "Que se le quede un tronco sin partir y el bosque le cobre el doble.",
+        "boundary": "No suelta el hacha ni sale del claro, pase lo que pase.",
+        "voice": "Habla entre hachazo y hachazo, de a tres palabras; dice «pibe» a cualquiera.",
+        "answers": [
+          {
+            "id": "sobre_la_nena",
+            "topic": "La nena de las trenzas",
+            "line": "Pasó una nena al caer el sol, pibe. Corría detrás de las luciérnagas. Le grité, pero no me oyó."
+          },
+          {
+            "id": "sobre_el_hacha",
+            "topic": "Por qué no para de partir leña",
+            "line": "Un tronco por noche, pibe. Si dejo uno sin partir, me cobran. No pregunten quién."
+          },
+          {
+            "id": "sobre_el_roble",
+            "topic": "El roble hueco",
+            "line": "El roble hueco hace adivinanzas. El que acierta pasa; el que no, espera hasta mañana. Yo nunca acerté."
+          },
+          {
+            "id": "promesa_cuna",
+            "topic": "Su cuña de hierro",
+            "line": "Te prometo mi cuña de hierro si me partís un tronco, pibe: sirve para abrir cualquier cosa que esté trabada."
+          }
+        ],
+        "offers": [
+          {
+            "id": "marcar_camino",
+            "terms": "Gaspar marca con el hacha el camino hasta el roble hueco.",
+            "cost": "Partir y apilar la leña de esta noche para que él no se atrase.",
+            "seal": "Gaspar clava el hacha en el primer tronco del camino.",
+            "sealAction": "Partir la leña de Gaspar"
+          }
+        ]
+      },
+      {
+        "id": "voz_roble",
+        "name": "Abuela Corteza",
+        "archetype": "Voz vieja y lenta que sale del hueco de un roble",
+        "want": "Escuchar algo que no haya escuchado en cien años.",
+        "fear": "Que alguien le corte las raíces para pasar sin preguntar.",
+        "boundary": "Nunca dice la respuesta de su propia adivinanza.",
+        "voice": "Arrastra las vocales y se toma su tiempo; cruje cuando se ríe.",
+        "answers": [
+          {
+            "id": "la_adivinanza",
+            "topic": "La adivinanza",
+            "line": "Escuchen bien, criaturas: ¿qué cosa se rompe con solo nombrarla? Respondan bien y las raíces se abren."
+          },
+          {
+            "id": "sobre_el_mercado",
+            "topic": "Lo que hay bajo las raíces",
+            "line": "Abajo está el mercado del que cambia cosas. Ahí no se paga con monedas, criaturas: se paga con lo que uno calla."
+          },
+          {
+            "id": "sobre_la_nena",
+            "topic": "La nena que pasó",
+            "line": "Una nena pasó cantando, criaturas. No respondió nada: el de cara de zorro le abrió las raíces porque le gustó cómo cantaba."
+          }
+        ],
+        "offers": [
+          {
+            "id": "secreto_por_paso",
+            "terms": "Abuela Corteza abre las raíces hasta el mercado.",
+            "cost": "Que cada uno le cuente al roble un secreto que nunca dijo en voz alta.",
+            "seal": "Las raíces crujen y se separan un palmo.",
+            "sealAction": "Contarle un secreto al roble"
+          }
+        ]
+      },
+      {
+        "id": "nina",
+        "name": "Nina",
+        "archetype": "Nena de trenzas que abraza un farolito",
+        "want": "Volver con su mamá, aunque no se acuerda bien de cómo era el camino.",
+        "fear": "Que el señor del sombrero de hojas se enoje si rompe la promesa.",
+        "boundary": "No sale de la ronda de hongos ni cuenta su trato mientras la ronda esté entera.",
+        "voice": "Habla bajito y rápido, mezcla preguntas con respuestas y se ríe nerviosa.",
+        "introduction": "—¿Ustedes también vinieron a cambiar algo? Yo cambié una cosa... pero no me acuerdo cuál.",
+        "answers": [
+          {
+            "id": "que_paso",
+            "topic": "Cómo llegó al mercado",
+            "line": "Seguí las luciérnagas y un señor muy simpático me regaló un farolito. Yo le di algo a cambio, pero no me acuerdo qué."
+          },
+          {
+            "id": "sobre_su_mama",
+            "topic": "Su mamá",
+            "line": "Mi mamá teje pañuelos con flores. Me acuerdo de las flores... pero no de cómo me llama ella cuando me busca."
+          },
+          {
+            "id": "promesa_farolito",
+            "topic": "El farolito de luciérnagas",
+            "line": "Te prometo mi farolito si me llevás con mi mamá: alumbra las cosas que uno se olvidó."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "espiritu",
+        "name": "Brezo",
+        "archetype": "Espíritu burlón con cara de zorro y sombrero de hojas",
+        "want": "Juntar secretos que nadie más en el mundo sepa.",
+        "fear": "Que alguien diga en voz alta, completo, el nombre de algo que él cambió.",
+        "boundary": "Nunca rompe un trato cerrado y nunca da nada gratis.",
+        "voice": "Rima cuando está contento, chasquea los dedos y trata a todos de «clientela».",
+        "introduction": "—¡Clientela nueva! Pasen, pasen: acá todo se cambia y nada se regala.",
+        "answers": [
+          {
+            "id": "sobre_el_trueque",
+            "topic": "Cómo se comercia en el mercado",
+            "line": "Acá no corre la plata, clientela: un secreto por un favor, un favor por un secreto. Lo que se cambia, cambiado queda."
+          },
+          {
+            "id": "sobre_la_nena",
+            "topic": "La nena de la ronda",
+            "line": "¿La pequeña? Hizo un trato justo, clientela: ella quería luz y yo le di luz. Si la quieren, traigan algo mejor."
+          },
+          {
+            "id": "sobre_el_lenador",
+            "topic": "El leñador del claro",
+            "line": "Gaspar es mi mejor cliente: cumple todas las noches sin chistar. Ojalá todos pagaran así, clientela."
+          }
+        ],
+        "offers": [
+          {
+            "id": "nina_por_secreto",
+            "terms": "Brezo libera a la nena y les devuelve el camino a casa.",
+            "cost": "Que uno del grupo le entregue su secreto más guardado, que después no va a poder contar nunca más.",
+            "seal": "Brezo escribe el trato con tinta verde en su libro y chasquea los dedos.",
+            "sealAction": "Entregarle un secreto a Brezo"
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 6
+          },
+          {
+            "kind": "item",
+            "id": "frasco_susurro",
+            "name": "Frasco de susurro",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "perro_zarzas",
+        "name": "Zarzo",
+        "archetype": "Perro hecho de zarzas con ojos de luciérnaga",
+        "want": "Que nadie se acerque al mostrador de su amo sin cambiar algo.",
+        "fear": "Quedarse sin amo y deshacerse en ramas secas.",
+        "boundary": "No ataca a nadie que esté dentro de la ronda de hongos.",
+        "voice": "Gruñe las frases y repite la última palabra, como un eco.",
+        "answers": [
+          {
+            "id": "sobre_el_amo",
+            "topic": "Su amo",
+            "line": "El amo cambia. El amo guarda. El amo nunca pierde... pierde."
+          },
+          {
+            "id": "sobre_la_ronda",
+            "topic": "La ronda de hongos",
+            "line": "Adentro de la ronda no se muerde. Afuera, sí... sí."
+          },
+          {
+            "id": "sobre_los_frascos",
+            "topic": "Los frascos de luz",
+            "line": "Frascos con secretos. Si se rompen, se escapan... escapan."
+          }
+        ],
+        "offers": []
+      }
+    ],
+    "clues": [
+      {
+        "id": "nombre_del_sendero",
+        "fact": "El sendero que lleva al roble hueco se queda quieto si se lo llama «Senda de las Tres Piedras».",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "lindero",
+            "method": "inspect",
+            "featureId": "mojon_musgoso",
+            "stakes": "Si tardan, cae la noche y los senderos se mueven más rápido."
+          },
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "lindero",
+            "method": "ask",
+            "npcId": "yerbera",
+            "answer": "—Ay, mi vida, mi abuela lo cantaba: al que lo llama «Senda de las Tres Piedras», el sendero lo lleva derechito al roble hueco."
+          }
+        ]
+      },
+      {
+        "id": "rastro_de_nina",
+        "fact": "Nina pasó por el claro y siguió hacia el este: dejó una cinta roja de su trenza y pisadas chiquitas hacia el roble hueco.",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "claro_lenador",
+            "method": "inspect",
+            "featureId": "rama_cinta",
+            "stakes": "Cada hachazo de Gaspar hace crecer la pila de leña y tapa un poco más las huellas."
+          }
+        ]
+      },
+      {
+        "id": "pacto_del_lenador",
+        "fact": "Gaspar cambió su sombra por leña para un invierno; el trato se rompe si alguien lee en voz alta lo tallado en el tocón delante del espíritu.",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "claro_lenador",
+            "method": "ask",
+            "npcId": "lenador",
+            "answer": "—Ya lo leyeron, pibe. Le cambié mi sombra por leña un invierno que se moría el pueblo de frío. Si alguien lee el trato delante del de cara de zorro, se rompe.",
+            "gate": {
+              "featureId": "tocon_tallado",
+              "state": "leido",
+              "refusal": "—De mi trato no hablo, pibe. Está tallado en el tocón; si lo quieren saber, lean."
+            }
+          }
+        ]
+      },
+      {
+        "id": "respuesta_adivinanza",
+        "fact": "La respuesta a la adivinanza del roble hueco es «el silencio».",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "roble_hueco",
+            "method": "inspect",
+            "featureId": "hueco_roble",
+            "stakes": "Cada respuesta errada le gasta la paciencia al roble."
+          },
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "claro_lenador",
+            "method": "ask",
+            "npcId": "lenador",
+            "answer": "—La oí mil veces y nunca acerté, pibe. Pero el pájaro que vive en el roble siempre la contesta igual: «el silencio»."
+          }
+        ]
+      },
+      {
+        "id": "trato_de_nina",
+        "fact": "Nina le dio a Brezo su nombre a cambio del farolito; por eso no recuerda cómo se llama ni el camino a casa.",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "mercado_luciernagas",
+            "method": "ask",
+            "npcId": "nina",
+            "answer": "—Ahora sí puedo contar: le di mi nombre al señor del sombrero de hojas a cambio del farolito. Por eso no me acuerdo cómo me llamo, ni el camino a casa.",
+            "gate": {
+              "featureId": "ronda_hongos",
+              "state": "rota",
+              "refusal": "—Prometí no contar nada mientras esté adentro de la ronda. Si la rompen, les cuento."
+            }
+          }
+        ]
+      },
+      {
+        "id": "nombre_de_nina",
+        "fact": "El nombre completo de la nena es Nina Alondra Quiroga; dicho en voz alta en el mercado, deshace su trueque.",
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "mercado_luciernagas",
+            "method": "inspect",
+            "featureId": "libro_trueques",
+            "stakes": "Mientras buscan, la nena se olvida un poco más de quién es."
+          },
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "lindero",
+            "method": "ask",
+            "npcId": "madre",
+            "answer": "—Nina Alondra Quiroga, como su abuela, por favor. Díganselo fuerte si la ven: es lo único que ella siempre sabe contestar."
+          }
+        ]
+      },
+      {
+        "id": "panuelo_bordado",
+        "fact": "El pañuelo de Nina tiene bordadas flores y las iniciales N. A. Q.",
+        "prop": {
+          "name": "Pañuelo bordado",
+          "holderNpcId": "madre",
+          "releases": [
+            {
+              "topologyId": "hojarasca",
+              "sceneId": "lindero"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "lindero",
+            "method": "ask",
+            "npcId": "madre"
+          }
+        ]
+      },
+      {
+        "id": "farolito_luciernagas",
+        "fact": "El farolito de Nina alumbra lo que uno olvidó: a su luz se ven las pisadas de quien lo lleva de vuelta hasta su casa.",
+        "prop": {
+          "name": "Farolito de luciérnagas",
+          "holderNpcId": "nina",
+          "releases": [
+            {
+              "topologyId": "hojarasca",
+              "sceneId": "mercado_luciernagas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "mercado_luciernagas",
+            "method": "ask",
+            "npcId": "nina"
+          }
+        ]
+      },
+      {
+        "id": "cuna_de_hierro",
+        "fact": "La cuña de hierro de Gaspar abre cualquier cosa trabada, aunque esté trabada por un trato.",
+        "prop": {
+          "name": "Cuña de hierro",
+          "holderNpcId": "lenador",
+          "releases": [
+            {
+              "topologyId": "hojarasca",
+              "sceneId": "claro_lenador"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "hojarasca",
+            "sceneId": "claro_lenador",
+            "method": "ask",
+            "npcId": "lenador"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "traer_a_nina",
+        "topologyId": "hojarasca",
+        "goal": "Sacar a Nina del Mercado de las Luciérnagas y volver al lindero antes del alba.",
+        "routeIds": [
+          "vencer_al_espiritu",
+          "trato_del_espiritu",
+          "decir_el_nombre"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "niebla_lindero",
+        "topologyId": "hojarasca",
+        "sceneId": "lindero",
+        "cue": "Una niebla blanca baja de golpe: los tres senderos se vuelven uno solo que da vueltas en círculo."
+      },
+      {
+        "id": "arbol_cae",
+        "topologyId": "hojarasca",
+        "sceneId": "claro_lenador",
+        "cue": "Un árbol partido de más cruje y cae atravesado, tapando el lado este del claro."
+      },
+      {
+        "id": "raices_cierran",
+        "topologyId": "hojarasca",
+        "sceneId": "roble_hueco",
+        "cue": "El roble se cansa: las raíces se cierran como un puño y la voz dice que vuelvan mañana."
+      },
+      {
+        "id": "olvido_total",
+        "topologyId": "hojarasca",
+        "sceneId": "mercado_luciernagas",
+        "cue": "Nina mira al grupo como a desconocidos y le pregunta a Brezo si puede quedarse a vivir en el mercado."
+      },
+      {
+        "id": "frascos_rotos",
+        "topologyId": "hojarasca",
+        "sceneId": "mercado_luciernagas",
+        "cue": "Un puesto se cae y diez frascos se rompen: una tormenta de susurros ajenos llena el claro y no deja oír nada."
+      }
+    ],
+    "twists": [
+      {
+        "id": "sombra_del_lenador",
+        "topologyId": "hojarasca",
+        "clueId": "pacto_del_lenador",
+        "description": "Gaspar no está atado por castigo: entregó su sombra para salvar del frío al pueblo entero, y leer su trato delante de Brezo lo libera."
+      },
+      {
+        "id": "nombre_cambiado",
+        "topologyId": "hojarasca",
+        "clueId": "trato_de_nina",
+        "description": "La nena no está prisionera: cambió su propio nombre y por eso no puede volver sola."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "brezo_pelea",
+        "npcId": "espiritu",
+        "motive": "No perder el mejor trato de la noche.",
+        "stats": {
+          "rank": "C",
+          "hp": 20,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 4
+          },
+          "damageBonus": 0,
+          "attackRange": "cerca",
+          "actionsPerRound": 2,
+          "agi": 3,
+          "traits": [
+            "Se desarma en hojas secas cuando lo golpean y se rearma un paso más allá."
+          ],
+          "telegraphedSpecial": "Remolino de Hojas"
+        },
+        "tactics": [
+          {
+            "cue": "Brezo chasquea los dedos y las hojas del suelo se levantan en remolino.",
+            "tactic": "Envuelve al héroe más cercano en hojas y lo aleja del mostrador.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "Brezo destapa un frasco y una voz ajena le susurra al grupo un miedo que no es suyo.",
+            "tactic": "Asusta al que más se acerca a la nena.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "Brezo le sopla al farolito de Nina.",
+            "tactic": "Hace brillar el farolito para que la nena olvide más rápido.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "nina_olvida"
+            }
+          }
+        ]
+      },
+      {
+        "id": "zarzo_pelea",
+        "npcId": "perro_zarzas",
+        "motive": "Cuidar el mostrador de su amo.",
+        "stats": {
+          "rank": "D",
+          "hp": 13,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 0,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "agi": 2,
+          "traits": [
+            "Las espinas se le enganchan en la ropa a quien lo toca."
+          ]
+        },
+        "tactics": [
+          {
+            "cue": "Zarzo se enrosca y le tira las ramas a los tobillos.",
+            "tactic": "Enreda al héroe que tiene adelante para que no avance.",
+            "effect": {
+              "kind": "entangle"
+            }
+          }
+        ]
+      },
+      {
+        "id": "gaspar_pelea",
+        "npcId": "lenador",
+        "motive": "Que nadie le haga perder el tronco de esta noche.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "agi": 1
+        },
+        "tactics": [
+          {
+            "cue": "Gaspar gira el hacha por el lado del mango.",
+            "tactic": "Empuja con el mango, sin filo, al que se mete entre él y la pila.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "Gaspar vuelve a la pila y parte dos troncos de un golpe.",
+            "tactic": "Ignora la pelea un momento para no atrasarse.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "hachazos"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "bosque_de_noche",
+        "regionId": "bosque_tratos",
+        "details": [
+          "Troncos de abedul que brillan blancos bajo la luna.",
+          "Luciérnagas que se apagan cuando alguien las mira fijo.",
+          "Olor a resina, a musgo húmedo y a hongos.",
+          "Hojas secas que crujen aunque nadie las pise."
+        ]
+      },
+      {
+        "id": "mercado_de_secretos",
+        "regionId": "bosque_tratos",
+        "details": [
+          "Frascos de luz que susurran con voces ajenas.",
+          "Puestos hechos de hongos gigantes y ramas trenzadas.",
+          "Tinta verde que huele a pasto recién cortado."
+        ]
+      }
+    ]
+  }
+}
