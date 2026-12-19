@@ -1,0 +1,1720 @@
+{
+ "schemaVersion": 2,
+ "id": "pueblo_elecciones",
+ "title": "Elecciones en Cañada Verde",
+ "ruleset": {
+  "id": "astarion-d20",
+  "version": "0.3.0"
+ },
+ "language": "es-AR",
+ "toneNotes": [
+  "Día de elecciones en un pueblo de llanura: la urna desapareció de la mesa, dos candidatos se acusan, un imprentero esconde lo que imprimió de noche y la plaza está a punto de estallar; intriga de pueblo chico, urgencia y humor de mesa.",
+  "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+ ],
+ "contentToAvoid": [
+  "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+  "Violencia gráfica.",
+  "Política partidaria real: los comités y candidatos son inventados y no remedan a ningún partido existente."
+ ],
+ "kit": {
+  "regions": [
+   {
+    "id": "canada_verde",
+    "name": "Cañada Verde"
+   }
+  ],
+  "topologies": [
+   {
+    "id": "jornada_electoral",
+    "entrySceneId": "plaza_comicio",
+    "scenes": [
+     {
+      "id": "plaza_comicio",
+      "name": "Plaza del Comicio",
+      "regionId": "canada_verde",
+      "x": 0,
+      "y": 0,
+      "question": "¿Quién se llevó la urna del comicio y cómo calman a un pueblo que ya eligió culpable?",
+      "sensoryFrame": "La Plaza del Comicio está llena de gente con escarapelas de dos colores, verde de un lado y azul del otro. Bajo la galería del municipio hay una mesa de votación vacía sobre una tarima de tablones, con un libro de actas atado con cinta; una presidenta de mesa de sombrero negro custodia la mesa como si la urna todavía estuviera ahí, y desde el balcón un funcionario de chaleco gris pide calma con las dos manos. El farol de la esquina, apagado, cuelga torcido de su gancho.",
+      "npcIds": [
+       "presidenta",
+       "comisionado"
+      ],
+      "features": [
+       {
+        "id": "tarima_mesa",
+        "name": "Tarima de la Mesa",
+        "zone": "cerca",
+        "approach": "abrirse paso entre los vecinos hasta la galería del municipio",
+        "initialState": "sin_revisar",
+        "states": [
+         "sin_revisar",
+         "revisada"
+        ],
+        "transitions": [
+         {
+          "id": "revisar_tarima",
+          "from": "sin_revisar",
+          "to": "revisada",
+          "action": "Agacharse y revisar el polvo debajo de la tarima",
+          "observation": true,
+          "finding": "Debajo de la tarima hay dos surcos paralelos en el polvo y gotas de grasa de eje que se van hacia la calle de la estación."
+         }
+        ]
+       },
+       {
+        "id": "libro_actas",
+        "name": "Libro de Actas",
+        "zone": "cerca",
+        "approach": "acercarse a la mesa vacía sin tocar nada",
+        "initialState": "atado",
+        "states": [
+         "atado",
+         "leido"
+        ],
+        "transitions": [
+         {
+          "id": "leer_actas",
+          "from": "atado",
+          "to": "leido",
+          "action": "Desatar la cinta del libro de actas y leer la custodia de la noche",
+          "observation": true,
+          "finding": "En la hoja de anoche, la custodia de la urna está firmada por el capataz del municipio, con letra grande y una mancha de grasa en el margen."
+         }
+        ]
+       },
+       {
+        "id": "farol_esquina",
+        "name": "Farol de la Esquina",
+        "zone": "lejos",
+        "approach": "cruzar la plaza hasta la esquina del municipio",
+        "initialState": "apagado",
+        "states": [
+         "apagado",
+         "encendido"
+        ],
+        "transitions": [
+         {
+          "id": "encender_farol",
+          "from": "apagado",
+          "to": "encendido",
+          "action": "Enderezar el farol, cambiarle la mecha y prenderlo"
+         }
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "furia_vecinos",
+        "name": "La Furia de los Vecinos",
+        "segments": 4,
+        "signal": "Alguien tira una naranja contra el balcón del municipio y la plaza entera se ríe con los dientes apretados.",
+        "onFillComplicationId": "tumulto_en_la_plaza"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "cantito_plaza",
+        "kind": "cue",
+        "cue": "Del lado verde arranca un cantito contra la cooperativa y del lado azul le contestan con otro más fuerte."
+       },
+       {
+        "id": "empujon_galeria",
+        "kind": "advance_clock",
+        "clockId": "furia_vecinos",
+        "cue": "Un grupo de vecinos empuja hasta la galería y exige ver la urna con sus propios ojos."
+       }
+      ],
+      "checks": [
+       {
+        "id": "calmar_plaza",
+        "target": {
+         "type": "clock",
+         "clockId": "furia_vecinos"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 13,
+        "reason": "Subirse a la tarima y convencer a la plaza de que nadie toca a nadie hasta que aparezca la urna",
+        "help": "Me paro al lado y repito las frases a los gritos para los de atrás",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "presidenta",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "furia_vecinos",
+          "amount": 1
+         }
+        ],
+        "natural20": [
+         {
+          "type": "npc",
+          "npcId": "comisionado",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "furia_vecinos",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "seguir_surcos",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "rastro_urna"
+        },
+        "stat": "PER",
+        "skill": "percibir",
+        "dc": 12,
+        "reason": "Seguir con la vista los surcos y la grasa del piso entre tantos pies",
+        "help": "Aparto a los vecinos para que no pisen el rastro",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "rastro_urna",
+          "method": "inspect",
+          "sourceId": "tarima_mesa"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "furia_vecinos",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "furia_vecinos",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "ganarse_presidenta",
+        "target": {
+         "type": "npc",
+         "npcId": "presidenta"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 12,
+        "reason": "Convencer a la presidenta de mesa de que el grupo no trabaja para ningún comité",
+        "help": "Le muestro que no llevo escarapela de ningún color",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "presidenta",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "presidenta",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "furia_vecinos",
+          "amount": 1
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "ley_de_urnas",
+        "subject": "Recordar qué pasa si un comicio pierde la urna",
+        "stat": "INT",
+        "skill": "investigar",
+        "difficulty": "facil",
+        "finding": "Si la urna no aparece antes de la medianoche del día del comicio, la elección se anula y el que ocupa el cargo sigue hasta la próxima."
+       }
+      ]
+     },
+     {
+      "id": "comite_molino",
+      "name": "Comité del Molino",
+      "regionId": "canada_verde",
+      "x": -1,
+      "y": 0,
+      "question": "¿El candidato del molino se robó la urna o lo están usando de pantalla?",
+      "sensoryFrame": "El Comité del Molino es un galpón de chapa con banderines verdes, olor a harina y a choripán. Un bombo retumba en un rincón sin parar, un pizarrón lleno de números con tiza cubre una pared, y en el medio un candidato grandote, enharinado hasta los codos, discute con un puntero de brazos cruzados que vigila la puerta.",
+      "npcIds": [
+       "candidato_molino",
+       "puntero"
+      ],
+      "features": [
+       {
+        "id": "bombo_comite",
+        "name": "Bombo del Comité",
+        "zone": "cerca",
+        "approach": "cruzar el galpón hasta el rincón del bombo",
+        "initialState": "sonando",
+        "states": [
+         "sonando",
+         "callado"
+        ],
+        "transitions": [
+         {
+          "id": "callar_bombo",
+          "from": "sonando",
+          "to": "callado",
+          "action": "Sacarle los palillos al bombero y apoyar la mano sobre el parche"
+         }
+        ]
+       },
+       {
+        "id": "pizarron_cuentas",
+        "name": "Pizarrón de Cuentas",
+        "zone": "cerca",
+        "approach": "acercarse a la pared de chapa",
+        "initialState": "sin_mirar",
+        "states": [
+         "sin_mirar",
+         "leido"
+        ],
+        "transitions": [
+         {
+          "id": "leer_pizarron",
+          "from": "sin_mirar",
+          "to": "leido",
+          "action": "Leer las cuentas de tiza del pizarrón",
+          "observation": true,
+          "finding": "Las cuentas del pizarrón son del comité: según sus propios números, el molino perdía la mesa por once votos."
+         }
+        ]
+       },
+       {
+        "id": "carro_harina",
+        "name": "Carro de Harina",
+        "zone": "lejos",
+        "approach": "salir por el portón de atrás hasta el carro",
+        "initialState": "cargado",
+        "states": [
+         "cargado"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "bombos_de_guerra",
+        "name": "Bombos de Guerra",
+        "segments": 3,
+        "signal": "El puntero junta a cuatro muchachos en la puerta y les reparte palos de bandera.",
+        "onFillComplicationId": "marcha_del_molino"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "redoble",
+        "kind": "cue",
+        "cue": "El bombo dobla el ritmo y alguien grita que la urna está escondida en la cooperativa."
+       },
+       {
+        "id": "palos_bandera",
+        "kind": "advance_clock",
+        "clockId": "bombos_de_guerra",
+        "cue": "El puntero mira la puerta, después al grupo, y se arremanga."
+       }
+      ],
+      "checks": [
+       {
+        "id": "apretar_puntero",
+        "target": {
+         "type": "npc",
+         "npcId": "puntero"
+        },
+        "stat": "PER",
+        "skill": "intimidar",
+        "dc": 13,
+        "reason": "Pararse frente al puntero y bajarle los humos antes de que salga a buscar pelea",
+        "help": "Me pongo a su espalda, bien cerca, sin decir nada",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "puntero",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "bombos_de_guerra",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "npc",
+          "npcId": "puntero",
+          "from": "neutral",
+          "disposition": "hostile"
+         }
+        ]
+       },
+       {
+        "id": "ganarse_candidato",
+        "target": {
+         "type": "npc",
+         "npcId": "candidato_molino"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 12,
+        "reason": "Convencer al candidato del molino de que lo están usando de chivo expiatorio",
+        "help": "Le alcanzo un mate y le doy la razón en lo que pueda",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "candidato_molino",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "candidato_molino",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "bombos_de_guerra",
+          "amount": 1
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "punteros_de_comite",
+        "subject": "Recordar cómo trabaja un puntero de comité",
+        "stat": "INT",
+        "skill": "investigar",
+        "difficulty": "facil",
+        "finding": "Un puntero de pueblo cobra por cada vecino que lleva a votar, así que una elección anulada le cuesta plata: es el último que quiere ver la urna perdida."
+       }
+      ]
+     },
+     {
+      "id": "salon_cooperativa",
+      "name": "Salón de la Cooperativa",
+      "regionId": "canada_verde",
+      "x": 1,
+      "y": 0,
+      "question": "¿Qué sabe la candidata de la cooperativa y de dónde salió la carta que acusa al molino?",
+      "sensoryFrame": "El Salón de la Cooperativa es un aula prestada con bancos de madera y un mapa del partido colgado torcido. Hay escarapelas azules sobre los pupitres, una pila de cuadernos corregidos, y una candidata de anteojos redondos camina de pared a pared con una carta arrugada en la mano.",
+      "npcIds": [
+       "candidata_coop"
+      ],
+      "features": [
+       {
+        "id": "carta_anonima",
+        "name": "Carta Anónima",
+        "zone": "cerca",
+        "approach": "acercarse al escritorio de la maestra",
+        "initialState": "arrugada",
+        "states": [
+         "arrugada",
+         "leida"
+        ],
+        "transitions": [
+         {
+          "id": "alisar_carta",
+          "from": "arrugada",
+          "to": "leida",
+          "action": "Alisar la carta anónima sobre el escritorio y mirarla a contraluz",
+          "observation": true,
+          "finding": "La carta anónima que acusa al molino está impresa, no escrita a mano, con la misma letra de molde y el mismo papel áspero que las boletas del comicio."
+         }
+        ]
+       },
+       {
+        "id": "ventana_aula",
+        "name": "Ventana del Aula",
+        "zone": "cerca",
+        "approach": "cruzar entre los bancos hasta la ventana",
+        "initialState": "cerrada",
+        "states": [
+         "cerrada",
+         "abierta"
+        ],
+        "transitions": [
+         {
+          "id": "abrir_ventana",
+          "from": "cerrada",
+          "to": "abierta",
+          "action": "Abrir la ventana del aula que da a la calle de la imprenta"
+         }
+        ]
+       },
+       {
+        "id": "pupitres",
+        "name": "Pupitres con Escarapelas",
+        "zone": "cerca",
+        "approach": "pasar entre los bancos",
+        "initialState": "ordenados",
+        "states": [
+         "ordenados"
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "paciencia_cooperativa",
+        "name": "La Paciencia de la Cooperativa",
+        "segments": 3,
+        "signal": "Por la puerta entran socios de la cooperativa con faroles y preguntan a qué hora salen a buscar la urna al molino.",
+        "onFillComplicationId": "marcha_de_faroles"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "campanita_aula",
+        "kind": "cue",
+        "cue": "Alguien toca sin querer la campanita del aula y todos se callan un segundo."
+       },
+       {
+        "id": "socios_impacientes",
+        "kind": "advance_clock",
+        "clockId": "paciencia_cooperativa",
+        "cue": "Un socio golpea la mesa y dice que si la maestra no sale, salen ellos."
+       }
+      ],
+      "checks": [
+       {
+        "id": "comparar_letra",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "carta_impresa"
+        },
+        "stat": "INT",
+        "skill": "investigar",
+        "dc": 12,
+        "reason": "Comparar la letra de la carta anónima con una boleta del comicio",
+        "help": "Le sostengo la boleta al lado de la carta, contra la luz",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "carta_impresa",
+          "method": "inspect",
+          "sourceId": "carta_anonima"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "paciencia_cooperativa",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "paciencia_cooperativa",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "frenar_marcha",
+        "target": {
+         "type": "npc",
+         "npcId": "candidata_coop"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 13,
+        "reason": "Convencer a la candidata de que no mande a sus socios contra el molino",
+        "help": "Le recuerdo lo que dice el reglamento de la cooperativa",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "candidata_coop",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "candidata_coop",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "paciencia_cooperativa",
+          "amount": 1
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "oficio_imprenta",
+        "subject": "Recordar cómo se reconoce un papel impreso",
+        "stat": "INT",
+        "skill": "investigar",
+        "difficulty": "media",
+        "finding": "Cada imprenta de pueblo tiene sus tipos gastados: una letra con el mismo golpe torcido en dos papeles distintos quiere decir que salieron de la misma prensa."
+       }
+      ]
+     },
+     {
+      "id": "imprenta_ojeda",
+      "name": "Imprenta del Pueblo",
+      "regionId": "canada_verde",
+      "x": 0,
+      "y": -1,
+      "question": "¿Qué imprimió el imprentero anoche y para quién?",
+      "sensoryFrame": "La Imprenta del Pueblo huele a tinta y a papel húmedo. Una prensa plana de hierro ocupa medio taller, hay resmas atadas con hilo hasta el techo y un canasto de recortes rebalsa junto a la puerta. Un imprentero flaco, con manguitos negros y las manos manchadas, se limpia los dedos una y otra vez mientras mira la persiana levantada que da a la calle.",
+      "npcIds": [
+       "imprentero"
+      ],
+      "features": [
+       {
+        "id": "persiana_taller",
+        "name": "Persiana del Taller",
+        "zone": "cerca",
+        "approach": "volver hasta la puerta del taller",
+        "initialState": "levantada",
+        "states": [
+         "levantada",
+         "bajada"
+        ],
+        "transitions": [
+         {
+          "id": "bajar_persiana",
+          "from": "levantada",
+          "to": "bajada",
+          "action": "Bajar la persiana de chapa para que no se vea desde la calle"
+         }
+        ]
+       },
+       {
+        "id": "prensa_plana",
+        "name": "Prensa Plana",
+        "zone": "cerca",
+        "approach": "rodear las resmas hasta la prensa",
+        "initialState": "armada",
+        "states": [
+         "armada",
+         "revisada"
+        ],
+        "transitions": [
+         {
+          "id": "revisar_prensa",
+          "from": "armada",
+          "to": "revisada",
+          "action": "Revisar los tipos que quedaron armados en la prensa",
+          "observation": true,
+          "finding": "En la prensa quedó armada una boleta del molino con la cruz ya puesta en el casillero, como si el voto viniera impreso."
+         }
+        ]
+       },
+       {
+        "id": "canasto_recortes",
+        "name": "Canasto de Recortes",
+        "zone": "cerca",
+        "approach": "agacharse junto a la puerta",
+        "initialState": "lleno",
+        "states": [
+         "lleno",
+         "revuelto"
+        ],
+        "transitions": [
+         {
+          "id": "revolver_canasto",
+          "from": "lleno",
+          "to": "revuelto",
+          "action": "Revolver los recortes del canasto"
+         }
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "miedo_imprentero",
+        "name": "El Miedo del Imprentero",
+        "segments": 3,
+        "signal": "El imprentero mira el reloj, después la calle, y empieza a juntar papeles en una bolsa.",
+        "onFillComplicationId": "imprentero_escapa"
+       }
+      ],
+      "pressureAfterTurns": 3,
+      "pressureMoves": [
+       {
+        "id": "paso_calle",
+        "kind": "cue",
+        "cue": "Un vecino pasa por la vereda, frena y espía por la persiana."
+       },
+       {
+        "id": "mensaje_balcon",
+        "kind": "advance_clock",
+        "clockId": "miedo_imprentero",
+        "cue": "Un chico entra corriendo con un papelito doblado del municipio y el imprentero lo lee con las manos temblando."
+       }
+      ],
+      "checks": [
+       {
+        "id": "leer_tipos",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "boletas_marcadas"
+        },
+        "stat": "INT",
+        "skill": "investigar",
+        "dc": 13,
+        "reason": "Leer al revés los tipos armados en la prensa y entender qué se imprimió",
+        "help": "Le alumbro la prensa con un candil y le dicto letra por letra",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "boletas_marcadas",
+          "method": "inspect",
+          "sourceId": "prensa_plana"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "miedo_imprentero",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "miedo_imprentero",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "calmar_imprentero",
+        "target": {
+         "type": "npc",
+         "npcId": "imprentero"
+        },
+        "stat": "PER",
+        "skill": "persuadir",
+        "dc": 12,
+        "reason": "Convencer al imprentero de que el grupo lo puede proteger si dice la verdad",
+        "help": "Me quedo en la puerta mirando la calle para que se sienta tranquilo",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "imprentero",
+          "from": "neutral",
+          "disposition": "helpful"
+         }
+        ],
+        "failure": [
+         {
+          "type": "npc",
+          "npcId": "imprentero",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "miedo_imprentero",
+          "amount": 1
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "boleta_valida",
+        "subject": "Recordar qué hace válida una boleta",
+        "stat": "INT",
+        "skill": "investigar",
+        "difficulty": "facil",
+        "finding": "Una boleta vale si la cruz la hace el votante con su mano; una cruz impresa de fábrica la anula sin discusión ante cualquier mesa."
+       }
+      ]
+     },
+     {
+      "id": "galpon_estacion",
+      "name": "Galpón de la Estación",
+      "regionId": "canada_verde",
+      "x": 0,
+      "y": 1,
+      "question": "¿Cómo recuperan la urna antes de que salga el tren de la tarde?",
+      "sensoryFrame": "El Galpón de la Estación es largo y fresco, con olor a grasa de eje y a bolsas de cereal. Una lona embreada tapa algo cuadrado junto al andén, una telegrafista de visera verde teclea detrás de una ventanilla y un capataz de botas embarradas camina entre las bolsas con un manojo de llaves colgado del cinto. Sobre las vías, al fondo, espera una zorra de mano.",
+      "npcIds": [
+       "capataz",
+       "telegrafista"
+      ],
+      "features": [
+       {
+        "id": "lona_embreada",
+        "name": "Lona Embreada",
+        "zone": "cerca",
+        "approach": "caminar entre las bolsas hasta el andén",
+        "initialState": "tapada",
+        "states": [
+         "tapada",
+         "levantada"
+        ],
+        "transitions": [
+         {
+          "id": "levantar_lona",
+          "from": "tapada",
+          "to": "levantada",
+          "action": "Levantar una punta de la lona embreada",
+          "observation": true,
+          "finding": "Bajo la lona está la urna del comicio, con el candado intacto y el lacre de la mesa todavía entero."
+         }
+        ]
+       },
+       {
+        "id": "ventanilla_telegrafo",
+        "name": "Ventanilla del Telégrafo",
+        "zone": "cerca",
+        "approach": "acercarse a la ventanilla de la telegrafista",
+        "initialState": "cerrada",
+        "states": [
+         "cerrada",
+         "abierta"
+        ],
+        "transitions": [
+         {
+          "id": "abrir_ventanilla",
+          "from": "cerrada",
+          "to": "abierta",
+          "action": "Golpear la ventanilla del telégrafo hasta que la abran"
+         }
+        ]
+       },
+       {
+        "id": "zorra_vias",
+        "name": "Zorra de las Vías",
+        "zone": "lejos",
+        "approach": "cruzar el andén hasta las vías del fondo",
+        "passageTo": "escrutinio_faroles",
+        "initialState": "quieta",
+        "states": [
+         "quieta",
+         "cargada"
+        ],
+        "transitions": [
+         {
+          "id": "cargar_zorra",
+          "from": "quieta",
+          "to": "cargada",
+          "action": "Subir la urna a la zorra de mano sin que nadie mire"
+         }
+        ]
+       }
+      ],
+      "clocks": [
+       {
+        "id": "tren_de_la_tarde",
+        "name": "El Tren de la Tarde",
+        "segments": 3,
+        "signal": "A lo lejos silba el tren de la tarde y el capataz mira la lona y después el reloj de la estación.",
+        "onFillComplicationId": "urna_al_tren"
+       }
+      ],
+      "pressureAfterTurns": 2,
+      "pressureMoves": [
+       {
+        "id": "silbato_lejano",
+        "kind": "cue",
+        "cue": "El telégrafo traquetea solo un rato largo y la telegrafista anota sin levantar la vista."
+       },
+       {
+        "id": "tren_cerca",
+        "kind": "advance_clock",
+        "clockId": "tren_de_la_tarde",
+        "cue": "Se ve el humo del tren sobre el horizonte, cada vez más cerca."
+       }
+      ],
+      "checks": [
+       {
+        "id": "distraer_capataz",
+        "target": {
+         "type": "npc",
+         "npcId": "capataz"
+        },
+        "stat": "PER",
+        "skill": "enganar",
+        "dc": 13,
+        "reason": "Hacerle creer al capataz que el municipio lo manda llamar a la plaza",
+        "help": "Le grito desde la puerta que lo busca el señor del balcón",
+        "success": [
+         {
+          "type": "npc",
+          "npcId": "capataz",
+          "from": "neutral",
+          "disposition": "guarded"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "tren_de_la_tarde",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "npc",
+          "npcId": "capataz",
+          "from": "neutral",
+          "disposition": "hostile"
+         }
+        ]
+       },
+       {
+        "id": "leer_telegrama",
+        "observation": true,
+        "target": {
+         "type": "clue",
+         "clueId": "telegrama_anulacion"
+        },
+        "stat": "PER",
+        "skill": "percibir",
+        "dc": 12,
+        "reason": "Leer de reojo el telegrama que la telegrafista tiene en la ventanilla",
+        "help": "Le hago una pregunta larga a la telegrafista para que no mire el papel",
+        "success": [
+         {
+          "type": "clue",
+          "clueId": "telegrama_anulacion",
+          "method": "inspect",
+          "sourceId": "ventanilla_telegrafo"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "tren_de_la_tarde",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "tren_de_la_tarde",
+          "amount": 2
+         }
+        ]
+       },
+       {
+        "id": "subir_a_la_zorra",
+        "requiresReach": true,
+        "target": {
+         "type": "feature",
+         "featureId": "zorra_vias"
+        },
+        "stat": "AGI",
+        "skill": "sigilo",
+        "dc": 13,
+        "reason": "Cargar la urna en la zorra de mano sin que el capataz se dé vuelta",
+        "help": "Vigilo al capataz y le aviso cuándo moverse",
+        "success": [
+         {
+          "type": "feature",
+          "featureId": "zorra_vias",
+          "transitionId": "cargar_zorra"
+         }
+        ],
+        "failure": [
+         {
+          "type": "clock",
+          "clockId": "tren_de_la_tarde",
+          "amount": 1
+         }
+        ],
+        "natural20": [],
+        "natural1": [
+         {
+          "type": "clock",
+          "clockId": "tren_de_la_tarde",
+          "amount": 2
+         }
+        ]
+       }
+      ],
+      "recalls": [
+       {
+        "id": "horario_tren",
+        "subject": "Recordar adónde va el tren de la tarde",
+        "stat": "INT",
+        "skill": "investigar",
+        "difficulty": "facil",
+        "finding": "El tren de la tarde no para hasta la cabecera del partido: lo que se carga hoy en Cañada Verde no vuelve antes de la medianoche."
+       }
+      ]
+     },
+     {
+      "id": "escrutinio_faroles",
+      "name": "Escrutinio bajo los Faroles",
+      "regionId": "canada_verde",
+      "x": 0,
+      "y": 2,
+      "terminal": true,
+      "question": "¿Qué le dice el pueblo al grupo cuando se cuenta el último voto?",
+      "sensoryFrame": "La plaza se ilumina con faroles de mano. La urna vuelve a la tarima con el lacre entero, la presidenta de mesa corta el candado delante de los dos candidatos y el pueblo entero cuenta en voz alta, voto por voto, hasta que suenan las campanas.",
+      "npcIds": [],
+      "features": []
+     }
+    ],
+    "routes": [
+     {
+      "id": "ir_al_molino",
+      "from": "plaza_comicio",
+      "to": "comite_molino",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "volver_del_molino",
+      "from": "comite_molino",
+      "to": "plaza_comicio",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "ir_a_la_cooperativa",
+      "from": "plaza_comicio",
+      "to": "salon_cooperativa",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "volver_de_la_cooperativa",
+      "from": "salon_cooperativa",
+      "to": "plaza_comicio",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "ir_a_la_imprenta",
+      "from": "plaza_comicio",
+      "to": "imprenta_ojeda",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "seguir_la_letra",
+      "from": "salon_cooperativa",
+      "to": "imprenta_ojeda",
+      "method": "investigation",
+      "clueId": "carta_impresa",
+      "requires": [],
+      "crossing": "Con la carta anónima en la mano, cruzan la calle de las moreras siguiendo el olor a tinta hasta la imprenta."
+     },
+     {
+      "id": "volver_de_la_imprenta",
+      "from": "imprenta_ojeda",
+      "to": "plaza_comicio",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "ir_a_la_estacion",
+      "from": "plaza_comicio",
+      "to": "galpon_estacion",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "seguir_los_surcos",
+      "from": "plaza_comicio",
+      "to": "galpon_estacion",
+      "method": "investigation",
+      "clueId": "rastro_urna",
+      "requires": [],
+      "crossing": "Siguen las gotas de grasa por la calle de tierra, entre perros que ladran y cortinas que se mueven, hasta el portón del galpón de la estación."
+     },
+     {
+      "id": "callejon_de_resmas",
+      "from": "imprenta_ojeda",
+      "to": "galpon_estacion",
+      "method": "travel",
+      "requires": [],
+      "crossing": "Salen por el fondo de la imprenta, entre resmas mojadas y gatos, y bajan por el callejón hasta el andén."
+     },
+     {
+      "id": "volver_de_la_estacion",
+      "from": "galpon_estacion",
+      "to": "plaza_comicio",
+      "method": "travel",
+      "requires": []
+     },
+     {
+      "id": "vencer_capataz",
+      "from": "galpon_estacion",
+      "to": "escrutinio_faroles",
+      "method": "combat",
+      "npcId": "capataz",
+      "requires": [],
+      "crossing": "Con el capataz sentado sobre una bolsa de cereal, cargan la urna entre dos y la llevan a la plaza por la calle principal, con medio pueblo detrás."
+     },
+     {
+      "id": "trato_del_capataz",
+      "from": "galpon_estacion",
+      "to": "escrutinio_faroles",
+      "method": "social",
+      "npcId": "capataz",
+      "offerId": "urna_por_perdon",
+      "requires": []
+     },
+     {
+      "id": "por_las_vias",
+      "from": "galpon_estacion",
+      "to": "escrutinio_faroles",
+      "method": "stealth",
+      "featureId": "zorra_vias",
+      "requires": [],
+      "crossing": "Empujan la zorra de mano por las vías en silencio, con la urna atada encima, y la bajan detrás del municipio justo cuando se prenden los faroles."
+     }
+    ]
+   }
+  ],
+  "npcs": [
+   {
+    "id": "presidenta",
+    "name": "Clotilde Ferrán",
+    "archetype": "Presidenta de mesa, estricta y sin dormir",
+    "want": "Que la elección se cuente hoy, voto por voto, como manda el reglamento.",
+    "fear": "Que el pueblo crea que ella entregó la urna.",
+    "boundary": "No acusa a nadie de palabra: solo lo que está escrito y firmado.",
+    "voice": "Seca y prolija; cita el reglamento por número de artículo y le dice «ciudadano» a todos.",
+    "answers": [
+     {
+      "id": "sobre_urna",
+      "topic": "La urna o cuándo desapareció",
+      "line": "A las seis de la mañana la urna no estaba, ciudadano. La dejé anoche lacrada sobre esta mesa, con la custodia firmada como corresponde."
+     },
+     {
+      "id": "sobre_candidatos",
+      "topic": "Los dos candidatos",
+      "line": "Los dos juran que fue el otro. Artículo catorce: la mesa no opina sobre los candidatos, la mesa cuenta."
+     },
+     {
+      "id": "sobre_medianoche",
+      "topic": "Cuánto tiempo queda o qué pasa si no aparece",
+      "line": "Si a la medianoche no tengo urna, el comicio se anula y todo queda como estaba. Y como estaba, no estaba bien."
+     },
+     {
+      "id": "promesa_llave",
+      "topic": "La llave del candado de la urna",
+      "line": "Te prometo la llave del candado de la urna en cuanto me la traigan de vuelta con el lacre entero."
+     }
+    ],
+    "offers": [
+     {
+      "id": "acta_de_testigo",
+      "terms": "Les firmo un acta que los nombra testigos de la mesa, con derecho a pedir la urna a quien la tenga.",
+      "cost": "Jurar delante de la plaza que no trabajan para ningún comité."
+     }
+    ]
+   },
+   {
+    "id": "comisionado",
+    "name": "Teodoro Bastián",
+    "archetype": "Funcionario del municipio, de chaleco gris y voz de sermón",
+    "want": "Que el día termine sin escrutinio y sin escándalo.",
+    "fear": "Que alguien lea los papeles que salieron de su despacho.",
+    "boundary": "Jamás se baja del balcón delante de la gente.",
+    "voice": "Pausado y paternal; empieza cada frase con «vecinos queridos» y la termina con un suspiro.",
+    "answers": [
+     {
+      "id": "sobre_calma",
+      "topic": "Qué piensa hacer o la calma",
+      "line": "Vecinos queridos, la calma es lo primero. Si la urna no aparece, la ley ya sabe qué hacer, y yo me ocupo de que se cumpla."
+     },
+     {
+      "id": "sobre_culpables",
+      "topic": "Quién se llevó la urna",
+      "line": "Yo no acuso a nadie. Pero el molino y la cooperativa se odian desde la última cosecha, y los odios hacen locuras."
+     },
+     {
+      "id": "sobre_capataz",
+      "topic": "El capataz del municipio",
+      "line": "¿Cosme? Un empleado fiel. Anoche le pedí que cuidara la plaza. Seguramente durmió poco, el pobre."
+     }
+    ],
+    "offers": [
+     {
+      "id": "puesto_en_el_municipio",
+      "terms": "Les ofrezco un puesto pago en el municipio si ayudan a calmar la plaza y dejan que la ley siga su curso.",
+      "cost": "Dejar de buscar la urna hasta mañana."
+     }
+    ]
+   },
+   {
+    "id": "candidato_molino",
+    "name": "Anselmo Garay",
+    "archetype": "Candidato del molino, grandote y enharinado",
+    "want": "Ganar la intendencia limpio, para que nadie diga que la compró.",
+    "fear": "Que lo metan preso por algo que no hizo.",
+    "boundary": "No pide disculpas a la cooperativa delante de su gente.",
+    "voice": "Fuerte y campechano; se golpea el pecho al hablar y deja huellas de harina en todo lo que toca.",
+    "answers": [
+     {
+      "id": "sobre_noche_molino",
+      "topic": "Dónde estuvo anoche",
+      "line": "Anoche estuve moliendo con la cuadrilla hasta las cuatro. Pregúntenle a cualquiera: la harina no se muele sola."
+     },
+     {
+      "id": "sobre_cooperativa",
+      "topic": "La candidata de la cooperativa",
+      "line": "La maestra es terca, pero no es ladrona. Igual, alguien de los azules anda diciendo que la urna está en mi galpón."
+     },
+     {
+      "id": "sobre_boletas",
+      "topic": "Las boletas del molino",
+      "line": "Mis boletas las pagué en la imprenta del pueblo, como todos. Quinientas, con mi cara de perfil. Ni una más."
+     }
+    ],
+    "offers": [
+     {
+      "id": "cuadrilla_prestada",
+      "terms": "Les presto cuatro muchachos de la cuadrilla para buscar la urna si me limpian el nombre delante de la plaza.",
+      "cost": "Decir en voz alta, en la plaza, que el molino no se llevó nada."
+     }
+    ]
+   },
+   {
+    "id": "puntero",
+    "name": "Ñato Ledesma",
+    "archetype": "Puntero del comité, de brazos cruzados y nudillos pelados",
+    "want": "Que la jornada siga y le paguen cada vecino que llevó a votar.",
+    "fear": "Quedarse sin comité y sin changa si su candidato cae.",
+    "boundary": "No deja entrar a nadie de escarapela azul al galpón.",
+    "voice": "Ronco y de pocas palabras; contesta con preguntas y escupe a un costado.",
+    "answers": [
+     {
+      "id": "sobre_votantes",
+      "topic": "Los vecinos que llevó a votar",
+      "line": "Cuarenta y dos traje en el carro. Cuarenta y dos que ahora no valen nada si no aparece esa caja."
+     },
+     {
+      "id": "sobre_capataz_puntero",
+      "topic": "El capataz del municipio",
+      "line": "El capataz anduvo anoche por la plaza con un carrito de mano. Yo pensé que llevaba leña. ¿Qué me mirás?"
+     },
+     {
+      "id": "sobre_pelea",
+      "topic": "Si va a salir a pelear",
+      "line": "Si los azules vienen para acá, los recibo en la puerta. Si no vienen, voy yo."
+     }
+    ],
+    "offers": [],
+    "loot": [
+     {
+      "kind": "coins",
+      "amount": 9
+     },
+     {
+      "kind": "item",
+      "id": "palillos_bombo",
+      "name": "Palillos del bombo",
+      "quantity": 2
+     }
+    ]
+   },
+   {
+    "id": "candidata_coop",
+    "name": "Rosaura Mellid",
+    "archetype": "Candidata de la cooperativa, maestra de anteojos redondos",
+    "want": "Que se cuenten los votos y que el pueblo aprenda a perder y a ganar.",
+    "fear": "Que sus socios hagan una barbaridad en su nombre.",
+    "boundary": "No pisa el comité del molino ni manda a nadie a pisarlo.",
+    "voice": "Clara y paciente; corrige la gramática ajena sin darse cuenta y cuenta hasta tres antes de enojarse.",
+    "answers": [
+     {
+      "id": "sobre_carta",
+      "topic": "La carta que tiene en la mano",
+      "line": "Me la pasaron por debajo de la puerta al amanecer. Dice que el molino tiene la urna. No está firmada, y eso ya me huele mal."
+     },
+     {
+      "id": "sobre_molino",
+      "topic": "El candidato del molino",
+      "line": "Anselmo grita mucho, pero no es de esconder cosas. Lo conozco desde que era mi alumno de cuarto grado."
+     },
+     {
+      "id": "sobre_socios",
+      "topic": "Sus socios o la gente de la cooperativa",
+      "line": "Están juntando faroles para ir al molino. Los vengo frenando con el reglamento, pero el reglamento tiene pocas páginas."
+     }
+    ],
+    "offers": [
+     {
+      "id": "socios_de_testigos",
+      "terms": "Les doy diez socios de testigo para acompañar la urna hasta la plaza si me prometen que nadie toca al molino.",
+      "cost": "Garantizar que ningún socio se cruce con la gente del molino."
+     }
+    ]
+   },
+   {
+    "id": "imprentero",
+    "name": "Baltasar Ojeda",
+    "archetype": "Imprentero del pueblo, flaco y de manos manchadas",
+    "want": "Salir de este lío sin perder la imprenta.",
+    "fear": "Que el municipio le cierre el taller por deudas.",
+    "boundary": "No dice nada con la persiana levantada y la calle mirando.",
+    "voice": "Bajito y nervioso; se limpia los dedos al hablar y repite la última palabra del otro.",
+    "answers": [
+     {
+      "id": "sobre_trabajo_imprenta",
+      "topic": "Qué imprimió para el comicio",
+      "line": "Boletas para los dos, quinientas y quinientas. Papel áspero, tinta negra, todo pagado. Todo en orden... en orden."
+     },
+     {
+      "id": "sobre_deudas",
+      "topic": "Cómo anda la imprenta o sus deudas",
+      "line": "La imprenta debe tres años de patente. El municipio podría cerrarla mañana si quisiera. Si quisiera."
+     },
+     {
+      "id": "sobre_carta_imprentero",
+      "topic": "La carta anónima",
+      "line": "¿Carta? Acá entran muchos papeles. Yo no leo lo que imprimo. No leo... no."
+     },
+     {
+      "id": "promesa_pliego",
+      "topic": "El pliego de prueba que guarda",
+      "line": "Te prometo el pliego de prueba en cuanto me aseguren que el municipio no me cierra el taller."
+     }
+    ],
+    "offers": [
+     {
+      "id": "declarar_en_la_plaza",
+      "terms": "Declaro en la plaza quién me encargó el segundo tiraje si alguien se compromete a pagarme la patente atrasada.",
+      "cost": "Cinco monedas para la patente y salir en defensa del imprentero delante del municipio."
+     }
+    ]
+   },
+   {
+    "id": "capataz",
+    "name": "Cosme Urquiza",
+    "archetype": "Capataz del municipio, de botas embarradas y llavero ruidoso",
+    "want": "Cumplir el encargo y que nadie le pregunte nada después.",
+    "fear": "Ir preso solo por algo que le mandaron hacer.",
+    "boundary": "No deja que nadie toque la lona mientras él esté en el galpón.",
+    "voice": "Grave y lento; contesta mirando las botas y hace sonar las llaves cuando se pone nervioso.",
+    "answers": [
+     {
+      "id": "sobre_galpon",
+      "topic": "Qué hace en el galpón",
+      "line": "Cuido la carga del municipio. Bolsas, herramientas, cosas. Nada que les importe a ustedes."
+     },
+     {
+      "id": "sobre_lona",
+      "topic": "Lo que hay bajo la lona",
+      "line": "Eso va en el tren de la tarde, a la cabecera. Papeles del municipio. No se toca."
+     },
+     {
+      "id": "sobre_ordenes",
+      "topic": "Quién le da las órdenes",
+      "line": "Yo hago lo que me mandan desde el balcón. El que manda, manda. Yo cargo."
+     }
+    ],
+    "offers": [
+     {
+      "id": "urna_por_perdon",
+      "terms": "Les dejo llevar lo que hay bajo la lona si la presidenta de mesa firma que yo solo cumplí órdenes.",
+      "cost": "Conseguirle al capataz un papel firmado que lo nombre solo como mandado."
+     }
+    ],
+    "loot": [
+     {
+      "kind": "coins",
+      "amount": 7
+     },
+     {
+      "kind": "item",
+      "id": "llavero_municipio",
+      "name": "Llavero del municipio",
+      "quantity": 1
+     }
+    ]
+   },
+   {
+    "id": "telegrafista",
+    "name": "Herminia Quiroga",
+    "archetype": "Telegrafista de la estación, de visera verde",
+    "want": "Que el telégrafo diga la verdad, aunque nadie le pregunte.",
+    "fear": "Perder el puesto por meterse en política.",
+    "boundary": "No muestra un telegrama sin que la ventanilla esté abierta y el pedido sea en voz alta.",
+    "voice": "Rápida y entrecortada, como el telégrafo; habla en frases cortas y dice «punto» al terminar.",
+    "answers": [
+     {
+      "id": "sobre_tren",
+      "topic": "El tren de la tarde",
+      "line": "Sale a las cinco y cuarto. Para en la cabecera del partido. No vuelve hasta mañana. Punto."
+     },
+     {
+      "id": "sobre_estacion",
+      "topic": "Qué pasó anoche en la estación",
+      "line": "De noche no estoy. A la mañana encontré la lona y al capataz sentado arriba. Punto."
+     },
+     {
+      "id": "sobre_telegrafo",
+      "topic": "El telégrafo o los mensajes de hoy",
+      "line": "Hoy entró de todo. Felicitaciones, quejas, apuestas. Uno solo salió del municipio. Punto."
+     }
+    ],
+    "offers": []
+   }
+  ],
+  "clues": [
+   {
+    "id": "rastro_urna",
+    "fact": "La urna salió de la plaza arrastrada en un carrito de mano por la calle de la estación: hay surcos paralelos y gotas de grasa de eje desde la tarima hasta el galpón.",
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "plaza_comicio",
+      "method": "inspect",
+      "featureId": "tarima_mesa",
+      "stakes": "Cada pie de la plaza que pisa el polvo borra un poco más el rastro."
+     },
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "comite_molino",
+      "method": "ask",
+      "npcId": "puntero",
+      "stakes": "El puntero no ayuda a nadie que venga de la cooperativa.",
+      "answer": "—Ahora que lo pienso... el capataz llevaba la caja tapada en el carrito, rumbo a la estación. Decía que era leña. Leña, sí, cómo no."
+     }
+    ]
+   },
+   {
+    "id": "custodia_nocturna",
+    "fact": "La custodia nocturna de la urna la firmó el capataz del municipio, Cosme Urquiza, por orden del funcionario del balcón y sin que la presidenta lo eligiera.",
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "plaza_comicio",
+      "method": "ask",
+      "npcId": "presidenta",
+      "answer": "—Ya lo leyeron con sus ojos. La custodia de anoche la firmó el capataz del municipio, y no lo puse yo: me lo impusieron desde el balcón.",
+      "gate": {
+       "featureId": "libro_actas",
+       "state": "leido",
+       "refusal": "—Yo no acuso a nadie de palabra, ciudadano. Desaten el libro de actas y lean quién firmó la custodia."
+      }
+     }
+    ]
+   },
+   {
+    "id": "carta_impresa",
+    "fact": "La carta anónima que acusa al molino salió de la prensa de la imprenta del pueblo: mismo papel áspero y la misma letra «a» con el golpe torcido que las boletas.",
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "salon_cooperativa",
+      "method": "inspect",
+      "featureId": "carta_anonima",
+      "stakes": "La candidata no suelta la carta si no confía en quien la pide."
+     },
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "salon_cooperativa",
+      "method": "ask",
+      "npcId": "candidata_coop",
+      "stakes": "La maestra solo comparte lo que puede probar.",
+      "answer": "—Miren la «a»: tiene el mismo golpe torcido que las boletas del comicio. Esta carta salió de la imprenta del pueblo."
+     }
+    ]
+   },
+   {
+    "id": "boletas_marcadas",
+    "fact": "Anoche el imprentero imprimió, por encargo del municipio, un segundo tiraje de boletas del molino con la cruz ya impresa, para llenar una urna nueva si hiciera falta.",
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "imprenta_ojeda",
+      "method": "inspect",
+      "featureId": "prensa_plana",
+      "stakes": "El imprentero se pone pálido cuando alguien se acerca a la prensa."
+     },
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "imprenta_ojeda",
+      "method": "ask",
+      "npcId": "imprentero",
+      "answer": "—Está bien, está bien. Anoche me hicieron imprimir boletas del molino con la cruz ya puesta. Las encargó el municipio, con sello y todo. Si no lo hacía, me cerraban el taller.",
+      "gate": {
+       "featureId": "persiana_taller",
+       "state": "bajada",
+       "refusal": "—¿Con la persiana levantada y media calle mirando? Ni loco. Bajen la persiana y hablamos."
+      }
+     }
+    ]
+   },
+   {
+    "id": "telegrama_anulacion",
+    "fact": "Al amanecer salió del municipio un telegrama a la cabecera del partido pidiendo anular el comicio por «pérdida de la urna», firmado por el funcionario del balcón antes de que nadie supiera que la urna faltaba.",
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "galpon_estacion",
+      "method": "inspect",
+      "featureId": "ventanilla_telegrafo",
+      "stakes": "La telegrafista tapa los papeles con la mano si alguien se asoma de más."
+     },
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "galpon_estacion",
+      "method": "ask",
+      "npcId": "telegrafista",
+      "stakes": "La telegrafista no se mete en política delante del capataz.",
+      "answer": "—Salió a las cinco y diez. Pedía anular el comicio por pérdida de urna. A las cinco y diez nadie sabía que faltaba. Punto."
+     }
+    ]
+   },
+   {
+    "id": "llave_candado",
+    "fact": "La llave del candado de la urna es chiquita, de bronce, y cuelga de un cordón tricolor con el sello de la mesa.",
+    "prop": {
+     "name": "Llave del candado de la urna",
+     "holderNpcId": "presidenta",
+     "releases": [
+      {
+       "topologyId": "jornada_electoral",
+       "sceneId": "plaza_comicio"
+      }
+     ]
+    },
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "plaza_comicio",
+      "method": "ask",
+      "npcId": "presidenta"
+     }
+    ]
+   },
+   {
+    "id": "pliego_prueba",
+    "fact": "El pliego de prueba del imprentero muestra la boleta del molino con la cruz impresa y, en el margen, el sello del municipio que autorizó el tiraje.",
+    "prop": {
+     "name": "Pliego de prueba de la imprenta",
+     "holderNpcId": "imprentero",
+     "releases": [
+      {
+       "topologyId": "jornada_electoral",
+       "sceneId": "imprenta_ojeda"
+      }
+     ]
+    },
+    "discoveries": [
+     {
+      "topologyId": "jornada_electoral",
+      "sceneId": "imprenta_ojeda",
+      "method": "ask",
+      "npcId": "imprentero"
+     }
+    ]
+   }
+  ],
+  "objectives": [
+   {
+    "id": "contar_los_votos",
+    "topologyId": "jornada_electoral",
+    "goal": "Que la urna verdadera vuelva entera a la plaza y se cuenten los votos antes de la medianoche.",
+    "routeIds": [
+     "vencer_capataz",
+     "trato_del_capataz",
+     "por_las_vias"
+    ]
+   }
+  ],
+  "complications": [
+   {
+    "id": "tumulto_en_la_plaza",
+    "topologyId": "jornada_electoral",
+    "sceneId": "plaza_comicio",
+    "cue": "La plaza se parte en dos: verdes y azules se empujan frente a la galería y la mesa de votación queda patas arriba."
+   },
+   {
+    "id": "marcha_del_molino",
+    "topologyId": "jornada_electoral",
+    "sceneId": "comite_molino",
+    "cue": "El puntero sale del galpón con sus muchachos y el bombo, rumbo a la cooperativa, y el candidato corre detrás gritando que paren."
+   },
+   {
+    "id": "marcha_de_faroles",
+    "topologyId": "jornada_electoral",
+    "sceneId": "salon_cooperativa",
+    "cue": "Los socios salen con faroles hacia el molino y la maestra se queda sola en el aula, con la carta en la mano."
+   },
+   {
+    "id": "imprentero_escapa",
+    "topologyId": "jornada_electoral",
+    "sceneId": "imprenta_ojeda",
+    "cue": "El imprentero se escapa por el fondo con una bolsa de papeles y deja la prensa abierta y la tinta corriendo."
+   },
+   {
+    "id": "urna_al_tren",
+    "topologyId": "jornada_electoral",
+    "sceneId": "galpon_estacion",
+    "cue": "El tren entra al andén y el capataz empieza a arrastrar la carga tapada hacia el vagón de encomiendas."
+   }
+  ],
+  "twists": [
+   {
+    "id": "nadie_y_el_balcon",
+    "topologyId": "jornada_electoral",
+    "clueId": "telegrama_anulacion",
+    "description": "Ningún candidato robó la urna: el funcionario del balcón la hizo desaparecer para anular el comicio y seguir en el cargo, y enfrentó a los dos comités para que nadie lo mirara a él."
+   }
+  ],
+  "bosses": [
+   {
+    "id": "puntero_pelea",
+    "npcId": "puntero",
+    "motive": "Defender el comité a las piñas antes de que le arruinen la changa.",
+    "stats": {
+     "rank": "E",
+     "hp": 12,
+     "def": 11,
+     "attackBonus": 3,
+     "damageDice": {
+      "count": 1,
+      "sides": 4
+     },
+     "damageBonus": 1,
+     "attackRange": "cuerpo_a_cuerpo",
+     "actionsPerRound": 2,
+     "xp": 25,
+     "agi": 2,
+     "traits": [
+      "Pelea a los empujones y con lo que encuentra a mano.",
+      "Se rinde si su candidato se lo pide."
+     ]
+    },
+    "tactics": [
+     {
+      "cue": "El puntero agarra un palo de bandera verde y lo revolea por encima de la cabeza.",
+      "tactic": "Empuja al héroe más cercano hacia la puerta del comité.",
+      "effect": {
+       "kind": "push"
+      }
+     },
+     {
+      "cue": "El puntero le grita al bombero que toque más fuerte.",
+      "tactic": "Llama a los muchachos del comité para que se sumen.",
+      "effect": {
+       "kind": "advance_clock",
+       "clockId": "bombos_de_guerra"
+      }
+     }
+    ]
+   },
+   {
+    "id": "capataz_pelea",
+    "npcId": "capataz",
+    "motive": "Que la carga tapada se vaya en el tren de la tarde, pase lo que pase.",
+    "stats": {
+     "rank": "D",
+     "hp": 18,
+     "def": 13,
+     "attackBonus": 4,
+     "damageDice": {
+      "count": 1,
+      "sides": 6
+     },
+     "damageBonus": 2,
+     "attackRange": "cuerpo_a_cuerpo",
+     "actionsPerRound": 1,
+     "xp": 50,
+     "agi": 1,
+     "traits": [
+      "Pelea con una pala de carbonero y busca reducir, no lastimar.",
+      "No se aleja de la lona."
+     ],
+     "telegraphedSpecial": "Palazo de costado"
+    },
+    "tactics": [
+     {
+      "cue": "El capataz revolea el llavero contra la cara del más cercano.",
+      "tactic": "Asusta y gana un paso hacia la lona.",
+      "effect": {
+       "kind": "frighten"
+      }
+     },
+     {
+      "cue": "El capataz tira una bolsa de cereal al piso y la abre con la pala.",
+      "tactic": "Deja el piso resbaloso entre el grupo y el andén.",
+      "effect": {
+       "kind": "entangle"
+      }
+     },
+     {
+      "cue": "El capataz grita hacia el andén que el tren puede salir.",
+      "tactic": "Apura la partida del tren con la urna.",
+      "effect": {
+       "kind": "advance_clock",
+       "clockId": "tren_de_la_tarde"
+      }
+     }
+    ]
+   }
+  ],
+  "palettes": [
+   {
+    "id": "domingo_de_comicio",
+    "regionId": "canada_verde",
+    "details": [
+     "Escarapelas verdes y azules prendidas en sacos de domingo.",
+     "Olor a choripán y a tinta fresca en todas las esquinas.",
+     "Perros que siguen a la gente de un comité al otro.",
+     "Carteles pegados uno encima del otro en cada pared, con caras que miran torcido.",
+     "Campanas de la iglesia que dan la hora más fuerte que de costumbre."
+    ]
+   }
+  ]
+ }
+}

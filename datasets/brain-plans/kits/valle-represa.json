@@ -1,0 +1,1593 @@
+{
+  "schemaVersion": 2,
+  "id": "valle_represa",
+  "title": "La Represa del Valle del Tordillo",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Valle de montaña bajo una crecida: una represa de tierra a punto de ceder, dos ingenieros que no se ponen de acuerdo, un pueblo que se niega a dejar sus casas, un peón pagado desde un pueblo rival y la dueña de un remanso que reclama lo que le sacaron; urgencia con el agua como reloj y humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica.",
+    "Descripciones crudas de ahogados o de muertes por la inundación."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "valle_tordillo",
+        "name": "Valle del Tordillo"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "crecida_del_tordillo",
+        "entrySceneId": "corona_represa",
+        "scenes": [
+          {
+            "id": "corona_represa",
+            "name": "Corona de la Represa",
+            "regionId": "valle_tordillo",
+            "x": 0,
+            "y": 0,
+            "question": "¿Cómo se salva el valle antes de que la represa reviente con la crecida?",
+            "sensoryFrame": "La Corona de la Represa es un lomo de piedra y tierra apisonada que tiembla bajo los pies cada vez que el embalse golpea. De un lado, el agua parda llega casi al parapeto; del otro, cuarenta varas más abajo, duerme el pueblo. Una ingeniera de botas embarradas y un ingeniero de chaleco abotonado discuten a los gritos junto a una regla de nivel clavada en el agua; al fondo, sobre el otro extremo de la corona, asoma el volante oxidado de una compuerta.",
+            "npcIds": [
+              "ingeniera",
+              "ingeniero"
+            ],
+            "features": [
+              {
+                "id": "grieta_norte",
+                "name": "Grieta de la Cara Norte",
+                "zone": "cerca",
+                "approach": "asomarse por el parapeto sobre la cara que da al pueblo",
+                "initialState": "sin_ver",
+                "states": [
+                  "sin_ver",
+                  "vista"
+                ],
+                "transitions": [
+                  {
+                    "id": "asomarse_grieta",
+                    "from": "sin_ver",
+                    "to": "vista",
+                    "action": "Asomarse por el parapeto y seguir la grieta con la vista",
+                    "observation": true,
+                    "finding": "La grieta baja en zigzag desde el parapeto y por la punta rezuma un hilo de agua turbia que antes no estaba."
+                  }
+                ]
+              },
+              {
+                "id": "regla_nivel",
+                "name": "Regla de Nivel",
+                "zone": "cerca",
+                "approach": "bajar dos escalones de piedra hasta la regla clavada en el agua",
+                "initialState": "sin_leer",
+                "states": [
+                  "sin_leer",
+                  "leida"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_regla",
+                    "from": "sin_leer",
+                    "to": "leida",
+                    "action": "Limpiar el barro de la regla y leer la marca del agua",
+                    "observation": true,
+                    "finding": "El agua pasó la marca roja de la regla de nivel y sigue subiendo: un dedo cada media hora."
+                  }
+                ]
+              },
+              {
+                "id": "compuerta_alivio",
+                "name": "Compuerta de Alivio",
+                "zone": "lejos",
+                "approach": "caminar por la corona hasta el volante oxidado, en el otro extremo",
+                "passageTo": "valle_a_salvo",
+                "initialState": "cerrada",
+                "states": [
+                  "cerrada",
+                  "abierta"
+                ],
+                "transitions": [
+                  {
+                    "id": "girar_volante",
+                    "from": "cerrada",
+                    "to": "abierta",
+                    "action": "Girar el volante oxidado hasta que la compuerta suba y el agua corra por el canal viejo"
+                  }
+                ]
+              },
+              {
+                "id": "bolsas_arena",
+                "name": "Pila de Bolsas de Arena",
+                "zone": "cerca",
+                "approach": "cruzar hasta la pila junto al parapeto",
+                "initialState": "apiladas",
+                "states": [
+                  "apiladas",
+                  "en_la_grieta"
+                ],
+                "transitions": [
+                  {
+                    "id": "tapar_grieta",
+                    "from": "apiladas",
+                    "to": "en_la_grieta",
+                    "action": "Acarrear bolsas de arena y apilarlas contra la punta de la grieta"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "agua_sube",
+                "name": "El Agua Sube",
+                "segments": 4,
+                "signal": "Una ola corta salta el parapeto, moja las botas de todos y la regla de nivel desaparece un dedo más.",
+                "onFillComplicationId": "rebalse_corona"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "crujido_represa",
+                "kind": "cue",
+                "cue": "La represa cruje por dentro, largo y grave, como un árbol que no se decide a caer."
+              },
+              {
+                "id": "ola_parapeto",
+                "kind": "advance_clock",
+                "clockId": "agua_sube",
+                "cue": "Baja un tronco arrastrado por la crecida y golpea la represa; el agua sube de golpe contra la regla."
+              }
+            ],
+            "checks": [
+              {
+                "id": "medir_grieta",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "grieta_viva"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Marcar con tiza la punta de la grieta y medir cuánto crece entre dos campanadas",
+                "help": "Te sostengo del cinturón mientras te asomás",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "grieta_viva",
+                    "method": "inspect",
+                    "sourceId": "grieta_norte"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "convencer_ingeniero",
+                "target": {
+                  "type": "npc",
+                  "npcId": "ingeniero"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer al ingeniero mayor de que sus bolsas de arena no alcanzan",
+                "help": "Le muestro la regla mojada mientras le hablan",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "ingeniero",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "ingeniero",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "abrir_compuerta",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "compuerta_alivio"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 13,
+                "reason": "Destrabar el volante oxidado de la compuerta de alivio y hacerlo girar hasta el tope",
+                "help": "Empujo el volante con vos, a la cuenta de tres",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "compuerta_alivio",
+                    "transitionId": "girar_volante"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "apuntalar_grieta",
+                "target": {
+                  "type": "feature",
+                  "featureId": "bolsas_arena"
+                },
+                "stat": "VIT",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Acarrear bolsas de arena sin parar hasta tapar la punta de la grieta",
+                "help": "Te paso las bolsas de a una, sin cortar la fila",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "bolsas_arena",
+                    "transitionId": "tapar_grieta"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "agua_sube",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "represas_de_tierra",
+                "subject": "Recordar cómo revientan las represas de tierra",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "Una represa de tierra no revienta por arriba sino por adentro: el agua que se filtra por una grieta se lleva la tierra de a poco, hasta que el muro se vacía y cede de golpe."
+              }
+            ]
+          },
+          {
+            "id": "pueblo_tordillo",
+            "name": "Plaza de Tordillo",
+            "regionId": "valle_tordillo",
+            "x": 0,
+            "y": 1,
+            "question": "¿Cómo sacan del bajo a un pueblo que no se quiere ir?",
+            "sensoryFrame": "La Plaza de Tordillo está en lo más bajo del valle, a la sombra de la represa. Los vecinos no cargan nada: barren las veredas, cuelgan ropa y miran el muro de reojo. En el centro, una anciana de chal negro se hamaca en un sillón de mimbre como si fuera domingo; un muchacho flaco baja corriendo del campanario, y un forastero de poncho fino anota algo en una libreta, sentado en el banco de la capilla, bajo un retrato cubierto de polvo.",
+            "npcIds": [
+              "abuela",
+              "campanero",
+              "comprador"
+            ],
+            "features": [
+              {
+                "id": "retrato_fundador",
+                "name": "Retrato de la Capilla",
+                "zone": "cerca",
+                "approach": "entrar a la capilla hasta el retrato colgado sobre el banco",
+                "initialState": "polvoriento",
+                "states": [
+                  "polvoriento",
+                  "limpio"
+                ],
+                "transitions": [
+                  {
+                    "id": "limpiar_retrato",
+                    "from": "polvoriento",
+                    "to": "limpio",
+                    "action": "Pasarle la manga al retrato hasta sacarle el polvo",
+                    "observation": true,
+                    "finding": "Bajo el polvo, el retrato muestra al fundador del pueblo a la orilla de un remanso entre sauces, con un cuenco de nácar entre las manos."
+                  }
+                ]
+              },
+              {
+                "id": "campanario",
+                "name": "Campanario de la Plaza",
+                "zone": "lejos",
+                "approach": "subir la escalera caracol del campanario",
+                "initialState": "quieta",
+                "states": [
+                  "quieta",
+                  "tocando_alarma"
+                ],
+                "transitions": [
+                  {
+                    "id": "tocar_alarma",
+                    "from": "quieta",
+                    "to": "tocando_alarma",
+                    "action": "Tocar la campana a rebato, sin parar"
+                  }
+                ]
+              },
+              {
+                "id": "banco_capilla",
+                "name": "Banco de la Capilla",
+                "zone": "cerca",
+                "approach": "sentarse en la otra punta del banco de la capilla",
+                "initialState": "ocupado",
+                "states": [
+                  "ocupado"
+                ]
+              },
+              {
+                "id": "carro_mudanza",
+                "name": "Carro de la Plaza",
+                "zone": "cerca",
+                "approach": "cruzar la plaza hasta el carro desenganchado",
+                "initialState": "vacio",
+                "states": [
+                  "vacio",
+                  "cargado"
+                ],
+                "transitions": [
+                  {
+                    "id": "cargar_carro",
+                    "from": "vacio",
+                    "to": "cargado",
+                    "action": "Cargar el carro con los bártulos de los vecinos que se dejan ayudar"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "pueblo_terco",
+                "name": "El Pueblo se Planta",
+                "segments": 3,
+                "signal": "Otro vecino cierra la puerta con tranca y grita desde adentro que de su casa no lo saca nadie.",
+                "onFillComplicationId": "vecinos_atrincherados"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "rumor_plaza",
+                "kind": "cue",
+                "cue": "Una vecina con la escoba en la mano dice, bien fuerte, que la represa lleva treinta años amenazando y nunca se cayó."
+              },
+              {
+                "id": "puertas_trancadas",
+                "kind": "advance_clock",
+                "clockId": "pueblo_terco",
+                "cue": "El forastero del poncho comenta, como al pasar, que los que se van no vuelven a encontrar su casa."
+              }
+            ],
+            "checks": [
+              {
+                "id": "convencer_abuela",
+                "target": {
+                  "type": "npc",
+                  "npcId": "abuela"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 14,
+                "reason": "Convencer a la anciana de la plaza de que hablar a tiempo salva más que quedarse quieta",
+                "help": "Le tengo el mate mientras la escuchan",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "abuela",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "abuela",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "pueblo_terco",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "calar_al_forastero",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "compras_de_remate"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 12,
+                "reason": "Leer de reojo la libreta del forastero sin que se dé cuenta",
+                "help": "Le pregunto la hora para que levante la vista",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "compras_de_remate",
+                    "method": "inspect",
+                    "sourceId": "banco_capilla"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "pueblo_terco",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "pueblo_terco",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "cuentos_del_remanso",
+                "subject": "Recordar los cuentos viejos del remanso de los sauces",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "En los valles de río se cuenta que cada remanso tiene una dueña, y que lo que se le saca sin pedir permiso ella lo cobra con agua, tarde o temprano."
+              }
+            ]
+          },
+          {
+            "id": "galeria_desague",
+            "name": "Galería de Desagüe",
+            "regionId": "valle_tordillo",
+            "x": 1,
+            "y": 0,
+            "question": "¿Quién está debilitando la represa desde adentro?",
+            "sensoryFrame": "La Galería de Desagüe corre por el vientre de la represa: un túnel de piedra húmeda, bajo y largo, donde el ruido del embalse llega como un tambor lejano. Un farol cuelga de un gancho y alumbra un charco que crece en el piso; junto a la pared, un peón de gorra calada martilla algo en las juntas, y de un clavo cuelga su morral de lona.",
+            "npcIds": [
+              "peon"
+            ],
+            "features": [
+              {
+                "id": "juntas_galeria",
+                "name": "Juntas de la Galería",
+                "zone": "cerca",
+                "approach": "agacharse bajo el techo bajo hasta las juntas de piedra",
+                "initialState": "sin_revisar",
+                "states": [
+                  "sin_revisar",
+                  "revisadas",
+                  "limpias"
+                ],
+                "transitions": [
+                  {
+                    "id": "palpar_juntas",
+                    "from": "sin_revisar",
+                    "to": "revisadas",
+                    "action": "Pasar la mano por las juntas de piedra a la luz del farol",
+                    "observation": true,
+                    "finding": "Entre las piedras de las juntas asoman cabezas de cuñas de hierro brillantes, recién clavadas a maza: en vez de cerrar las rendijas, las abren."
+                  },
+                  {
+                    "id": "sacar_cunas",
+                    "from": "revisadas",
+                    "to": "limpias",
+                    "action": "Arrancar las cuñas de hierro de las juntas con una barreta"
+                  }
+                ]
+              },
+              {
+                "id": "morral_peon",
+                "name": "Morral de Lona",
+                "zone": "cerca",
+                "approach": "cruzar el charco hasta el clavo de la pared",
+                "initialState": "colgado",
+                "states": [
+                  "colgado",
+                  "revisado"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_morral",
+                    "from": "colgado",
+                    "to": "revisado",
+                    "action": "Descolgar el morral y vaciarlo sobre una piedra seca",
+                    "observation": true,
+                    "finding": "En el morral hay un sobre con monedas nuevas acuñadas río abajo y un papelito con una cruz dibujada justo sobre la galería."
+                  }
+                ]
+              },
+              {
+                "id": "farol_galeria",
+                "name": "Farol del Gancho",
+                "zone": "cerca",
+                "approach": "estirar la mano hasta el gancho del farol",
+                "initialState": "encendido",
+                "states": [
+                  "encendido",
+                  "apagado"
+                ],
+                "transitions": [
+                  {
+                    "id": "apagar_farol",
+                    "from": "encendido",
+                    "to": "apagado",
+                    "action": "Soplar el farol y dejar la galería a oscuras"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "filtracion",
+                "name": "La Filtración",
+                "segments": 3,
+                "signal": "Un chorro fino salta de una junta y el charco del piso ya cubre los tobillos.",
+                "onFillComplicationId": "galeria_inundada"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "tambor_embalse",
+                "kind": "cue",
+                "cue": "El embalse golpea del otro lado de la pared y el farol se balancea solo en su gancho."
+              },
+              {
+                "id": "junta_que_cede",
+                "kind": "advance_clock",
+                "clockId": "filtracion",
+                "cue": "Una piedra chica salta de la junta como un corcho y detrás viene el agua."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_morral",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "paga_de_cardon"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar el morral del peón sin que se dé vuelta",
+                "help": "Le hablo del tiempo para que no mire su morral",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "paga_de_cardon",
+                    "method": "inspect",
+                    "sourceId": "morral_peon"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "filtracion",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "filtracion",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "arrancar_cunas",
+                "target": {
+                  "type": "feature",
+                  "featureId": "juntas_galeria"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Arrancar las cuñas de hierro de las juntas antes de que se abran más",
+                "help": "Te alumbro la junta con el farol",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "juntas_galeria",
+                    "transitionId": "sacar_cunas"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "filtracion",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "filtracion",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "apretar_peon",
+                "target": {
+                  "type": "npc",
+                  "npcId": "peon"
+                },
+                "stat": "PER",
+                "skill": "intimidar",
+                "dc": 13,
+                "reason": "Encarar al peón contra la pared húmeda para que diga quién le paga",
+                "help": "Le cierro el paso hacia la escalera",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "paga_de_cardon",
+                    "method": "ask",
+                    "sourceId": "peon"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "peon",
+                    "from": "neutral",
+                    "disposition": "hostile"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "filtracion",
+                    "amount": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "remanso_sauces",
+            "name": "Remanso de los Sauces",
+            "regionId": "valle_tordillo",
+            "x": -1,
+            "y": 0,
+            "question": "¿Qué quiere la dueña del remanso para aquietar la crecida?",
+            "sensoryFrame": "El Remanso de los Sauces es una ensenada quieta en la cola del embalse, donde el agua no corre aunque afuera ruja la crecida. Los sauces mojan las ramas en el agua verde; sobre una laja, una mujer de pelo largo y verdoso peina juncos con los dedos, y a su lado asoma un montón de piedras chatas cubierto de musgo.",
+            "npcIds": [
+              "senora"
+            ],
+            "features": [
+              {
+                "id": "altar_piedras",
+                "name": "Montón de Piedras Chatas",
+                "zone": "cerca",
+                "approach": "pisar las lajas resbalosas hasta el montón de piedras",
+                "initialState": "cubierto",
+                "states": [
+                  "cubierto",
+                  "despejado"
+                ],
+                "transitions": [
+                  {
+                    "id": "despejar_altar",
+                    "from": "cubierto",
+                    "to": "despejado",
+                    "action": "Sacarle el musgo a las piedras chatas",
+                    "observation": true,
+                    "finding": "Bajo el musgo, las piedras forman un altar con un hueco redondo tallado en el centro, del tamaño de un cuenco, vacío desde hace mucho."
+                  }
+                ]
+              },
+              {
+                "id": "sauce_viejo",
+                "name": "Sauce Viejo",
+                "zone": "cerca",
+                "approach": "caminar bajo las ramas hasta el tronco del sauce más viejo",
+                "initialState": "silencioso",
+                "states": [
+                  "silencioso"
+                ]
+              },
+              {
+                "id": "ojo_del_remanso",
+                "name": "Ojo del Remanso",
+                "zone": "lejos",
+                "approach": "meterse en el agua hasta la cintura, hacia el centro del remanso",
+                "initialState": "quieto",
+                "states": [
+                  "quieto",
+                  "agitado"
+                ],
+                "transitions": [
+                  {
+                    "id": "tocar_el_ojo",
+                    "from": "quieto",
+                    "to": "agitado",
+                    "action": "Hundir la mano en el centro del remanso, donde el agua no se mueve"
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "creciente",
+                "name": "La Creciente",
+                "segments": 4,
+                "signal": "El agua verde del remanso empieza a girar despacio, y en el embalse de al lado la crecida sube con ella.",
+                "onFillComplicationId": "sauces_bajo_agua"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "canto_juncos",
+                "kind": "cue",
+                "cue": "Los juncos del remanso se mecen sin viento y suenan como alguien que tararea bajito."
+              },
+              {
+                "id": "remolino_lento",
+                "kind": "advance_clock",
+                "clockId": "creciente",
+                "cue": "La mujer de la laja deja de peinar los juncos y el agua le sube hasta los tobillos."
+              }
+            ],
+            "checks": [
+              {
+                "id": "calmar_senora",
+                "target": {
+                  "type": "npc",
+                  "npcId": "senora"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 14,
+                "reason": "Hablarle con respeto a la dueña del remanso para que escuche al pueblo",
+                "help": "Me saco el sombrero y me quedo callado detrás",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "senora",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "senora",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "creciente",
+                    "amount": 1
+                  }
+                ]
+              },
+              {
+                "id": "leer_el_altar",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "deuda_del_remanso"
+                },
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "dc": 12,
+                "reason": "Entender qué falta en el altar de piedras y desde cuándo",
+                "help": "Le sostengo el musgo apartado mientras mira",
+                "success": [
+                  {
+                    "type": "clue",
+                    "clueId": "deuda_del_remanso",
+                    "method": "inspect",
+                    "sourceId": "altar_piedras"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "creciente",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "creciente",
+                    "amount": 2
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "valle_a_salvo",
+            "name": "Amanecer en el Valle",
+            "regionId": "valle_tordillo",
+            "x": 0,
+            "y": 2,
+            "terminal": true,
+            "question": "¿Qué le cuentan al pueblo cuando el agua del embalse por fin baja?",
+            "sensoryFrame": "Amanece sobre el Valle del Tordillo. El embalse baja de a poco, la represa sigue en pie y el barro brilla en la corona; en la plaza, los vecinos salen a mirar el muro con el mate en la mano, como si nunca hubieran tenido miedo.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "bajar_al_pueblo",
+            "from": "corona_represa",
+            "to": "pueblo_tordillo",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Bajan por la escalinata de piedra pegada a la represa, con el ruido del embalse en la espalda, hasta las primeras casas."
+          },
+          {
+            "id": "subir_a_la_represa",
+            "from": "pueblo_tordillo",
+            "to": "corona_represa",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_a_la_galeria",
+            "from": "corona_represa",
+            "to": "galeria_desague",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Bajan por una escalera de hierro empotrada en la piedra, peldaño mojado tras peldaño, hasta la boca de la galería."
+          },
+          {
+            "id": "subir_de_la_galeria",
+            "from": "galeria_desague",
+            "to": "corona_represa",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "seguir_al_peon",
+            "from": "pueblo_tordillo",
+            "to": "galeria_desague",
+            "method": "investigation",
+            "clueId": "peon_de_noche",
+            "requires": [],
+            "crossing": "Siguen el sendero de los peones que entra por el pie de la represa, el mismo que el muchacho vio tomar de noche, hasta la boca baja de la galería."
+          },
+          {
+            "id": "remontar_el_arroyo",
+            "from": "pueblo_tordillo",
+            "to": "remanso_sauces",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Remontan el arroyo por la huella de las lavanderas, entre juncos que les llegan al pecho, hasta donde el agua se queda quieta."
+          },
+          {
+            "id": "volver_al_pueblo",
+            "from": "remanso_sauces",
+            "to": "pueblo_tordillo",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bordear_el_embalse",
+            "from": "corona_represa",
+            "to": "remanso_sauces",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Bordean el embalse por la orilla alta, saltando troncos que trajo la crecida, hasta los sauces de la cola del lago."
+          },
+          {
+            "id": "volver_a_la_corona",
+            "from": "remanso_sauces",
+            "to": "corona_represa",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "por_la_compuerta",
+            "from": "corona_represa",
+            "to": "valle_a_salvo",
+            "method": "stealth",
+            "featureId": "compuerta_alivio",
+            "requires": [],
+            "crossing": "El agua del embalse se va rugiendo por el canal viejo, lejos del pueblo; los bajos se inundan, pero la grieta deja de gotear y la represa aguanta hasta el alba."
+          },
+          {
+            "id": "pacto_del_remanso",
+            "from": "remanso_sauces",
+            "to": "valle_a_salvo",
+            "method": "social",
+            "npcId": "senora",
+            "offerId": "devolver_el_cuenco",
+            "requires": [],
+            "crossing": "El remanso se traga el cuenco sin un ruido; a la noche la crecida se aquieta, y con el alba el embalse ya bajó dos varas."
+          },
+          {
+            "id": "vencer_al_saboteador",
+            "from": "galeria_desague",
+            "to": "valle_a_salvo",
+            "method": "combat",
+            "npcId": "peon",
+            "requires": [],
+            "crossing": "Con el peón atado y las cuñas fuera de las juntas, las ingenieras y los peones trabajan toda la noche con bolsas de arena, y la represa llega entera al alba."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "ingeniera",
+        "name": "Rosaura Quiroga",
+        "archetype": "Ingeniera de botas embarradas, con los planos bajo el brazo",
+        "want": "Abrir la compuerta de alivio antes de que la grieta se lleve el muro.",
+        "fear": "Que el pueblo la odie por inundar los bajos.",
+        "boundary": "No miente sobre lo que dicen los números, aunque le convenga.",
+        "voice": "Rápida y precisa; habla con números y golpea los planos con el lápiz.",
+        "answers": [
+          {
+            "id": "sobre_grieta",
+            "topic": "La grieta o cuánto aguanta la represa",
+            "line": "La grieta crece un dedo por hora. Si no bajamos el agua, a medianoche este muro es barro."
+          },
+          {
+            "id": "sobre_compuerta",
+            "topic": "La compuerta de alivio",
+            "line": "La compuerta manda el agua por el canal viejo. Se inundan los bajos de trigo, sí, pero el pueblo queda en pie."
+          },
+          {
+            "id": "sobre_colega",
+            "topic": "El ingeniero mayor",
+            "line": "Teodoro construyó esta represa con sus manos. Por eso no puede creer que se le esté cayendo."
+          },
+          {
+            "id": "sobre_peones",
+            "topic": "Los peones de la represa",
+            "line": "Teníamos seis peones. Cinco se fueron con la primera lluvia. Queda uno, muy trabajador... demasiado, a veces."
+          }
+        ],
+        "offers": [
+          {
+            "id": "abrir_juntos",
+            "terms": "Si me ayudan a girar el volante de la compuerta, les firmo un parte de que la decisión fue mía y de nadie más.",
+            "cost": "Ponerle el hombro al volante y bancarse la cara del pueblo cuando se inunden los bajos."
+          }
+        ]
+      },
+      {
+        "id": "ingeniero",
+        "name": "Teodoro Banfi",
+        "archetype": "Ingeniero mayor de chaleco abotonado hasta el cuello",
+        "want": "Salvar la represa sin inundar los trigales de los bajos.",
+        "fear": "Que su obra de toda la vida termine en el fondo del valle.",
+        "boundary": "No entrega la llave de la compuerta sin una prueba que pueda ver con sus propios ojos.",
+        "voice": "Lento y solemne; cita fechas de la obra y se seca los anteojos cuando lo contradicen.",
+        "wantAfterHandoff": "Que la compuerta se abra bien, de a poco, para que el canal viejo no se desborde.",
+        "answers": [
+          {
+            "id": "sobre_represa",
+            "topic": "La represa o cómo se hizo",
+            "line": "Treinta y un años tiene esta represa. Tierra apisonada y piedra de la cantera de arriba. Aguantó tres crecidas peores que esta."
+          },
+          {
+            "id": "sobre_bolsas",
+            "topic": "Las bolsas de arena o su plan",
+            "line": "Con doscientas bolsas contra la grieta, la represa respira. Abrir la compuerta es regalarle el trigo de los bajos al río."
+          },
+          {
+            "id": "sobre_ingeniera",
+            "topic": "La ingeniera joven",
+            "line": "Rosaura es brillante, no lo niego. Pero calcula en papel. Yo esta represa la conozco con los pies."
+          },
+          {
+            "id": "promesa_llave",
+            "topic": "La llave de la compuerta",
+            "line": "Les prometo la llave de la compuerta en cuanto me muestren que el agua pasó la marca roja. Antes, no."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "abuela",
+        "name": "Jacinta Albornoz",
+        "archetype": "Anciana de chal negro que se hamaca en la plaza",
+        "want": "Morir en la casa donde nació, como su madre y su abuela.",
+        "fear": "Que el pueblo se desarme si la gente se va aunque sea una noche.",
+        "boundary": "No sale de la plaza mientras haya un vecino que se quede.",
+        "voice": "Pausada y filosa; contesta con refranes y llama «m'hijita» a todo el mundo, sea quien sea.",
+        "answers": [
+          {
+            "id": "sobre_quedarse",
+            "topic": "Por qué no se va del pueblo",
+            "line": "Esta represa amenaza desde que la levantaron, m'hijita. Si me fuera cada vez que cruje, viviría en el camino."
+          },
+          {
+            "id": "sobre_pueblo",
+            "topic": "El pueblo o los vecinos",
+            "line": "Acá nadie se mueve si yo no me muevo. No es que me hagan caso: es que nadie quiere ser el primero en irse."
+          },
+          {
+            "id": "sobre_forastero",
+            "topic": "El forastero del poncho",
+            "line": "Llegó hace una semana preguntando quién vendía. Nadie vende, le dije. Él sonrió y siguió anotando."
+          },
+          {
+            "id": "promesa_cuenco",
+            "topic": "El cuenco de nácar del fundador",
+            "line": "Te prometo el cuenco de nácar si me jurás que la plaza amanece seca. Hasta entonces, no sale de mi chal."
+          }
+        ],
+        "offers": [
+          {
+            "id": "evacuar_la_plaza",
+            "terms": "Me levanto de este sillón y me llevo a todos al alto si alguien del grupo se queda cuidando mi casa hasta que baje el agua.",
+            "cost": "Que uno del grupo pase la noche en la casa de la abuela, en lo más bajo del valle."
+          }
+        ]
+      },
+      {
+        "id": "campanero",
+        "name": "Benito Ledesma",
+        "archetype": "Muchacho flaco del campanario, siempre a la carrera",
+        "want": "Que alguien grande le crea lo que vio.",
+        "fear": "Que lo reten por andar de noche fuera de casa.",
+        "boundary": "No toca la campana a rebato sin que se lo mande un adulto.",
+        "voice": "Atropellado y entusiasta; habla sin respirar y mueve los brazos como aspas.",
+        "answers": [
+          {
+            "id": "sobre_campana",
+            "topic": "La campana o el campanario",
+            "line": "¡Desde arriba se ve todo! El agua ya está pegada al borde. Yo quise tocar a rebato, pero la abuela dijo que no asustara a nadie."
+          },
+          {
+            "id": "sobre_noches",
+            "topic": "Qué hace de noche",
+            "line": "Subo al campanario a ver las estrellas... y a veces a ver quién anda. De noche pasan cosas raras en este pueblo, se lo juro."
+          },
+          {
+            "id": "sobre_forastero_campanero",
+            "topic": "El forastero del poncho",
+            "line": "Ese señor me dio una moneda para que le cuente quién tiene casa en el bajo. Le conté. ¿Hice mal?"
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "comprador",
+        "name": "Anselmo Ferrán",
+        "archetype": "Forastero de poncho fino con una libreta de tapas de cuero",
+        "want": "Comprar las tierras del bajo a precio de remate antes de que el agua las tape.",
+        "fear": "Que se sepa quién le paga al peón.",
+        "boundary": "Nunca pone su nombre en un papel que no sea una escritura.",
+        "voice": "Amable y untuoso; sonríe con todos los dientes y trata a todos de «estimado».",
+        "answers": [
+          {
+            "id": "sobre_negocio",
+            "topic": "Qué hace en el pueblo",
+            "line": "Compro tierras, estimado. Tierra mojada, tierra seca, la que haya. Siempre pago contado."
+          },
+          {
+            "id": "sobre_represa_comprador",
+            "topic": "La represa",
+            "line": "¿La represa? Obra vieja, estimado. Yo no entiendo de ingeniería. Pero si se cae, alguien va a tener que comprar el barro, ¿no?"
+          },
+          {
+            "id": "sobre_origen",
+            "topic": "De dónde viene",
+            "line": "De río abajo, de Villa Cardón. Allá llueve poco, el río no llega y la gente es práctica."
+          }
+        ],
+        "offers": [
+          {
+            "id": "comision_de_venta",
+            "terms": "Les doy diez monedas por cada vecino que convenzan de venderme su casa del bajo esta misma noche.",
+            "cost": "Convencer a los vecinos de vender barato y quedarse callados sobre quién compra."
+          }
+        ]
+      },
+      {
+        "id": "peon",
+        "name": "Fausto Lezcano",
+        "archetype": "Peón de gorra calada, de manos callosas",
+        "want": "Cobrar la segunda mitad de la paga y desaparecer del valle.",
+        "fear": "Que lo agarren adentro de la galería cuando el muro ceda.",
+        "boundary": "No deja que nadie se ahogue delante de él, aunque pierda la paga.",
+        "voice": "Hosco y de pocas palabras; contesta con preguntas y escupe a un costado.",
+        "answers": [
+          {
+            "id": "sobre_trabajo_peon",
+            "topic": "Qué está haciendo en la galería",
+            "line": "Apuntalo, ¿no ve? Alguien tiene que trabajar mientras los ingenieros se gritan allá arriba."
+          },
+          {
+            "id": "sobre_cunas",
+            "topic": "Las cuñas de hierro",
+            "line": "Cuñas para cerrar las rendijas. Así se hace desde siempre. ¿Usted es peón, acaso?"
+          },
+          {
+            "id": "sobre_irse",
+            "topic": "Por qué no se fue como los demás",
+            "line": "Porque a mí me pagan hasta el final. Los otros cobraban por día; yo cobro por obra."
+          }
+        ],
+        "offers": [
+          {
+            "id": "soplar_y_rajar",
+            "terms": "Les digo quién me paga y dónde está la plata si me dejan subir la escalera y perderme antes del alba.",
+            "cost": "Dejar ir al peón sin entregarlo a los ingenieros ni al pueblo."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 12
+          },
+          {
+            "kind": "item",
+            "id": "maza_peon",
+            "name": "Maza de peón",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "senora",
+        "name": "Señora de los Sauces",
+        "archetype": "Mujer de pelo verdoso que peina juncos sobre una laja",
+        "want": "Que le devuelvan lo que el pueblo le sacó del remanso hace tres generaciones.",
+        "fear": "Quedarse para siempre encerrada detrás de un muro de tierra.",
+        "boundary": "No acepta nada que no le pertenezca; un regalo cualquiera la ofende.",
+        "voice": "Lenta y musical; habla en frases que suenan a agua y nunca pestañea.",
+        "introduction": "La mujer de la laja levanta la vista sin dejar de peinar los juncos y el agua del remanso se queda todavía más quieta.",
+        "answers": [
+          {
+            "id": "sobre_crecida",
+            "topic": "La crecida o el agua que sube",
+            "line": "El agua no sube, viajero. El agua vuelve. Busca lo que le falta, y lo busca entera."
+          },
+          {
+            "id": "sobre_muro",
+            "topic": "La represa",
+            "line": "Me pusieron un muro adelante y le dijeron lago a mi remanso. No me molesta el muro. Me molesta lo que se llevaron antes de levantarlo."
+          },
+          {
+            "id": "sobre_ella",
+            "topic": "Quién es ella",
+            "line": "Peino los juncos de este remanso desde antes de que hubiera pueblo. Los nombres de los pueblos me duran poco; los de ustedes, menos."
+          },
+          {
+            "id": "sobre_pueblo_senora",
+            "topic": "El pueblo de abajo",
+            "line": "No le deseo mal a ese pueblo. Pero el que toma prestado y no devuelve, tarde o temprano paga con lo que tiene."
+          }
+        ],
+        "offers": [
+          {
+            "id": "devolver_el_cuenco",
+            "terms": "Si el cuenco de nácar vuelve al hueco de mi altar, aquieto la crecida y dejo que el muro respire hasta el alba.",
+            "cost": "Devolverle el cuenco que el pueblo guarda desde hace tres generaciones.",
+            "seal": "Hundir el cuenco en el agua del remanso, frente al altar de piedras.",
+            "sealAction": "Hundir el cuenco de nácar en el remanso"
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "grieta_viva",
+        "fact": "La grieta de la cara norte crece un dedo por hora: si no baja el agua del embalse, la represa cede antes de medianoche.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "corona_represa",
+            "method": "inspect",
+            "featureId": "grieta_norte",
+            "stakes": "Asomarse sobre la grieta con el embalse golpeando no da tiempo de sobra."
+          },
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "corona_represa",
+            "method": "ask",
+            "npcId": "ingeniera",
+            "stakes": "La ingeniera solo se para a explicar si alguien le deja de discutir.",
+            "answer": "—Marqué la punta con tiza al mediodía. Ahora está un palmo más abajo. Un dedo por hora: a medianoche, este muro es barro."
+          }
+        ]
+      },
+      {
+        "id": "bolsas_no_alcanzan",
+        "fact": "El ingeniero mayor admite que con el agua sobre la marca roja sus bolsas de arena no alcanzan y que hay que abrir la compuerta de alivio.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "corona_represa",
+            "method": "ask",
+            "npcId": "ingeniero",
+            "answer": "—Ya vieron la regla. Está bien: con el agua sobre la marca roja, mis bolsas no alcanzan. Hay que abrir la compuerta, aunque se pierda el trigo de los bajos.",
+            "gate": {
+              "featureId": "regla_nivel",
+              "state": "leida",
+              "refusal": "—La represa aguanta, la calculé yo. Antes de venir a discutirme, bajen a leer la regla de nivel."
+            }
+          }
+        ]
+      },
+      {
+        "id": "peon_de_noche",
+        "fact": "El campanero vio de noche al último peón de la represa entrar a la galería de desagüe con una maza y una bolsa que sonaba a fierros.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "pueblo_tordillo",
+            "method": "ask",
+            "npcId": "campanero",
+            "stakes": "El muchacho solo habla si cree que no lo van a retar.",
+            "answer": "—Lo vi desde el campanario, tres noches seguidas: el peón de gorra entraba por el pie de la represa con una maza y una bolsa que sonaba a fierros."
+          }
+        ]
+      },
+      {
+        "id": "cunas_clavadas",
+        "fact": "Alguien clavó cuñas de hierro nuevas en las juntas de la galería de desagüe: en vez de cerrar las rendijas, las abren desde adentro.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "galeria_desague",
+            "method": "inspect",
+            "featureId": "juntas_galeria",
+            "stakes": "El peón no le saca el ojo a quien toca sus juntas."
+          },
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "corona_represa",
+            "method": "ask",
+            "npcId": "ingeniera",
+            "stakes": "La ingeniera solo sospecha en voz alta si alguien bajó a la galería.",
+            "answer": "—¿Cuñas de hierro en las juntas? Eso no cierra nada: las abre. Ningún peón que sepa su oficio haría eso por error."
+          }
+        ]
+      },
+      {
+        "id": "paga_de_cardon",
+        "fact": "Al último peón de la represa le paga el forastero de Villa Cardón: media paga por adelantado y la otra mitad cuando la represa reviente y el agua vuelva al cauce viejo, que riega las tierras de Cardón.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "galeria_desague",
+            "method": "inspect",
+            "featureId": "morral_peon",
+            "stakes": "El morral cuelga a dos pasos del peón."
+          },
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "galeria_desague",
+            "method": "ask",
+            "npcId": "peon",
+            "stakes": "El peón solo habla si se ve acorralado o si le ofrecen salida.",
+            "answer": "—Está bien, está bien. Me paga el del poncho, el de Cardón. Mitad antes, mitad cuando el muro ceda. Allá abajo el río vuelve al cauce viejo y les riega todo."
+          }
+        ]
+      },
+      {
+        "id": "compras_de_remate",
+        "fact": "El forastero del poncho anota en su libreta las casas del bajo del pueblo con un precio de remate al lado, como si ya estuvieran bajo el agua.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "pueblo_tordillo",
+            "method": "inspect",
+            "featureId": "banco_capilla",
+            "stakes": "El forastero cierra la libreta en cuanto alguien se le acerca."
+          },
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "pueblo_tordillo",
+            "method": "ask",
+            "npcId": "campanero",
+            "stakes": "El muchacho habla del forastero solo si alguien le promete que no lo van a retar.",
+            "answer": "—Le vi la libreta cuando me dio la moneda: tenía la lista de las casas del bajo, y al lado de cada una un número chiquito. Muy chiquito."
+          }
+        ]
+      },
+      {
+        "id": "deuda_del_remanso",
+        "fact": "La dueña del remanso quiere de vuelta el cuenco de nácar que el fundador del pueblo sacó de su altar; mientras no vuelva, la crecida no se aquieta.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "remanso_sauces",
+            "method": "inspect",
+            "featureId": "altar_piedras",
+            "stakes": "La mujer de la laja mira en silencio a quien toca sus piedras."
+          },
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "remanso_sauces",
+            "method": "ask",
+            "npcId": "senora",
+            "stakes": "La mujer de la laja solo responde a quien le habla con respeto.",
+            "answer": "—El que fundó tu pueblo se llevó mi cuenco de nácar del altar, para beber de mi agua en su mesa. Que vuelva el cuenco, y el agua se aquieta."
+          }
+        ]
+      },
+      {
+        "id": "cuenco_en_el_chal",
+        "fact": "La anciana de la plaza heredó el cuenco de nácar del fundador, su bisabuelo, y lo lleva envuelto en un pañuelo bajo el chal.",
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "pueblo_tordillo",
+            "method": "ask",
+            "npcId": "abuela",
+            "answer": "—Así que vieron el retrato. Sí, m'hijita: el del cuadro es mi bisabuelo, y el cuenco lo tengo yo, envuelto en un pañuelo bajo el chal.",
+            "gate": {
+              "featureId": "retrato_fundador",
+              "state": "limpio",
+              "refusal": "—¿Cuenco? De esas historias viejas no hablo con forasteros. Si tanto les interesa, vayan a mirar el retrato de la capilla."
+            }
+          }
+        ]
+      },
+      {
+        "id": "cuenco_nacar",
+        "fact": "El cuenco de nácar del fundador es chico como dos manos juntas, brilla verde y rosa bajo la luz y tiene un sauce grabado en el fondo.",
+        "prop": {
+          "name": "Cuenco de nácar",
+          "holderNpcId": "abuela",
+          "releases": [
+            {
+              "topologyId": "crecida_del_tordillo",
+              "sceneId": "pueblo_tordillo"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "pueblo_tordillo",
+            "method": "ask",
+            "npcId": "abuela"
+          }
+        ]
+      },
+      {
+        "id": "llave_compuerta",
+        "fact": "La llave de la compuerta de alivio es una barra de hierro con un cuadrado en la punta que encaja en el eje del volante y destraba el freno.",
+        "prop": {
+          "name": "Llave de la compuerta",
+          "holderNpcId": "ingeniero",
+          "releases": [
+            {
+              "topologyId": "crecida_del_tordillo",
+              "sceneId": "corona_represa"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "crecida_del_tordillo",
+            "sceneId": "corona_represa",
+            "method": "ask",
+            "npcId": "ingeniero"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "salvar_el_valle",
+        "topologyId": "crecida_del_tordillo",
+        "goal": "Que la represa llegue entera al alba y el pueblo del Tordillo no amanezca bajo el agua.",
+        "routeIds": [
+          "por_la_compuerta",
+          "pacto_del_remanso",
+          "vencer_al_saboteador"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "rebalse_corona",
+        "topologyId": "crecida_del_tordillo",
+        "sceneId": "corona_represa",
+        "cue": "El agua salta el parapeto en una lámina parda y corre por la corona; los dos ingenieros dejan de discutir y gritan lo mismo: ¡al alto!"
+      },
+      {
+        "id": "vecinos_atrincherados",
+        "topologyId": "crecida_del_tordillo",
+        "sceneId": "pueblo_tordillo",
+        "cue": "Los vecinos traban puertas y ventanas con muebles, y desde adentro gritan que el que quiera sacarlos va a tener que tirar la casa abajo."
+      },
+      {
+        "id": "galeria_inundada",
+        "topologyId": "crecida_del_tordillo",
+        "sceneId": "galeria_desague",
+        "cue": "Una junta revienta con un chasquido y el agua entra a chorros; en un momento la galería está inundada hasta las rodillas y el farol se apaga."
+      },
+      {
+        "id": "sauces_bajo_agua",
+        "topologyId": "crecida_del_tordillo",
+        "sceneId": "remanso_sauces",
+        "cue": "El remanso gira como una olla y se traga la laja; los sauces quedan con el agua al cuello y la mujer de pelo verdoso ya no está a la vista."
+      }
+    ],
+    "twists": [
+      {
+        "id": "sabotaje_pagado",
+        "topologyId": "crecida_del_tordillo",
+        "clueId": "paga_de_cardon",
+        "description": "La represa no cede sola: el último peón la está aflojando desde adentro, pagado por un comprador de un pueblo rival que gana tierras regadas si el agua vuelve al cauce viejo."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "peon_acorralado",
+        "npcId": "peon",
+        "motive": "Escaparse de la galería con la paga antes de que lo entreguen.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 40,
+          "agi": 2,
+          "traits": [
+            "Pelea con la maza para abrirse paso hacia la escalera, no para lastimar."
+          ],
+          "telegraphedSpecial": "Mazazo a la junta"
+        },
+        "tactics": [
+          {
+            "cue": "El peón revolea la maza contra el farol y la galería queda en penumbra.",
+            "tactic": "Asusta al más cercano y corre hacia la escalera.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "El peón le pega un mazazo a una junta y salta un chorro de agua.",
+            "tactic": "Abre una filtración para que el grupo tenga que elegir entre él y el muro.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "filtracion"
+            }
+          }
+        ]
+      },
+      {
+        "id": "senora_ofendida",
+        "npcId": "senora",
+        "motive": "Cobrarse con agua lo que el pueblo le debe.",
+        "stats": {
+          "rank": "C",
+          "hp": 22,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 2,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "xp": 60,
+          "agi": 3,
+          "traits": [
+            "Golpea con lazos de agua y juncos, nunca con las manos.",
+            "Se vuelve más fuerte mientras toque el agua del remanso."
+          ],
+          "telegraphedSpecial": "Ola del remanso"
+        },
+        "tactics": [
+          {
+            "cue": "Los juncos del remanso se enroscan solos alrededor de los tobillos.",
+            "tactic": "Inmoviliza al héroe que más se acerca al agua.",
+            "effect": {
+              "kind": "entangle"
+            }
+          },
+          {
+            "cue": "La mujer de pelo verdoso levanta una mano y el remanso entero se encrespa hacia la orilla.",
+            "tactic": "Empuja al grupo lejos del altar con una ola.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "El agua del remanso empieza a girar más rápido.",
+            "tactic": "Alimenta la crecida mientras pelea.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "creciente"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "barro_y_crecida",
+        "regionId": "valle_tordillo",
+        "details": [
+          "El rugido sordo del embalse, que no para ni de noche.",
+          "Barro rojo en las botas y en el ruedo de los ponchos.",
+          "Olor a sauce mojado y a tierra recién removida.",
+          "Ramas y troncos arrastrados por la crecida golpeando contra la represa.",
+          "Vecinos que miran el muro de reojo mientras fingen barrer la vereda."
+        ]
+      }
+    ]
+  }
+}

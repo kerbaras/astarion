@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 2,
+  "id": "teatro_sombras",
+  "title": "El Teatro de las Sombras",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Teatro de títeres de sombras donde los actores desaparecen en plena función: un dramaturgo celoso, una mecenas adinerada, trampillas bajo el escenario y el último acto como plazo; misterio de bambalinas con humor de compañía teatral.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Heridas o muertes descriptas con detalle; los desaparecidos están vivos."],
+  "kit": {
+    "regions": [{ "id": "barrio_glicinas", "name": "Barrio de las Glicinas" }],
+    "topologies": [{
+      "id": "funcion_de_sombras",
+      "entrySceneId": "vestibulo",
+      "scenes": [
+        {
+          "id": "vestibulo", "name": "Vestíbulo del Teatro", "regionId": "barrio_glicinas", "x": 0, "y": 0,
+          "question": "¿Quién hace desaparecer a los actores y qué se sabe en la boletería?",
+          "sensoryFrame": "El vestíbulo del Teatro del Farol de Lienzo huele a cera de vela y a caramelo quemado. Una boletera de rodete alto cuenta monedas detrás de la taquilla, el público murmura en fila con las entradas en la mano, y junto a la puerta de la sala cuelga el cartel de la función de esta noche, con varios nombres tachados. Sobre el mostrador hay un libro de reservas forrado en terciopelo, y una escalera alfombrada sube hacia los palcos.",
+          "npcIds": ["boletera"],
+          "features": [
+            { "id": "cartel_funcion", "name": "Cartel de la Función", "zone": "cerca", "approach": "abrirse paso en la fila hasta la puerta de la sala", "initialState": "sin_leer", "states": ["sin_leer", "leido"],
+              "transitions": [{ "id": "leer_cartel", "from": "sin_leer", "to": "leido", "action": "Leer el reparto del cartel de punta a punta", "observation": true,
+                "finding": "Tres nombres del reparto están tachados con tinta fresca, y al lado de cada uno alguien anotó a lápiz: «segundo acto, apagón»." }] },
+            { "id": "libro_reservas", "name": "Libro de Reservas", "zone": "cerca", "approach": "acodarse en el mostrador de la taquilla", "initialState": "cerrado", "states": ["cerrado", "hojeado"],
+              "transitions": [{ "id": "hojear_reservas", "from": "cerrado", "to": "hojeado", "action": "Abrir el libro de reservas y pasar las últimas semanas", "observation": true,
+                "finding": "El palco de honor figura reservado a nombre de la misma familia todas las noches de este mes, con una nota al margen: «segundo acto a oscuras total»." }] },
+            { "id": "taquilla", "name": "Taquilla", "zone": "cerca", "approach": "acercarse a la ventanilla de la boletería", "initialState": "abierta", "states": ["abierta"] }
+          ],
+          "clocks": [{ "id": "murmullo_publico", "name": "Murmullo del Público", "segments": 3, "signal": "En la fila alguien pregunta en voz alta si esta noche también va a faltar algún actor, y varios se ríen nerviosos.", "onFillComplicationId": "publico_reclama" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "timbre_primer_acto", "kind": "cue", "cue": "Suena el timbre de la sala: empieza el primer acto y el público entra a oscuras, tanteando las butacas." },
+            { "id": "fila_inquieta", "kind": "advance_clock", "clockId": "murmullo_publico", "cue": "Un señor de galera exige que le devuelvan la entrada si falta otra estrella." }
+          ],
+          "checks": [
+            { "id": "ganarse_boletera", "target": { "type": "npc", "npcId": "boletera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse la confianza de Amparo para que cuente lo que ve desde la taquilla", "help": "Le ayudo a ordenar las entradas mientras charla",
+              "success": [{ "type": "npc", "npcId": "boletera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "boletera", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "reservas_palco", "method": "ask", "sourceId": "boletera" }],
+              "natural1": [{ "type": "clock", "clockId": "murmullo_publico", "amount": 1 }] },
+            { "id": "revisar_reservas", "observation": true, "target": { "type": "clue", "clueId": "reservas_palco" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Cruzar las reservas del palco con las noches en que desapareció cada actor", "help": "Le leo las fechas del cartel mientras busca en el libro",
+              "success": [{ "type": "clue", "clueId": "reservas_palco", "method": "inspect", "sourceId": "libro_reservas" }],
+              "failure": [{ "type": "clock", "clockId": "murmullo_publico", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "murmullo_publico", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "supersticion_titiriteros", "subject": "Recordar las cábalas de las compañías de títeres", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Las compañías de sombras nunca apagan del todo la sala: dejan siempre una vela viva detrás del telón. Quien pide oscuridad total no es de la compañía." }]
+        },
+        {
+          "id": "bambalinas", "name": "Bambalinas", "regionId": "barrio_glicinas", "x": 0, "y": 1,
+          "question": "¿Qué vio la compañía durante los apagones y quién tiene motivos para arruinar la obra?",
+          "sensoryFrame": "Detrás del escenario todo es penumbra, sogas y papel calado. Una gran pantalla de lienzo, todavía apagada, separa el escenario de la mesa donde cuelgan cien siluetas de cartón. Una titiritera de dedos manchados de hollín ordena los títeres en silencio, y un dramaturgo de bufanda larga camina de un lado al otro abrazando un cuaderno de libretos. Una escalerita de madera baja por un agujero en el piso.",
+          "npcIds": ["dramaturgo", "titiritera"],
+          "features": [
+            { "id": "pantalla_lienzo", "name": "Pantalla de Lienzo", "zone": "cerca", "approach": "pasar entre las sogas hasta el bastidor de la pantalla", "initialState": "apagada", "states": ["apagada", "encendida"],
+              "transitions": [{ "id": "encender_pantalla", "from": "apagada", "to": "encendida", "action": "Encender las lámparas de aceite detrás de la pantalla de lienzo" }] },
+            { "id": "cuaderno_libretos", "name": "Cuaderno de Libretos", "zone": "cerca", "approach": "acercarse al atril donde el dramaturgo deja el cuaderno", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_ultimo_acto", "from": "cerrado", "to": "leido", "action": "Abrir el cuaderno de libretos y leer el último acto", "observation": true,
+                "finding": "En el último acto, reescrito anoche con letra furiosa, la heroína se hunde en el piso del escenario en pleno apagón, igual que los actores de verdad; al margen dice: «yo lo vi primero»." }] },
+            { "id": "mesa_siluetas", "name": "Mesa de Siluetas", "zone": "cerca", "approach": "rodear la pantalla hasta la mesa de los títeres", "initialState": "ordenada", "states": ["ordenada"] }
+          ],
+          "clocks": [{ "id": "nervios_compania", "name": "Nervios de la Compañía", "segments": 3, "signal": "Un actor de reparto se niega a pisar el centro del escenario y la titiritera le chista para que baje la voz.", "onFillComplicationId": "compania_en_panico" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "timbre_segundo_acto", "kind": "cue", "cue": "Suena el timbre del segundo acto y desde la sala llega el aplauso tibio de un público que espera algo raro." },
+            { "id": "actor_temblando", "kind": "advance_clock", "clockId": "nervios_compania", "cue": "Al actor que reemplaza al último desaparecido se le caen los títeres de las manos." }
+          ],
+          "checks": [
+            { "id": "calmar_dramaturgo", "target": { "type": "npc", "npcId": "dramaturgo" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Halagar la obra de Teodoro hasta que deje de declamar y hable en serio", "help": "Le pido un autógrafo en el programa de mano",
+              "success": [{ "type": "npc", "npcId": "dramaturgo", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "dramaturgo", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "nervios_compania", "amount": 1 }] },
+            { "id": "examinar_lienzo", "observation": true, "target": { "type": "clue", "clueId": "sombra_extra" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar el lienzo de la pantalla buscando rastros de quien pasó detrás en el apagón", "help": "Sostengo un farol del otro lado del lienzo",
+              "success": [{ "type": "clue", "clueId": "sombra_extra", "method": "inspect", "sourceId": "pantalla_lienzo" }],
+              "failure": [{ "type": "clock", "clockId": "nervios_compania", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "nervios_compania", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "funcion_de_sombras", "subject": "Recordar cómo se arma una función de sombras", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "En una función de sombras todo lo que pasa entre la luz y el lienzo se proyecta: si alguien cruza detrás de la pantalla en el apagón, su silueta queda a la vista de la compañía." }]
+        },
+        {
+          "id": "foso", "name": "Foso del Escenario", "regionId": "barrio_glicinas", "x": 0, "y": 2,
+          "question": "¿Cómo funcionan las trampillas y adónde fueron a parar los actores?",
+          "sensoryFrame": "El foso es un sótano bajo y húmedo, cruzado de vigas, poleas y contrapesos de arena. Por las rendijas del piso del escenario se filtran rayas de luz y los pasos de la función. Un tramoyista grandote engrasa cadenas sentado en un cajón, y en el centro del techo se ve el marco de una trampilla. Al fondo, contra la pared de piedra, una rejilla de hierro cubre un hueco más hondo.",
+          "npcIds": ["tramoyista"],
+          "features": [
+            { "id": "trampilla_central", "name": "Trampilla Central", "zone": "cerca", "approach": "pararse debajo del marco de la trampilla, entre las vigas", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_trampilla", "from": "cerrada", "to": "abierta", "action": "Correr el pestillo y bajar la trampilla central del escenario" }] },
+            { "id": "rejilla_cisterna", "name": "Rejilla del Fondo", "zone": "lejos", "approach": "agacharse entre los contrapesos hasta la pared de piedra", "initialState": "en_silencio", "states": ["en_silencio", "escuchada"],
+              "transitions": [{ "id": "escuchar_rejilla", "from": "en_silencio", "to": "escuchada", "action": "Pegar la oreja a la rejilla del fondo y escuchar", "observation": true,
+                "finding": "Por la rejilla sube el eco de varias voces: alguien, muy abajo, repasa en susurros la letra del segundo acto." }] },
+            { "id": "contrapesos", "name": "Contrapesos de Arena", "zone": "cerca", "approach": "meterse entre las sogas de los contrapesos", "initialState": "trabados", "states": ["trabados", "sueltos"],
+              "transitions": [{ "id": "soltar_contrapesos", "from": "trabados", "to": "sueltos", "action": "Destrabar los contrapesos para que ninguna trampilla se abra sola" }] }
+          ],
+          "clocks": [{ "id": "recelo_tramoyista", "name": "Recelo del Tramoyista", "segments": 3, "signal": "El tramoyista deja de engrasar y aprieta la llave inglesa sin sacarle los ojos de encima al grupo.", "onFillComplicationId": "tramoyista_cierra" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "pasos_escenario", "kind": "cue", "cue": "Arriba, sobre el escenario, retumban los pasos de la función y cae polvo por las rendijas." },
+            { "id": "tramoyista_mira", "kind": "advance_clock", "clockId": "recelo_tramoyista", "cue": "El tramoyista se para delante de la trampilla con los brazos cruzados." }
+          ],
+          "checks": [
+            { "id": "revisar_trampilla", "observation": true, "target": { "type": "clue", "clueId": "aceite_trampilla" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar las bisagras y el pestillo de la trampilla central", "help": "Le alumbro las bisagras con el farol",
+              "success": [{ "type": "clue", "clueId": "aceite_trampilla", "method": "inspect", "sourceId": "trampilla_central" }],
+              "failure": [{ "type": "clock", "clockId": "recelo_tramoyista", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "recelo_tramoyista", "amount": 2 }] },
+            { "id": "apretar_tramoyista", "target": { "type": "npc", "npcId": "tramoyista" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Encarar a Baltasar para que diga qué hay debajo del foso", "help": "Me paro entre él y la escalera",
+              "success": [{ "type": "npc", "npcId": "tramoyista", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "recelo_tramoyista", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "tramoyista", "from": "neutral", "disposition": "hostile" }] },
+            { "id": "destrabar_contrapesos", "target": { "type": "feature", "featureId": "contrapesos" }, "stat": "FUE", "skill": "atletismo", "dc": 12,
+              "reason": "Mover los sacos de arena para que la trampilla no se abra sola", "help": "Tiro de la otra soga al mismo tiempo",
+              "success": [{ "type": "feature", "featureId": "contrapesos", "transitionId": "soltar_contrapesos" }],
+              "failure": [{ "type": "clock", "clockId": "recelo_tramoyista", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "recelo_tramoyista", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "teatros_sobre_cisternas", "subject": "Recordar sobre qué se construían los teatros viejos", "stat": "INT", "skill": "saber_de_mazmorras", "difficulty": "media",
+            "finding": "Los teatros viejos del barrio se levantaron sobre cisternas de agua de lluvia: debajo del foso suele quedar una sala de piedra seca, con un montacargas para subir decorados." }]
+        },
+        {
+          "id": "palco_honor", "name": "Palco de Honor", "regionId": "barrio_glicinas", "x": 1, "y": 0,
+          "question": "¿Qué gana la mecenas si la función de esta noche fracasa?",
+          "sensoryFrame": "El palco de honor está forrado de terciopelo bordó y huele a perfume caro. Una señora de guantes perla mira el escenario con unos anteojos de teatro, abanicándose despacio; sobre la mesita, junto a una copa intacta, descansa una carpeta de cuero con cierre de bronce. Una cortina pesada separa el palco del pasillo.",
+          "npcIds": ["mecenas"],
+          "features": [
+            { "id": "carpeta_cuero", "name": "Carpeta de Cuero", "zone": "cerca", "approach": "acercarse a la mesita del palco", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_carpeta", "from": "cerrada", "to": "abierta", "action": "Soltar el cierre de bronce y abrir la carpeta de cuero" }] },
+            { "id": "anteojos_teatro", "name": "Anteojos de Teatro", "zone": "cerca", "approach": "asomarse a la baranda del palco", "initialState": "guardados", "states": ["guardados", "usados"],
+              "transitions": [{ "id": "mirar_escenario", "from": "guardados", "to": "usados", "action": "Mirar el escenario con los anteojos de teatro", "observation": true,
+                "finding": "Con los anteojos se ve, en el centro del escenario, el contorno de una trampilla justo donde la obra pide que la actriz principal se quede quieta en el apagón." }] },
+            { "id": "cortina_palco", "name": "Cortina del Palco", "zone": "cerca", "approach": "volver hacia la entrada del palco", "initialState": "corrida", "states": ["corrida"] }
+          ],
+          "clocks": [{ "id": "paciencia_mecenas", "name": "Paciencia de la Mecenas", "segments": 3, "signal": "La mecenas cierra el abanico de golpe y mira hacia la cortina, como esperando a alguien.", "onFillComplicationId": "mecenas_llama" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "aplauso_sala", "kind": "cue", "cue": "Desde abajo sube un aplauso y la mecenas aplaude dos veces, sin ganas, con los guantes puestos." },
+            { "id": "abanico_cerrado", "kind": "advance_clock", "clockId": "paciencia_mecenas", "cue": "La mecenas pregunta, muy amable, si el grupo tiene entrada para este palco." }
+          ],
+          "checks": [
+            { "id": "hojear_carpeta", "observation": true, "target": { "type": "clue", "clueId": "pagare_mecenas" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Leer los papeles de la carpeta sin que la mecenas lo note", "help": "Le comento la obra a la señora para que no mire la mesita",
+              "success": [{ "type": "clue", "clueId": "pagare_mecenas", "method": "inspect", "sourceId": "carpeta_cuero" }],
+              "failure": [{ "type": "clock", "clockId": "paciencia_mecenas", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "paciencia_mecenas", "amount": 2 }] },
+            { "id": "sonsacar_mecenas", "target": { "type": "npc", "npcId": "mecenas" }, "stat": "PER", "skill": "enganar", "dc": 14,
+              "reason": "Hacerse pasar por compradores interesados en el edificio para que la mecenas hable de más", "help": "Asiento muy serio y anoto números en un papel",
+              "success": [{ "type": "npc", "npcId": "mecenas", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "mecenas", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "paciencia_mecenas", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "salas_empenadas", "subject": "Recordar cómo se empeña una sala de teatro", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "Una sala empeñada se pierde si la compañía suspende una función ya vendida: el que prestó la plata se queda con el edificio esa misma noche." }]
+        },
+        {
+          "id": "cisterna_vieja", "name": "Cisterna Vieja", "regionId": "barrio_glicinas", "x": 0, "y": 3,
+          "question": "¿Cómo suben a los actores al escenario antes de que termine el último acto?",
+          "sensoryFrame": "La cisterna vieja es una sala de piedra seca, abovedada, iluminada por un par de faroles. Detrás de una reja de utilería, entre decorados viejos, una actriz con vestido de reina y dos actores más esperan sentados en baúles. Un hombre de traje oscuro custodia la reja con un manojo de llaves en el cinto, y en un rincón cuelga la plataforma de un montacargas de madera que sube hacia el escenario.",
+          "npcIds": ["custodio", "actriz"],
+          "features": [
+            { "id": "reja_utileria", "name": "Reja de Utilería", "zone": "cerca", "approach": "cruzar la sala hasta la reja de los decorados", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_reja", "from": "cerrada", "to": "abierta", "action": "Abrir la reja de utilería para que salgan los actores" }] },
+            { "id": "montacargas", "name": "Montacargas de Decorados", "zone": "lejos", "approach": "rodear los baúles hasta la plataforma del rincón", "passageTo": "ultimo_acto", "initialState": "abajo", "states": ["abajo", "arriba"],
+              "transitions": [{ "id": "izar_plataforma", "from": "abajo", "to": "arriba", "action": "Subir la plataforma del montacargas a pulso hasta el escenario" }] },
+            { "id": "baules_decorado", "name": "Baúles de Decorado", "zone": "cerca", "approach": "acercarse a los baúles junto a la reja", "initialState": "cerrados", "states": ["cerrados"] }
+          ],
+          "clocks": [{ "id": "ultimo_acto_cerca", "name": "El Último Acto se Acerca", "segments": 4, "signal": "Por el hueco del montacargas se oye la música del tercer acto: falta poco para el final.", "onFillComplicationId": "telon_sin_actores" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "musica_final", "kind": "cue", "cue": "Arriba arranca la música del último acto y la actriz se pone de pie de un salto." },
+            { "id": "minutos_contados", "kind": "advance_clock", "clockId": "ultimo_acto_cerca", "cue": "El custodio mira su reloj de bolsillo y lo vuelve a guardar sin decir nada." }
+          ],
+          "checks": [
+            { "id": "izar_montacargas", "requiresReach": true, "target": { "type": "feature", "featureId": "montacargas" }, "stat": "FUE", "skill": "atletismo", "dc": 13,
+              "reason": "Subir a pulso la plataforma del montacargas con los actores arriba", "help": "Tiro de la soga del otro lado de la polea",
+              "success": [{ "type": "feature", "featureId": "montacargas", "transitionId": "izar_plataforma" }],
+              "failure": [{ "type": "clock", "clockId": "ultimo_acto_cerca", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "ultimo_acto_cerca", "amount": 2 }] },
+            { "id": "convencer_custodio", "target": { "type": "npc", "npcId": "custodio" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer a Ciriaco de que su patrona lo va a dejar solo cuando todo se sepa", "help": "Le muestro las manos vacías y hablo despacio",
+              "success": [{ "type": "npc", "npcId": "custodio", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "custodio", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "ultimo_acto_cerca", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "montacargas_teatro", "subject": "Recordar cómo se maneja un montacargas de teatro", "stat": "INT", "skill": "saber_de_mazmorras", "difficulty": "facil",
+            "finding": "Un montacargas de decorados sube con dos personas tirando juntas de la soga; si uno suelta, la plataforma baja de golpe pero frena sola en el tope." }]
+        },
+        {
+          "id": "ultimo_acto", "name": "El Último Acto", "regionId": "barrio_glicinas", "x": 0, "y": 4, "terminal": true,
+          "question": "¿Cómo termina la función cuando los actores vuelven al escenario?",
+          "sensoryFrame": "Los actores desaparecidos aparecen en escena justo cuando se enciende la pantalla del último acto. El público contiene la respiración, la actriz con vestido de reina da un paso al frente y la sala entera se pone de pie para aplaudir.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "pasar_a_bambalinas", "from": "vestibulo", "to": "bambalinas", "method": "travel", "requires": [],
+          "crossing": "Cruzan la sala a oscuras por el pasillo lateral, agachados entre las butacas, y se meten por la puerta de artistas." },
+        { "id": "volver_al_vestibulo", "from": "bambalinas", "to": "vestibulo", "method": "travel", "requires": [] },
+        { "id": "subir_al_palco", "from": "vestibulo", "to": "palco_honor", "method": "travel", "requires": [] },
+        { "id": "bajar_del_palco", "from": "palco_honor", "to": "vestibulo", "method": "travel", "requires": [] },
+        { "id": "bajar_al_foso", "from": "bambalinas", "to": "foso", "method": "travel", "requires": [] },
+        { "id": "subir_a_bambalinas", "from": "foso", "to": "bambalinas", "method": "travel", "requires": [] },
+        { "id": "bajar_a_la_cisterna", "from": "foso", "to": "cisterna_vieja", "method": "travel", "requires": [],
+          "crossing": "Levantan la rejilla del fondo y bajan por una escalera de hierro, peldaño a peldaño, hacia el eco de las voces." },
+        { "id": "seguir_las_voces", "from": "foso", "to": "cisterna_vieja", "method": "investigation", "clueId": "actores_en_cisterna", "requires": [] },
+        { "id": "subir_al_foso", "from": "cisterna_vieja", "to": "foso", "method": "travel", "requires": [] },
+        { "id": "vencer_custodio", "from": "cisterna_vieja", "to": "ultimo_acto", "method": "combat", "npcId": "custodio", "requires": [] },
+        { "id": "trato_del_custodio", "from": "cisterna_vieja", "to": "ultimo_acto", "method": "social", "npcId": "custodio", "offerId": "soltar_actores", "requires": [] },
+        { "id": "por_el_montacargas", "from": "cisterna_vieja", "to": "ultimo_acto", "method": "stealth", "featureId": "montacargas", "requires": [],
+          "crossing": "Suben a pulso la plataforma con los actores encima mientras el custodio forcejea con la reja trabada, y asoman por la trampilla central en pleno último acto." }
+      ]
+    }],
+    "npcs": [
+      { "id": "boletera", "name": "Amparo Sosa", "archetype": "Boletera del teatro, charlatana y observadora", "want": "Que la función de esta noche termine sin que nadie pida la plata de vuelta.", "fear": "Que el teatro cierre y ella se quede sin taquilla.",
+        "boundary": "No deja pasar a nadie sin entrada a la sala, ni aunque se lo pida el director.", "voice": "Rápida y cantarina; le dice «corazón» a todo el mundo y cuenta monedas mientras habla.",
+        "answers": [
+          { "id": "sobre_desaparecidos", "topic": "Los actores que desaparecieron", "line": "Tres en un mes, corazón. Entran a escena, se apaga la luz del segundo acto y cuando vuelve la luz, ¡zas!, no están más." },
+          { "id": "sobre_compania", "topic": "La compañía o quién manda en el teatro", "line": "Las sombras las mueve Maite, la titiritera; los libretos los escribe Teodoro, que se cree un genio; y la plata la pone doña Leonor, desde su palco." },
+          { "id": "sobre_palco", "topic": "El palco de honor o quién lo ocupa", "line": "El palco de honor es de doña Leonor, la mecenas. Viene todas las noches, mira la obra con anteojos y nunca toca la copa." },
+          { "id": "promesa_llave", "topic": "La llave de la puerta de artistas", "line": "Te prometo la llave de la puerta de artistas en cuanto me digan quién anda tachando los nombres del cartel." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "programa_mano", "name": "Programa de mano", "price": 1 }, { "id": "caramelos_miel", "name": "Bolsita de caramelos de miel", "price": 1 } ] },
+      { "id": "dramaturgo", "name": "Teodoro Lanús", "archetype": "Dramaturgo de la compañía, orgulloso y susceptible", "want": "Que su obra se recuerde, y que el público aplauda sus palabras y no los títeres.", "fear": "Que la titiritera se lleve todo el mérito y lo echen de su propia obra.",
+        "boundary": "No deja que nadie le cambie una línea de sus libretos.", "voice": "Declama como en escena, suspira mucho y se cita a sí mismo con los ojos cerrados.",
+        "answers": [
+          { "id": "sobre_obra", "topic": "La obra o de qué trata", "line": "«La Reina de Lienzo», mi obra maestra: una reina que se pierde en su propia sombra. Tres actos, ¡y el público solo mira las siluetas!" },
+          { "id": "sobre_titiritera", "topic": "La titiritera", "line": "Maite mueve cartón, yo escribo almas. Pero a ella la aplauden de pie y a mí me nombran en letra chica." },
+          { "id": "sobre_apagon", "topic": "El apagón del segundo acto", "line": "El apagón lo escribí yo, sí: diez latidos de oscuridad total. Pero yo no apago las lámparas. Eso lo hace la tramoya." }
+        ],
+        "offers": [ { "id": "dedicatoria", "terms": "Si me juran que van a contar que el último acto lo escribí yo antes de que todo pasara, les cuento lo que vi bajo el escenario.", "cost": "Defender en voz alta, delante de la compañía, la autoría del dramaturgo." } ] },
+      { "id": "titiritera", "name": "Maite Arrieta", "archetype": "Titiritera principal, de manos rápidas y pocas palabras", "want": "Que la función siga y que vuelvan sus compañeros.", "fear": "Que la culpen a ella por los apagones.",
+        "boundary": "No suelta los títeres de la reina mientras dure la función.", "voice": "Habla en susurros, como si siempre hubiera público; tararea cuando piensa.",
+        "answers": [
+          { "id": "sobre_titeres", "topic": "Los títeres o cómo se hace la función", "line": "Cada silueta tiene su vara y su luz. Si una vara se mueve fuera de tiempo, el público lo ve. Acá nada se mueve sin que yo lo sepa." },
+          { "id": "sobre_dramaturgo", "topic": "El dramaturgo", "line": "Teodoro está celoso, eso lo sabe todo el teatro. Pero celoso no es lo mismo que culpable." },
+          { "id": "promesa_farol", "topic": "Su farol de sombras", "line": "Te prometo mi farol de sombras en cuanto me enciendan la pantalla, que sola no llego a las lámparas de arriba." }
+        ],
+        "offers": [] },
+      { "id": "tramoyista", "name": "Baltasar Ojeda", "archetype": "Tramoyista del foso, grandote y huraño", "want": "Cobrar lo que le prometieron y no volver a pisar este foso.", "fear": "Que lo culpen solo a él cuando se sepa todo.",
+        "boundary": "No abre la rejilla del fondo delante de extraños.", "voice": "Gruñe más de lo que habla; frases cortas, siempre con una llave inglesa en la mano.",
+        "answers": [
+          { "id": "sobre_foso", "topic": "El foso o qué hace ahí abajo", "line": "Engraso, levanto, bajo. El teatro arriba brilla y acá abajo sudamos. Eso es todo." },
+          { "id": "sobre_trampillas", "topic": "Las trampillas del escenario", "line": "Hay tres trampillas. Dos están clavadas desde hace años. La del centro... la del centro funciona." },
+          { "id": "sobre_patrona", "topic": "Quién le paga", "line": "Me paga el teatro. Bueno, el teatro y quien le pone la plata al teatro. Pregunten arriba." }
+        ],
+        "offers": [ { "id": "soplar_cisterna", "terms": "Les digo cómo se baja a donde están los actores si me juran que mi nombre no sale de este foso.", "cost": "Dejar ir a Baltasar sin denunciarlo ante la compañía." } ],
+        "loot": [ { "kind": "coins", "amount": 6 }, { "kind": "item", "id": "llave_inglesa", "name": "Llave inglesa engrasada", "quantity": 1 } ] },
+      { "id": "mecenas", "name": "Leonor Calvento", "archetype": "Mecenas del teatro, elegante y generosa en público", "want": "Quedarse con el edificio del teatro sin que su nombre se manche.", "fear": "Que la ciudad se entere de cómo consigue lo que quiere.",
+        "boundary": "Nunca levanta la voz ni se mancha las manos delante de nadie.", "voice": "Pausada y dulce; se abanica antes de contestar y dice «qué pena» cuando algo no le conviene.",
+        "answers": [
+          { "id": "sobre_teatro", "topic": "El teatro o por qué lo financia", "line": "Amo este teatro, querido. Lo sostengo desde hace años, aunque las cuentas, qué pena, nunca cierran." },
+          { "id": "sobre_desapariciones_mecenas", "topic": "Los actores desaparecidos", "line": "Una tragedia, qué pena. Seguramente se fueron con otra compañía que paga mejor. Los artistas son así." },
+          { "id": "sobre_apagon_mecenas", "topic": "El apagón o por qué lo pide a oscuras", "line": "El segundo acto se disfruta a oscuras total, como lo escribió el autor. Yo solo pido que se respete la obra." }
+        ],
+        "offers": [ { "id": "silencio_mecenas", "terms": "Les pago treinta monedas si se van del teatro antes del último acto y no vuelven a bajar al foso.", "cost": "Abandonar a los actores desaparecidos y dejar que la función se suspenda." } ] },
+      { "id": "custodio", "name": "Ciriaco Benegas", "archetype": "Hombre de traje oscuro, callado y atento", "want": "Cumplir el encargo y que le paguen sin hacer daño a nadie.", "fear": "Que su patrona lo deje solo cuando llegue la guardia.",
+        "boundary": "No lastima a los actores que custodia.", "voice": "Monosílabos y silencios largos; mira el reloj de bolsillo antes de cada respuesta.",
+        "answers": [
+          { "id": "sobre_encargo", "topic": "Qué hace ahí abajo", "line": "Cuido. Nadie sale hasta que termine la función. Después, todos a casa." },
+          { "id": "sobre_actores_custodio", "topic": "Los actores encerrados", "line": "Tienen agua, pan y mantas. Nadie los tocó. No soy un bruto." },
+          { "id": "sobre_pago", "topic": "Quién le paga o cuánto", "line": "Me pagan cuando baje el telón sin actores. Si no, no cobro. Así es el trato." }
+        ],
+        "offers": [ { "id": "soltar_actores", "terms": "Los dejo subir a los actores por el montacargas si me muestran que la señora no piensa pagarme lo prometido.", "cost": "Mostrarle una prueba de que la mecenas no piensa pagarle y dejarlo irse sin nombrarlo ante la guardia." } ],
+        "loot": [ { "kind": "coins", "amount": 12 }, { "kind": "item", "id": "manojo_llaves", "name": "Manojo de llaves de la cisterna", "quantity": 1 } ] },
+      { "id": "actriz", "name": "Rosaura Peralta", "archetype": "Primera actriz de la compañía, dramática hasta en el susto", "want": "Volver al escenario y terminar la obra con aplausos.", "fear": "Que el público la olvide si la función se suspende.",
+        "boundary": "No sube al escenario sin sus compañeros de reparto.", "voice": "Teatral y entonada; todo lo dice como si fuera su monólogo final.",
+        "answers": [
+          { "id": "sobre_caida", "topic": "Cómo llegó a la cisterna", "line": "¡El piso se abrió bajo mis pies en pleno apagón! Caí en un colchón de lana y unas manos enormes me bajaron hasta aquí." },
+          { "id": "sobre_companeros", "topic": "Los otros actores", "line": "Somos tres reyes depuestos en una mazmorra de utilería. Ellos están bien, solo que ya no saben qué hacer sin libreto." },
+          { "id": "sobre_custodio_actriz", "topic": "El hombre de traje oscuro", "line": "Nos trata con una cortesía insoportable. Mira el reloj, como si esperara que terminara la obra para dejarnos ir." }
+        ],
+        "offers": [] }
+    ],
+    "clues": [
+      { "id": "nombres_tachados", "fact": "Los tres actores desaparecidos se esfumaron en el apagón del segundo acto, siempre parados en el centro del escenario.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "method": "inspect", "featureId": "cartel_funcion", "stakes": "Mientras leen el cartel, la fila de la entrada se impacienta." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "method": "ask", "npcId": "boletera", "stakes": "Amparo solo cuenta chismes si no tiene la fila encima.",
+            "answer": "Siempre en el segundo acto, corazón, cuando se apaga todo. Y siempre el que estaba parado en el medio del escenario." }
+        ] },
+      { "id": "reservas_palco", "fact": "La mecenas reservó el palco de honor todas las noches en que desapareció un actor y pidió que el segundo acto se hiciera a oscuras total.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "method": "inspect", "featureId": "libro_reservas", "stakes": "Amparo no quiere que nadie le toque el libro de reservas." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "method": "ask", "npcId": "boletera", "stakes": "Amparo solo habla de los clientes ricos si confía en el grupo.",
+            "answer": "Doña Leonor reservó el palco justo esas noches, corazón. Y cada vez pidió lo mismo: el segundo acto a oscuras total, sin una vela." }
+        ] },
+      { "id": "sombra_extra", "fact": "En el apagón del segundo acto pasó detrás de la pantalla una sombra de más, la de un hombre grande con un gancho de tramoya, que dejó una mancha de grasa en el lienzo.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "bambalinas", "method": "inspect", "featureId": "pantalla_lienzo", "stakes": "Revisar el lienzo pone nerviosa a la compañía." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "bambalinas", "method": "ask", "npcId": "titiritera",
+            "answer": "Ahora que la pantalla prende, miren la mancha de grasa en el lienzo: en el apagón pasó por acá detrás una sombra de más, un hombre grande con un gancho de tramoya.",
+            "gate": { "featureId": "pantalla_lienzo", "state": "encendida", "refusal": "Con la pantalla apagada no les puedo mostrar nada, y sin mostrar no hablo. Prendan las lámparas y les cuento." } }
+        ] },
+      { "id": "aceite_trampilla", "fact": "La trampilla central del escenario está recién aceitada y se abre sin un ruido: por ahí cayeron los actores en el apagón del segundo acto.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "foso", "method": "inspect", "featureId": "trampilla_central", "stakes": "Baltasar no quiere a nadie cerca de su trampilla." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "bambalinas", "method": "ask", "npcId": "dramaturgo",
+            "answer": "Ya leyeron mi último acto: no lo inventé. Bajé al foso en el apagón y vi la trampilla central recién aceitada, abriéndose sin un ruido. Por ahí cayeron.",
+            "gate": { "featureId": "cuaderno_libretos", "state": "leido", "refusal": "Primero lean mi último acto, ignorantes, y después hablamos de quién hace desaparecer a quién." } }
+        ] },
+      { "id": "actores_en_cisterna", "fact": "Los actores desaparecidos están vivos, encerrados en la cisterna vieja que hay debajo del foso del escenario.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "foso", "method": "inspect", "featureId": "rejilla_cisterna", "stakes": "Agacharse junto a la rejilla deja la trampilla sin vigilar." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "foso", "method": "ask", "npcId": "tramoyista", "stakes": "Baltasar solo habla si se siente acorralado o a salvo.",
+            "answer": "Están abajo, en la cisterna vieja. Vivos, enteros, con mantas. Yo solo los bajé; el resto no es cosa mía." }
+        ] },
+      { "id": "pagare_mecenas", "fact": "La mecenas le prestó plata al teatro con el edificio como garantía: si esta noche se suspende la función, la sala pasa a ser suya, y por eso paga para que el foso se trague a los actores.",
+        "discoveries": [
+          { "topologyId": "funcion_de_sombras", "sceneId": "palco_honor", "method": "inspect", "featureId": "carpeta_cuero", "stakes": "La mecenas vigila su carpeta de reojo." },
+          { "topologyId": "funcion_de_sombras", "sceneId": "cisterna_vieja", "method": "ask", "npcId": "actriz", "stakes": "Rosaura solo habla de eso lejos del custodio o si confía en el grupo.",
+            "answer": "¡La oí, desde el palco, la noche del estreno! Doña Leonor prestó plata con el teatro de garantía: si esta noche no hay final, la sala es suya. Por eso nos quiere lejos del escenario." }
+        ] },
+      { "id": "llave_artistas", "fact": "La llave de la puerta de artistas es de bronce, con una cinta roja atada y un número tres grabado en el ojo.", "prop": { "name": "Llave de la puerta de artistas", "holderNpcId": "boletera", "releases": [{ "topologyId": "funcion_de_sombras", "sceneId": "vestibulo" }] },
+        "discoveries": [{ "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "method": "ask", "npcId": "boletera" }] },
+      { "id": "farol_sombras", "fact": "El farol de sombras de Maite es de latón calado, con un vidrio ahumado que proyecta siluetas nítidas sobre cualquier pared.", "prop": { "name": "Farol de sombras", "holderNpcId": "titiritera", "releases": [{ "topologyId": "funcion_de_sombras", "sceneId": "bambalinas" }] },
+        "discoveries": [{ "topologyId": "funcion_de_sombras", "sceneId": "bambalinas", "method": "ask", "npcId": "titiritera" }] }
+    ],
+    "objectives": [ { "id": "salvar_la_funcion", "topologyId": "funcion_de_sombras", "goal": "Devolver a los actores desaparecidos al escenario antes de que termine el último acto.", "routeIds": ["vencer_custodio", "trato_del_custodio", "por_el_montacargas"] } ],
+    "complications": [
+      { "id": "publico_reclama", "topologyId": "funcion_de_sombras", "sceneId": "vestibulo", "cue": "La fila se amotina en la taquilla: medio público exige que le devuelvan la entrada y la boletera cierra la ventanilla de un golpe." },
+      { "id": "compania_en_panico", "topologyId": "funcion_de_sombras", "sceneId": "bambalinas", "cue": "Dos actores de reparto se niegan a salir a escena y la titiritera tiene que mover sola todas las siluetas del segundo acto." },
+      { "id": "tramoyista_cierra", "topologyId": "funcion_de_sombras", "sceneId": "foso", "cue": "El tramoyista traba la rejilla del fondo con una cadena y se sienta encima, mirando al grupo sin pestañear." },
+      { "id": "mecenas_llama", "topologyId": "funcion_de_sombras", "sceneId": "palco_honor", "cue": "La mecenas toca una campanita y dos acomodadores muy educados piden al grupo que abandone el palco." },
+      { "id": "telon_sin_actores", "topologyId": "funcion_de_sombras", "sceneId": "cisterna_vieja", "cue": "Arriba suena la última música y el telón empieza a bajar sin actores: el director pide perdón al público a los gritos." }
+    ],
+    "twists": [ { "id": "la_mecenas_cobra", "topologyId": "funcion_de_sombras", "clueId": "pagare_mecenas", "description": "El culpable no es el dramaturgo celoso: la mecenas paga para que los actores desaparezcan, porque si la función se suspende se queda con el edificio." } ],
+    "bosses": [
+      { "id": "tramoyista_pelea", "npcId": "tramoyista", "motive": "Que nadie baje a la cisterna antes de que termine la función.",
+        "stats": { "rank": "E", "hp": 12, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 1, "traits": ["Pelea a empujones con la llave inglesa, para echar al grupo, no para lastimar."] },
+        "tactics": [
+          { "cue": "El tramoyista suelta una soga y un saco de arena cae a plomo entre él y el grupo.", "tactic": "Corta el paso hacia la rejilla y gana tiempo.", "effect": { "kind": "push" } },
+          { "cue": "El tramoyista golpea la llave inglesa contra una viga y el foso entero retumba.", "tactic": "Hace ruido para que arriba se pongan nerviosos.", "effect": { "kind": "advance_clock", "clockId": "recelo_tramoyista" } }
+        ] },
+      { "id": "custodio_pelea", "npcId": "custodio", "motive": "Que los actores no suban hasta que baje el telón.",
+        "stats": { "rank": "D", "hp": 18, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 50, "agi": 2, "traits": ["Pelea con un bastón de paseo, de forma prolija y sin ensañarse."], "telegraphedSpecial": "Barrido de bastón" },
+        "tactics": [
+          { "cue": "El hombre del traje gira el bastón y barre el piso de piedra a la altura de los tobillos.", "tactic": "Derriba al más cercano y lo aleja del montacargas.", "effect": { "kind": "push" } },
+          { "cue": "El hombre del traje apaga un farol de un bastonazo y la cisterna queda en penumbra.", "tactic": "Asusta al grupo con la oscuridad y se pone delante de la reja.", "effect": { "kind": "frighten" } }
+        ] }
+    ],
+    "palettes": [
+      { "id": "terciopelo_y_hollin", "regionId": "barrio_glicinas", "details": ["Olor a cera de vela, a caramelo quemado y a aceite de lámpara.", "Butacas de terciopelo gastado que crujen cuando alguien se mueve.", "Siluetas de cartón calado colgando de varas como ropa tendida.", "El murmullo del público filtrándose por cada rendija del escenario."] },
+      { "id": "foso_y_piedra", "regionId": "barrio_glicinas", "details": ["Polvo que cae de las rendijas con cada paso de la función.", "Sogas tensas, poleas que chirrían y sacos de arena colgando.", "Piedra húmeda y eco largo en los sótanos bajo la sala.", "La música de la obra llegando apagada, como desde otro mundo."] }
+    ]
+  }
+}

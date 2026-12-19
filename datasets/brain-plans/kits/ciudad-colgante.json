@@ -1,0 +1,1613 @@
+{
+  "schemaVersion": 2,
+  "id": "ciudad_colgante",
+  "title": "La Ciudad Colgante de las Cuelgas",
+  "ruleset": {
+    "id": "astarion-d20",
+    "version": "0.3.0"
+  },
+  "language": "es-AR",
+  "toneNotes": [
+    "Ciudad de puentes de soga y canastos colgada de las paredes de un cañón: un puente cortado en la noche, el gremio de cordeleros bajo sospecha, una enviada secuestrada y el viento de la siesta como amenaza; vértigo, intriga de oficios y humor de mesa.",
+    "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": [
+    "Nombres, lugares o personajes de campañas publicadas o de actual play.",
+    "Violencia gráfica.",
+    "Caídas mortales descritas en detalle."
+  ],
+  "kit": {
+    "regions": [
+      {
+        "id": "canon_tordo",
+        "name": "Cañón del Tordo"
+      }
+    ],
+    "topologies": [
+      {
+        "id": "cuelgas_del_tordo",
+        "entrySceneId": "plaza_cestas",
+        "scenes": [
+          {
+            "id": "plaza_cestas",
+            "name": "Plaza de las Cestas",
+            "regionId": "canon_tordo",
+            "x": 0,
+            "y": 0,
+            "question": "¿Quién cortó el Puente de la Luna anoche y adónde se llevaron a la enviada del Salar?",
+            "sensoryFrame": "La Plaza de las Cestas es una plataforma de tablones clavada a la pared del cañón, con el vacío a un paso de la baranda. Un torno de madera cruje mientras sube y baja canastos de carga; un pibe flaco lo maneja con las dos manos, y una mujer de poncho azul con una vara de mando mira, con los brazos cruzados, los dos cabos deshilachados donde ayer colgaba el puente. Arriba de un poste, una veleta de lata gira despacio.",
+            "npcIds": [
+              "celadora_puentes",
+              "chico_torno"
+            ],
+            "features": [
+              {
+                "id": "cabo_cortado",
+                "name": "Cabo del Puente Cortado",
+                "zone": "cerca",
+                "approach": "caminar por los tablones hasta el anclaje del puente",
+                "initialState": "sin_revisar",
+                "states": [
+                  "sin_revisar",
+                  "revisado"
+                ],
+                "transitions": [
+                  {
+                    "id": "examinar_cabo",
+                    "from": "sin_revisar",
+                    "to": "revisado",
+                    "action": "Levantar los cabos colgantes y mirar de cerca dónde se partieron",
+                    "observation": true,
+                    "finding": "Las cuerdas del puente no se deshilacharon solas: tienen un corte limpio, en diagonal, de una sola pasada."
+                  }
+                ]
+              },
+              {
+                "id": "torno_cestas",
+                "name": "Torno de las Cestas",
+                "zone": "cerca",
+                "approach": "acercarse al torno que cruje junto a la baranda",
+                "initialState": "girando",
+                "states": [
+                  "girando",
+                  "frenado"
+                ],
+                "transitions": [
+                  {
+                    "id": "frenar_torno",
+                    "from": "girando",
+                    "to": "frenado",
+                    "action": "Calzar la traba del torno para que los canastos dejen de moverse"
+                  }
+                ]
+              },
+              {
+                "id": "veleta_lata",
+                "name": "Veleta de Lata",
+                "zone": "lejos",
+                "approach": "trepar al poste de la veleta en la punta de la plataforma",
+                "initialState": "quieta",
+                "states": [
+                  "quieta",
+                  "leida"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_veleta",
+                    "from": "quieta",
+                    "to": "leida",
+                    "action": "Mirar hacia dónde apunta la veleta y cuánto tiembla",
+                    "observation": true,
+                    "finding": "La veleta apunta al norte y tiembla cada vez más: el viento de la siesta ya viene subiendo por el fondo del cañón."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "viento_siesta",
+                "name": "El Viento de la Siesta",
+                "segments": 4,
+                "signal": "Los canastos del torno empiezan a bambolearse y la gente de la plaza se agarra de la baranda.",
+                "onFillComplicationId": "rafaga_en_la_plaza"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "canasto_se_balancea",
+                "kind": "cue",
+                "cue": "Un canasto lleno de zapallos se balancea sobre el vacío y el pibe del torno lo frena con el pie."
+              },
+              {
+                "id": "sube_el_viento",
+                "kind": "advance_clock",
+                "clockId": "viento_siesta",
+                "cue": "Una ráfaga tibia sube por el cañón y hace sonar todas las cuerdas de la plaza como un arpa desafinada."
+              }
+            ],
+            "checks": [
+              {
+                "id": "revisar_corte",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "corte_limpio"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Leer en las fibras de los cabos cómo y con qué se cortó el puente, colgados sobre el vacío",
+                "help": "Te agarro del cinturón mientras te asomás",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "cabo_cortado",
+                    "transitionId": "examinar_cabo"
+                  },
+                  {
+                    "type": "clue",
+                    "clueId": "corte_limpio",
+                    "method": "inspect",
+                    "sourceId": "cabo_cortado"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_siesta",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_siesta",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "ganarse_chico_torno",
+                "target": {
+                  "type": "npc",
+                  "npcId": "chico_torno"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 11,
+                "reason": "Ganarse la confianza del pibe del torno para que cuente lo que vio anoche",
+                "help": "Le doy una mano con la manivela mientras hablan",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "chico_torno",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_siesta",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [
+                  {
+                    "type": "clue",
+                    "clueId": "polea_del_nido",
+                    "method": "ask",
+                    "sourceId": "chico_torno"
+                  }
+                ],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "viento_siesta",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "viento_de_la_siesta",
+                "subject": "Recordar cómo es el viento de la siesta",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "facil",
+                "finding": "En los cañones del Tordo el viento de la siesta sube del fondo a media tarde: dura dos horas y en ese rato nadie con dos dedos de frente cruza una pasarela sin cuerda guía."
+              }
+            ]
+          },
+          {
+            "id": "cordeleria",
+            "name": "Taller de los Cordeleros",
+            "regionId": "canon_tordo",
+            "x": -1,
+            "y": -1,
+            "question": "¿El gremio de cordeleros tuvo algo que ver con el corte, o alguien lo quiere hacer parecer?",
+            "sensoryFrame": "El Taller de los Cordeleros es una cueva ancha con olor a cáñamo y a brea tibia. Largas cuerdas a medio torcer cruzan el techo de pared a pared; una mujer canosa de dedos gruesos trenza sin mirar, un muchacho de delantal barre fibras con la cabeza gacha, y en la pared del fondo cuelga un tablero de clavos numerados donde descansan los cuchillos curvos del oficio. Sobre un banco hay un libro de encargos abierto.",
+            "npcIds": [
+              "maestra_soga",
+              "aprendiz_ciro"
+            ],
+            "features": [
+              {
+                "id": "tablero_cuchillos",
+                "name": "Tablero de los Cuchillos",
+                "zone": "cerca",
+                "approach": "cruzar el taller esquivando las cuerdas tendidas hasta la pared del fondo",
+                "initialState": "sin_contar",
+                "states": [
+                  "sin_contar",
+                  "contado"
+                ],
+                "transitions": [
+                  {
+                    "id": "contar_clavos",
+                    "from": "sin_contar",
+                    "to": "contado",
+                    "action": "Contar los cuchillos curvos clavo por clavo",
+                    "observation": true,
+                    "finding": "En el clavo siete del tablero no hay cuchillo: queda la marca limpia de la hoja en la madera, sin polvo."
+                  }
+                ]
+              },
+              {
+                "id": "libro_encargos",
+                "name": "Libro de Encargos",
+                "zone": "cerca",
+                "approach": "acercarse al banco del libro de encargos",
+                "initialState": "abierto",
+                "states": [
+                  "abierto",
+                  "leido"
+                ],
+                "transitions": [
+                  {
+                    "id": "leer_encargos",
+                    "from": "abierto",
+                    "to": "leido",
+                    "action": "Hojear los encargos de la última semana",
+                    "observation": true,
+                    "finding": "La última semana el gremio vendió una sola soga larga encerada, pagada en efectivo por alguien que firmó con una pluma de garza dibujada."
+                  }
+                ]
+              },
+              {
+                "id": "cuerdas_techo",
+                "name": "Cuerdas del Techo",
+                "zone": "cerca",
+                "approach": "pararse debajo de las cuerdas tendidas",
+                "initialState": "tendidas",
+                "states": [
+                  "tendidas"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "asamblea_gremio",
+                "name": "La Asamblea del Gremio",
+                "segments": 3,
+                "signal": "Llegan cordeleros de otros talleres, se sacan los gorros y empiezan a discutir en voz alta quién va a pagar el puente.",
+                "onFillComplicationId": "gremio_cierra_puertas"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "brea_burbujea",
+                "kind": "cue",
+                "cue": "La olla de brea burbujea y suelta un humo dulce que hace lagrimear a todos."
+              },
+              {
+                "id": "vecinos_reclaman",
+                "kind": "advance_clock",
+                "clockId": "asamblea_gremio",
+                "cue": "Dos vecinos asoman a la entrada y gritan que el gremio les debe un puente."
+              }
+            ],
+            "checks": [
+              {
+                "id": "ganarse_maestra",
+                "target": {
+                  "type": "npc",
+                  "npcId": "maestra_soga"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer a la maestra cordelera de que el grupo quiere limpiar el nombre del gremio, no culparlo",
+                "help": "Le sostengo la punta de la cuerda mientras trenza",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "maestra_soga",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "asamblea_gremio",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "asamblea_gremio",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "reconocer_fibra",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "soga_encerada"
+                },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Cruzar los encargos del libro con las fibras que quedaron pegadas en el banco",
+                "help": "Te leo las fechas en voz alta",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "libro_encargos",
+                    "transitionId": "leer_encargos"
+                  },
+                  {
+                    "type": "clue",
+                    "clueId": "soga_encerada",
+                    "method": "inspect",
+                    "sourceId": "libro_encargos"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "asamblea_gremio",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "asamblea_gremio",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "cuchillo_cordelero",
+                "subject": "Recordar cómo es un cuchillo de cordelero",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "facil",
+                "finding": "El cuchillo de cordelero tiene la hoja curva como una media luna: corta una cuerda tensa de una sola pasada y deja la punta lisa, sin pelusa."
+              }
+            ]
+          },
+          {
+            "id": "deposito_cestos",
+            "name": "Depósito de los Cestos",
+            "regionId": "canon_tordo",
+            "x": 1,
+            "y": -1,
+            "question": "¿Qué gana el negocio de los cestos de carga si el puente no se vuelve a colgar?",
+            "sensoryFrame": "El Depósito de los Cestos es un galpón colgado bajo una saliente de roca, lleno de canastos apilados hasta el techo y poleas de bronce que brillan de grasa. Un hombre panzón de chaleco bordado cuenta monedas en un mostrador alto, y junto a él, colgada de un clavo, hay una libreta de tapas de cuero donde se anotan los viajes de cada polea.",
+            "npcIds": [
+              "patron_cestos"
+            ],
+            "features": [
+              {
+                "id": "libreta_poleas",
+                "name": "Libreta de las Poleas",
+                "zone": "cerca",
+                "approach": "rodear el mostrador hasta el clavo de la libreta",
+                "initialState": "colgada",
+                "states": [
+                  "colgada",
+                  "hojeada"
+                ],
+                "transitions": [
+                  {
+                    "id": "hojear_libreta",
+                    "from": "colgada",
+                    "to": "hojeada",
+                    "action": "Descolgar la libreta y buscar los viajes de anoche",
+                    "observation": true,
+                    "finding": "Anoche, a la hora del corte, una polea nueva hizo un solo viaje: del depósito al Nido de los Halcones, del otro lado del cañón."
+                  }
+                ]
+              },
+              {
+                "id": "canastos_apilados",
+                "name": "Canastos Apilados",
+                "zone": "cerca",
+                "approach": "caminar entre las pilas de canastos",
+                "initialState": "apilados",
+                "states": [
+                  "apilados",
+                  "revueltos"
+                ],
+                "transitions": [
+                  {
+                    "id": "revolver_canastos",
+                    "from": "apilados",
+                    "to": "revueltos",
+                    "action": "Correr los canastos de arriba y mirar el fondo de la pila",
+                    "observation": true,
+                    "finding": "En el fondo de la pila hay un canasto grande con una manta de lana fina y un broche de plata con la sal del Salar grabada."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "sospecha_patron",
+                "name": "La Sospecha del Patrón",
+                "segments": 3,
+                "signal": "El patrón deja de contar monedas y silba hacia el fondo del galpón, donde se mueven dos cargadores grandotes.",
+                "onFillComplicationId": "cargadores_cierran"
+              }
+            ],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              {
+                "id": "polea_chilla",
+                "kind": "cue",
+                "cue": "Una polea chilla en lo alto y un canasto vacío baja solo hasta el piso del galpón."
+              },
+              {
+                "id": "patron_mira",
+                "kind": "advance_clock",
+                "clockId": "sospecha_patron",
+                "cue": "El patrón sigue con la mirada a quien se acerca al mostrador y deja de sonreír."
+              }
+            ],
+            "checks": [
+              {
+                "id": "husmear_libreta",
+                "observation": true,
+                "target": {
+                  "type": "clue",
+                  "clueId": "polea_del_nido"
+                },
+                "stat": "PER",
+                "skill": "percibir",
+                "dc": 13,
+                "reason": "Leer la libreta de las poleas sin que el patrón se dé cuenta de qué buscan",
+                "help": "Le pregunto precios al patrón para que mire para otro lado",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "libreta_poleas",
+                    "transitionId": "hojear_libreta"
+                  },
+                  {
+                    "type": "clue",
+                    "clueId": "polea_del_nido",
+                    "method": "inspect",
+                    "sourceId": "libreta_poleas"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "npc",
+                    "npcId": "patron_cestos",
+                    "from": "neutral",
+                    "disposition": "guarded"
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_patron",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "apretar_patron",
+                "target": {
+                  "type": "npc",
+                  "npcId": "patron_cestos"
+                },
+                "stat": "FUE",
+                "skill": "intimidar",
+                "dc": 14,
+                "reason": "Encarar al patrón delante de sus cargadores para que suelte lo que sabe del puente",
+                "help": "Me apoyo en el mostrador con cara de pocos amigos",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "patron_cestos",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_patron",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "sospecha_patron",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "negocio_cestos",
+                "subject": "Recordar de qué vive el negocio de los cestos",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "media",
+                "finding": "En las Cuelgas, todo lo que no cruza por un puente cruza en canasto, y cada canasto paga peaje al dueño de las poleas: un puente nuevo es plata que deja de entrar al depósito."
+              }
+            ]
+          },
+          {
+            "id": "pasarela_vientos",
+            "name": "Pasarela de los Vientos",
+            "regionId": "canon_tordo",
+            "x": 0,
+            "y": 1,
+            "question": "¿Pueden cruzar el cañón por la pasarela vieja antes de que el viento de la siesta la vuelva imposible?",
+            "sensoryFrame": "La Pasarela de los Vientos es una tira angosta de tablas atadas que cruza el cañón más abajo que el puente perdido. Se mece con cada soplo y silba entre las cuerdas. En la cabecera, sentada en un banquito con un banderín rojo en la mano, una anciana arrugada mira el cielo y cuenta en voz baja; la cuerda guía de la baranda cuelga floja sobre el vacío.",
+            "npcIds": [
+              "vieja_vientos"
+            ],
+            "features": [
+              {
+                "id": "cuerda_guia",
+                "name": "Cuerda Guía",
+                "zone": "cerca",
+                "approach": "llegar hasta la cabecera de la pasarela",
+                "initialState": "floja",
+                "states": [
+                  "floja",
+                  "tensada"
+                ],
+                "transitions": [
+                  {
+                    "id": "tensar_guia",
+                    "from": "floja",
+                    "to": "tensada",
+                    "action": "Tirar de la cuerda guía y atarla tensa al poste de la cabecera"
+                  }
+                ]
+              },
+              {
+                "id": "tablas_pasarela",
+                "name": "Tablas de la Pasarela",
+                "zone": "cerca",
+                "approach": "pisar las primeras tablas de la pasarela",
+                "initialState": "sin_mirar",
+                "states": [
+                  "sin_mirar",
+                  "revisadas"
+                ],
+                "transitions": [
+                  {
+                    "id": "revisar_tablas",
+                    "from": "sin_mirar",
+                    "to": "revisadas",
+                    "action": "Arrodillarse y mirar las ataduras de las primeras tablas",
+                    "observation": true,
+                    "finding": "Las ataduras de las tablas son viejas pero firmes; solo la tabla doce, a mitad del cruce, está rajada y hay que pisarla de costado."
+                  }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "rafagas_pasarela",
+                "name": "Ráfagas en la Pasarela",
+                "segments": 3,
+                "signal": "La pasarela se arquea con un golpe de viento y la anciana levanta el banderín bien alto.",
+                "onFillComplicationId": "pasarela_se_sacude"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "banderin_flamea",
+                "kind": "cue",
+                "cue": "El banderín rojo de la anciana se pone horizontal de golpe y ella chasquea la lengua."
+              },
+              {
+                "id": "tablas_crujen",
+                "kind": "advance_clock",
+                "clockId": "rafagas_pasarela",
+                "cue": "Una ráfaga larga hace crujir todas las tablas y la pasarela se mece como una hamaca."
+              }
+            ],
+            "checks": [
+              {
+                "id": "cruzar_con_viento",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "cuerda_guia"
+                },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 12,
+                "reason": "Tensar la cuerda guía contra el viento para que el grupo pueda cruzar agarrado de algo",
+                "help": "Hago contrapeso colgándome de la otra punta",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "cuerda_guia",
+                    "transitionId": "tensar_guia"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "rafagas_pasarela",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "rafagas_pasarela",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "banderin_de_viento",
+                "subject": "Recordar qué dicen los banderines de viento",
+                "stat": "INT",
+                "skill": "supervivencia",
+                "difficulty": "facil",
+                "finding": "Un banderín que cuelga dice «crucen»; uno que flamea dice «esperen»; uno que se pone derecho como una tabla dice «nadie cruza, ni las cabras»."
+              }
+            ]
+          },
+          {
+            "id": "nido_halcones",
+            "name": "Nido de los Halcones",
+            "regionId": "canon_tordo",
+            "x": 0,
+            "y": 2,
+            "question": "¿Cómo sacan a la enviada del Nido sin que nadie caiga al vacío?",
+            "sensoryFrame": "El Nido de los Halcones es una cueva poco profunda en la cara opuesta del cañón, llena de plumas viejas y nidos abandonados. De una viga clavada en la boca de la cueva cuelga una jaula de mimbre grande, meciéndose sobre el vacío, con una mujer de capa clara sentada adentro. Una figura de capucha parda se apoya en la viga con un rollo de soga al hombro, y una polea de bronce nueva brilla en el techo.",
+            "npcIds": [
+              "trepadora_garza",
+              "enviada_salar"
+            ],
+            "features": [
+              {
+                "id": "jaula_mimbre",
+                "name": "Jaula de Mimbre",
+                "zone": "cerca",
+                "approach": "asomarse a la boca de la cueva, junto a la viga",
+                "initialState": "cerrada",
+                "states": [
+                  "cerrada",
+                  "abierta"
+                ],
+                "transitions": [
+                  {
+                    "id": "abrir_jaula",
+                    "from": "cerrada",
+                    "to": "abierta",
+                    "action": "Tirar de la jaula hacia la cornisa y desatar la puerta de mimbre"
+                  }
+                ]
+              },
+              {
+                "id": "soga_bajada",
+                "name": "Soga de Bajada",
+                "zone": "lejos",
+                "approach": "caminar por la cornisa hasta la soga que baja al fondo del cañón",
+                "passageTo": "balcon_consejo",
+                "initialState": "enrollada",
+                "states": [
+                  "enrollada",
+                  "tendida"
+                ],
+                "transitions": [
+                  {
+                    "id": "tender_soga",
+                    "from": "enrollada",
+                    "to": "tendida",
+                    "action": "Desenrollar la soga de bajada y deslizarse con la enviada hasta la cornisa del Balcón del Consejo"
+                  }
+                ]
+              },
+              {
+                "id": "polea_bronce",
+                "name": "Polea de Bronce",
+                "zone": "cerca",
+                "approach": "pararse debajo de la polea del techo",
+                "initialState": "colgada",
+                "states": [
+                  "colgada"
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "alarma_nido",
+                "name": "Alarma en el Nido",
+                "segments": 3,
+                "signal": "La figura de capucha se endereza, mira hacia la pasarela y empieza a soltar la soga de la viga.",
+                "onFillComplicationId": "jaula_al_fondo"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              {
+                "id": "jaula_se_mece",
+                "kind": "cue",
+                "cue": "La jaula de mimbre se mece con el viento y la mujer de adentro se agarra de los barrotes sin gritar."
+              },
+              {
+                "id": "capucha_impaciente",
+                "kind": "advance_clock",
+                "clockId": "alarma_nido",
+                "cue": "La figura de capucha parda tamborilea los dedos en la viga y mira el sol, que ya baja."
+              }
+            ],
+            "checks": [
+              {
+                "id": "bajar_por_la_soga",
+                "requiresReach": true,
+                "target": {
+                  "type": "feature",
+                  "featureId": "soga_bajada"
+                },
+                "stat": "AGI",
+                "skill": "acrobacia",
+                "dc": 13,
+                "reason": "Bajar por la soga con la enviada a cuestas mientras el viento los empuja contra la piedra",
+                "help": "Te doy soga despacito desde arriba",
+                "success": [
+                  {
+                    "type": "feature",
+                    "featureId": "soga_bajada",
+                    "transitionId": "tender_soga"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "alarma_nido",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "alarma_nido",
+                    "amount": 2
+                  }
+                ]
+              },
+              {
+                "id": "convencer_garza",
+                "target": {
+                  "type": "npc",
+                  "npcId": "trepadora_garza"
+                },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 14,
+                "reason": "Convencer a la trepadora de que su patrón la va a dejar sola cuando llegue la ley",
+                "help": "Le muestro las manos vacías y me quedo quieto",
+                "success": [
+                  {
+                    "type": "npc",
+                    "npcId": "trepadora_garza",
+                    "from": "neutral",
+                    "disposition": "helpful"
+                  }
+                ],
+                "failure": [
+                  {
+                    "type": "clock",
+                    "clockId": "alarma_nido",
+                    "amount": 1
+                  }
+                ],
+                "natural20": [],
+                "natural1": [
+                  {
+                    "type": "clock",
+                    "clockId": "alarma_nido",
+                    "amount": 2
+                  }
+                ]
+              }
+            ],
+            "recalls": [
+              {
+                "id": "nidos_viejos",
+                "subject": "Recordar quién usaba el Nido de los Halcones",
+                "stat": "INT",
+                "skill": "investigar",
+                "difficulty": "media",
+                "finding": "El Nido de los Halcones era el puesto de los cazadores de plumas hace treinta años; desde que se fueron los halcones, solo llega a él quien sabe trepar o quien tiene una polea propia."
+              }
+            ]
+          },
+          {
+            "id": "balcon_consejo",
+            "name": "Balcón del Consejo",
+            "regionId": "canon_tordo",
+            "x": 0,
+            "y": 3,
+            "terminal": true,
+            "question": "¿Qué se firma en el Balcón del Consejo cuando la enviada vuelve sana a la ciudad?",
+            "sensoryFrame": "El Balcón del Consejo es la plataforma más ancha de las Cuelgas, con faroles de papel colgados de las cuerdas. El viento de la siesta se calma de a poco, los cordeleros tienden ya la primera soga del puente nuevo, y la ciudad entera se asoma a las barandas para ver volver a la enviada.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          {
+            "id": "ir_cordeleria",
+            "from": "plaza_cestas",
+            "to": "cordeleria",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Suben por una escalera tallada en la roca, entre tendederos de cuerda que gotean brea."
+          },
+          {
+            "id": "volver_plaza_taller",
+            "from": "cordeleria",
+            "to": "plaza_cestas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "ir_deposito",
+            "from": "plaza_cestas",
+            "to": "deposito_cestos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "volver_plaza_deposito",
+            "from": "deposito_cestos",
+            "to": "plaza_cestas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "bajar_a_pasarela",
+            "from": "plaza_cestas",
+            "to": "pasarela_vientos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "subir_a_plaza",
+            "from": "pasarela_vientos",
+            "to": "plaza_cestas",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "cruzar_pasarela",
+            "from": "pasarela_vientos",
+            "to": "nido_halcones",
+            "method": "travel",
+            "requires": [],
+            "crossing": "Cruzan la pasarela tabla por tabla, de costado sobre la tabla rajada, con el viento tironeándoles la ropa y el cañón abierto debajo."
+          },
+          {
+            "id": "volver_por_pasarela",
+            "from": "nido_halcones",
+            "to": "pasarela_vientos",
+            "method": "travel",
+            "requires": []
+          },
+          {
+            "id": "seguir_la_polea",
+            "from": "deposito_cestos",
+            "to": "nido_halcones",
+            "method": "investigation",
+            "clueId": "polea_del_nido",
+            "requires": [],
+            "crossing": "Se meten en un canasto de carga y la polea los lleva por encima del cañón, en silencio, hasta la boca del Nido."
+          },
+          {
+            "id": "vencer_garza",
+            "from": "nido_halcones",
+            "to": "balcon_consejo",
+            "method": "combat",
+            "npcId": "trepadora_garza",
+            "requires": []
+          },
+          {
+            "id": "trato_con_garza",
+            "from": "nido_halcones",
+            "to": "balcon_consejo",
+            "method": "social",
+            "npcId": "trepadora_garza",
+            "offerId": "soga_por_libertad",
+            "requires": []
+          },
+          {
+            "id": "por_la_soga",
+            "from": "nido_halcones",
+            "to": "balcon_consejo",
+            "method": "stealth",
+            "featureId": "soga_bajada",
+            "requires": [],
+            "crossing": "Se descuelgan por la soga con la enviada abrazada, rozando la piedra, y aterrizan en la cornisa del Balcón del Consejo mientras arriba se oye un grito de rabia."
+          }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "celadora_puentes",
+        "name": "Celeste Barragán",
+        "archetype": "Celadora de puentes de poncho azul, con vara de mando",
+        "want": "Volver a colgar el puente y encontrar a quien lo cortó antes de que la ciudad se pelee entre sí.",
+        "fear": "Que los del Salar crean que la ciudad entregó a su enviada.",
+        "boundary": "No acusa a nadie sin una prueba que pueda mostrar en el Balcón del Consejo.",
+        "voice": "Seca y precisa; habla golpeando la vara contra los tablones y termina cada orden con «¿estamos?».",
+        "answers": [
+          {
+            "id": "sobre_puente",
+            "topic": "El Puente de la Luna o cuándo se cayó",
+            "line": "Se vino abajo anoche, pasada la medianoche. Nadie oyó nada, y eso es lo raro: un puente que se corta solo hace un ruido que despierta a media ciudad."
+          },
+          {
+            "id": "sobre_enviada",
+            "topic": "La enviada del Salar",
+            "line": "Amparo Villalba, enviada de los Salares del Sur. Venía a firmar el trato del puente nuevo con el Consejo. Anoche dormía en la posada de la otra orilla y a la mañana no estaba."
+          },
+          {
+            "id": "sobre_viento",
+            "topic": "El viento de la tarde",
+            "line": "A media tarde sube el viento de la siesta. Si para entonces no cruzaron, se quedan de este lado hasta mañana, ¿estamos?"
+          },
+          {
+            "id": "sobre_trato",
+            "topic": "El trato con el Salar",
+            "line": "Si el trato se firma, el Salar paga cuerda nueva para tres puentes y los canastos quedan para la carga pesada. Mucha gente gana con eso. Alguno pierde."
+          }
+        ],
+        "offers": [
+          {
+            "id": "vara_de_mando",
+            "terms": "Les doy permiso de celadora para entrar a cualquier taller o depósito de la ciudad si me traen pruebas de quién cortó el puente.",
+            "cost": "Traerle a la celadora una prueba que se pueda mostrar en el Consejo."
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 5
+          }
+        ]
+      },
+      {
+        "id": "chico_torno",
+        "name": "Pancho Ledesma",
+        "archetype": "Pibe flaco que maneja el torno de los canastos",
+        "want": "Que nadie le eche la culpa por lo que vio desde el torno.",
+        "fear": "Quedarse sin trabajo si el patrón de los cestos se enoja.",
+        "boundary": "No deja el torno solo mientras haya un canasto colgado.",
+        "voice": "Rápido y en voz baja; mira para todos lados antes de hablar y se ríe nervioso.",
+        "answers": [
+          {
+            "id": "sobre_torno",
+            "topic": "El torno o cómo funciona",
+            "line": "Una vuelta de manivela, una brazada de soga. Con la carga de zapallos son cuarenta vueltas hasta arriba. Mis brazos ya las saben solas."
+          },
+          {
+            "id": "sobre_anoche",
+            "topic": "Lo que vio anoche",
+            "line": "Yo dormía acá, al lado del torno. Me despertó un chirrido de polea, de las nuevas, que suenan más finito. Pero no vi a nadie, eh. No vi a nadie."
+          },
+          {
+            "id": "sobre_patron",
+            "topic": "El patrón de los cestos",
+            "line": "Don Bruno es el dueño de todas las poleas de esta orilla. Paga puntual. Pero anda de malhumor desde que se habla del puente nuevo."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "maestra_soga",
+        "name": "Dorotea Quiroga",
+        "archetype": "Maestra cordelera canosa, de dedos gruesos",
+        "want": "Que el gremio de cordeleros salga limpio del corte del puente.",
+        "fear": "Que la ciudad deje de confiar en las cuerdas del gremio.",
+        "boundary": "No entrega a un cordelero a la celadora sin escucharlo primero ella misma.",
+        "voice": "Grave y paciente; habla sin dejar de trenzar y compara todo con nudos.",
+        "answers": [
+          {
+            "id": "sobre_gremio",
+            "topic": "El gremio de cordeleros",
+            "line": "Cuarenta familias torciendo cáñamo desde antes de que hubiera ciudad. Cada puente de las Cuelgas lo trenzamos nosotros, y ninguno se cayó por mala cuerda."
+          },
+          {
+            "id": "sobre_corte",
+            "topic": "El corte del puente",
+            "line": "Una cuerda vieja se deshilacha y se abre como una escoba. Si me dicen que el Puente de la Luna quedó con la punta lisa, eso no fue el viento, fue un cuchillo."
+          },
+          {
+            "id": "promesa_carrete",
+            "topic": "Su carrete de cuerda encerada para quien limpie el nombre del gremio",
+            "line": "Les prometo mi carrete de cuerda encerada, la mejor del taller, si me traen el nombre de quien cortó el puente."
+          },
+          {
+            "id": "sobre_aprendiz",
+            "topic": "Su aprendiz",
+            "line": "Ciro es buen chico, manos rápidas, cabeza en las nubes. Esta semana anda raro, barriendo el mismo rincón tres veces."
+          }
+        ],
+        "offers": [
+          {
+            "id": "cordeleros_al_puente",
+            "terms": "Mando a mis mejores cordeleros a tender el puente nuevo esta misma noche si limpian el nombre del gremio ante el Consejo.",
+            "cost": "Decir delante del Consejo que el gremio no cortó el puente, aunque señale a alguien poderoso."
+          }
+        ]
+      },
+      {
+        "id": "aprendiz_ciro",
+        "name": "Ciro Benítez",
+        "archetype": "Aprendiz de cordelero, de delantal y cabeza gacha",
+        "want": "Que la maestra no se entere de lo que vendió.",
+        "fear": "Que lo echen del gremio y tenga que volver a cargar canastos.",
+        "boundary": "No miente mirando a los ojos: si lo miran fijo, se calla.",
+        "voice": "Tartamudea cuando está nervioso y contesta con preguntas.",
+        "answers": [
+          {
+            "id": "sobre_oficio",
+            "topic": "Su trabajo en el taller",
+            "line": "¿Yo? Barro, tuerzo, aprendo. Dos años ya. La maestra dice que tengo manos, pero que me falta paciencia."
+          },
+          {
+            "id": "sobre_cuchillos",
+            "topic": "Los cuchillos del taller",
+            "line": "Cada cordelero tiene su cuchillo en su clavo. Se cuidan como a un hijo, ¿sabés? Nadie los presta."
+          },
+          {
+            "id": "sobre_canastos",
+            "topic": "Su vida antes del gremio",
+            "line": "Antes cargaba canastos en el depósito, para el patrón. Mal pago y peor trato. Por eso me vine al taller."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "patron_cestos",
+        "name": "Bruno Salguero",
+        "archetype": "Patrón de los cestos de carga, de chaleco bordado",
+        "want": "Que el trato del puente nuevo nunca se firme.",
+        "fear": "Que la celadora lo vea ligado a la enviada.",
+        "boundary": "Nunca dice nada comprometedor delante de sus cargadores.",
+        "voice": "Campechano y ruidoso; ofrece mate a todos y se ríe fuerte de sus propios chistes.",
+        "answers": [
+          {
+            "id": "sobre_negocio",
+            "topic": "Su negocio de cestos",
+            "line": "Cuarenta poleas, ochenta canastos y ni un día de descanso. Sin mí, en esta ciudad no sube ni un zapallo, amigo."
+          },
+          {
+            "id": "sobre_puente_patron",
+            "topic": "El puente caído",
+            "line": "¡Una desgracia! Pero mientras tanto mis canastos cruzan igual. La ciudad no se para porque falte un puente, ¿no?"
+          },
+          {
+            "id": "sobre_salar",
+            "topic": "El trato con el Salar",
+            "line": "¿El Salar? Que manden sal y nosotros la subimos en canasto, como siempre. No hacen falta puentes nuevos para eso."
+          }
+        ],
+        "offers": [
+          {
+            "id": "silencio_en_canasto",
+            "terms": "Les pago diez monedas y les regalo viajes en canasto por un año si se olvidan del depósito y le dicen a la celadora que el puente se cortó solo.",
+            "cost": "Mentirle a la celadora y dejar a la enviada donde esté."
+          }
+        ],
+        "wares": [
+          {
+            "id": "viaje_canasto",
+            "name": "Viaje en canasto de carga",
+            "price": 1
+          },
+          {
+            "id": "soga_corta",
+            "name": "Soga corta de cáñamo",
+            "price": 1
+          },
+          {
+            "id": "pocion_curacion",
+            "name": "Poción de curación",
+            "price": 5
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 12
+          },
+          {
+            "kind": "item",
+            "id": "llave_poleas",
+            "name": "Llave de las poleas del depósito",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "vieja_vientos",
+        "name": "Nieves Corvalán",
+        "archetype": "Anciana que lee el viento en la cabecera de la pasarela",
+        "want": "Que nadie se caiga de su pasarela mientras ella esté sentada ahí.",
+        "fear": "Que la ciudad se olvide de escuchar al viento.",
+        "boundary": "No deja cruzar a nadie con el banderín derecho como una tabla.",
+        "voice": "Lenta y risueña; le habla al viento como a un perro viejo y llama «gurises» a todos.",
+        "answers": [
+          {
+            "id": "sobre_pasarela",
+            "topic": "La pasarela vieja",
+            "line": "Esta pasarela tiene más años que yo, gurises, y aguanta más que yo. Pero con viento se mece, y el que se suelta de la cuerda guía no vuelve."
+          },
+          {
+            "id": "sobre_nido",
+            "topic": "El Nido de los Halcones",
+            "line": "Del otro lado está el Nido. Hace treinta años que no va nadie. Anoche vi un farolito ahí arriba, y los farolitos no se prenden solos."
+          },
+          {
+            "id": "sobre_capucha",
+            "topic": "Quién cruzó anoche",
+            "line": "Pasó una figura de capucha parda, liviana como una pluma, con un rollo de soga al hombro. No pisó la tabla rajada. Conocía la pasarela de memoria."
+          },
+          {
+            "id": "promesa_banderin",
+            "topic": "Su banderín de viento para quien cruce",
+            "line": "Te prometo mi banderín rojo en cuanto la cuerda guía esté bien tensa: con él en la mano vas a saber cuándo cruzar."
+          }
+        ],
+        "offers": []
+      },
+      {
+        "id": "trepadora_garza",
+        "name": "Lucía Ferro",
+        "archetype": "Trepadora de capucha parda, rápida con las sogas",
+        "want": "Cobrar lo que le prometieron y desaparecer de las Cuelgas antes de que oscurezca.",
+        "fear": "Que el patrón no le pague y la deje sola con la culpa.",
+        "boundary": "No suelta la jaula al vacío: lastimar a la enviada no estaba en el trato.",
+        "voice": "Burlona y ligera; habla colgada de cualquier cosa y silba cuando piensa.",
+        "answers": [
+          {
+            "id": "sobre_oficio_garza",
+            "topic": "Su oficio",
+            "line": "Trepo, ato, desato. Cobro por subir donde nadie sube. Esta vez me pagaron por un poco más que eso."
+          },
+          {
+            "id": "sobre_jaula",
+            "topic": "La jaula de mimbre",
+            "line": "Tranquilos, el mimbre aguanta tres veces su peso. Yo misma la colgué. Nadie quiere que se caiga, y yo menos que nadie."
+          },
+          {
+            "id": "sobre_paga",
+            "topic": "Quién le paga",
+            "line": "¿Y a vos qué te importa quién paga? Paga bien, paga en plata, y paga cuando la enviada se pierda el día de la firma."
+          }
+        ],
+        "offers": [
+          {
+            "id": "soga_por_libertad",
+            "terms": "Les dejo bajar con la enviada por mi soga si me dejan irme por la pasarela antes de que llegue la celadora.",
+            "cost": "Dejar ir a la trepadora sin decirle a la celadora por dónde se fue.",
+            "seal": "Ella les tira la punta de la soga de bajada y les guiña un ojo.",
+            "sealAction": "Agarrar la punta de soga que tira la trepadora"
+          }
+        ],
+        "loot": [
+          {
+            "kind": "coins",
+            "amount": 7
+          },
+          {
+            "kind": "item",
+            "id": "garfio_trepadora",
+            "name": "Garfio de trepadora",
+            "quantity": 1
+          }
+        ]
+      },
+      {
+        "id": "enviada_salar",
+        "name": "Amparo Villalba",
+        "archetype": "Mujer serena de capa clara, de habla formal",
+        "want": "Volver al Balcón del Consejo a tiempo para firmar el trato.",
+        "fear": "Que el Salar crea que la ciudad la traicionó y mande gente armada.",
+        "boundary": "No firma nada ni promete nada mientras siga presa.",
+        "voice": "Serena y formal; habla de usted, elige cada palabra y nunca levanta la voz.",
+        "answers": [
+          {
+            "id": "sobre_salar_enviada",
+            "topic": "Los Salares del Sur",
+            "line": "Los Salares tienen sal y les falta madera; ustedes tienen cuerda y les falta sal. El trato era simple. Por eso me sorprende que alguien lo tema tanto."
+          },
+          {
+            "id": "sobre_secuestro",
+            "topic": "Cómo la trajeron",
+            "line": "Me despertaron con una mano en la boca y me subieron a un canasto. Fue todo en silencio: alguien conocía muy bien las poleas de esta ciudad."
+          },
+          {
+            "id": "sobre_firma",
+            "topic": "La firma del trato",
+            "line": "Si llego al Balcón antes de que se ponga el sol, firmo. Si no, mi gente va a pensar lo peor de ustedes."
+          }
+        ],
+        "offers": []
+      }
+    ],
+    "clues": [
+      {
+        "id": "corte_limpio",
+        "fact": "El Puente de la Luna no se cayó por viejo: sus cuerdas tienen un corte limpio y en diagonal, hecho de una pasada con un cuchillo curvo de cordelero.",
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "plaza_cestas",
+            "method": "inspect",
+            "featureId": "cabo_cortado",
+            "stakes": "Para mirar los cabos hay que asomarse sobre el vacío."
+          },
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "cordeleria",
+            "method": "ask",
+            "npcId": "maestra_soga",
+            "stakes": "La maestra solo habla de cortes con quien le trae los cabos o le cae bien.",
+            "answer": "—Si la punta quedó lisa y en diagonal, fue un cuchillo de los nuestros, curvo, de una sola pasada. Eso no lo hace el viento."
+          }
+        ]
+      },
+      {
+        "id": "cuchillo_vendido",
+        "fact": "Ciro, el aprendiz, vendió hace una semana el cuchillo curvo del clavo siete a una trepadora de capucha parda que pagó en plata.",
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "cordeleria",
+            "method": "ask",
+            "npcId": "aprendiz_ciro",
+            "answer": "—Está bien, está bien... el cuchillo del clavo siete se lo vendí yo. A una trepadora de capucha parda, hace una semana. Me pagó en plata y me dijo que era para cortar canastos viejos.",
+            "gate": {
+              "featureId": "tablero_cuchillos",
+              "state": "contado",
+              "refusal": "—¿Qué cuchillo? Acá cada cuchillo está en su clavo. Cuéntenlos si no me creen."
+            }
+          }
+        ]
+      },
+      {
+        "id": "soga_encerada",
+        "fact": "La única soga larga encerada que vendió el gremio esta semana la pagó en efectivo alguien que firmó con una pluma de garza dibujada.",
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "cordeleria",
+            "method": "inspect",
+            "featureId": "libro_encargos",
+            "stakes": "La maestra no quiere a nadie metiendo las narices en sus libros."
+          }
+        ]
+      },
+      {
+        "id": "polea_del_nido",
+        "fact": "Anoche, a la hora del corte, una polea nueva del depósito de los cestos hizo un solo viaje hasta el Nido de los Halcones, del otro lado del cañón.",
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "deposito_cestos",
+            "method": "inspect",
+            "featureId": "libreta_poleas",
+            "stakes": "El patrón vigila su libreta de reojo."
+          },
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "plaza_cestas",
+            "method": "ask",
+            "npcId": "chico_torno",
+            "stakes": "El pibe del torno tiene miedo de perder el trabajo.",
+            "answer": "—Bueno, sí vi algo. Un canasto del depósito cruzó el cañón de noche, solito, hasta el Nido de los Halcones. Con una polea de las nuevas."
+          }
+        ]
+      },
+      {
+        "id": "encargo_del_patron",
+        "fact": "El patrón de los cestos le pagó a la trepadora para cortar el puente y esconder a la enviada hasta que pasara el día de la firma.",
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "nido_halcones",
+            "method": "ask",
+            "npcId": "enviada_salar",
+            "answer": "—Ahora que puedo hablar: la oí discutir con un hombre en el canasto. Él le prometió el doble si yo no llegaba a firmar. Le decía «el patrón» y olía a grasa de poleas.",
+            "gate": {
+              "featureId": "jaula_mimbre",
+              "state": "abierta",
+              "refusal": "—Disculpe, pero colgada sobre el vacío no hablo de nada. Sáquenme de esta jaula y después le cuento lo que oí."
+            }
+          },
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "nido_halcones",
+            "method": "ask",
+            "npcId": "trepadora_garza",
+            "stakes": "La trepadora solo habla si cree que su patrón la va a traicionar.",
+            "answer": "—Fue el gordo de las poleas, ¿contentos? Me pagó por cortar el puente y guardar a la señora hasta que pase la firma."
+          }
+        ]
+      },
+      {
+        "id": "carrete_encerado",
+        "fact": "El carrete de la maestra tiene cien brazas de cuerda encerada, liviana y tan fuerte que aguanta a dos personas colgadas.",
+        "prop": {
+          "name": "Carrete de cuerda encerada",
+          "holderNpcId": "maestra_soga",
+          "releases": [
+            {
+              "topologyId": "cuelgas_del_tordo",
+              "sceneId": "cordeleria"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "cordeleria",
+            "method": "ask",
+            "npcId": "maestra_soga"
+          }
+        ]
+      },
+      {
+        "id": "banderin_rojo",
+        "fact": "El banderín de la anciana es un trapo rojo en una caña: colgado dice «crucen», flameando dice «esperen» y derecho como una tabla dice «nadie cruza».",
+        "prop": {
+          "name": "Banderín rojo de viento",
+          "holderNpcId": "vieja_vientos",
+          "releases": [
+            {
+              "topologyId": "cuelgas_del_tordo",
+              "sceneId": "pasarela_vientos"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "pasarela_vientos",
+            "method": "ask",
+            "npcId": "vieja_vientos"
+          }
+        ]
+      },
+      {
+        "id": "traba_torno",
+        "fact": "La traba del torno es una cuña de algarrobo con una muesca; sin ella, el torno no se puede frenar con un canasto cargado.",
+        "prop": {
+          "name": "Cuña de traba del torno",
+          "holderNpcId": "chico_torno",
+          "releases": [
+            {
+              "topologyId": "cuelgas_del_tordo",
+              "sceneId": "plaza_cestas"
+            }
+          ]
+        },
+        "discoveries": [
+          {
+            "topologyId": "cuelgas_del_tordo",
+            "sceneId": "plaza_cestas",
+            "method": "ask",
+            "npcId": "chico_torno"
+          }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "rescatar_enviada",
+        "topologyId": "cuelgas_del_tordo",
+        "goal": "Traer a la enviada del Salar sana al Balcón del Consejo antes de que el viento de la siesta cierre el cañón: venciendo a la trepadora, pactando con ella o descolgándose por la soga.",
+        "routeIds": [
+          "vencer_garza",
+          "trato_con_garza",
+          "por_la_soga"
+        ]
+      }
+    ],
+    "complications": [
+      {
+        "id": "rafaga_en_la_plaza",
+        "topologyId": "cuelgas_del_tordo",
+        "sceneId": "plaza_cestas",
+        "cue": "Una ráfaga de la siesta arranca un canasto del torno, que queda girando sobre el vacío, y la celadora ordena a todos agarrarse de la baranda."
+      },
+      {
+        "id": "gremio_cierra_puertas",
+        "topologyId": "cuelgas_del_tordo",
+        "sceneId": "cordeleria",
+        "cue": "La asamblea del gremio vota cerrar el taller a los de afuera, y los cordeleros se paran en la entrada con los brazos cruzados."
+      },
+      {
+        "id": "cargadores_cierran",
+        "topologyId": "cuelgas_del_tordo",
+        "sceneId": "deposito_cestos",
+        "cue": "Dos cargadores grandotes cierran el portón del depósito y se apoyan en él, y el patrón dice, sonriendo, que hoy ya no atiende."
+      },
+      {
+        "id": "pasarela_se_sacude",
+        "topologyId": "cuelgas_del_tordo",
+        "sceneId": "pasarela_vientos",
+        "cue": "La pasarela se sacude como una soga de saltar y la anciana levanta el banderín derecho: nadie cruza hasta que pase la ráfaga."
+      },
+      {
+        "id": "jaula_al_fondo",
+        "topologyId": "cuelgas_del_tordo",
+        "sceneId": "nido_halcones",
+        "cue": "La trepadora suelta la jaula de la viga y la cuelga más adentro de la cueva, lejos de la boca, mientras silba bajito."
+      }
+    ],
+    "twists": [
+      {
+        "id": "el_patron_y_la_garza",
+        "topologyId": "cuelgas_del_tordo",
+        "clueId": "encargo_del_patron",
+        "description": "El puente no lo cortaron los cordeleros: el patrón de los cestos pagó a la trepadora para que la ciudad no firmara el trato y sus canastos siguieran cobrando peaje."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "garza_en_la_viga",
+        "npcId": "trepadora_garza",
+        "motive": "Ganar tiempo hasta que pase la hora de la firma y escaparse colgada.",
+        "stats": {
+          "rank": "D",
+          "hp": 16,
+          "def": 13,
+          "attackBonus": 4,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cerca",
+          "actionsPerRound": 1,
+          "xp": 40,
+          "agi": 3,
+          "traits": [
+            "Pelea colgada de las sogas y nunca se queda quieta.",
+            "Busca desarmar y escapar, no lastimar."
+          ],
+          "telegraphedSpecial": "Latigazo de soga"
+        },
+        "tactics": [
+          {
+            "cue": "La trepadora se columpia de la viga con los pies por delante.",
+            "tactic": "Empuja al más cercano hacia el fondo de la cueva, lejos de la jaula.",
+            "effect": {
+              "kind": "push"
+            }
+          },
+          {
+            "cue": "La trepadora revolea un rollo de soga como un lazo.",
+            "tactic": "Enreda las piernas de un héroe para ganar tiempo.",
+            "effect": {
+              "kind": "entangle"
+            }
+          },
+          {
+            "cue": "La trepadora mira el sol y desata un nudo de la viga.",
+            "tactic": "Corre la jaula hacia adentro de la cueva.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "alarma_nido"
+            }
+          }
+        ]
+      },
+      {
+        "id": "patron_acorralado",
+        "npcId": "patron_cestos",
+        "motive": "Que nadie salga del depósito con su libreta.",
+        "stats": {
+          "rank": "D",
+          "hp": 18,
+          "def": 12,
+          "attackBonus": 3,
+          "damageDice": {
+            "count": 1,
+            "sides": 6
+          },
+          "damageBonus": 1,
+          "attackRange": "cuerpo_a_cuerpo",
+          "actionsPerRound": 1,
+          "xp": 40,
+          "agi": 1,
+          "traits": [
+            "Pelea a empujones y con lo que tenga a mano."
+          ],
+          "telegraphedSpecial": "Canasto que cae"
+        },
+        "tactics": [
+          {
+            "cue": "El patrón suelta la soga de una polea y un canasto vacío se viene abajo.",
+            "tactic": "Asusta al grupo con el canasto que cae.",
+            "effect": {
+              "kind": "frighten"
+            }
+          },
+          {
+            "cue": "El patrón grita hacia el fondo del galpón llamando a sus cargadores.",
+            "tactic": "Gana tiempo para esconder la libreta.",
+            "effect": {
+              "kind": "advance_clock",
+              "clockId": "sospecha_patron"
+            }
+          }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "canon_y_sogas",
+        "regionId": "canon_tordo",
+        "details": [
+          "Cuerdas que zumban con cada soplo de viento.",
+          "Olor a cáñamo, brea tibia y piedra caliente.",
+          "Canastos que suben y bajan como faroles lentos.",
+          "El fondo del cañón, azul de sombra, muy abajo."
+        ]
+      },
+      {
+        "id": "vida_colgada",
+        "regionId": "canon_tordo",
+        "details": [
+          "Ropa tendida entre dos balcones, a cien brazas del suelo.",
+          "Chicos que cruzan las pasarelas corriendo sin agarrarse.",
+          "Macetas atadas a las barandas para que no se las lleve el viento."
+        ]
+      }
+    ]
+  }
+}

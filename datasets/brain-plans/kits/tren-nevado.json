@@ -1,0 +1,316 @@
+{
+  "schemaVersion": 2,
+  "id": "tren_nevado",
+  "title": "El Tren Nevado",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Tren de montaña varado por una avalancha: un ladrón entre los pasajeros, un chico con fiebre, un guarda que esconde carga ilegal en el furgón, una manada de lobos rondando afuera y una caldera que se congela de a poco; intriga a puertas cerradas y frío que apura, con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones crudas de enfermedad, de congelamiento o de ataques de animales."],
+  "kit": {
+    "regions": [{ "id": "paso_nevado", "name": "Paso Nevado" }],
+    "topologies": [
+      {
+        "id": "tren_varado",
+        "entrySceneId": "vagon_pasajeros",
+        "scenes": [
+          {
+            "id": "vagon_pasajeros", "name": "Vagón de Pasajeros", "regionId": "paso_nevado", "x": 0, "y": 0,
+            "question": "¿Quién se queda con las cosas de los pasajeros, y cómo le bajan la fiebre al chico antes de que el vagón se hiele?",
+            "sensoryFrame": "El Vagón de Pasajeros quedó quieto y un poco torcido, con la escarcha trepando por las ventanillas. Los pasajeros se apiñan bajo mantas alrededor de una salamandra de hierro que apenas tira calor; en un banco del medio, una madre abriga a un chico que tirita de fiebre, una abuela teje sin levantar la vista y un viajante de sombrero hongo ofrece peines y botones de un maletín que no suelta nunca.",
+            "npcIds": ["madre", "viajante", "abuela"],
+            "features": [
+              { "id": "banco_del_nino", "name": "Banco del Chico Afiebrado", "zone": "cerca", "approach": "agacharse junto al banco donde la madre abriga al chico", "initialState": "afiebrado", "states": ["afiebrado", "aliviado"],
+                "transitions": [{ "id": "bajar_fiebre", "from": "afiebrado", "to": "aliviado", "action": "Ponerle paños tibios en la frente al chico y darle algo caliente de tomar" }] },
+              { "id": "salamandra", "name": "Salamandra de Hierro", "zone": "cerca", "approach": "arrimarse a la salamandra en el medio del pasillo", "initialState": "tibia", "states": ["tibia", "avivada"],
+                "transitions": [{ "id": "avivar_salamandra", "from": "tibia", "to": "avivada", "action": "Abrir la portezuela de la salamandra y echarle la madera de un asiento roto" }] },
+              { "id": "maletin_muestras", "name": "Maletín de Muestras", "zone": "cerca", "approach": "acercarse al viajante, que tiene el maletín apretado entre las botas", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+                "transitions": [{ "id": "abrir_maletin", "from": "cerrado", "to": "abierto", "action": "Abrir el maletín de muestras del viajante y levantar la bandeja de botones", "observation": true,
+                  "finding": "Debajo de la bandeja de botones el maletín tiene un fondo de cartón que se levanta con la uña." }] },
+              { "id": "ventanilla_escarchada", "name": "Ventanilla Escarchada", "zone": "cerca", "approach": "inclinarse sobre un asiento hasta la ventanilla", "initialState": "empanada", "states": ["empanada", "rascada"],
+                "transitions": [{ "id": "rascar_escarcha", "from": "empanada", "to": "rascada", "action": "Rascar la escarcha de la ventanilla con una moneda y mirar afuera", "observation": true,
+                  "finding": "Entre los pinos, a tiro de piedra del tren, se mueven sombras grises: por lo menos seis lobos rodean el vagón sin apuro, y una loba blanca los encabeza." }] }
+            ],
+            "clocks": [{ "id": "frio_en_el_vagon", "name": "El Frío del Vagón", "segments": 3, "signal": "La escarcha ya tapa media ventanilla y el chico afiebrado deja de tiritar, que es peor señal.", "onFillComplicationId": "fiebre_que_sube" }],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              { "id": "billetera_perdida", "kind": "cue", "cue": "Un pasajero de bigote revuelve sus bolsillos y grita que le falta la billetera; todo el vagón se mira de reojo." },
+              { "id": "viento_por_las_juntas", "kind": "advance_clock", "clockId": "frio_en_el_vagon", "cue": "Una ráfaga se cuela por las juntas de la puerta y la salamandra larga un suspiro de humo frío." }
+            ],
+            "checks": [
+              { "id": "cuidar_al_nino", "target": { "type": "feature", "featureId": "banco_del_nino" }, "stat": "INT", "skill": "medicina", "dc": 12,
+                "reason": "Bajarle la fiebre al chico con lo poco que hay en el vagón, sin desabrigarlo de más", "help": "Le caliento el agua en la salamandra y te alcanzo los paños",
+                "success": [{ "type": "feature", "featureId": "banco_del_nino", "transitionId": "bajar_fiebre" }],
+                "failure": [{ "type": "clock", "clockId": "frio_en_el_vagon", "amount": 1 }],
+                "natural20": [{ "type": "npc", "npcId": "madre", "from": "neutral", "disposition": "helpful" }],
+                "natural1": [{ "type": "clock", "clockId": "frio_en_el_vagon", "amount": 2 }] },
+              { "id": "revisar_maletin", "observation": true, "target": { "type": "clue", "clueId": "doble_fondo" }, "stat": "INT", "skill": "investigar", "dc": 12,
+                "reason": "Revisar el maletín de muestras buscando dónde esconde algo el viajante", "help": "Lo distraigo con preguntas sobre los peines",
+                "success": [{ "type": "clue", "clueId": "doble_fondo", "method": "inspect", "sourceId": "maletin_muestras" }],
+                "failure": [{ "type": "npc", "npcId": "viajante", "from": "neutral", "disposition": "guarded" }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "frio_en_el_vagon", "amount": 1 }] },
+              { "id": "sonsacar_abuela", "target": { "type": "clue", "clueId": "ojo_de_la_abuela" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+                "reason": "Convencer a la abuela de que cuente lo que vio durante el frenazo, sin que el viajante escuche", "help": "Me paro de espaldas al viajante y le tapo la vista",
+                "success": [{ "type": "clue", "clueId": "ojo_de_la_abuela", "method": "ask", "sourceId": "abuela" }],
+                "failure": [{ "type": "npc", "npcId": "abuela", "from": "neutral", "disposition": "guarded" }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "frio_en_el_vagon", "amount": 1 }] }
+            ],
+            "recalls": [{ "id": "fiebre_con_frio", "subject": "Recordar cómo se baja una fiebre en pleno frío", "stat": "INT", "skill": "medicina", "difficulty": "facil",
+              "finding": "Con fiebre y frío no se abriga de más ni se desabriga: paños tibios en la frente, algo caliente para tomar y lejos de las ventanillas." }]
+          },
+          {
+            "id": "furgon_carga", "name": "Furgón de Carga", "regionId": "paso_nevado", "x": -1, "y": 0,
+            "question": "¿Qué lleva el guarda en el furgón que no quiere que nadie vea?",
+            "sensoryFrame": "El Furgón de Carga huele a aceite y a madera fría. Entre baúles y sacas de correo se apilan cajones con el sello de la compañía, atados con cadena; un guarda de uniforme impecable cuida la puerta corrediza con un farol en la mano, y sobre un pupitre clavado a la pared descansa un libro de carga abierto.",
+            "npcIds": ["guarda"],
+            "features": [
+              { "id": "cajones_sellados", "name": "Cajones Sellados", "zone": "cerca", "approach": "pasar entre los baúles hasta la pila de cajones encadenados", "initialState": "sellados", "states": ["sellados", "abiertos"],
+                "transitions": [{ "id": "abrir_cajones", "from": "sellados", "to": "abiertos", "action": "Aflojar la cadena y levantar la tapa de uno de los cajones sellados", "observation": true,
+                  "finding": "Adentro del cajón, entre aserrín seco, hay cartuchos de papel encerado atados de a diez, con un rombo rojo pintado en cada paquete." }] },
+              { "id": "libro_de_carga", "name": "Libro de Carga", "zone": "cerca", "approach": "acercarse al pupitre clavado en la pared", "initialState": "sin_leer", "states": ["sin_leer", "leido"],
+                "transitions": [{ "id": "leer_libro_carga", "from": "sin_leer", "to": "leido", "action": "Leer el libro de carga en la página del último viaje", "observation": true,
+                  "finding": "El libro anota «maquinaria agrícola» para los cajones sellados, pero el peso declarado no le alcanzaría ni a un arado chico." }] },
+              { "id": "puerta_corrediza", "name": "Puerta Corrediza", "zone": "lejos", "approach": "caminar hasta el fondo del furgón, donde está la puerta grande", "initialState": "cerrada", "states": ["cerrada", "entreabierta"],
+                "transitions": [{ "id": "correr_puerta", "from": "cerrada", "to": "entreabierta", "action": "Correr un palmo la puerta corrediza del furgón y espiar la nieve" }] }
+            ],
+            "clocks": [{ "id": "sospecha_del_guarda", "name": "La Sospecha del Guarda", "segments": 3, "signal": "El guarda deja el farol en el piso y se para delante de los cajones con los brazos cruzados.", "onFillComplicationId": "guarda_cierra_furgon" }],
+            "pressureAfterTurns": 3,
+            "pressureMoves": [
+              { "id": "crujido_del_techo", "kind": "cue", "cue": "El techo del furgón cruje bajo el peso de la nieve, y el guarda mira los cajones antes que el techo." },
+              { "id": "guarda_atento", "kind": "advance_clock", "clockId": "sospecha_del_guarda", "cue": "El guarda carraspea, saca una libretita y anota algo mirando al grupo." }
+            ],
+            "checks": [
+              { "id": "examinar_cajones", "observation": true, "target": { "type": "clue", "clueId": "polvora_en_el_furgon" }, "stat": "INT", "skill": "investigar", "dc": 12,
+                "reason": "Leer las marcas a fuego de los cajones y oler la juntura para saber qué traen de verdad", "help": "Le hago charla al guarda para que no mire",
+                "success": [{ "type": "clue", "clueId": "polvora_en_el_furgon", "method": "inspect", "sourceId": "cajones_sellados" }],
+                "failure": [{ "type": "clock", "clockId": "sospecha_del_guarda", "amount": 1 }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "sospecha_del_guarda", "amount": 2 }] },
+              { "id": "apretar_al_guarda", "target": { "type": "npc", "npcId": "guarda" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+                "reason": "Poner al guarda contra la pared con preguntas sobre los cajones hasta que se ponga nervioso", "help": "Me paro en la puerta para que no se escape",
+                "success": [{ "type": "npc", "npcId": "guarda", "from": "neutral", "disposition": "guarded" }],
+                "failure": [{ "type": "clock", "clockId": "sospecha_del_guarda", "amount": 1 }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "sospecha_del_guarda", "amount": 2 }] }
+            ],
+            "recalls": [{ "id": "reglamento_ferroviario", "subject": "Recordar qué manda el reglamento con un tren varado", "stat": "INT", "skill": "investigar", "difficulty": "media",
+              "finding": "El reglamento manda que con un tren varado el guarda pida auxilio por telégrafo en la primera hora, y que la cuadrilla de rescate revise toda la carga antes de despejar la vía." }]
+          },
+          {
+            "id": "locomotora", "name": "Cabina de la Locomotora", "regionId": "paso_nevado", "x": 1, "y": 0,
+            "question": "¿Cómo mantienen viva la caldera mientras buscan una salida?",
+            "sensoryFrame": "La Cabina de la Locomotora es el único lugar tibio del tren, y se enfría a ojos vista. Una fogonera tiznada hasta las cejas palea los últimos trozos de carbón; la aguja del manómetro tiembla cada vez más abajo, un caño de cobre está blanco de escarcha, y por el vidrio frontal empañado apenas se adivina la pared de nieve que tapa la vía.",
+            "npcIds": ["fogonera"],
+            "features": [
+              { "id": "inyector", "name": "Inyector del Agua", "zone": "cerca", "approach": "agacharse junto al caño de cobre cubierto de escarcha", "initialState": "congelado", "states": ["congelado", "deshelado"],
+                "transitions": [{ "id": "deshelar_inyector", "from": "congelado", "to": "deshelado", "action": "Envolver el inyector con trapos calientes y darle un golpe seco a la válvula" }] },
+              { "id": "tender_carbon", "name": "Tender de Carbón", "zone": "cerca", "approach": "pasar por la chapa hasta el tender detrás de la cabina", "initialState": "casi_vacio", "states": ["casi_vacio", "cargado"],
+                "transitions": [{ "id": "cargar_lena", "from": "casi_vacio", "to": "cargado", "action": "Partir los asientos rotos del vagón y cargar la madera en el tender" }] },
+              { "id": "vidrio_frontal", "name": "Vidrio Frontal", "zone": "cerca", "approach": "pararse al lado de la fogonera, frente al vidrio", "initialState": "empanado", "states": ["empanado", "limpio"],
+                "transitions": [{ "id": "limpiar_vidrio", "from": "empanado", "to": "limpio", "action": "Limpiar el vidrio frontal con la manga y mirar la vía", "observation": true,
+                  "finding": "Del otro lado del vidrio, la avalancha tapa la vía hasta la altura del techo, pero junto al poste del telégrafo la nieve hizo un arco y deja un hueco oscuro." }] }
+            ],
+            "clocks": [{ "id": "caldera_helada", "name": "La Caldera se Congela", "segments": 4, "signal": "La aguja del manómetro baja otra raya y la caldera larga un quejido largo, como de animal cansado.", "onFillComplicationId": "caldera_muerta" }],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "aullido_cercano", "kind": "cue", "cue": "Un aullido suena tan cerca que la fogonera deja la pala un segundo y mira por la ventanilla lateral." },
+              { "id": "brasa_que_muere", "kind": "advance_clock", "clockId": "caldera_helada", "cue": "Se apaga una brasa grande en el hogar y la fogonera maldice entre dientes." }
+            ],
+            "checks": [
+              { "id": "calentar_inyector", "target": { "type": "feature", "featureId": "inyector" }, "stat": "FUE", "skill": "atletismo", "dc": 12,
+                "reason": "Deshelar el inyector a fuerza de trapos calientes y golpes secos, sin romper el caño", "help": "Te alcanzo los trapos recién sacados del hogar",
+                "success": [{ "type": "feature", "featureId": "inyector", "transitionId": "deshelar_inyector" }],
+                "failure": [{ "type": "clock", "clockId": "caldera_helada", "amount": 1 }],
+                "natural20": [{ "type": "npc", "npcId": "fogonera", "from": "neutral", "disposition": "helpful" }],
+                "natural1": [{ "type": "clock", "clockId": "caldera_helada", "amount": 2 }] },
+              { "id": "otear_la_via", "observation": true, "target": { "type": "clue", "clueId": "hueco_del_telegrafo" }, "stat": "PER", "skill": "percibir", "dc": 11,
+                "reason": "Mirar por el vidrio frontal si la avalancha deja algún paso libre", "help": "Te sostengo el farol contra el vidrio",
+                "success": [{ "type": "clue", "clueId": "hueco_del_telegrafo", "method": "inspect", "sourceId": "vidrio_frontal" }],
+                "failure": [{ "type": "clock", "clockId": "caldera_helada", "amount": 1 }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "caldera_helada", "amount": 2 }] },
+              { "id": "ganarse_fogonera", "target": { "type": "npc", "npcId": "fogonera" }, "stat": "PER", "skill": "persuadir", "dc": 11,
+                "reason": "Convencer a la fogonera de que la van a ayudar a sostener el fuego", "help": "Agarro la pala mientras ustedes hablan",
+                "success": [{ "type": "npc", "npcId": "fogonera", "from": "neutral", "disposition": "helpful" }],
+                "failure": [{ "type": "npc", "npcId": "fogonera", "from": "neutral", "disposition": "guarded" }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "caldera_helada", "amount": 1 }] }
+            ],
+            "recalls": [{ "id": "calderas_de_montana", "subject": "Recordar cuánto aguanta una caldera de montaña sin fuego", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+              "finding": "Una caldera de montaña aguanta media hora sin fuego; si se le congela el inyector, pierde presión aunque le sobre carbón." }]
+          },
+          {
+            "id": "frente_avalancha", "name": "Frente de la Avalancha", "regionId": "paso_nevado", "x": 2, "y": 0,
+            "question": "¿Cómo abren camino hasta la Estación del Refugio con la manada rondando?",
+            "sensoryFrame": "El Frente de la Avalancha es una pared de nieve sucia, alta como el techo de la locomotora, con troncos y piedras clavados adentro. El viento levanta polvo blanco entre los pinos, un poste del telégrafo asoma torcido junto a la vía, y sobre una loma cercana espera un puestero con raquetas de nieve, apoyado en un bastón. Entre los árboles, ojos amarillos siguen cada movimiento.",
+            "npcIds": ["baqueano", "loba"],
+            "features": [
+              { "id": "poste_telegrafo", "name": "Poste del Telégrafo", "zone": "cerca", "approach": "caminar hundido hasta las rodillas hasta el poste torcido", "initialState": "sin_revisar", "states": ["sin_revisar", "revisado"],
+                "transitions": [{ "id": "revisar_cable", "from": "sin_revisar", "to": "revisado", "action": "Seguir con la mano el cable del telégrafo hasta donde se corta", "observation": true,
+                  "finding": "El cable del telégrafo no se cortó con la avalancha: está desenganchado a mano, prolijo, con el gancho todavía colgando." }] },
+              { "id": "senda_de_cabras", "name": "Senda de las Cabras", "zone": "lejos", "approach": "trepar la loma por detrás del poste del telégrafo", "passageTo": "estacion_refugio", "initialState": "sin_marcar", "states": ["sin_marcar", "marcada"],
+                "transitions": [{ "id": "marcar_senda", "from": "sin_marcar", "to": "marcada", "action": "Subir por la senda de las cabras clavando ramas donde asoman piedras negras, lejos de la manada" }] },
+              { "id": "fogata_de_senal", "name": "Fogata de Señal", "zone": "cerca", "approach": "juntar ramas secas al pie de la loma", "initialState": "apagada", "states": ["apagada", "encendida"],
+                "transitions": [{ "id": "encender_fogata", "from": "apagada", "to": "encendida", "action": "Encender una fogata al pie de la loma con ramas secas y un poco de carbón" }] }
+            ],
+            "clocks": [{ "id": "manada_se_acerca", "name": "La Manada se Acerca", "segments": 3, "signal": "Dos lobos más salen de entre los pinos y se sientan en la nieve, cada vez más cerca.", "onFillComplicationId": "lobos_al_frente" }],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "aullido_de_la_loba", "kind": "cue", "cue": "La loba blanca aúlla desde la loma y toda la manada le contesta a coro." },
+              { "id": "manada_cierra", "kind": "advance_clock", "clockId": "manada_se_acerca", "cue": "Los lobos grises dan un rodeo lento y quedan entre el grupo y el tren." }
+            ],
+            "checks": [
+              { "id": "hallar_senda", "requiresReach": true, "target": { "type": "feature", "featureId": "senda_de_cabras" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+                "reason": "Subir la loma y encontrar la senda de las cabras sin que la manada les corte el paso", "help": "Voy atrás tuyo con el bastón, tanteando la nieve",
+                "success": [{ "type": "feature", "featureId": "senda_de_cabras", "transitionId": "marcar_senda" }],
+                "failure": [{ "type": "clock", "clockId": "manada_se_acerca", "amount": 1 }],
+                "natural20": [{ "type": "npc", "npcId": "baqueano", "from": "neutral", "disposition": "helpful" }],
+                "natural1": [{ "type": "clock", "clockId": "manada_se_acerca", "amount": 2 }] },
+              { "id": "espantar_manada", "target": { "type": "clock", "clockId": "manada_se_acerca" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+                "reason": "Gritar y revolear una rama encendida para que la manada retroceda", "help": "Grito con vos y golpeo dos ollas",
+                "success": [{ "type": "npc", "npcId": "baqueano", "from": "neutral", "disposition": "helpful" }],
+                "failure": [{ "type": "clock", "clockId": "manada_se_acerca", "amount": 1 }],
+                "natural20": [],
+                "natural1": [{ "type": "clock", "clockId": "manada_se_acerca", "amount": 2 }] }
+            ],
+            "recalls": [{ "id": "lobos_de_altura", "subject": "Recordar cómo se portan los lobos de altura en invierno", "stat": "INT", "skill": "supervivencia", "difficulty": "media",
+              "finding": "Los lobos de altura no se le tiran a un grupo que camina junto y con fuego; esperan al que se queda atrás, y la manada sigue siempre a la loba que va adelante." }]
+          },
+          {
+            "id": "estacion_refugio", "name": "Estación del Refugio", "regionId": "paso_nevado", "x": 3, "y": 0, "terminal": true,
+            "question": "¿Qué le cuentan al telegrafista cuando llegan con los pasajeros del tren varado?",
+            "sensoryFrame": "La Estación del Refugio es una casilla de piedra con humo en la chimenea y una campana colgada bajo el alero. Los pasajeros llegan en fila, con el chico afiebrado envuelto en mantas, y el telegrafista sale corriendo con una lámpara y una pava de agua caliente.",
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          { "id": "ir_a_la_locomotora", "from": "vagon_pasajeros", "to": "locomotora", "method": "travel", "requires": [] },
+          { "id": "volver_al_vagon", "from": "locomotora", "to": "vagon_pasajeros", "method": "travel", "requires": [] },
+          { "id": "ir_al_furgon", "from": "vagon_pasajeros", "to": "furgon_carga", "method": "travel", "requires": [] },
+          { "id": "salir_del_furgon", "from": "furgon_carga", "to": "vagon_pasajeros", "method": "travel", "requires": [] },
+          { "id": "bajar_a_la_via", "from": "locomotora", "to": "frente_avalancha", "method": "travel", "requires": [],
+            "crossing": "Bajan por la escalerita de la locomotora y caminan hundidos hasta las rodillas, pegados a la máquina, mientras la manada los mira desde los pinos." },
+          { "id": "por_el_hueco_del_telegrafo", "from": "locomotora", "to": "frente_avalancha", "method": "investigation", "clueId": "hueco_del_telegrafo", "requires": [],
+            "crossing": "Se agachan por el arco de nieve junto al poste del telégrafo y salen al frente de la avalancha sin cruzarse con la manada." },
+          { "id": "rodear_el_tren", "from": "furgon_carga", "to": "frente_avalancha", "method": "travel", "requires": [],
+            "crossing": "Saltan del furgón a la nieve y caminan a lo largo de todo el tren, con los lobos siguiéndolos a distancia entre los pinos." },
+          { "id": "volver_a_la_locomotora", "from": "frente_avalancha", "to": "locomotora", "method": "travel", "requires": [] },
+          { "id": "vencer_a_la_loba", "from": "frente_avalancha", "to": "estacion_refugio", "method": "combat", "npcId": "loba", "requires": [],
+            "crossing": "Con la loba blanca vencida y metida entre los pinos, la manada se dispersa y el grupo baja la loma hasta la estación." },
+          { "id": "guia_del_puestero", "from": "frente_avalancha", "to": "estacion_refugio", "method": "social", "npcId": "baqueano", "offerId": "guiar_por_el_filo", "requires": [],
+            "crossing": "El puestero va adelante tanteando con el bastón, y la fila de pasajeros lo sigue por el filo de la loma hasta ver el humo de la estación." },
+          { "id": "por_la_senda_de_cabras", "from": "frente_avalancha", "to": "estacion_refugio", "method": "stealth", "featureId": "senda_de_cabras", "requires": [],
+            "crossing": "Suben de a uno por la senda de las cabras, pisando solo las piedras negras, y bajan del otro lado de la loma mientras la manada sigue mirando el tren." }
+        ]
+      }
+    ],
+    "npcs": [
+      { "id": "madre", "name": "Amparo", "archetype": "Madre que viaja con su hijo chico", "want": "Que a su hijo le baje la fiebre antes de la noche.", "fear": "Que el chico se duerma de frío y no lo pueda despertar.", "boundary": "No se aparta del banco de su hijo por nada del mundo.", "voice": "Bajita y firme; habla tocándole la frente al chico y le dice «tesoro» a todo el mundo.",
+        "answers": [
+          { "id": "sobre_hijo", "topic": "Su hijo o la fiebre", "line": "Se llama Tobías, tiene seis años. Le subió la fiebre al pasar el túnel largo, y desde que frenamos no para de tiritar, tesoro." },
+          { "id": "sobre_jarabe", "topic": "El remedio del chico", "line": "Tenía un frasco de jarabe de corteza en la cartera. Con el frenazo se cayó todo al pasillo, y cuando junté las cosas el frasco ya no estaba." },
+          { "id": "sobre_viajante", "topic": "El viajante que se sentó al lado", "line": "¿El señor de los botones? Muy amable, tesoro. Fue el primero en ayudarme a juntar las cosas del piso. Rapidísimo, eso sí." }
+        ],
+        "offers": [] },
+      { "id": "viajante", "name": "Lisandro", "archetype": "Viajante de comercio de sombrero hongo, con un maletín de muestras", "want": "Bajar en la próxima estación con el maletín lleno y sin que nadie lo revise.", "wantAfterHandoff": "Que nadie más le pida cuentas por lo que juntó del piso.", "fear": "Que lo dejen afuera del tren, con los lobos, si se descubre lo que hizo.", "boundary": "No suelta el maletín mientras alguien lo esté mirando.", "voice": "Simpático y untuoso; habla rápido, ofrece un peine en cada frase y dice «caballero» y «damita».",
+        "answers": [
+          { "id": "sobre_muestras", "topic": "Qué vende o qué lleva en el maletín", "line": "Botones de nácar, peines de asta, hebillas para el domingo. Muestrario completo, caballero; precio de fábrica para los amigos del tren." },
+          { "id": "sobre_frenazo", "topic": "La avalancha o el frenazo", "line": "¡Qué susto, damita! Volaron las valijas, la gente por el piso... Por suerte yo estaba ahí para ayudar a juntar todo." },
+          { "id": "sobre_robos", "topic": "Las cosas que les faltan a los pasajeros", "line": "¿Que falta plata? Con semejante sacudón las cosas ruedan debajo de los asientos, caballero. Busquen bien antes de mirar feo a la gente." },
+          { "id": "promesa_jarabe", "topic": "Un remedio para el chico", "line": "Te prometo que aparece un frasco de jarabe para el chico si me guardan un lugar en la locomotora, al lado del fuego." }
+        ],
+        "offers": [{ "id": "trueque_del_viajante", "terms": "Devuelvo todo lo que junté del piso si me dejan bajar primero en la estación y no le dicen nada al guarda.", "cost": "Callarse delante del guarda y dejar que el viajante baje primero." }],
+        "loot": [{ "kind": "coins", "amount": 9 }, { "kind": "item", "id": "reloj_de_la_compania", "name": "Reloj de bolsillo de la compañía", "quantity": 1 }] },
+      { "id": "abuela", "name": "Doña Eulalia", "archetype": "Pasajera anciana que no deja de tejer", "want": "Llegar a la casa de su hija antes de Navidad.", "fear": "Que la acusen de chismosa y la dejen sola en el vagón.", "boundary": "No habla de nadie que la pueda escuchar.", "voice": "Despaciosa y pícara; cuenta los puntos en voz baja entre frase y frase y dice «m'hijo» y «m'hija».",
+        "answers": [
+          { "id": "sobre_tejido", "topic": "Qué está tejiendo", "line": "Una bufanda para mi nieto, m'hijo. Si este tren no arranca, se la termino acá y le hago otra." },
+          { "id": "sobre_el_paso", "topic": "El paso o si ya pasó algo así", "line": "Crucé este paso cuarenta inviernos, m'hija. Dos veces nos tapó la nieve, y las dos veces nos sacó el puestero de la loma." },
+          { "id": "sobre_el_frenazo", "topic": "El frenazo", "line": "Yo no me caí porque estaba agarrada del tejido. Los demás rodaron por el pasillo... y alguno no rodó tanto, m'hijo." }
+        ],
+        "offers": [] },
+      { "id": "guarda", "name": "Anselmo", "archetype": "Guarda del tren, de uniforme impecable y farol en mano", "want": "Que el tren llegue a destino con el furgón cerrado y sin preguntas.", "fear": "Que una cuadrilla de rescate abra los cajones y él pierda el puesto.", "boundary": "No deja tocar la carga a nadie sin una orden escrita de la compañía.", "voice": "Ceremonioso y seco; cita el reglamento y les dice «señores pasajeros» aunque tenga uno solo enfrente.",
+        "answers": [
+          { "id": "sobre_demora", "topic": "Cuánto van a estar varados", "line": "Señores pasajeros, la compañía lamenta la demora. Según el reglamento, se espera adentro del tren hasta que despejen la vía." },
+          { "id": "sobre_cajones", "topic": "Los cajones del furgón", "line": "Maquinaria agrícola para los valles del otro lado. Viaja sellada por orden de la compañía y no es asunto de los señores pasajeros." },
+          { "id": "sobre_telegrafo", "topic": "El telégrafo o pedir auxilio", "line": "El telégrafo no contesta, señores. La avalancha habrá cortado el cable. Ya nos van a encontrar, tarde o temprano." },
+          { "id": "sobre_reloj", "topic": "Su reloj de bolsillo", "line": "Me falta el reloj de la compañía desde el frenazo. Un guarda sin reloj es un guarda sin horario, señores." }
+        ],
+        "offers": [{ "id": "silencio_del_guarda", "terms": "Les doy mi farol y la madera de los baúles vacíos para la caldera si no dicen nada de lo que hay en los cajones.", "cost": "Callar lo de los cajones delante de los pasajeros y de la estación." }] },
+      { "id": "fogonera", "name": "Nélida", "archetype": "Fogonera de la locomotora, tiznada hasta las cejas", "want": "Que la caldera no se apague con el tren en plena montaña.", "fear": "Que la locomotora se congele y tengan que abandonarla en la nieve.", "boundary": "No larga la pala si nadie la reemplaza frente al hogar.", "voice": "Ronca y apurada; habla sin dejar de palear y le dice «pichón» a cualquiera.",
+        "answers": [
+          { "id": "sobre_caldera", "topic": "La caldera o cuánto aguanta", "line": "Con este carbón, una hora, pichón. Si el inyector no larga agua, la mitad. Y una caldera fría en la montaña no vuelve a arrancar." },
+          { "id": "sobre_carbon", "topic": "El carbón o con qué alimentar el fuego", "line": "El tender está pelado. Traeme madera: los asientos rotos del vagón arden bien si los partís chiquitos." },
+          { "id": "sobre_inyector", "topic": "El caño blanco o el inyector", "line": "Es el inyector, el que le mete agua a la caldera. Se congeló con el frenazo. Hay que envolverlo en trapos calientes y darle un golpe seco a la válvula." }
+        ],
+        "offers": [] },
+      { "id": "baqueano", "name": "Ceferino", "archetype": "Puestero de la loma, con raquetas de nieve y bastón", "want": "Bajar a la gente del tren antes de que la manada se anime con alguno.", "fear": "Que alguien se pierda en la nieve por no hacerle caso.", "boundary": "No guía a nadie que no camine en fila detrás de él.", "voice": "Lento y parco; habla mirando el cielo y termina cada frase con «¿viste?».",
+        "answers": [
+          { "id": "sobre_manada", "topic": "Los lobos o la manada", "line": "Es la manada de la loba blanca, ¿viste? Bajan cuando la nieve les tapa la comida. A un grupo con fuego no se le tiran; al que queda atrás, sí lo siguen." },
+          { "id": "sobre_refugio", "topic": "La estación o cuánto falta", "line": "La Estación del Refugio está detrás de la loma, a una hora a pie. Tiene telégrafo y fuego, ¿viste?" },
+          { "id": "sobre_avalancha", "topic": "La avalancha", "line": "Se vino abajo media ladera con el viento de anoche. Para palear eso hace falta una cuadrilla entera y tres días, ¿viste?" },
+          { "id": "promesa_silbato", "topic": "Su silbato de hueso", "line": "Te prometo mi silbato de hueso si me encendés una fogata al pie de la loma, ¿viste? Con fuego la manada se queda quieta." }
+        ],
+        "offers": [{ "id": "guiar_por_el_filo", "terms": "Los llevo a todos por el filo de la loma hasta la estación si me traen a la gente del tren abrigada y en fila.", "cost": "Juntar a los pasajeros, abrigarlos y caminar en fila detrás del puestero.", "seal": "Bueno. En fila y callados, ¿viste? Yo voy adelante con el bastón." }] },
+      { "id": "loba", "name": "la Nevada", "archetype": "Loba grande de pelaje blanco", "want": "Llevarse algo de comer para la manada antes de la noche.", "fear": "El fuego y los silbidos agudos.", "boundary": "No se le tira a un grupo apretado alrededor de una llama.", "voice": "Gruñido bajo y sostenido; nunca aúlla sola.", "offers": [] }
+    ],
+    "clues": [
+      { "id": "doble_fondo", "fact": "El maletín de muestras del viajante tiene un doble fondo con tres billeteras ajenas y un reloj de bolsillo con la insignia de la compañía.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "vagon_pasajeros", "method": "inspect", "featureId": "maletin_muestras", "stakes": "El viajante no le saca los ojos de encima a quien toca su maletín." }] },
+      { "id": "ojo_de_la_abuela", "fact": "Durante el frenazo, la abuela vio al viajante meter la mano en la cartera de la madre y en dos sacos tirados en el pasillo.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "vagon_pasajeros", "method": "ask", "npcId": "abuela", "stakes": "Doña Eulalia solo habla bajito y cuando el viajante no mira.",
+          "answer": "—Lo vi, m'hijo. Con el frenazo, el señor de los botones metió la mano en la cartera de la señora y en dos sacos del pasillo. Rápido como un gato." }] },
+      { "id": "confesion_del_viajante", "fact": "Lisandro aprovechó el frenazo para quedarse con billeteras, el reloj del guarda y el frasco de jarabe de la madre.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "vagon_pasajeros", "method": "ask", "npcId": "viajante",
+          "answer": "—Está bien, está bien, bajen la voz. Con el frenazo agarré lo que había en el piso: unas billeteras, el reloj del guarda y el frasco de la señora. Me pudo la costumbre, caballero.",
+          "gate": { "featureId": "maletin_muestras", "state": "abierto", "refusal": "—¿Ladrón, yo? Acá no hay más que botones y peines, caballero. Si tanto les pica, abran el maletín y miren." } }] },
+      { "id": "jarabe_de_corteza", "fact": "El frasco de jarabe de corteza de la madre es de vidrio ámbar, con el nombre de Tobías escrito a mano en la etiqueta.",
+        "prop": { "name": "Frasco de jarabe de corteza", "holderNpcId": "viajante", "releases": [{ "topologyId": "tren_varado", "sceneId": "vagon_pasajeros" }] },
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "vagon_pasajeros", "method": "ask", "npcId": "viajante" }] },
+      { "id": "polvora_en_el_furgon", "fact": "Los cajones sellados del furgón no traen maquinaria: son cartuchos de pólvora de mina envueltos en aserrín, que no pueden viajar cerca del fuego.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "furgon_carga", "method": "inspect", "featureId": "cajones_sellados", "stakes": "El guarda vigila los cajones con el farol en alto." }] },
+      { "id": "trato_del_guarda", "fact": "El guarda cobra el doble por llevar pólvora de mina sin permiso, y desenganchó él mismo el telégrafo para que ninguna cuadrilla revise el furgón.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "furgon_carga", "method": "ask", "npcId": "guarda",
+          "answer": "—Bueno, ya lo vieron. Es pólvora de mina, para una veta sin permiso del otro lado del paso. Y sí: el cable del telégrafo lo desenganché yo. Una cuadrilla revisa la carga, y yo pierdo el puesto.",
+          "gate": { "featureId": "cajones_sellados", "state": "abiertos", "refusal": "—Esos cajones viajan sellados por orden de la compañía, señores. Sin orden escrita no tengo nada que hablar con ustedes." } }] },
+      { "id": "hueco_del_telegrafo", "fact": "Junto al poste del telégrafo la avalancha hizo un arco de nieve: por ese hueco se sale al frente sin pasar al lado de la manada.",
+        "discoveries": [
+          { "topologyId": "tren_varado", "sceneId": "locomotora", "method": "inspect", "featureId": "vidrio_frontal", "stakes": "Mientras miran, nadie palea y la caldera se enfría." },
+          { "topologyId": "tren_varado", "sceneId": "locomotora", "method": "ask", "npcId": "fogonera", "stakes": "Nélida no deja de palear para charlar si nadie la reemplaza.",
+            "answer": "—Se ve desde acá, pichón: al lado del poste del telégrafo la nieve hizo un arco. Por ahí salís al frente sin pasarle cerca a los lobos." }] },
+      { "id": "senda_de_las_cabras", "fact": "La senda de las cabras arranca detrás del poste del telégrafo y sube por la loma; se pisa solo donde asoman piedras negras.",
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "frente_avalancha", "method": "ask", "npcId": "baqueano", "stakes": "Ceferino no explica dos veces a quien no lo escucha entero.",
+          "answer": "—Arranca detrás del poste del telégrafo, ¿viste? Se pisa solo donde asoman las piedras negras. Donde la nieve está lisa, abajo hay aire." }] },
+      { "id": "silbato_de_hueso", "fact": "El silbato de hueso del puestero suena agudo y largo; la manada de la loba blanca aprendió a apartarse cuando lo escucha.",
+        "prop": { "name": "Silbato de hueso", "holderNpcId": "baqueano", "releases": [{ "topologyId": "tren_varado", "sceneId": "frente_avalancha" }] },
+        "discoveries": [{ "topologyId": "tren_varado", "sceneId": "frente_avalancha", "method": "ask", "npcId": "baqueano" }] }
+    ],
+    "objectives": [{ "id": "llegar_al_refugio", "topologyId": "tren_varado", "goal": "Llevar a los pasajeros del tren varado hasta la Estación del Refugio antes de que la caldera se congele.", "routeIds": ["vencer_a_la_loba", "guia_del_puestero", "por_la_senda_de_cabras"] }],
+    "complications": [
+      { "id": "fiebre_que_sube", "topologyId": "tren_varado", "sceneId": "vagon_pasajeros", "cue": "El chico afiebrado se pone colorado y la madre pide a gritos algo caliente; los pasajeros empiezan a pelearse por el lugar junto a la salamandra." },
+      { "id": "guarda_cierra_furgon", "topologyId": "tren_varado", "sceneId": "furgon_carga", "cue": "El guarda saca a todos del furgón con el farol en alto, pasa la cadena por la puerta y se queda sentado encima de los cajones." },
+      { "id": "caldera_muerta", "topologyId": "tren_varado", "sceneId": "locomotora", "cue": "La caldera larga un último silbido y se apaga; el calor de la cabina se escapa en minutos y todo el tren queda a oscuras." },
+      { "id": "lobos_al_frente", "topologyId": "tren_varado", "sceneId": "frente_avalancha", "cue": "La manada entera baja de la loma y cierra un círculo alrededor del grupo, con la loba blanca al frente." }
+    ],
+    "twists": [
+      { "id": "el_guarda_desengancho_el_cable", "topologyId": "tren_varado", "clueId": "trato_del_guarda", "description": "La avalancha no cortó el telégrafo: el guarda lo desenganchó para que ninguna cuadrilla de rescate revise la pólvora del furgón." },
+      { "id": "el_ladron_ayudaba", "topologyId": "tren_varado", "clueId": "confesion_del_viajante", "description": "El viajante tan amable que ayudó a juntar las cosas del piso es el que se quedó con las billeteras y con el remedio del chico." }
+    ],
+    "bosses": [
+      { "id": "loba_de_la_manada", "npcId": "loba", "motive": "Cortarle el paso al grupo y obligarlo a volver al tren.",
+        "stats": { "rank": "D", "hp": 18, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 2, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 50, "agi": 3, "traits": ["Rodea al que queda solo y lo empuja hacia la nieve honda.", "Retrocede ante el fuego y los silbidos agudos."] },
+        "tactics": [
+          { "cue": "La loba blanca aúlla y tres lobos grises asoman entre los pinos.", "tactic": "Llama a la manada para cerrar el círculo.", "effect": { "kind": "advance_clock", "clockId": "manada_se_acerca" } },
+          { "cue": "La loba se le tira de costado al más alejado y lo voltea en la nieve.", "tactic": "Derriba al héroe que quedó atrás y lo aparta del grupo.", "effect": { "kind": "push" } }
+        ] },
+      { "id": "viajante_acorralado", "npcId": "viajante", "motive": "Escaparse por la puerta del vagón con el maletín.",
+        "stats": { "rank": "E", "hp": 10, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "xp": 25, "agi": 3, "traits": ["Pelea sucio y siempre busca la puerta."] },
+        "tactics": [
+          { "cue": "El viajante revolea el maletín y una lluvia de botones rueda por el pasillo.", "tactic": "Hace resbalar a los que lo persiguen.", "effect": { "kind": "entangle" } },
+          { "cue": "El viajante grita «¡ladrones!» señalando al grupo, y los pasajeros se levantan de los asientos.", "tactic": "Pone a los pasajeros en contra del grupo mientras escapa.", "effect": { "kind": "frighten" } }
+        ] }
+    ],
+    "palettes": [{ "id": "nieve_y_carbon", "regionId": "paso_nevado", "details": ["Vapor blanco que sale de cada boca al hablar.", "Olor a carbón y a lana mojada en todos los vagones.", "Escarcha que dibuja helechos en los vidrios.", "Aullidos lejanos que se cortan con el viento.", "El tic-tac de un reloj de pared detenido en la hora del frenazo."] }]
+  }
+}
