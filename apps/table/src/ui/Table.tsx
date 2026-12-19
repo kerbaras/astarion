@@ -531,7 +531,14 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             prompt={!query && hostedRoll ? "Respondé la tirada o escribí /tirar" : undefined}
             reportFailure={!hosted}
             onSend={async (text) => {
-              await sendText(text);
+              try {
+                await sendText(text);
+              } catch (error) {
+                // The host's reason (and any roll shortcut) shows in the story, so close the sheet over it.
+                if (!hosted) throw error;
+                closePanel();
+                return;
+              }
               if (!query) setPanel(null);
             }}
           />
