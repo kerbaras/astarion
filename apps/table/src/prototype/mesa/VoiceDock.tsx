@@ -3,7 +3,7 @@ import { actorName } from "../data/party";
 import { TURN_SECONDS } from "../hooks/useSimulation";
 import { useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 import { Talk } from "./Talk";
 
 const PTT_CAP = 45;

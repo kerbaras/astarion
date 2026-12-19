@@ -4,7 +4,7 @@ import { clock, useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
 import { isMyTurn, turnAwaitsYou } from "../state/table";
 import { Disc } from "../ui/Disc";
-import { Ribbon } from "../ui/Ribbon";
+import { Ribbon } from "../../design/Ribbon";
 
 /** Strict initiative in place of the narrator strip: the ribbon over whoever acts, spent slots as rings. */
 export function InitiativeStrip() {

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useTable } from "../state/context";
 import { isMyTurn, type TableState } from "../state/table";
-import { Icon, type IconName } from "../ui/Icon";
+import { Icon, type IconName } from "../../design/Icon";
 import { clock } from "../hooks/useTicker";
 
 const CANCEL_PX = 72;

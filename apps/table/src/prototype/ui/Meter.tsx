@@ -1,4 +1,4 @@
-import { Icon } from "./Icon";
+import { Icon } from "../../design/Icon";
 
 type Props = { label: "PV" | "PM"; value: number; max: number };
 

@@ -1,6 +1,6 @@
 import { useTable } from "../state/context";
 import { voiceLive } from "../state/table";
-import { Icon } from "../ui/Icon";
+import { Icon } from "../../design/Icon";
 
 const speedLabel = (speed: number) => `${String(speed).replace(".", ",")}×`;
 

@@ -1,4 +1,4 @@
-import emptyBolso from "../brand/empty-bolso.svg?raw";
+import emptyBolso from "../../design/brand/empty-bolso.svg?raw";
 
 /** The empty-bag drawing from Kerb's pass: line work in ink-2, 96px. */
 export function EmptyBolso() {

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useTable } from "../state/context";
 import { type TableState, canSpeakInCall } from "../state/table";
-import { Icon, type IconName } from "../ui/Icon";
+import { Icon, type IconName } from "../../design/Icon";
 
 function callSpeakNote(state: TableState) {
   if (canSpeakInCall(state)) return "Prototipo: Ciro te escucha una frase en la llamada";
