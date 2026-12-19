@@ -162,16 +162,30 @@ export function sceneResolutionRoute(state: Projection, sessionId: string) {
   return sceneId ? resolutionRouteFrom(state, sessionId, sceneId) : undefined;
 }
 
-/** A committed resolution handoff into a terminal scene, from the scene the party stands in or one it visited: taking it ends the adventure. */
+/**
+ * An open way into a terminal scene, from the scene the party stands in or one it visited: taking it ends the adventure.
+ * The committed resolution handoff comes first, then any other authored route whose condition is met; a route that
+ * fulfils the run's objective wins over one that does not.
+ */
 export function openEnding(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
   const here = state.sessions.get(sessionId)?.sceneId;
   if (!world || !here || world.scenes.get(here)?.definition.terminal) return;
-  const visited = (world.visits.get(sessionId) ?? []).map(({ sceneId }) => sceneId).reverse();
+  const visits = world.visits.get(sessionId) ?? [];
+  const visited = visits.map(({ sceneId }) => sceneId).reverse();
   for (const sceneId of new Set([here, ...visited])) {
-    const route = resolutionRouteFrom(state, sessionId, sceneId);
-    if (route && world.scenes.get(route.to)?.definition.terminal) return { route, here: sceneId === here };
+    const resolution = resolutionRouteFrom(state, sessionId, sceneId);
+    const open = [...(resolution ? [resolution] : []), ...reachableExits(world, visits, sceneId)]
+      .filter((route) => world.scenes.get(route.to)?.definition.terminal && !routeBlocker(world, sessionId, route));
+    const route = open.find((route) => fulfilsObjective(world, sessionId, route)) ?? open[0];
+    if (route) return { route, here: sceneId === here, objectiveMet: fulfilsObjective(world, sessionId, route) };
   }
+}
+
+/** Whether ending the run through this route fulfils its objective; a run without one has nothing left unmet. */
+function fulfilsObjective(world: SceneWorld, sessionId: string, route: Route) {
+  const { objective } = world;
+  return !objective || (objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, route.to, objective));
 }
 
 function resolutionRouteFrom(state: Projection, sessionId: string, sceneId: string) {

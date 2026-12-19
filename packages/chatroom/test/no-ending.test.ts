@@ -129,6 +129,6 @@ test("walking back to the Cámara del Portal and crossing the stabilized thresho
   assert.equal(state.phase, "finished");
   assert.equal(state.ending?.outcome, "completed");
   const answer = game.playerState(0, 0, 0, token("hero_2")).narration.filter(({ turn, kind }) => turn === 28 && kind === "table");
-  assert.deepEqual(answer.map(({ text }) => text), ["Sí: la aventura terminó al llegar a El Portal del Sur."],
+  assert.deepEqual(answer.map(({ text }) => text), ["Sí: la aventura terminó al llegar a El Portal del Sur, con el objetivo cumplido."],
     "a progress question asked in the beat that crosses is answered from where the beat leaves the party");
 });

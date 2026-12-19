@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "@astarion/narrator/spoken-segments";
 import { isDeepStrictEqual } from "node:util";
-import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, objectiveOutcome, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, SKILL_LABELS, STATS, WEAPONS, ZONE_ORDER, ZONES,
@@ -180,19 +180,23 @@ function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView
   return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
 }
 
-/** A true answer to "is the adventure over?" from canon as the beat leaves it: an open way to the ending is named, with where it starts. */
+/** A true answer to "is the adventure over?" from canon as the beat leaves it: an open way to the ending is named, with where it starts and whether it fulfils the objective. */
 function progressAnswer(state: Projection, sessionId: string) {
   const scene = projectScene(state, sessionId);
-  if (scene?.terminal) return `Sí: la aventura terminó al llegar a ${scene.name}.`;
+  if (scene?.terminal) {
+    const outcome = objectiveOutcome(state, sessionId);
+    const objective = !outcome?.objective ? "" : outcome.achieved ? ", con el objetivo cumplido" : ", sin cumplir el objetivo";
+    return `Sí: la aventura terminó al llegar a ${scene.name}${objective}.`;
+  }
   const ending = openEnding(state, sessionId);
   if (!ending) return "La aventura todavía no terminó: el paso hacia el final sigue cerrado.";
   const knowledge = tableKnowledge(state, sessionId);
   const to = knowledge.sceneName(ending.route.to);
-  const way = to ? `el paso hacia ${to}` : "el paso final";
   const from = knowledge.sceneName(ending.route.from);
-  return ending.here || !from
-    ? `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${way} está abierto desde acá; cruzarlo la cierra.`
-    : `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${way} los espera en ${from}; cruzarlo la cierra.`;
+  const open = `${to ? `el paso hacia ${to}` : "el paso final"} ${ending.here || !from ? "está abierto desde acá" : `los espera en ${from}`}`;
+  return ending.objectiveMet
+    ? `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${open}; cruzarlo la cierra.`
+    : `La aventura todavía no terminó: ${open}, pero cruzarlo ahora la cierra sin cumplir el objetivo.`;
 }
 
 function reject(

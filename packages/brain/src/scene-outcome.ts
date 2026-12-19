@@ -1978,7 +1978,8 @@ export function buildSceneOutcome(params: {
     && idleTurns(events, state, sessionId, sceneVisit) >= STEER_AFTER_IDLE_TURNS ? steerLead(state, sessionId, knowledge) : undefined;
   if (steer) beats.push({ ref: `steer:${sceneVisit}:${execution.plan.turn}`, ...eventBeat(`La atención vuelve a ${steer}`, { steer }) });
   const openedEnding = !ending && openEnding(state, sessionId);
-  if (openedEnding && openedEnding.here && !openEnding(planState, sessionId)) {
+  const planWorld = planState.sceneWorld;
+  if (openedEnding && openedEnding.here && planWorld && routeBlocker(planWorld, sessionId, openedEnding.route)) {
     const to = knowledge.sceneName(openedEnding.route.to);
     const fact = to ? `Queda abierto el paso hacia ${to}.` : "Queda abierto el paso que cierra la aventura.";
     beats.push({ ref: `ending-open:${openedEnding.route.id}`, ...eventBeat(fact, { requiredText: fact }) });
