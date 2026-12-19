@@ -19,6 +19,7 @@ export const BRAIN_SAMPLE_SCHEMA = "astarion.brain-sample.v1";
 
 type Journal = {
   turn: number; stage: string; startSeq: number; timedOut?: boolean; combatActor?: string; outcomeNarrated?: true;
+  inputs?: [string, string][];
   inboxInputs?: { id: string; playerId: string; text: string; carriedOver?: true }[];
   plan?: TurnPlan; planResults?: IntentResult[]; replyLedger?: MessageReply[]; clarificationReadings?: string[];
 };
@@ -61,13 +62,16 @@ function readSave(save: string) {
   }
 }
 
-const inputsOf = (journal: Journal): TurnPlan["inputs"] => (journal.inboxInputs ?? [])
-  .map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) }));
+/** The inputs `MultiplayerGame` hands `planTurn`: combat declarations first, then inbox messages. */
+const inputsOf = (journal: Journal): TurnPlan["inputs"] => [
+  ...(journal.inputs ?? []).map(([seat, text]) => ({ seat, text })),
+  ...(journal.inboxInputs ?? []).map(({ id, playerId, text, carriedOver }) => ({ id, seat: playerId, text, ...(carriedOver && { carriedOver }) })),
+];
 
 /** Beats where the live Brain planned player messages; held-confirmation and empty beats never reach the model. */
 export function savedTurns(save: string): SavedTurn[] {
   const { journals, game } = readSave(save);
-  return journals.flatMap((journal) => journal.plan && journal.inboxInputs?.length && journal.plan.intents.length + (journal.plan.dispositions?.length ?? 0) > 0
+  return journals.flatMap((journal) => journal.plan && inputsOf(journal).length && journal.plan.intents.length + (journal.plan.dispositions?.length ?? 0) > 0
     ? [{ game, turn: journal.turn, inputs: inputsOf(journal), livePlan: journal.plan }] : []);
 }
 
@@ -76,7 +80,7 @@ export async function atSavedTurn<T>(save: string, turn: number, use: (context: 
   inputs?: TurnPlan["inputs"]): Promise<T> {
   const { checkpoint, journals, game } = readSave(save);
   const journal = journals.find((entry) => entry.turn === turn);
-  if (!journal?.inboxInputs?.length) throw new Error(`Turn ${turn} has no planned inputs in ${save}`);
+  if (!journal || !inputsOf(journal).length) throw new Error(`Turn ${turn} has no planned inputs in ${save}`);
   const dir = mkdtempSync(join(tmpdir(), "astarion-brain-"));
   const path = join(dir, "game.sqlite");
   copyFileSync(save, path);
