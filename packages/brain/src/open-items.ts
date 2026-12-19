@@ -73,6 +73,9 @@ function clueGate(state: Projection, npcId: string, clueId: string) {
   return { open: feature?.state === discovery.gate.state, label: `${feature?.name ?? discovery.gate.featureId}: ${discovery.gate.state}` };
 }
 
+/** Words that make an NPC line a commitment for later rather than a remark; widen it when a new phrasing slips through. */
+const promiseCue = /\bprome(?:to|temos|tí|timos)\b|\bal volver\b|\bcuando vuelv|\ben cuanto vuelv|\ba la vuelta\b/iu;
+
 /** What an NPC said about a prop it still holds or a feature it can still change, so a promise stays open until canon keeps it. */
 function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem[] {
   const world = state.sceneWorld;
@@ -84,7 +87,7 @@ function promiseItems({ state, sessionId, knowledge }: OpenItemSource): OpenItem
     for (const { sessionId: id, gist, recipients, seq, response, disclosures, propIds = [], sceneId, cause } of npc.utterances) {
       const line = knowledge.visibleText(gist);
       if (id !== sessionId || disclosures.length || (response && response.kind !== "known")
-        || !knowledge.isPublicTranscriptText(line) || (!response && knowledge.routeText(line) !== line)) continue;
+        || !promiseCue.test(line) || !knowledge.isPublicTranscriptText(line) || (!response && knowledge.routeText(line) !== line)) continue;
       const owedTo = party.has(cause.sourceId) ? [cause.sourceId] : recipients.filter((recipient) => party.has(recipient));
       if (!owedTo.length) continue;
       const status = !present.has(npcId) ? "waiting" : arrivedSeq > seq ? "due" : "open";
