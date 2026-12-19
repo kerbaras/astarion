@@ -56,11 +56,11 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function table(t: TestContext) {
+function table(t: TestContext, campaign = kit()) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const context = { sessionId: "run_1", actor: "dm" };
-  store.initialize(kit(), 7, { ...context, actor: "setup" });
+  store.initialize(campaign, 7, { ...context, actor: "setup" });
   store.record({ type: "enter_scene", sceneId: "square", cause: { sourceId: "setup" } }, context);
   return { store, context };
 }
@@ -88,6 +88,16 @@ test("GM notes are chunked by paragraph and only the Brain gets the lookup tool"
     outcome: { beats: [] } as never, knowledge, isPublicText: knowledge.isPublicTranscriptText });
   const narratorText = JSON.stringify(narrator);
   assert.ok(!narratorText.includes("ledger") && !narratorText.includes("crypt"), narratorText);
+});
+
+test("the prose gate refuses a hidden clue or GM note quoted mid-sentence without its closing period", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].fact = "The gate key hangs inside.";
+  const { store, context } = table(t, campaign);
+  const knowledge = tableKnowledge(replay(store.read()), context.sessionId);
+  assert.equal(knowledge.isPublicFactText("So the gate key hangs inside, and nobody knows."), false);
+  assert.equal(knowledge.isPublicFactText(`${SECRET.slice(0, -1)}, and you know it.`), false);
+  assert.equal(knowledge.isPublicFactText("Low roofs around a muddy square, and nobody knows."), true);
 });
 
 test("the prose gate refuses GM-only text and unvisited location names", (t) => {
