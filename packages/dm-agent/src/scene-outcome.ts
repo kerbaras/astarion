@@ -10,11 +10,11 @@ import { checkFinding, committedFindings, publicFinding, recallFinding, transiti
 import { IN_FICTION_CORRECTION, retractsOnAir } from "./guard.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
-import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
-import type { SpokenSegment } from "./narration-audio.js";
+import { deliveryCues, splitSpokenSegments } from "@astarion/narrator/narration-audio";
+import type { SpokenSegment } from "@astarion/narrator/narration-audio";
 import { withModelRole } from "./observability.js";
-import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
-import type { ProseReview } from "./prose-gate.js";
+import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "@astarion/narrator/prose-gate";
+import type { ProseReview } from "@astarion/narrator/prose-gate";
 import { lootLabel } from "./loot.js";
 import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";

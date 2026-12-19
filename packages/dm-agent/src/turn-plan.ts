@@ -14,7 +14,7 @@ import { committedFindings, publicFinding } from "./findings.js";
 import { IN_FICTION_CORRECTION, retellsHeard, retractsOnAir } from "./guard.js";
 import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
-import { buildNarrationContext } from "./narration-context.js";
+import { buildNarrationContext } from "@astarion/narrator/narration-context";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { systemTable } from "./system-table.js";

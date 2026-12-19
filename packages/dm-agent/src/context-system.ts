@@ -1,8 +1,9 @@
 import type { CanonEvent, Projection, SceneEditCommand } from "@astarion/engine";
+import type { ChimeInCues } from "@astarion/narrator/chime-in";
+import { buildNarrationContext, compactScene, safeSummary } from "@astarion/narrator/narration-context";
+import type { NarrationContext, NarrationTranscript, SceneCompaction } from "@astarion/narrator/narration-context";
 import type { DmModel, Message, Tool } from "./model.js";
 import type { RulesSearch } from "./rules-index.js";
-import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
-import type { NarrationContext, NarrationTranscript, SceneCompaction } from "./narration-context.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import { gmNotesLookupTool } from "./world-lore.js";
@@ -96,12 +97,6 @@ export type NarratorContextRequest = {
   transcript?: ContextTranscript;
   knowledge: TableKnowledge;
   isPublicText: (text: string) => boolean;
-};
-
-/** Public material the narrator may use to chime in between slow cycles (System 1). Never gated cues. */
-export type ChimeInCues = {
-  freeCues: string[];
-  storytellerDirection?: { storyBeat: string; callbacks: string[]; avoidRepeating: string[]; pacingNote: string };
 };
 
 export type ChimeInCueRequest = {

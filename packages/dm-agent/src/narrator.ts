@@ -1,12 +1,12 @@
-import type { SpokenSegment } from "./narration-audio.js";
+import type { SpokenSegment } from "@astarion/narrator/narration-audio";
 import { z } from "zod";
 import { sanitizeNarratorBundle } from "./context-system.js";
 import type { NarratorContextResult } from "./context-system.js";
 import type { DmModel, Message } from "./model.js";
-import type { NarrationContext } from "./narration-context.js";
+import type { NarrationContext } from "@astarion/narrator/narration-context";
 import { observeTool, withModelRole } from "./observability.js";
-import { proseJson, reviewProse } from "./prose-gate.js";
-import type { ProseReview } from "./prose-gate.js";
+import { proseJson, reviewProse } from "@astarion/narrator/prose-gate";
+import type { ProseReview } from "@astarion/narrator/prose-gate";
 import { ProviderRejection } from "./providers.js";
 import {
   assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome,

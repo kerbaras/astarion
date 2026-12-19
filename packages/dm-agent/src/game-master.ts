@@ -1,11 +1,11 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import type { ChimeInCues } from "@astarion/narrator/chime-in";
 import { ACT_ADDENDUM, actTool } from "./act.js";
 import { cartographerAlerts, alertText, CARTOGRAPHER_ADDENDUM, cartographerTools } from "./cartographer.js";
 import type { CartographerAlert } from "./cartographer.js";
 import type {
   BrainContextRequest,
   ChimeInCueRequest,
-  ChimeInCues,
   ContextBundle,
   ContextTool,
   DmContextSystem,

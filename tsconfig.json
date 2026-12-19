@@ -3,6 +3,8 @@
   "references": [
     { "path": "./packages/package-schema" },
     { "path": "./packages/engine" },
+    { "path": "./packages/sdk" },
+    { "path": "./packages/narrator" },
     { "path": "./packages/dm-agent" },
     { "path": "./sim" }
   ]

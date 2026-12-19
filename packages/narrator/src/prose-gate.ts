@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { DmModel } from "./model.js";
-import { withModelRole } from "./observability.js";
+import type { DmModel } from "@astarion/sdk/model";
+import { withModelRole } from "@astarion/sdk/observability";
 
 const score = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 const rubric = z.strictObject({ stubs: score, rollCall: score, repetition: score, localVoice: score, failForward: score, grounding: score,
