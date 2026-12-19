@@ -519,7 +519,7 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
 ]);
 
 const PLAN_TOOL_NAME = "submit_turn_plan";
-/** Drafts the validator reviews per turn; a reply that carries no draft gets a retry outside this budget. */
+/** Drafts the validator reviews per turn; a reply without a parseable draft gets a retry outside this budget. */
 const PLAN_DRAFTS = 3;
 const MISSED_DRAFT_RETRIES = 2;
 
@@ -2584,7 +2584,7 @@ export async function planTurn(
     try {
       raw = extractDraftFromReply(reply);
     } catch (error) {
-      drafts++;
+      missedDrafts++;
       const reason = error instanceof Error ? error.message : "JSON inválido en TurnPlan";
       rejections.push(reason);
       messages.push({
