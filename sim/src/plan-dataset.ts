@@ -186,8 +186,11 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       // Without a narrator, an owed reply counts as paid once its answer reaches the rendered outcome.
       const refs = new Set(scene.beats.map(({ ref }) => ref));
       const answered = (plan.replyAnswers ?? []).flatMap(({ id }) => refs.has(replyAnswerRef(id)) ? [id] : []);
-      const unheard = plan.replyAnswers?.find(({ id }) => !answered.includes(id));
-      if (unheard) return fail(`Owed reply ${unheard.id} never reaches the table: its answer names something the table has not heard yet`);
+      // The planner drops an answer that only retells what the table heard, so check the answers the case wrote.
+      const unheard = ((beat.plan.replyAnswers ?? []) as { id: string }[]).find(({ id }) => !answered.includes(id));
+      if (unheard) {
+        return fail(`Owed reply ${unheard.id} never reaches the table: its answer retells what was heard or names something the table has not heard yet`);
+      }
       ledgers.push({ replyLedger: turnReplyLedger(execution, after, answered), intents: plan.intents });
     } catch (error) {
       return fail(`Engine: ${error instanceof Error ? error.message : String(error)}`);

@@ -136,3 +136,9 @@ test("an owed answer that names a place the table has not reached never reaches 
   assert.equal(result.accepted, false);
   assert.match(result.problem ?? "", /never reaches the table/);
 });
+
+test("an owed answer that only retells what the table heard is dropped by the planner, so the case is rejected", async () => {
+  const result = await validateCase(payWolves("Es la manada del lobo gris."));
+  assert.equal(result.accepted, false);
+  assert.match(result.problem ?? "", /never reaches the table/);
+});
