@@ -33,7 +33,7 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "@astarion/brain/text-session";
 import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, owedReplies, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "@astarion/brain/turn-plan";
 import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "@astarion/brain/turn-plan";
-import { adventureEnding, publicCombatLabel, sessionRecap } from "@astarion/brain/scene-outcome";
+import { adventureEnding, publicCombatLabel, sessionRecap, unspokenUnknownReasons } from "@astarion/brain/scene-outcome";
 import { mentionsTableTerm, tableKnowledge } from "@astarion/brain/table-knowledge";
 import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { NarrationListening, SeatActivity } from "./table-pacing.js";
@@ -1827,10 +1827,11 @@ export class MultiplayerGame {
       return event?.type === "npc_utterance" ? [event.payload.gist] : [];
     });
     const paidSeats = new Set(paid.map(({ seat }) => seat));
-    const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, actor, questionOutcome }) =>
+    const unsettledAnswers = new Map(execution.plan.intents.flatMap<[string, string[]]>(({ id, kind, actor, dialogueKind, questionOutcome }) =>
       questionOutcome?.status === "partially_answered"
         ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]]
-        : kind === "talk" && questionOutcome?.status === "unknown" && !paidSeats.has(actor) ? [[id, [questionOutcome.reason]]] : []));
+        : kind === "talk" && questionOutcome?.status === "unknown" && !paidSeats.has(actor)
+          ? [[id, unspokenUnknownReasons.has(dialogueKind ?? "") ? [] : [questionOutcome.reason]]] : []));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
       if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];

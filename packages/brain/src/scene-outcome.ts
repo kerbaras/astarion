@@ -1121,6 +1121,9 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
     : `${feature.name} todavía no cede: antes hay que ${need}` };
 }
 
+/** Dialogue kinds whose unknown answer the table hears only as the NPC's own line, never as the planned reason. */
+export const unspokenUnknownReasons: ReadonlySet<string> = new Set(["refusal_gated", "agenda", "fear"]);
+
 export function buildSceneOutcome(params: {
   events: readonly CanonEvent[];
   state: Projection;
@@ -1494,7 +1497,7 @@ export function buildSceneOutcome(params: {
     }
     if (result.status === "applied" && result.kind === "talk" && plannedQuestion) {
       const asker = nameOf(result.actor);
-      if ((plannedQuestion.status === "unknown" && !["refusal_gated", "agenda", "fear"].includes(intent?.dialogueKind ?? ""))
+      if ((plannedQuestion.status === "unknown" && !unspokenUnknownReasons.has(intent?.dialogueKind ?? ""))
         || (plannedQuestion.status === "partially_answered"
           && !(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf])
             .some((seq) => structuredAnswers.has(seq)))) {
