@@ -5717,8 +5717,10 @@ test("a quoted word inside a player's question keeps the whole question", (t) =>
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
     { id: "ask", kind: "talk", actor: "ana", span: "¿Qué quiere decir 'paz' en tu idioma?", npcId: "guard", dialogueKind: "callout" },
+    { id: "word", kind: "talk", actor: "bea", span: "¿Qué significa esa palabra, 'paz'?", npcId: "guard", dialogueKind: "callout" },
   ]);
   assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
     "Ana le grita a centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
+    "Bea le grita a centinela: «¿Qué significa esa palabra, 'paz'?»",
   ]);
 });

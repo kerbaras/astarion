@@ -45,9 +45,9 @@ const withoutAttribution = (span: string, speaker: string) => {
   return (lead ? text.slice(lead[0].length) : text).normalize("NFC");
 };
 const QUOTED_SPEECH = /(?<=^|[\s:;,(—-])['‘"“«]([^'’"”»]+?)['’"”»](?=$|[\s.,;:!?)—-])/gu;
-const FRAMED_SPEECH = /^(?:[^'‘"“«]*(?:[:—]|,(?=\s*['‘"“«][^'’"”»]+['’"”»][.!?]*\s*$))\s*)?(?=['‘"“«])/u;
+const FRAMED_SPEECH = /^(?:(?:[^'‘"“«¿]|¿[^?'‘"“«]*\?)*(?:[:—]|,(?=\s*['‘"“«][^'’"”»]+['’"”»][.!?]*\s*$))\s*)?(?=['‘"“«])/u;
 const STRAY_CLOSING_QUOTE = /(?<=\S)['’"”»](?=$|[\s.,;:!?])/gu;
-/** The words a hero says aloud: only the quoted part of "Le grito: '¡Vamos!'" or "Grito, '¡Vamos!'", without its quote marks; a quoted word inside a question stays put. */
+/** The words a hero says aloud: only the quoted part of "Le grito: '¡Vamos!'" or "Grito, '¡Vamos!'", without its quote marks; a quoted word inside an open question stays put. */
 const spokenWords = (span: string) => {
   const framing = FRAMED_SPEECH.exec(span);
   if (!framing) return span.trim();
