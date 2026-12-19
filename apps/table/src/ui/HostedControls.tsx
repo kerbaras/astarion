@@ -210,7 +210,7 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
         <form className="physical" onSubmit={submit}>
           <h3 className="a-section">¿Tiraste dados de verdad?</h3>
           <label className="a-label" htmlFor="roll-answer">Lo que salió</label>
-          <input id="roll-answer" className="a-field" inputMode="numeric" autoComplete="off" value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} />
+          <input id="roll-answer" className="a-field" inputMode={request.dice.keep ? "text" : "numeric"} autoComplete="off" value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} />
           <p className="a-caption">{rollAnswerHint(request.dice)}</p>
           <button type="submit" className="a-btn a-btn--secondary a-btn--block" disabled={sending || !answer.trim()}>Enviar resultado</button>
         </form>
