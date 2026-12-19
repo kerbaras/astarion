@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 2,
+  "id": "villa_cuarentena",
+  "title": "La Villa en Cuarentena",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Villa de río bajo cuarentena por una fiebre: una curandera sin remedios, un vendedor de tónicos falsos en el muelle, un puente sellado por soldados y una alcaldesa que esconde de dónde vino el mal; intriga y urgencia con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones crudas de enfermedad o de muerte."],
+  "kit": {
+    "regions": [{ "id": "villa_juncal", "name": "Villa Juncal" }],
+    "topologies": [{
+      "id": "fiebre_del_juncal",
+      "entrySceneId": "hospicio_plaza",
+      "scenes": [
+        {
+          "id": "hospicio_plaza", "name": "Hospicio de la Plaza", "regionId": "villa_juncal", "x": 0, "y": 0,
+          "question": "¿De dónde salió la fiebre y cómo consiguen remedios para la villa encerrada?",
+          "sensoryFrame": "El Hospicio de la Plaza es un galpón de adobe con catres en fila y olor a vinagre y a yuyos hervidos. Una curandera de delantal manchado va de catre en catre con un cucharón; sobre una mesa hay un registro de enfermos abierto a medias, un caldero borbotea en el fogón y los postigos están cerrados a cal y canto.",
+          "npcIds": ["curandera"],
+          "features": [
+            { "id": "registro_enfermos", "name": "Registro de Enfermos", "zone": "cerca", "approach": "pasar entre los catres hasta la mesa del registro", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_registro", "from": "cerrado", "to": "leido", "action": "Hojear el registro de enfermos desde la primera página", "observation": true,
+                "finding": "Los primeros siete enfermos anotados son estibadores del muelle viejo, todos caídos la misma semana." }] },
+            { "id": "postigos_hospicio", "name": "Postigos del Hospicio", "zone": "cerca", "approach": "cruzar la sala hasta la pared de las ventanas", "initialState": "cerrados", "states": ["cerrados", "abiertos"],
+              "transitions": [{ "id": "abrir_postigos", "from": "cerrados", "to": "abiertos", "action": "Destrabar los postigos y abrirlos para ventilar la sala" }] },
+            { "id": "caldero_yuyos", "name": "Caldero de Yuyos", "zone": "cerca", "approach": "acercarse al fogón del fondo", "initialState": "hirviendo", "states": ["hirviendo"] },
+            { "id": "catres_graves", "name": "Catres de los Graves", "zone": "cerca", "approach": "pasar entre los catres hasta los del fondo", "initialState": "afiebrados", "states": ["afiebrados", "aliviados"],
+              "transitions": [{ "id": "bajar_fiebre", "from": "afiebrados", "to": "aliviados", "action": "Bajarles la fiebre a los enfermos más graves con paños fríos" }] }
+          ],
+          "clocks": [{ "id": "fiebre_sala", "name": "La Fiebre en la Sala", "segments": 3, "signal": "Otro enfermo empieza a delirar y Brígida mira el estante vacío con los labios apretados.", "onFillComplicationId": "recaida_en_sala" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "campana_cuarentena", "kind": "cue", "cue": "Desde la torre suena la campana de la cuarentena: tres golpes, nadie sale de su casa." },
+            { "id": "tos_catres", "kind": "advance_clock", "clockId": "fiebre_sala", "cue": "Una tos seca recorre los catres y Brígida pide agua hervida a los gritos." }
+          ],
+          "checks": [
+            { "id": "ganarse_curandera", "target": { "type": "npc", "npcId": "curandera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse la confianza de Brígida para que hable de la fiebre sin rodeos", "help": "Le cargo los baldes de agua mientras ella habla",
+              "success": [{ "type": "npc", "npcId": "curandera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "curandera", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "primeros_enfermos", "method": "ask", "sourceId": "curandera" }],
+              "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }] },
+            { "id": "revisar_registro", "observation": true, "target": { "type": "clue", "clueId": "primeros_enfermos" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Cruzar los nombres y las fechas del registro para ver dónde empezó la fiebre", "help": "Le leo los nombres en voz alta mientras anota",
+              "success": [{ "type": "clue", "clueId": "primeros_enfermos", "method": "inspect", "sourceId": "registro_enfermos" }],
+              "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }] },
+            { "id": "atender_catres", "target": { "type": "feature", "featureId": "catres_graves" }, "stat": "INT", "skill": "medicina", "dc": 11,
+              "reason": "Bajar la fiebre de los catres más graves con paños fríos y agua hervida", "help": "Le paso los paños y el agua del caldero",
+              "success": [{ "type": "feature", "featureId": "catres_graves", "transitionId": "bajar_fiebre" }],
+              "failure": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "fiebre_sala", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "fiebres_de_rio", "subject": "Recordar cómo se contagian las fiebres de río", "stat": "INT", "skill": "medicina", "difficulty": "facil",
+            "finding": "Las fiebres de río pasan por el agua estancada más que por el aliento: hervir el agua y no tocar lo que salió del barro corta el contagio." }]
+        },
+        {
+          "id": "muelle_viejo", "name": "Muelle Viejo", "regionId": "villa_juncal", "x": -1, "y": 1,
+          "question": "¿Qué venden en el muelle como cura y qué quedó de lo que trajo la fiebre?",
+          "sensoryFrame": "El Muelle Viejo cruje sobre el agua marrón del río. un vendedor de sonrisa fácil pregona frascos verdes detrás de un cajón, una fila de vecinos con pañuelos en la cara espera con monedas en la mano, y una barquera remienda una red junto a su bote amarrado. Al fondo, bajo una lona, se amontona una pila de cueros.",
+          "npcIds": ["tonico", "barquera"],
+          "features": [
+            { "id": "cajon_frascos", "name": "Cajón de Frascos", "zone": "cerca", "approach": "abrirse paso en la fila de vecinos hasta el cajón", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_cajon", "from": "cerrado", "to": "abierto", "action": "Levantar la tapa del cajón y sacar un frasco" }] },
+            { "id": "pila_cueros", "name": "Pila de Cueros Tapada", "zone": "lejos", "approach": "caminar por las tablas flojas hasta el fondo del muelle", "initialState": "tapada", "states": ["tapada", "revisada"],
+              "transitions": [{ "id": "mirar_cueros", "from": "tapada", "to": "revisada", "action": "Levantar una punta de la lona y mirar los cueros", "observation": true,
+                "finding": "Bajo la lona hay cueros de río arriba, verdes de moho y sellados con la marca de peaje de la villa." }] },
+            { "id": "bote_telma", "name": "Bote de Telma", "zone": "cerca", "approach": "bajar los escalones hasta el bote amarrado", "initialState": "amarrado", "states": ["amarrado"] }
+          ],
+          "clocks": [{ "id": "fila_impaciente", "name": "La Fila se Impacienta", "segments": 3, "signal": "Los vecinos de la fila empiezan a empujar y alguien grita que se acaban los frascos.", "onFillComplicationId": "tumulto_frascos" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "pregon_frascos", "kind": "cue", "cue": "Fermín levanta un frasco al sol y jura que su abuela se curó con tres tragos." },
+            { "id": "empujon_fila", "kind": "advance_clock", "clockId": "fila_impaciente", "cue": "Un vecino se cuela en la fila y dos más le reclaman a los gritos." }
+          ],
+          "checks": [
+            { "id": "probar_frasco", "observation": true, "target": { "type": "clue", "clueId": "tonico_falso" }, "stat": "INT", "skill": "medicina", "dc": 12,
+              "reason": "Oler y probar un frasco para saber qué tiene adentro", "help": "Distraigo a Fermín preguntándole precios",
+              "success": [{ "type": "clue", "clueId": "tonico_falso", "method": "inspect", "sourceId": "cajon_frascos" }],
+              "failure": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }] },
+            { "id": "apretar_tonico", "target": { "type": "npc", "npcId": "tonico" }, "stat": "PER", "skill": "intimidar", "dc": 13,
+              "reason": "Encarar a Fermín delante de la fila para que deje de vender", "help": "Me paro a su lado con los brazos cruzados",
+              "success": [{ "type": "npc", "npcId": "tonico", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "tonico", "from": "neutral", "disposition": "hostile" }] },
+            { "id": "ganarse_barquera", "target": { "type": "npc", "npcId": "barquera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a Telma de que el grupo quiere ayudar a la villa y no a los soldados", "help": "Le sostengo la red mientras remienda",
+              "success": [{ "type": "npc", "npcId": "barquera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "barquera", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "puente_sellado", "name": "Puente Sellado", "regionId": "villa_juncal", "x": 1, "y": 1,
+          "question": "¿Cómo abren el paso del puente para que entre la carreta de remedios?",
+          "sensoryFrame": "El Puente Sellado cruza el río sobre pilotes negros de humedad. Una barricada de carros volcados y sacos de arena lo cierra a la mitad, cuatro soldados con pañuelos rojos montan guardia y un sargento de bigote gris camina de punta a punta con las manos en la espalda. En un tablón clavado a la barricada se lee una orden firmada, y del otro lado espera, quieta, una carreta con un toldo blanco.",
+          "npcIds": ["sargento"],
+          "features": [
+            { "id": "tablon_orden", "name": "Tablón de la Orden", "zone": "cerca", "approach": "acercarse a la barricada sin que los soldados se pongan nerviosos", "initialState": "sin_leer", "states": ["sin_leer", "leido"],
+              "transitions": [{ "id": "leer_orden", "from": "sin_leer", "to": "leido", "action": "Leer la orden clavada en el tablón", "observation": true,
+                "finding": "La orden de sellar el puente lleva el sello de la alcaldía y dice que nada cruza hasta que la villa esté limpia, ni siquiera remedios." }] },
+            { "id": "barricada", "name": "Barricada de Carros", "zone": "cerca", "approach": "caminar hasta los carros volcados", "initialState": "cerrada", "states": ["cerrada"] },
+            { "id": "pilotes_puente", "name": "Pilotes del Puente", "zone": "lejos", "approach": "bajar por la barranca hasta los pilotes que tocan el agua", "passageTo": "paso_remedios", "initialState": "sin_tocar", "states": ["sin_tocar", "alcanzados"],
+              "transitions": [{ "id": "alcanzar_pilotes", "from": "sin_tocar", "to": "alcanzados", "action": "Bajar por la barranca y agarrarse de los pilotes bajo el puente" }] }
+          ],
+          "clocks": [{ "id": "nervios_tropa", "name": "Nervios de la Tropa", "segments": 3, "signal": "Un soldado joven apunta la lanza sin que nadie se lo pida y el sargento le grita que la baje.", "onFillComplicationId": "tropa_en_linea" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "mula_carreta", "kind": "cue", "cue": "Del otro lado del puente, la mula de la carreta rebuzna y el carrero agita un pañuelo blanco." },
+            { "id": "cambio_guardia", "kind": "advance_clock", "clockId": "nervios_tropa", "cue": "Llegan dos soldados más al cambio de guardia y miran al grupo de arriba abajo." }
+          ],
+          "checks": [
+            { "id": "convencer_sargento", "target": { "type": "npc", "npcId": "sargento" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer al sargento de que la orden es injusta y de que la carreta tiene que pasar", "help": "Le muestro las manos limpias y hablo bajito al lado suyo",
+              "success": [{ "type": "npc", "npcId": "sargento", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "sargento", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "nervios_tropa", "amount": 1 }] },
+            { "id": "bajar_barranca", "requiresReach": true, "target": { "type": "feature", "featureId": "pilotes_puente" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Bajar por la barranca hasta los pilotes sin que los soldados los vean", "help": "Vigilo a los soldados y le aviso cuándo moverse",
+              "success": [{ "type": "feature", "featureId": "pilotes_puente", "transitionId": "alcanzar_pilotes" }],
+              "failure": [{ "type": "clock", "clockId": "nervios_tropa", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "nervios_tropa", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "ley_de_cuarentena", "subject": "Recordar qué dice la ley de cuarentena", "stat": "INT", "skill": "investigar", "difficulty": "media",
+            "finding": "La ley de cuarentena de las villas de río deja pasar siempre a médicos y remedios, aunque el puente esté sellado: solo el alcalde puede negarlo, y tiene que firmarlo." }]
+        },
+        {
+          "id": "casa_alcaldia", "name": "Casa de la Alcaldía", "regionId": "villa_juncal", "x": 0, "y": -1,
+          "question": "¿Qué esconde la alcaldesa sobre el origen de la fiebre?",
+          "sensoryFrame": "La Casa de la Alcaldía es la única de la villa con las ventanas abiertas y flores en los balcones. En el despacho, una alcaldesa de cuello almidonado sonríe detrás de un escritorio de roble con un cajón trabado; un escribiente de anteojos copia papeles en una mesita, y sobre un atril descansa el gran libro de peajes del río.",
+          "npcIds": ["alcaldesa", "escribiente"],
+          "features": [
+            { "id": "libro_peajes", "name": "Libro de Peajes", "zone": "cerca", "approach": "acercarse al atril junto a la ventana", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_peajes", "from": "cerrado", "to": "leido", "action": "Abrir el libro de peajes y buscar la semana en que empezó la fiebre", "observation": true,
+                "finding": "Al libro de peajes le falta justo la hoja de la semana en que empezó la fiebre; quedan los bordes arrancados." }] },
+            { "id": "cajon_escritorio", "name": "Cajón del Escritorio", "zone": "cerca", "approach": "rodear el escritorio de roble", "initialState": "trabado", "states": ["trabado", "abierto"],
+              "transitions": [{ "id": "abrir_cajon_escritorio", "from": "trabado", "to": "abierto", "action": "Destrabar el cajón del escritorio con un cuchillo" }] },
+            { "id": "balcon_flores", "name": "Balcón de las Flores", "zone": "lejos", "approach": "cruzar el despacho hasta el balcón", "initialState": "abierto", "states": ["abierto"] }
+          ],
+          "clocks": [{ "id": "sospecha_alcaldesa", "name": "Sospecha de la Alcaldesa", "segments": 3, "signal": "La alcaldesa deja de sonreír y le hace una seña a Nicanor para que llame a alguien.", "onFillComplicationId": "guardia_de_alcaldia" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "visita_vecino", "kind": "cue", "cue": "Un vecino golpea la puerta pidiendo remedios y la alcaldesa le promete, desde el balcón, que mañana llegan." },
+            { "id": "mirada_alcaldesa", "kind": "advance_clock", "clockId": "sospecha_alcaldesa", "cue": "La alcaldesa sigue con la mirada a quien se acerca al escritorio." }
+          ],
+          "checks": [
+            { "id": "registrar_escritorio", "observation": true, "target": { "type": "clue", "clueId": "origen_fiebre" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Revisar los papeles del escritorio sin que la alcaldesa se dé cuenta", "help": "Le hago preguntas a la alcaldesa para que mire para otro lado",
+              "success": [{ "type": "clue", "clueId": "origen_fiebre", "method": "inspect", "sourceId": "cajon_escritorio" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_alcaldesa", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "sospecha_alcaldesa", "amount": 2 }] },
+            { "id": "sonsacar_alcaldesa", "target": { "type": "npc", "npcId": "alcaldesa" }, "stat": "PER", "skill": "enganar", "dc": 14,
+              "reason": "Hacerle creer a la alcaldesa que el grupo ya sabe todo y le conviene colaborar", "help": "Asiento serio y dejo un papel doblado sobre la mesa",
+              "success": [{ "type": "npc", "npcId": "alcaldesa", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_alcaldesa", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "alcaldesa", "from": "neutral", "disposition": "hostile" }] }
+          ],
+          "recalls": [{ "id": "peaje_doble", "subject": "Recordar cómo cobra peaje una villa de río", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Una villa de río cobra doble peaje a la carga que descarga sin esperar la revisión, y esa plata va directo a la caja de la alcaldía." }]
+        },
+        {
+          "id": "paso_remedios", "name": "Paso de los Remedios", "regionId": "villa_juncal", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué le cuentan a la villa cuando la carreta de remedios cruza el puente?",
+          "sensoryFrame": "El Paso de los Remedios se llena de gente con pañuelos en la cara. La carreta del toldo blanco cruza el puente despacio, los soldados se hacen a un lado y la curandera corre a descargar los cajones antes de que se ponga el sol.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_muelle", "from": "hospicio_plaza", "to": "muelle_viejo", "method": "travel", "requires": [] },
+        { "id": "seguir_enfermos", "from": "hospicio_plaza", "to": "muelle_viejo", "method": "investigation", "clueId": "primeros_enfermos", "requires": [] },
+        { "id": "volver_hospicio", "from": "muelle_viejo", "to": "hospicio_plaza", "method": "travel", "requires": [] },
+        { "id": "ir_alcaldia", "from": "hospicio_plaza", "to": "casa_alcaldia", "method": "travel", "requires": [] },
+        { "id": "salir_alcaldia", "from": "casa_alcaldia", "to": "hospicio_plaza", "method": "travel", "requires": [] },
+        { "id": "ir_puente", "from": "hospicio_plaza", "to": "puente_sellado", "method": "travel", "requires": [] },
+        { "id": "remar_al_puente", "from": "muelle_viejo", "to": "puente_sellado", "method": "travel", "requires": [],
+          "crossing": "La barquera rema pegada a la orilla, entre los juncos, y los deja en la barranca a la sombra del puente." },
+        { "id": "volver_del_puente", "from": "puente_sellado", "to": "hospicio_plaza", "method": "travel", "requires": [] },
+        { "id": "vencer_sargento", "from": "puente_sellado", "to": "paso_remedios", "method": "combat", "npcId": "sargento", "requires": [] },
+        { "id": "pase_del_sargento", "from": "puente_sellado", "to": "paso_remedios", "method": "social", "npcId": "sargento", "offerId": "pase_por_la_verdad", "requires": [] },
+        { "id": "por_los_pilotes", "from": "puente_sellado", "to": "paso_remedios", "method": "stealth", "featureId": "pilotes_puente", "requires": [],
+          "crossing": "Se agarran de los pilotes bajo el puente, cruzan colgados sobre el agua hasta la otra orilla y vuelven guiando la carreta por el vado." }
+      ]
+    }],
+    "npcs": [
+      { "id": "curandera", "name": "Brígida", "archetype": "Curandera de la villa, agotada y mandona", "want": "Conseguir remedios de verdad antes de que la fiebre llene el hospicio.", "fear": "Que la villa deje de creerle y compre frascos falsos.",
+        "boundary": "No deja a un enfermo solo para ir a pelear con nadie.", "voice": "Seca y apurada; da órdenes sin levantar la vista y llama «criatura» a todos.",
+        "answers": [
+          { "id": "sobre_fiebre", "topic": "La fiebre o desde cuándo hay enfermos", "line": "Hace doce días cayó el primero, criatura. Ahora tengo veinte catres llenos y el estante vacío." },
+          { "id": "sobre_remedios", "topic": "Los remedios o qué le falta", "line": "Me falta corteza de sauce y sal de fiebre. Hay una carreta cargada del otro lado del puente, pero los soldados no la dejan pasar." },
+          { "id": "sobre_frascos", "topic": "Los frascos que se venden en el muelle", "line": "¿Los de Fermín? No se los den a nadie. Un enfermo que toma eso deja de tomar lo que sirve." },
+          { "id": "promesa_frasco", "topic": "Su último frasco de corteza de sauce", "line": "Te prometo mi último frasco de corteza de sauce si me ventilan esta sala." }
+        ],
+        "offers": [ { "id": "carta_curandera", "terms": "Les firmo una carta de curandera para el sargento si me traen pruebas de dónde salió la fiebre.", "cost": "Traerle a Brígida algo que pruebe el origen de la fiebre." } ],
+        "wares": [ { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "agua_hervida", "name": "Cantimplora de agua hervida", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "tonico", "name": "Fermín", "archetype": "Vendedor de tónicos del muelle, de sonrisa fácil", "want": "Vender todos los frascos antes de que se abra el puente.", "fear": "Que la fila se le dé vuelta y le pida la plata.",
+        "boundary": "No devuelve una moneda que ya cobró.", "voice": "Meloso y rápido; jura por su abuela cada dos frases.",
+        "answers": [
+          { "id": "sobre_agua_hierbas", "topic": "Los frascos o qué tienen", "line": "Agua de Siete Hierbas, amigo, receta de mi abuela. Tres tragos y la fiebre se va caminando." },
+          { "id": "precio_frasco", "topic": "Cuánto sale un frasco", "line": "Tres monedas el frasco, por ser vos. Mañana van a valer el doble, te lo juro por mi abuela." },
+          { "id": "sobre_cueros", "topic": "La pila de cueros del fondo", "line": "Esos cueros no son míos. Los bajaron de una barcaza hace dos semanas y nadie vino a buscarlos." }
+        ],
+        "offers": [ { "id": "callar_por_frascos", "terms": "Les regalo un cajón entero de frascos si no le dicen nada a la fila.", "cost": "Callarse delante de los vecinos que hacen la fila." } ],
+        "wares": [ { "id": "agua_siete_hierbas", "name": "Frasco de Agua de Siete Hierbas", "price": 3 } ],
+        "loot": [ { "kind": "coins", "amount": 14 }, { "kind": "item", "id": "frasco_verde", "name": "Frasco verde de tónico", "quantity": 2 } ] },
+      { "id": "barquera", "name": "Telma", "archetype": "Barquera del río, callada y desconfiada", "want": "Volver a pescar sin que los soldados le tiren piedras al bote.", "fear": "Que le quemen el bote por llevar la fiebre.",
+        "boundary": "No rema de noche ni cruza al otro lado del puente.", "voice": "Pocas palabras, voz ronca; contesta mirando el río.",
+        "answers": [
+          { "id": "sobre_barcaza", "topic": "La barcaza que bajó por el río", "line": "Bajó una barcaza de río arriba, cargada de cueros. Descargó de noche, sin esperar la revisión." },
+          { "id": "sobre_puente", "topic": "El puente o los soldados", "line": "Desde el agua se ve que los pilotes tienen agarre. Los soldados miran para arriba, nunca para abajo." },
+          { "id": "promesa_llave", "topic": "La llave del candado de su bote", "line": "Te prometo la llave del candado de mi bote en cuanto se callen los de la fila." }
+        ],
+        "offers": [ { "id": "viaje_en_bote", "terms": "Los llevo remando hasta la barranca del puente si me pagan dos monedas.", "cost": "Dos monedas y no decirle a nadie quién los llevó." } ] },
+      { "id": "sargento", "name": "Ulises Bermejo", "archetype": "Sargento de la guarnición, cumplidor y harto", "want": "Que nadie cruce el puente mientras dure su guardia.", "fear": "Que la fiebre llegue a sus soldados.",
+        "boundary": "No desobedece una orden firmada si no le muestran otra razón por escrito.", "voice": "Grave y cortante; habla en voz de mando y cuenta con los dedos.",
+        "answers": [
+          { "id": "sobre_orden", "topic": "La orden o por qué está cerrado el puente", "line": "Orden de la alcaldía. Nada cruza hasta que la villa esté limpia. Ni gente, ni carros, ni remedios." },
+          { "id": "sobre_carreta", "topic": "La carreta del otro lado", "line": "Remedios de la ciudad, dicen. Llevan dos días esperando. Yo cumplo órdenes, no las escribo." },
+          { "id": "sobre_tropa", "topic": "Sus soldados", "line": "Son chicos de la leva. Tienen más miedo a la fiebre que a ustedes, y eso los pone nerviosos." }
+        ],
+        "offers": [ { "id": "pase_por_la_verdad", "terms": "Si me traen una prueba de que la orden se firmó para tapar algo, dejo pasar la carreta y respondo yo ante la alcaldía.", "cost": "Mostrarle al sargento una prueba del origen de la fiebre y declarar ante la tropa." } ],
+        "loot": [ { "kind": "coins", "amount": 6 }, { "kind": "item", "id": "silbato_tropa", "name": "Silbato de la tropa", "quantity": 1 } ] },
+      { "id": "alcaldesa", "name": "Aurora Quintana", "archetype": "Alcaldesa de la villa, impecable y sonriente", "want": "Que la cuarentena termine sin que nadie haga preguntas.", "fear": "Perder el cargo y la casa.",
+        "boundary": "Nunca dice nada comprometedor delante de testigos.", "voice": "Dulce y medida; contesta con otra pregunta y sonríe hasta cuando niega.",
+        "answers": [
+          { "id": "sobre_cuarentena", "topic": "La cuarentena o el puente cerrado", "line": "Cerré el puente para proteger a la villa, querida. Una alcaldesa tiene que tomar decisiones difíciles." },
+          { "id": "sobre_remedios_alcaldesa", "topic": "Los remedios o la carreta", "line": "Los remedios van a pasar cuando sea seguro. ¿Ustedes quieren que entre la fiebre de afuera también?" },
+          { "id": "sobre_origen", "topic": "De dónde vino la fiebre", "line": "Vino con los forasteros, como siempre. Por eso nadie de afuera cruza, ¿no les parece razonable?" }
+        ],
+        "offers": [ { "id": "silencio_pagado", "terms": "Les pago veinte monedas y les abro una salida por el camino de atrás si se van de la villa hoy y no hablan con el sargento.", "cost": "Irse de la villa sin decir nada y dejar a Brígida sin remedios." } ] },
+      { "id": "escribiente", "name": "Nicanor", "archetype": "Escribiente de la alcaldía, prolijo y nervioso", "want": "Conservar su puesto sin cargar con culpas ajenas.", "fear": "Que la alcaldesa lo use de chivo expiatorio.",
+        "boundary": "No habla de las cuentas de la villa delante de la alcaldesa.", "voice": "Bajito y atropellado; se acomoda los anteojos antes de cada frase.",
+        "answers": [
+          { "id": "sobre_trabajo", "topic": "Qué hace o qué copia", "line": "Copio bandos, cobro peajes, anoto barcas. Todo lo que entra por el río pasa por esta pluma." },
+          { "id": "sobre_libro", "topic": "El libro de peajes", "line": "El libro está en el atril, a la vista de todos. Las cuentas de la villa son públicas... en general." },
+          { "id": "sobre_alcaldesa", "topic": "La alcaldesa", "line": "La señora alcaldesa es muy... ordenada. Le gusta que los papeles digan lo que tienen que decir." }
+        ],
+        "offers": [] }
+    ],
+    "clues": [
+      { "id": "primeros_enfermos", "fact": "Los primeros enfermos de la fiebre fueron los estibadores del muelle viejo que descargaron una barcaza de cueros de río arriba.",
+        "discoveries": [
+          { "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza", "method": "inspect", "featureId": "registro_enfermos", "stakes": "Mientras leen, la fiebre de la sala no espera." },
+          { "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza", "method": "ask", "npcId": "curandera", "stakes": "Brígida solo se para a pensar si alguien la ayuda con los catres.",
+            "answer": "—Los primeros fueron los estibadores del muelle viejo, criatura. Todos los que descargaron esa barcaza de cueros de río arriba." }
+        ] },
+      { "id": "tonico_falso", "fact": "El Agua de Siete Hierbas de Fermín es agua de río con miel y un chorro de aguardiente: no cura nada.",
+        "discoveries": [
+          { "topologyId": "fiebre_del_juncal", "sceneId": "muelle_viejo", "method": "inspect", "featureId": "cajon_frascos", "stakes": "Fermín y la fila miran a quien toca su cajón." },
+          { "topologyId": "fiebre_del_juncal", "sceneId": "muelle_viejo", "method": "ask", "npcId": "barquera", "stakes": "Telma solo habla si cree que no la van a meter en líos.",
+            "answer": "—Agua del río, miel y aguardiente. Lo vi llenarlos de noche, acá abajo, con un embudo." }
+        ] },
+      { "id": "origen_fiebre", "fact": "La alcaldesa dejó descargar la barcaza de cueros sin revisión a cambio del peaje doble, y después hizo arrancar esa hoja del libro de peajes.",
+        "discoveries": [
+          { "topologyId": "fiebre_del_juncal", "sceneId": "casa_alcaldia", "method": "inspect", "featureId": "cajon_escritorio", "stakes": "La alcaldesa vigila su escritorio." },
+          { "topologyId": "fiebre_del_juncal", "sceneId": "casa_alcaldia", "method": "ask", "npcId": "escribiente", "stakes": "Nicanor solo habla lejos de la alcaldesa o si se siente a salvo.",
+            "answer": "—Fue la barcaza de cueros. La señora la dejó descargar sin revisión por el peaje doble, y después me hizo arrancar la hoja del libro." }
+        ] },
+      { "id": "agua_del_muelle", "fact": "Brígida sospecha que la fiebre no pasa por el aire sino por el agua estancada bajo el muelle viejo, donde se mojaron los cueros.",
+        "discoveries": [{ "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza", "method": "ask", "npcId": "curandera",
+          "answer": "—Ahora que entra aire lo digo: esta fiebre no viaja por el aliento, viaja por el agua quieta del muelle viejo, donde se mojaron esos cueros.",
+          "gate": { "featureId": "postigos_hospicio", "state": "abiertos", "refusal": "—Con esta sala cerrada no pienso derecho ni hablo de contagios. Abran los postigos y después les digo." } }] },
+      { "id": "hoja_arrancada", "fact": "Nicanor guardó una copia de la hoja arrancada del libro de peajes, con la barcaza de cueros y el peaje doble cobrado.",
+        "discoveries": [{ "topologyId": "fiebre_del_juncal", "sceneId": "casa_alcaldia", "method": "ask", "npcId": "escribiente",
+          "answer": "—Ya vieron que falta la hoja. Yo... me quedé con una copia: la barcaza de cueros, el peaje doble y la firma de la señora.",
+          "gate": { "featureId": "libro_peajes", "state": "leido", "refusal": "—Yo no hablo de las cuentas de la villa. Si quieren saber algo, el libro está en el atril: léanlo ustedes." } }] },
+      { "id": "frasco_sauce", "fact": "El último frasco de Brígida es de vidrio ámbar, con corteza de sauce molida y una etiqueta escrita a mano.", "prop": { "name": "Frasco de corteza de sauce", "holderNpcId": "curandera", "releases": [{ "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza" }] },
+        "discoveries": [{ "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza", "method": "ask", "npcId": "curandera" }] },
+      { "id": "llave_bote", "fact": "La llave del candado del bote de Telma es de bronce, verde de río, y cuelga de un cordón de cuero.", "prop": { "name": "Llave del candado del bote", "holderNpcId": "barquera", "releases": [{ "topologyId": "fiebre_del_juncal", "sceneId": "muelle_viejo" }] },
+        "discoveries": [{ "topologyId": "fiebre_del_juncal", "sceneId": "muelle_viejo", "method": "ask", "npcId": "barquera" }] }
+    ],
+    "objectives": [ { "id": "abrir_el_paso", "topologyId": "fiebre_del_juncal", "goal": "Abrir el paso del puente para que entre la carreta de remedios a la villa.", "routeIds": ["vencer_sargento", "pase_del_sargento", "por_los_pilotes"] } ],
+    "complications": [
+      { "id": "recaida_en_sala", "topologyId": "fiebre_del_juncal", "sceneId": "hospicio_plaza", "cue": "Tres enfermos empeoran a la vez y Brígida le pide al grupo que no se mueva de la sala hasta bajarles la fiebre." },
+      { "id": "tumulto_frascos", "topologyId": "fiebre_del_juncal", "sceneId": "muelle_viejo", "cue": "La fila se desarma: los vecinos se pelean por los últimos frascos y el cajón cae al agua." },
+      { "id": "tropa_en_linea", "topologyId": "fiebre_del_juncal", "sceneId": "puente_sellado", "cue": "El sargento grita «¡en línea!» y seis lanzas bajan a la vez frente a la barricada." },
+      { "id": "guardia_de_alcaldia", "topologyId": "fiebre_del_juncal", "sceneId": "casa_alcaldia", "cue": "Nicanor vuelve con dos guardias de la alcaldía y la alcaldesa les pide, con una sonrisa, que acompañen al grupo a la puerta." }
+    ],
+    "twists": [ { "id": "culpa_de_la_alcaldesa", "topologyId": "fiebre_del_juncal", "clueId": "origen_fiebre", "description": "La fiebre no vino con los forasteros: la alcaldesa la dejó entrar por cobrar el peaje doble de una barcaza de cueros." } ],
+    "bosses": [
+      { "id": "tonico_pelea", "npcId": "tonico", "motive": "Escaparse con la plata de los frascos.",
+        "stats": { "rank": "D", "hp": 14, "def": 12, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 2, "agi": 3, "traits": ["Pelea sucio y siempre busca la salida."] },
+        "tactics": [
+          { "cue": "Fermín tira un frasco al piso y el vidrio salta entre los pies del grupo.", "tactic": "Distrae al héroe más cercano y retrocede hacia el bote.", "effect": { "kind": "push" } },
+          { "cue": "Fermín le grita a la fila que el grupo quiere robarles la cura.", "tactic": "Pone a los vecinos en contra del grupo mientras escapa.", "effect": { "kind": "advance_clock", "clockId": "fila_impaciente" } }
+        ] },
+      { "id": "sargento_pelea", "npcId": "sargento", "motive": "Cumplir la orden y que nadie cruce el puente.",
+        "stats": { "rank": "C", "hp": 22, "def": 15, "attackBonus": 5, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 2, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 1, "traits": ["Pelea para reducir, no para matar."] },
+        "tactics": [
+          { "cue": "El sargento planta los pies y levanta el escudo redondo.", "tactic": "Empuja al héroe más cercano contra la barricada.", "effect": { "kind": "push" } },
+          { "cue": "El sargento sopla el silbato y los soldados golpean las lanzas contra el piso.", "tactic": "Asusta al grupo con el ruido de la tropa.", "effect": { "kind": "frighten" } }
+        ] }
+    ],
+    "palettes": [ { "id": "rio_y_vinagre", "regionId": "villa_juncal", "details": ["Olor a vinagre y a yuyos hervidos en cada puerta.", "Pañuelos atados sobre la nariz de todos los vecinos.", "El río marrón que golpea los pilotes, día y noche.", "Cruces de cal pintadas en las puertas de las casas con enfermos."] } ]
+  }
+}
