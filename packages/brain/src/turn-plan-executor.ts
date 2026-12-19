@@ -2809,7 +2809,7 @@ const privateReplyAnswer = (
   { seat, span, answer }: { seat: string; span: string; answer: string },
   players: ContextTranscript["players"] = [],
 ) => rulesTalk.test(answer) || offrollMark.test(span)
-  || players.some(({ playerId, text }) => playerId === seat && text.includes(span) && offrollMark.test(text));
+  || offrollMark.test(players.filter(({ playerId, text }) => playerId === seat && text.includes(span)).at(-1)?.text ?? "");
 
 export async function narrateTurnOutcome(
   model: DmModel,
