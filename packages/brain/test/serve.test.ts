@@ -17,7 +17,7 @@ import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
 import { createNarrationAudio } from "@astarion/voices/narration-audio";
 import { createGameServer } from "../src/serve.js";
-import { loadDemoKitCampaign } from "../src/text-session.js";
+import { loadDemoKitCampaign, textSnapshot } from "../src/text-session.js";
 import { maxAudioBytes } from "@astarion/voices/speech";
 import { loadExternalKit } from "../src/kit.js";
 import { fileURLToPath } from "node:url";
@@ -1224,10 +1224,9 @@ test("hosted canon replays from SQLite and the same players can continue after r
 
   assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock").sort(),
     [".seat-revocations.sqlite", `${game.gameId}.sqlite`]);
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
-  ]);
-  const replayed = JSON.parse(stdout.trim().slice("[estado] ".length));
+  const saved = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), undefined, { readOnly: true });
+  const replayed = JSON.parse(textSnapshot(saved));
+  saved.close();
   assert.deepEqual(replayed.party.map(([id]: [string, unknown]) => id), [first.playerId, second.playerId]);
   assert.equal(replayed.world.partyLocationId, before.locationId);
 

@@ -1,0 +1,14 @@
+{
+  "name": "@astarion/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "astarion": "./dist/src/cli.js"
+  },
+  "dependencies": {
+    "@astarion/brain": "workspace:*",
+    "@astarion/engine": "workspace:*",
+    "@astarion/voices": "workspace:*"
+  }
+}
