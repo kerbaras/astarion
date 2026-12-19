@@ -1,0 +1,309 @@
+{
+  "schemaVersion": 2,
+  "id": "baile_mascaras",
+  "title": "El Baile de las Máscaras",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Baile de máscaras en el palacio del gobernador de Miravalle: un plan para envenenar al anfitrión en el brindis de medianoche, nobles rivales que cambian favores, un mensajero enmascarado con una carta lacrada y una capitana de la guardia que necesita pruebas; intriga de salón con suspenso y humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Descripciones detalladas de los efectos de un veneno."],
+  "kit": {
+    "regions": [{ "id": "miravalle", "name": "Ciudad de Miravalle" }],
+    "topologies": [{
+      "id": "copa_de_medianoche",
+      "entrySceneId": "escalinata",
+      "scenes": [
+        {
+          "id": "escalinata", "name": "Escalinata de las Antorchas", "regionId": "miravalle", "x": 0, "y": 0,
+          "question": "¿Cómo entran al baile y qué averiguan de los invitados antes de subir?",
+          "sensoryFrame": "Los carruajes se detienen al pie de una escalinata de mármol iluminada por antorchas. Un mayordomo de librea revisa invitaciones junto a un atril con el libro de invitados, una vendedora ofrece máscaras de plumas desde un carrito y, a un costado, una puertita de servicio baja hacia las cocinas del palacio.",
+          "npcIds": ["mayordomo", "mascarera"],
+          "features": [
+            { "id": "libro_invitados", "name": "Libro de Invitados", "zone": "cerca", "approach": "acercarse al atril del mayordomo", "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_libro", "from": "cerrado", "to": "leido", "action": "Abrir el libro de invitados y leer las últimas firmas", "observation": true,
+                "finding": "La última firma del libro es de un enmascarado de capa gris que entró a nombre de la condesa, sin dejar el suyo." }] },
+            { "id": "puerta_servicio", "name": "Puerta de Servicio", "zone": "lejos", "approach": "bordear la escalinata hasta la puertita del costado",
+              "passageTo": "cocinas", "initialState": "trabada", "states": ["trabada", "abierta"],
+              "transitions": [{ "id": "abrir_puerta_servicio", "from": "trabada", "to": "abierta", "action": "Destrabar el pasador de la puertita de servicio" }] },
+            { "id": "carrito_mascaras", "name": "Carrito de Máscaras", "zone": "cerca", "approach": "acercarse al carrito de la vendedora", "initialState": "abierto", "states": ["abierto"] }
+          ],
+          "clocks": [{ "id": "fila_impaciente", "name": "Fila Impaciente", "segments": 3, "signal": "Los invitados de atrás protestan y el mayordomo mira al grupo con el ceño fruncido.", "onFillComplicationId": "invitacion_negada" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "heraldo", "kind": "cue", "cue": "Llega un carruaje dorado y un heraldo anuncia a otro noble a los gritos." },
+            { "id": "cochero_apura", "kind": "advance_clock", "clockId": "fila_impaciente", "cue": "Un cochero hace sonar la corneta y la fila empuja hacia el atril." }
+          ],
+          "checks": [
+            { "id": "convencer_mayordomo", "target": { "type": "npc", "npcId": "mayordomo" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer al mayordomo de que el grupo viene a cuidar al gobernador", "help": "Me acomodo la máscara y le hago una reverencia de corte",
+              "success": [{ "type": "npc", "npcId": "mayordomo", "from": "neutral", "disposition": "colaboradora" }],
+              "failure": [{ "type": "npc", "npcId": "mayordomo", "from": "neutral", "disposition": "desconfiada" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }] },
+            { "id": "preguntar_en_la_fila", "observation": true, "target": { "type": "clue", "clueId": "cita_en_la_glorieta" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Escuchar los chismes de la fila sobre el enmascarado de capa gris", "help": "Le doy charla a la señora de adelante para que siga hablando",
+              "success": [{ "type": "clue", "clueId": "cita_en_la_glorieta", "method": "ask", "sourceId": "mascarera" }],
+              "failure": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "fila_impaciente", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "costumbre_brindis", "subject": "Recordar la costumbre del brindis de medianoche", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "En los bailes de Miravalle, el gobernador brinda a medianoche con una copa de borde dorado que nadie más toca; la sirve siempre el copero de la casa." }]
+        },
+        {
+          "id": "salon_espejos", "name": "Salón de los Espejos", "regionId": "miravalle", "x": 1, "y": 0,
+          "question": "¿Quién quiere arruinar el brindis del gobernador y cómo lo frenan antes de medianoche?",
+          "sensoryFrame": "El Salón de los Espejos gira de máscaras y violines: cientos de velas se multiplican en los espejos, las parejas bailan una contradanza y un hombre robusto con máscara de oro saluda a todos desde el centro. Junto a una mesa larga con copas alineadas, una dama con máscara de pavo real se abanica sin perder de vista al anfitrión; una mujer de uniforme vigila desde una columna, y un cortinado de terciopelo tapa la salida al jardín.",
+          "npcIds": ["gobernador", "condesa", "capitana"],
+          "features": [
+            { "id": "mesa_brindis", "name": "Mesa del Brindis", "zone": "cerca", "approach": "cruzar la pista entre las parejas hasta la mesa larga", "initialState": "servida", "states": ["servida", "cambiada"],
+              "transitions": [{ "id": "cambiar_copa", "from": "servida", "to": "cambiada", "action": "Cambiar la copa de borde dorado por una limpia sin que nadie lo note" }] },
+            { "id": "cortinado", "name": "Cortinado de Terciopelo", "zone": "lejos", "approach": "rodear la pista hasta el cortinado del fondo",
+              "passageTo": "jardin_laberinto", "initialState": "corrido", "states": ["corrido", "abierto"],
+              "transitions": [{ "id": "abrir_cortinado", "from": "corrido", "to": "abierto", "action": "Correr el cortinado y espiar el jardín", "observation": true,
+                "finding": "Por la rendija del cortinado se ve el jardín: entre los farolitos, alguien de capa gris camina hacia una glorieta blanca." }] },
+            { "id": "galeria_musicos", "name": "Galería de los Músicos", "zone": "lejos", "approach": "subir la escalerita hasta la galería de los músicos", "initialState": "tocando", "states": ["tocando", "en_pausa"],
+              "transitions": [{ "id": "pedir_pausa", "from": "tocando", "to": "en_pausa", "action": "Pedirles a los músicos que paren la contradanza" }] }
+          ],
+          "clocks": [{ "id": "campanadas", "name": "Campanadas de Medianoche", "segments": 4, "signal": "El reloj del salón da otra campanada y los criados empiezan a llenar las copas.", "onFillComplicationId": "copa_servida" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "anuncio_brindis", "kind": "cue", "cue": "El anfitrión levanta los brazos y anuncia que a medianoche habrá brindis para toda la ciudad." },
+            { "id": "criado_sirve", "kind": "advance_clock", "clockId": "campanadas", "cue": "Un criado pasa con una jarra de vino y empieza a servir la mesa del brindis." }
+          ],
+          "checks": [
+            { "id": "revisar_copas", "observation": true, "target": { "type": "clue", "clueId": "copa_dorada" }, "stat": "PER", "skill": "percibir", "dc": 13,
+              "reason": "Revisar las copas del brindis sin llamar la atención", "help": "Bailo cerca de la mesa para taparte",
+              "success": [{ "type": "clue", "clueId": "copa_dorada", "method": "inspect", "sourceId": "mesa_brindis" }],
+              "failure": [{ "type": "clock", "clockId": "campanadas", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "campanadas", "amount": 2 }] },
+            { "id": "espiar_el_jardin", "observation": true, "target": { "type": "clue", "clueId": "cita_en_la_glorieta" }, "stat": "PER", "skill": "percibir", "dc": 11,
+              "reason": "Espiar el jardín por la rendija del cortinado sin que nadie lo note", "help": "Me paro delante tuyo y hago como que charlamos",
+              "success": [{ "type": "clue", "clueId": "cita_en_la_glorieta", "method": "inspect", "sourceId": "cortinado" }],
+              "failure": [{ "type": "clock", "clockId": "campanadas", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "campanadas", "amount": 2 }] },
+            { "id": "advertir_gobernador", "target": { "type": "npc", "npcId": "gobernador" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer al gobernador de que alguien quiere arruinarle el brindis", "help": "Le hablo al oído sin dejar de sonreír para que nadie sospeche",
+              "success": [{ "type": "npc", "npcId": "gobernador", "from": "neutral", "disposition": "colaboradora" }],
+              "failure": [{ "type": "npc", "npcId": "gobernador", "from": "neutral", "disposition": "desconfiada" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "campanadas", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "cocinas", "name": "Cocinas del Palacio", "regionId": "miravalle", "x": 1, "y": 1,
+          "question": "¿Qué esconde el copero y cómo se lo sacan sin que lo echen a la calle?",
+          "sensoryFrame": "Las cocinas del palacio arden de ollas y vapor: los cocineros gritan órdenes, las bandejas de dulces suben por una escalera angosta hacia el salón y, en un rincón, un muchacho de chaqueta blanca seca la misma copa una y otra vez junto a una alacena cerrada.",
+          "npcIds": ["copero"],
+          "features": [
+            { "id": "alacena", "name": "Alacena de las Copas", "zone": "cerca", "approach": "esquivar a los cocineros hasta el rincón del muchacho", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_alacena", "from": "cerrada", "to": "abierta", "action": "Abrir la alacena y revisar detrás de las copas de repuesto", "observation": true,
+                "finding": "Detrás de las copas de repuesto hay una nota doblada que dice: «A la copa de borde dorado, al dar las doce»." }] },
+            { "id": "escalera_servicio", "name": "Escalera de Servicio", "zone": "cerca", "approach": "pasar entre los fogones hasta la escalera angosta", "initialState": "libre", "states": ["libre"] },
+            { "id": "fogones", "name": "Fogones", "zone": "cerca", "approach": "acercarse a las ollas que hierven", "initialState": "encendidos", "states": ["encendidos"] }
+          ],
+          "clocks": [{ "id": "cocineros_alertas", "name": "Cocineros Alertas", "segments": 3, "signal": "Un cocinero golpea el cucharón contra la olla y pregunta quién dejó entrar a esos enmascarados.", "onFillComplicationId": "echados_de_cocina" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "bandeja_copas", "kind": "cue", "cue": "Sube una bandeja de copas recién lavadas hacia el salón y el muchacho de chaqueta blanca la sigue con la mirada." },
+            { "id": "cocinero_grandote", "kind": "advance_clock", "clockId": "cocineros_alertas", "cue": "Un cocinero grandote se planta frente al grupo con el cucharón en la mano." }
+          ],
+          "checks": [
+            { "id": "calmar_copero", "target": { "type": "npc", "npcId": "copero" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Calmar al copero para que hable sin miedo", "help": "Le sirvo un vaso de agua y le hablo bajito",
+              "success": [{ "type": "npc", "npcId": "copero", "from": "neutral", "disposition": "colaboradora" }],
+              "failure": [{ "type": "clock", "clockId": "cocineros_alertas", "amount": 1 }],
+              "natural20": [{ "type": "clue", "clueId": "copa_dorada", "method": "ask", "sourceId": "copero" }],
+              "natural1": [{ "type": "clock", "clockId": "cocineros_alertas", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "polvos_de_botica", "subject": "Recordar cómo se esconde un polvo de botica", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Los polvos amargos de botica no se ven en el vino tinto, pero dejan un anillo blanco en el fondo de la copa si se secan antes de servir." }]
+        },
+        {
+          "id": "jardin_laberinto", "name": "Jardín del Laberinto", "regionId": "miravalle", "x": 2, "y": 0,
+          "question": "¿Qué lleva la carta lacrada y quién está dispuesto a venderla?",
+          "sensoryFrame": "Detrás del palacio, el Jardín del Laberinto huele a jazmín y a tierra regada. Farolitos de papel marcan los pasillos de ligustro; en una glorieta blanca, un enmascarado de capa gris espera con las manos detrás de la espalda, y en un banco cercano un caballero de máscara verde come uvas como si nada.",
+          "npcIds": ["baron", "mensajero"],
+          "features": [
+            { "id": "glorieta", "name": "Glorieta Blanca", "zone": "cerca", "approach": "caminar por el sendero de grava hasta la glorieta", "initialState": "iluminada", "states": ["iluminada", "a_oscuras"],
+              "transitions": [{ "id": "apagar_farolitos", "from": "iluminada", "to": "a_oscuras", "action": "Apagar los farolitos que rodean la glorieta" }] },
+            { "id": "seto_laberinto", "name": "Pasillos de Ligustro", "zone": "lejos", "approach": "meterse por los pasillos del laberinto", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_paso_seto", "from": "cerrado", "to": "abierto", "action": "Abrirse paso entre el ligustro hasta la parte de atrás de la glorieta" }] },
+            { "id": "banco_uvas", "name": "Banco de Piedra", "zone": "cerca", "approach": "acercarse al banco del caballero de máscara verde", "initialState": "ocupado", "states": ["ocupado"] }
+          ],
+          "clocks": [{ "id": "mensajero_impaciente", "name": "Mensajero Impaciente", "segments": 3, "signal": "El enmascarado de capa gris mira hacia el palacio y da unos pasos hacia la salida del laberinto.", "onFillComplicationId": "mensajero_huye" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "musica_lejana", "kind": "cue", "cue": "Desde el salón llega amortiguada la música de una nueva contradanza." },
+            { "id": "campanada_lejana", "kind": "advance_clock", "clockId": "mensajero_impaciente", "cue": "Una campanada lejana hace que el enmascarado se ajuste la capa y mire la salida." }
+          ],
+          "checks": [
+            { "id": "sonsacar_baron", "target": { "type": "npc", "npcId": "baron" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Hacer que el barón cuente lo que sabe sin pagarle el favor", "help": "Le alabo las uvas y le sirvo más vino",
+              "success": [{ "type": "npc", "npcId": "baron", "from": "neutral", "disposition": "colaboradora" }, { "type": "clue", "clueId": "compra_de_la_condesa", "method": "ask", "sourceId": "baron" }],
+              "failure": [{ "type": "npc", "npcId": "baron", "from": "neutral", "disposition": "desconfiada" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "mensajero_impaciente", "amount": 1 }] },
+            { "id": "acechar_glorieta", "observation": true, "target": { "type": "clue", "clueId": "contenido_carta" }, "stat": "AGI", "skill": "sigilo", "dc": 13,
+              "reason": "Escuchar desde el ligustro lo que el mensajero repite en voz baja", "help": "Hago ruido del otro lado del seto para que mire para allá",
+              "success": [{ "type": "clue", "clueId": "contenido_carta", "method": "ask", "sourceId": "mensajero" }],
+              "failure": [{ "type": "clock", "clockId": "mensajero_impaciente", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "mensajero_impaciente", "amount": 2 }] }
+          ],
+          "recalls": [{ "id": "lacres_de_nobles", "subject": "Recordar cómo sellan sus cartas los nobles", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "En Miravalle cada casa noble sella con su animal en lacre de un color propio, y romper el lacre de otra casa delante de testigos es delito." }]
+        },
+        {
+          "id": "brindis_medianoche", "name": "Brindis de Medianoche", "regionId": "miravalle", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué cuentan cuando el gobernador levanta su copa a las doce?",
+          "sensoryFrame": "Suenan las doce. El salón entero levanta las copas, el anfitrión ríe con la máscara de oro en la mano y, por una vez en la noche, nadie mira la mesa del brindis con miedo.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "subir_al_salon", "from": "escalinata", "to": "salon_espejos", "method": "travel", "requires": [] },
+        { "id": "bajar_a_la_escalinata", "from": "salon_espejos", "to": "escalinata", "method": "travel", "requires": [] },
+        { "id": "colarse_por_servicio", "from": "escalinata", "to": "cocinas", "method": "stealth", "featureId": "puerta_servicio", "requires": [],
+          "crossing": "Bajan por la puertita de servicio entre canastos de pan y llegan a las cocinas con cara de ayudantes." },
+        { "id": "salir_por_servicio", "from": "cocinas", "to": "escalinata", "method": "travel", "requires": [] },
+        { "id": "bajar_a_cocinas", "from": "salon_espejos", "to": "cocinas", "method": "travel", "requires": [] },
+        { "id": "subir_desde_cocinas", "from": "cocinas", "to": "salon_espejos", "method": "travel", "requires": [] },
+        { "id": "salir_al_jardin", "from": "salon_espejos", "to": "jardin_laberinto", "method": "travel", "requires": [] },
+        { "id": "seguir_al_mensajero", "from": "salon_espejos", "to": "jardin_laberinto", "method": "investigation", "clueId": "cita_en_la_glorieta", "requires": [] },
+        { "id": "volver_al_salon", "from": "jardin_laberinto", "to": "salon_espejos", "method": "travel", "requires": [] },
+        { "id": "vencer_a_la_condesa", "from": "salon_espejos", "to": "brindis_medianoche", "method": "combat", "npcId": "condesa", "requires": [] },
+        { "id": "prueba_ante_la_capitana", "from": "salon_espejos", "to": "brindis_medianoche", "method": "social", "npcId": "capitana", "offerId": "detener_el_brindis", "requires": [] },
+        { "id": "cambiar_la_copa", "from": "salon_espejos", "to": "brindis_medianoche", "method": "investigation", "clueId": "copa_dorada", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "mayordomo", "name": "Gaspar Lezcano", "archetype": "Mayordomo ceremonioso del palacio", "want": "Que el baile salga perfecto hasta el último invitado.", "fear": "Que lo culpen de cualquier desorden en la casa.",
+        "boundary": "No deja subir a nadie sin invitación o sin máscara.", "voice": "Ceremonioso y en voz baja; dice «si me permiten» antes de cada frase y se seca la frente con un pañuelo.",
+        "answers": [
+          { "id": "sobre_baile", "topic": "El baile o el brindis", "line": "Si me permiten: el baile sigue hasta las doce, y a medianoche el señor gobernador brinda en el Salón de los Espejos. Es la costumbre de la casa." },
+          { "id": "sobre_invitados", "topic": "Los invitados o quién vino", "line": "Vino toda la nobleza, si me permiten. La señora condesa llegó temprano, el barón viene y va al jardín, y hubo un enmascarado que entró sin decir su nombre." },
+          { "id": "sobre_copero", "topic": "El copero o la servidumbre", "line": "El copero no subió a probar las copas como todos los años. Está abajo, en las cocinas, más pálido que el mantel." }
+        ],
+        "offers": [] },
+      { "id": "mascarera", "name": "Rufina Alba", "archetype": "Vendedora de máscaras de la escalinata", "want": "Vender las máscaras de plumas antes de que suene la medianoche.", "fear": "Que el mayordomo la eche de la escalinata.",
+        "boundary": "No regala nada: primero las monedas.", "voice": "Charlatana y chismosa; llama «corazón» a todos y baja la voz para contar secretos.",
+        "answers": [
+          { "id": "sobre_mascaras", "topic": "Las máscaras o qué vende", "line": "Plumas de garza, corazón, y cintas de seda. Sin máscara el mayordomo no te deja ni pisar el primer escalón." },
+          { "id": "sobre_nobles", "topic": "Los nobles o los chismes del baile", "line": "La condesa y el gobernador no se pueden ver, corazón. Y el barón le debe plata a medio palacio; por eso anda cambiando favores por el jardín." },
+          { "id": "sobre_capa_gris", "topic": "El enmascarado de capa gris", "line": "Uno de capa gris y máscara de cuervo, corazón. No me compró nada, pero apretaba un sobre contra el pecho como si fuera de oro." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "mascara_plumas", "name": "Máscara de plumas", "price": 3 }, { "id": "abanico", "name": "Abanico de encaje", "price": 2 }, { "id": "capa_terciopelo", "name": "Capa de terciopelo", "price": 4 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "gobernador", "name": "Don Teodoro Alcorta", "archetype": "Gobernador anfitrión del baile", "want": "Que la ciudad lo recuerde por el mejor baile en veinte años.", "fear": "Parecer débil delante de sus rivales del consejo.",
+        "boundary": "No suspende el brindis por un rumor sin pruebas.", "voice": "Jovial y ruidoso; ríe fuerte, palmea hombros y habla de sí mismo en plural cuando se emociona.",
+        "answers": [
+          { "id": "sobre_brindis", "topic": "El brindis de medianoche", "line": "¡A las doce brindamos con la copa dorada de mi abuelo! Toda Miravalle va a hablar de esta noche." },
+          { "id": "sobre_condesa", "topic": "La condesa o sus rivales", "line": "¿La condesa? Mi rival en el consejo desde hace diez años. Pero esta noche bailamos y brindamos en paz, como gente civilizada." },
+          { "id": "sobre_baron", "topic": "El barón o sus deudas", "line": "El barón me debe más favores de los que puede pagar. Si me pide algo, que me lo pida de frente y no por el jardín." }
+        ],
+        "offers": [ { "id": "recompensa_del_gobernador", "terms": "Si de verdad alguien quiere arruinar mi brindis y lo frenan, les pago veinte monedas y les abro las puertas del palacio para siempre.", "cost": "Probarle al gobernador que el peligro es real antes de medianoche." } ] },
+      { "id": "condesa", "name": "Condesa Brígida Saravia", "archetype": "Dama de máscara de pavo real", "want": "Quedarse con el sillón del gobernador antes de fin de año.", "fear": "Que la carta lacrada llegue a manos de la guardia.",
+        "boundary": "Antes de confesar en público, desmiente todo con una sonrisa y se retira del baile.", "voice": "Suave y venenosa; habla despacio, se abanica entre frase y frase y nunca levanta la voz.",
+        "answers": [
+          { "id": "sobre_gobernador", "topic": "El gobernador o el consejo", "line": "Teodoro es un anfitrión encantador. Un poco ruidoso para gobernar, pero encantador." },
+          { "id": "sobre_copa", "topic": "La copa dorada o el brindis", "line": "¿La copa de borde dorado? Una tradición de la casa. Nadie más que el gobernador la toca... qué cosa tan antigua, ¿no?" },
+          { "id": "sobre_capa_gris_condesa", "topic": "El enmascarado de capa gris", "line": "¿Un enmascarado? Querido, esta noche todos lo somos. No llevo la cuenta de las capas de los demás." }
+        ],
+        "offers": [ { "id": "retirada_discreta", "terms": "Me retiro del baile antes de medianoche si no dicen mi nombre delante del gobernador.", "cost": "Dejar ir a la condesa sin acusarla en público." } ],
+        "loot": [ { "kind": "coins", "amount": 15 }, { "kind": "item", "id": "abanico_estoque", "name": "Abanico con estoque escondido", "quantity": 1 } ] },
+      { "id": "capitana", "name": "Capitana Renata Valdivia", "archetype": "Capitana de la guardia del palacio", "want": "Que nadie salga lastimado del baile.", "fear": "Arrestar a un noble y quedar en ridículo sin pruebas.",
+        "boundary": "No detiene a nadie ni para el brindis sin una prueba que pueda mostrarle al gobernador.", "voice": "Seca y precisa; responde con frases cortas y nunca saca la mano del pomo de la espada.",
+        "answers": [
+          { "id": "sobre_pruebas", "topic": "Qué necesita para actuar", "line": "Sin una prueba que pueda poner sobre la mesa no freno un brindis del gobernador. Tráiganme algo que se pueda tocar." },
+          { "id": "sobre_guardia", "topic": "La guardia o la seguridad del baile", "line": "Tengo doce guardias en el palacio y la mitad están borrachos de ponche. Vigilo al gobernador yo misma." },
+          { "id": "sobre_capa_gris_capitana", "topic": "El enmascarado de capa gris", "line": "Lo vi cruzar el salón hacia el jardín. Entró con la invitación de una casa noble, así que no puedo pararlo sin motivo." }
+        ],
+        "offers": [ { "id": "detener_el_brindis", "terms": "Si me traen una prueba que pueda mostrar, la carta o el frasco, detengo el brindis y me encargo de los culpables sin escándalo.", "cost": "Entregarle la prueba a la capitana y dejar que la guardia actúe sola." } ] },
+      { "id": "copero", "name": "Nicanor", "archetype": "Copero joven de la casa", "want": "Volver a su pueblo con el sueldo del año.", "fear": "Que lo cuelguen por algo que no pensaba hacer.",
+        "boundary": "No sube al salón mientras no le juren que nadie lo va a culpar.", "voice": "Tartamudea, seca copas sin parar y mira la escalera cada vez que alguien baja.",
+        "answers": [
+          { "id": "sobre_copas", "topic": "Las copas o su trabajo", "line": "Y-yo sirvo las copas del brindis. Todos los años pruebo el vino primero... este año me dijeron que no hacía falta." },
+          { "id": "sobre_quien_le_hablo", "topic": "Quién le habló o quién lo mandó", "line": "Una dama de máscara de pavo real bajó a la tarde. Me dio monedas y me dijo que no hiciera preguntas." },
+          { "id": "promesa_frasquito", "topic": "El frasquito azul que esconde", "line": "Te prometo darte el frasquito azul en cuanto me jures que la guardia no me va a cargar la culpa." }
+        ],
+        "offers": [ { "id": "testigo_ante_la_guardia", "terms": "Subo y le cuento todo a la capitana si ustedes van adelante y dicen que me obligaron.", "cost": "Responder por el copero ante la capitana de la guardia." } ] },
+      { "id": "baron", "name": "Barón Fausto Linares", "archetype": "Barón de máscara verde", "want": "Que alguien le perdone las deudas antes del invierno.", "fear": "Que la condesa sepa que la vio en la botica.",
+        "boundary": "No regala un secreto: siempre pide algo a cambio.", "voice": "Meloso y lento; come uvas mientras habla y cierra cada trato con «entre amigos»." ,
+        "answers": [
+          { "id": "sobre_favores", "topic": "Los favores o cómo se negocia en el baile", "line": "Acá nadie regala nada, entre amigos. Un secreto por un favor, un favor por un secreto." },
+          { "id": "sobre_mensajero_baron", "topic": "El enmascarado de la glorieta", "line": "¿El de capa gris? Lleva una hora esperando a alguien que no llega. Yo no le pregunté nada... todavía." },
+          { "id": "sobre_condesa_baron", "topic": "La condesa", "line": "La condesa sonríe mucho esta noche. Cuando la condesa sonríe tanto, alguien va a perder algo." }
+        ],
+        "offers": [ { "id": "favor_por_secreto", "terms": "Les cuento lo que vi en la botica del puerto si le piden al gobernador que me perdone las deudas.", "cost": "Interceder por el barón ante el gobernador." } ],
+        "loot": [ { "kind": "coins", "amount": 6 } ] },
+      { "id": "mensajero", "name": "Silvano", "archetype": "Mensajero de capa gris", "want": "Entregar la carta, cobrar y salir de Miravalle antes del alba.", "fear": "Que la guardia lo encuentre con la carta encima.",
+        "boundary": "No rompe el lacre de una carta que no es suya.", "voice": "Pocas palabras, voz ronca detrás de la máscara de cuervo; contesta mirando siempre hacia la salida.",
+        "answers": [
+          { "id": "sobre_carta", "topic": "La carta o para quién es", "line": "Es para un boticario del puerto. No la abrí: yo llevo cartas, no las leo." },
+          { "id": "sobre_quien_pago", "topic": "Quién le pagó o quién lo mandó", "line": "Me pagó una dama con abanico. No dijo su nombre y yo no se lo pregunté." },
+          { "id": "sobre_salida", "topic": "Cuándo se va o cómo salir", "line": "En cuanto suenen las doce me voy por el fondo del laberinto. Hay un portón que da al camino del puerto." }
+        ],
+        "offers": [ { "id": "carta_por_salida", "terms": "Les doy la carta si me dejan salir del palacio por el laberinto sin que la guardia me pare.", "cost": "Dejar ir al mensajero y no decir por dónde salió." } ],
+        "loot": [ { "kind": "coins", "amount": 5 } ] }
+    ],
+    "clues": [
+      { "id": "copa_dorada", "fact": "La copa de borde dorado del gobernador tiene un anillo de polvo blanco pegado al fondo; cambiarla antes del brindis le salva la noche.",
+        "discoveries": [
+          { "topologyId": "copa_de_medianoche", "sceneId": "salon_espejos", "method": "inspect", "featureId": "mesa_brindis", "stakes": "Revisar las copas a la vista de todos llama la atención de la dama del abanico." },
+          { "topologyId": "copa_de_medianoche", "sceneId": "cocinas", "method": "ask", "npcId": "copero", "stakes": "El copero solo lo admite si deja de temblar.",
+            "answer": "La de borde dorado... la del gobernador. Yo le puse el polvo esta tarde, ya está pegado al fondo. ¡No sabía que era para lastimarlo!" }
+        ] },
+      { "id": "cita_en_la_glorieta", "fact": "El enmascarado de capa gris espera en la glorieta del jardín para entregar una carta lacrada antes de medianoche.",
+        "discoveries": [
+          { "topologyId": "copa_de_medianoche", "sceneId": "salon_espejos", "method": "inspect", "featureId": "cortinado", "stakes": "Espiar por el cortinado deja al grupo de espaldas a la mesa del brindis." },
+          { "topologyId": "copa_de_medianoche", "sceneId": "escalinata", "method": "ask", "npcId": "mascarera", "stakes": "La vendedora cuenta chismes solo a quien le compra algo.",
+            "answer": "El de capa gris me preguntó por dónde se llega a la glorieta del jardín, corazón. Dijo que tenía que entregar una carta antes de las doce." }
+        ] },
+      { "id": "compra_de_la_condesa", "fact": "Hace tres días la condesa compró un polvo amargo en una botica del puerto; el barón la vio salir y se guardó el recibo para cobrárselo.",
+        "discoveries": [
+          { "topologyId": "copa_de_medianoche", "sceneId": "jardin_laberinto", "method": "ask", "npcId": "baron", "stakes": "El barón suelta el secreto solo si cree que le conviene.",
+            "answer": "Entre amigos: hace tres días vi a la condesa salir de una botica del puerto con un frasquito. El boticario me dio el recibo por dos monedas." }
+        ] },
+      { "id": "contenido_carta", "fact": "La carta lacrada le promete al boticario del puerto el resto del pago «cuando el brindis del gobernador termine en silencio».",
+        "discoveries": [
+          { "topologyId": "copa_de_medianoche", "sceneId": "jardin_laberinto", "method": "ask", "npcId": "mensajero", "stakes": "El mensajero solo habla si piensa que así sale más rápido del palacio.",
+            "answer": "No la abrí, pero la dictaron delante mío: el resto del pago para el boticario, cuando el brindis del gobernador termine en silencio." }
+        ] },
+      { "id": "ultimo_invitado", "fact": "El enmascarado de capa gris entró al baile con la invitación de la condesa, sin firmar con su propio nombre.",
+        "discoveries": [{ "topologyId": "copa_de_medianoche", "sceneId": "escalinata", "method": "ask", "npcId": "mayordomo",
+          "answer": "Si me permiten, ya lo vieron: el último en firmar fue el de capa gris, y entró con la invitación de la señora condesa.",
+          "gate": { "featureId": "libro_invitados", "state": "leido", "refusal": "Si me permiten, los nombres de la casa no salen de mi boca. El libro está en el atril: léanlo ustedes." } }] },
+      { "id": "nota_de_la_alacena", "fact": "La nota de la alacena se la dio al copero una dama de máscara de pavo real, con la orden de servir la copa de borde dorado al dar las doce.",
+        "discoveries": [{ "topologyId": "copa_de_medianoche", "sceneId": "cocinas", "method": "ask", "npcId": "copero",
+          "answer": "S-sí, esa nota me la dio la dama de máscara de pavo real. Me dijo que sirviera la copa de borde dorado justo al dar las doce.",
+          "gate": { "featureId": "alacena", "state": "abierta", "refusal": "¡Yo no escondo nada! Si quieren saber, abran la alacena ustedes... yo no la toco." } }] },
+      { "id": "frasquito_azul", "fact": "El frasquito azul del copero tiene un resto de polvo blanco y el lacre roto de una botica del puerto.",
+        "prop": { "name": "Frasquito azul", "holderNpcId": "copero", "releases": [{ "topologyId": "copa_de_medianoche", "sceneId": "cocinas" }] },
+        "discoveries": [{ "topologyId": "copa_de_medianoche", "sceneId": "cocinas", "method": "ask", "npcId": "copero" }] },
+      { "id": "carta_lacrada", "fact": "La carta lacrada lleva un pavo real estampado en lacre violeta, el sello de la casa de la condesa.",
+        "prop": { "name": "Carta lacrada", "holderNpcId": "mensajero", "releases": [{ "topologyId": "copa_de_medianoche", "sceneId": "jardin_laberinto" }] },
+        "discoveries": [{ "topologyId": "copa_de_medianoche", "sceneId": "jardin_laberinto", "method": "ask", "npcId": "mensajero" }] }
+    ],
+    "objectives": [ { "id": "salvar_el_brindis", "topologyId": "copa_de_medianoche", "goal": "Impedir que envenenen al gobernador en el brindis de medianoche.", "routeIds": ["vencer_a_la_condesa", "prueba_ante_la_capitana", "cambiar_la_copa"] } ],
+    "complications": [
+      { "id": "invitacion_negada", "topologyId": "copa_de_medianoche", "sceneId": "escalinata", "cue": "El mayordomo cierra el libro de golpe —«sin invitación no sube nadie más»— y dos lacayos se plantan en la escalinata." },
+      { "id": "copa_servida", "topologyId": "copa_de_medianoche", "sceneId": "salon_espejos", "cue": "El reloj da las doce menos cuarto y los criados reparten las copas: la de borde dorado ya está en la bandeja del gobernador." },
+      { "id": "echados_de_cocina", "topologyId": "copa_de_medianoche", "sceneId": "cocinas", "cue": "Los cocineros empujan al grupo hacia la escalera con los cucharones en alto y el copero se esconde en la despensa." },
+      { "id": "mensajero_huye", "topologyId": "copa_de_medianoche", "sceneId": "jardin_laberinto", "cue": "El enmascarado de capa gris se mete corriendo en el laberinto con la carta apretada contra el pecho." }
+    ],
+    "twists": [ { "id": "el_baron_tambien_cobra", "topologyId": "copa_de_medianoche", "clueId": "compra_de_la_condesa", "description": "El barón sabía de la compra desde hace días y no avisó: pensaba cobrarle el silencio a la condesa después del brindis." } ],
+    "bosses": [
+      { "id": "condesa_duelo", "npcId": "condesa", "motive": "Que nadie la señale antes de medianoche.",
+        "stats": { "rank": "D", "hp": 16, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 2, "traits": ["Pelea con un estoque fino escondido en el abanico."] },
+        "tactics": [
+          { "cue": "La dama del pavo real cierra el abanico de golpe y asoma una hoja fina.", "tactic": "Tira estocadas rápidas y se queda entre el grupo y la mesa del brindis.", "effect": { "kind": "push" } },
+          { "cue": "La dama del pavo real grita «¡me atacan!» y los invitados se amontonan.", "tactic": "Siembra pánico para que nadie mire la mesa del brindis.", "effect": { "kind": "advance_clock", "clockId": "campanadas" } }
+        ] },
+      { "id": "mensajero_pelea", "npcId": "mensajero", "motive": "Escapar por el laberinto con la carta.",
+        "stats": { "rank": "E", "hp": 10, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 2, "agi": 3, "traits": ["Conoce de memoria los pasillos del laberinto."] },
+        "tactics": [ { "cue": "El mensajero revolea la capa gris como una red.", "tactic": "Enreda al más cercano y corre hacia los pasillos de ligustro.", "effect": { "kind": "entangle" } } ] },
+      { "id": "capitana_pelea", "npcId": "capitana", "motive": "Mantener el orden en el palacio.",
+        "stats": { "rank": "C", "hp": 22, "def": 15, "attackBonus": 5, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 1 },
+        "tactics": [ { "cue": "La capitana silba y desenvaina sin apuro.", "tactic": "Golpea con el pomo de la espada para desarmar y reducir, no para lastimar.", "effect": { "kind": "push" } } ] },
+      { "id": "baron_pelea", "npcId": "baron", "motive": "Salir del lío sin perder la máscara ni las uvas.",
+        "stats": { "rank": "E", "hp": 12, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 0, "attackRange": "cuerpo_a_cuerpo", "actionsPerRound": 1, "agi": 0, "traits": ["Pelea con un bastón de puño de plata."] },
+        "tactics": [ { "cue": "El barón tira la canasta de uvas al piso y levanta el bastón.", "tactic": "Barre las piernas del más cercano y grita pidiendo a la guardia.", "effect": { "kind": "frighten" } } ] }
+    ],
+    "palettes": [ { "id": "velas_y_jazmin", "regionId": "miravalle", "details": ["Cera de velas derretida goteando sobre los candelabros.", "Perfume de jazmín mezclado con vino especiado.", "Risas detrás de máscaras y el tic tac de un reloj de pared que nadie deja de mirar."] } ]
+  }
+}
