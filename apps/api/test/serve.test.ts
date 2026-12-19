@@ -4150,7 +4150,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });
 
-test("narrator-failure pause distinguishes itself from disconnect and host retry never reruns mechanics or skips hard failures", async (t) => {
+test("narrator-failure pause distinguishes itself from disconnect and host retry never reruns mechanics", async (t) => {
   const password = "pause-test-password-1";
   let planCalls = 0;
   let narratorCalls = 0;
@@ -4240,7 +4240,6 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
     seatSafe: true,
     actionsSaved: true,
   });
-  const canonSeqAtPause = pausedHost.rollCursor;
 
   // Both seats stay connected (HTTP 200) and receive the reassuring narrator-pause metadata.
   for (const seat of [ana, bea]) {
@@ -4298,37 +4297,23 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
   // Wrong turn is rejected.
   assert.equal((await authed2("/retry", { turn: 2 }, hostToken, false)).status, 409);
 
-  // Host retry when narrator still hits a hard validation failure does NOT bypass it or rerun mechanics.
+  // Host retry when the narrator's drafts keep failing validation narrates the recap of saved canon without rerunning mechanics.
   narratorMode = "invalid";
-  const failedRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
-  assert.equal(failedRetry.status, 202);
-  assert.deepEqual(await failedRetry.json(), { accepted: true, turn: 1, narrationOnly: true, retryFromCanon: true });
-  const stillPaused = await poll(
-    async () => (await authed2("", undefined, hostToken)).json(),
-    ({ paused, phase }) => paused === true && phase === "retryable",
-  );
-  assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
-  assert.equal(stillPaused.rollCursor, canonSeqAtPause, "canon mechanics never rerun on host retry");
-  assert.equal(stillPaused.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 1, "hard failure never publishes fallback narration");
-  assert.deepEqual(stillPaused.pause, {
-    cause: "narration",
-    retryable: true,
-    narrationOnly: true,
-    seatSafe: true,
-    actionsSaved: true,
-  });
-
-  // Once the narrator delivers valid prose, host retry finishes the turn from saved canon without rerunning mechanics.
-  narratorMode = "ok";
-  const okRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
-  assert.equal(okRetry.status, 202);
+  const callsBeforeRetry = narratorCalls;
+  const retry = await authed2("/retry", { turn: 1 }, hostToken, false);
+  assert.equal(retry.status, 202);
+  assert.deepEqual(await retry.json(), { accepted: true, turn: 1, narrationOnly: true, retryFromCanon: true });
   const recovered = await poll(
     async () => (await authed2("", undefined, hostToken)).json(),
     ({ turn, phase, paused }) => turn === 2 && phase === "waiting" && paused === false,
   );
-  assert.equal(planCalls, 1, "planner still never reran");
+  assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
+  assert.equal(narratorCalls - callsBeforeRetry, 4, "Terra gets a second round before the recap");
+  assert.ok(second.audit.some(({ event, turn }) => event === "narration_recap_published" && turn === 1));
   assert.equal(recovered.pause, undefined);
-  assert.equal(recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 2);
+  const turnOne = recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm");
+  assert.equal(turnOne.length, 2);
+  assert.doesNotMatch(turnOne[1].text, /rompe la validación/u, "a rejected draft never reaches the table");
   assert.ok(second.audit.some(({ event, narrationOnly }) => event === "host_retry" && narrationOnly === true));
   assert.equal((await authed2("/retry", { turn: 1 }, hostToken, false)).status, 409);
 });

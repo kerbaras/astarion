@@ -789,6 +789,26 @@ test("a first inspection after an NPC shares the clue credits the spoken answer,
   assert.doesNotMatch(text, /ya se intentó|nada cambió|ya es conocida/iu);
 });
 
+test("an NPC's reply right after its own led reply needs no lead, even deep in a run of its replies", () => {
+  const replies = [["Bruno", "No lo abran, che."], ["Bruno", "De eso no quiero hablar."],
+    ["Vespera", "Rebalsó la compuerta lateral."], ["Vespera", "La carta va sellada."]] as const;
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Bruno", "Vespera"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: replies.map(([asker, quote], index) => {
+      const fact = `«${quote}» —le dice el mensajero a ${asker}.`;
+      return { ref: `e${10 + index}`, kind: "utterance", fact, numbers: [], quote, npcId: "mensajero",
+        questionOutcome: { status: "unknown", text: fact, speaker: "El mensajero", askers: [asker] } };
+    }),
+  };
+  const draft = goodDraft(outcome);
+  draft.segments[1].lead = undefined;
+  draft.segments[2].lead = "Se vuelve hacia Vespera";
+  draft.segments[3].lead = undefined;
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[2].lead = undefined;
+  assert.match(checkNarration(outcome, draft).join(), /e12: falta un enlace antes de la réplica/u, "a third unled reply in a row still needs its lead");
+});
+
 test("reply segments follow reveal order and allow brief connectives", async () => {
   const outcome: SceneOutcome = {
     scene: null, party: ["Ana", "Bea", "Caio"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
