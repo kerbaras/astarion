@@ -45,6 +45,25 @@ test("combat situations open the encounter before the plan", async () => {
   assert.equal(result.intents?.[0].kind, "attack");
 });
 
+test("climbing the rope ladder opens the rooftop stealth route", async () => {
+  const climb = "Trepo por la escalera de soga";
+  const cross = "y cruzo por los techos hasta el muelle.";
+  const result = await validateCase({
+    id: "rooftops",
+    source: { dataset: "test" },
+    situation: { kit: "datasets/brain-plans/kits/puerto-gris.json", sceneId: "callejon_brea", party: [party[0]] },
+    inputs: [{ id: "m1", seat: "lu", text: `${climb} ${cross}` }],
+    plan: {
+      intents: [
+        { id: "subir", kind: "interact", actor: "lu", span: climb, featureId: "escalera_soga", transitionId: "trepar_escalera" },
+        { id: "cruzar", kind: "travel", actor: "lu", span: cross, routeId: "por_los_techos", dependsOn: ["subir"] },
+      ],
+    },
+  });
+  assert.equal(result.accepted, true, result.problem);
+  assert.deepEqual(result.intents?.map(({ kind, status }) => [kind, status]), [["interact", "applied"], ["travel", "applied"]]);
+});
+
 test("private kits are refused", async () => {
   await assert.rejects(validateCase({ ...buyRope, situation: { ...buyRope.situation, kit: "icespire" } }));
 });

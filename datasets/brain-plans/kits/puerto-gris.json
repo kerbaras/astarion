@@ -69,7 +69,7 @@
           "npcIds": ["contrabandista"],
           "features": [
             { "id": "escalera_soga", "name": "Escalera de Soga", "zone": "cerca", "approach": "trepar por la pared húmeda hasta la escalera de soga",
-              "passageTo": "muelle_alba", "initialState": "colgando", "states": ["colgando"] },
+              "passageTo": "muelle_alba", "initialState": "colgando", "states": ["colgando", "trepada"], "transitions": [{"id": "trepar_escalera", "from": "colgando", "to": "trepada", "action": "Trepar por la pared húmeda hasta la escalera de soga"}] },
             { "id": "bote_amarrado", "name": "Bote Amarrado", "zone": "lejos", "approach": "avanzar por el callejón hasta el borde del agua", "initialState": "amarrado", "states": ["amarrado", "suelto"],
               "transitions": [{ "id": "cortar_amarra", "from": "amarrado", "to": "suelto", "action": "Cortar la amarra del bote" }] }
           ],
