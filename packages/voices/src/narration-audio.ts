@@ -142,7 +142,13 @@ export function createNarrationAudio(
       const signal = AbortSignal.timeout(timeoutMs);
       await acquire();
       try {
-        return signal.aborted ? null : await synthesize(voice, input, id, signal);
+        if (signal.aborted) {
+          // Expired in the queue without reaching ElevenLabs: refund it and let a later request retry.
+          remaining += input.length;
+          clips.delete(id);
+          return null;
+        }
+        return await synthesize(voice, input, id, signal);
       } finally {
         release();
       }

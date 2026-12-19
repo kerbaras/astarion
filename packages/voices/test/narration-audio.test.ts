@@ -141,7 +141,7 @@ test("synthesis keeps at most 5 ElevenLabs requests open and queues the rest", a
   assert.equal(peak, 5);
 });
 
-test("a clip queued behind busy requests gives up once its deadline passes instead of waiting longer", async () => {
+test("a clip queued behind busy requests gives up once its deadline passes and can be requested again", async () => {
   const pending: (() => void)[] = [];
   let calls = 0;
   const audio = createNarrationAudio("test-key", async () => {
@@ -153,4 +153,6 @@ test("a clip queued behind busy requests gives up once its deadline passes inste
   for (const resolve of pending.splice(0)) resolve();
   assert.deepEqual(await Promise.all(clips), [...clips.slice(1).map(() => Buffer.from("clip")), null]);
   assert.equal(calls, 5);
+  assert.deepEqual(await audio("voice", "Línea 5."), Buffer.from("clip"));
+  assert.equal(calls, 6);
 });
