@@ -5631,9 +5631,9 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.match(steerTold("Un martillo cae al piso.", digger).join(" "), /volver a atraer la atención hacia excavador/u);
   const { model, seen } = narratorReturning(vague);
   const narration = await narrateSceneOutcome(model, steered, []);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 2, "the repair that still misses the steer is kept");
   assert.match(JSON.stringify(seen[1].messages), /volver a atraer la atención hacia Farol del patio/u, "the first miss is repaired");
-  assert.equal(narration.fallback, false, "a steer the last draft misses never pauses the table");
+  assert.equal(narration.fallback, false, "a steer a repair misses never pauses the table");
 
   const lit = turn(4, { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }, true);
   assert.deepEqual(steers(lit), [], "the turn that makes progress is not idle");

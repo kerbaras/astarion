@@ -159,8 +159,8 @@ export async function narrateSceneOutcome(
       stage = "parse";
       candidate = reply.text;
       const raw = proseJson(reply.text);
-      // A steer only nudges a stuck table; on the last draft, missing it never pauses the game.
-      const checked = attempt === NARRATION_ATTEMPTS
+      // A steer only nudges a stuck table; a repair never fails for missing it.
+      const checked = attempt > 1
         ? { ...current, beats: current.beats.map(({ steer: _steer, ...beat }) => beat) } : current;
       const problems = checkNarration(checked, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {
