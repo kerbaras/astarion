@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "id": "ballenero_tormenta",
+  "title": "El Ballenero y la Tormenta",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Aventura de mar: un ballenero en plena tormenta, piratas que lo abordan y la isla de arrecife donde naufraga. Peligro físico constante, trabajo en equipo y respiro en la playa.", "Kit sintético escrito para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de ningún actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Crueldad detallada con animales."],
+  "kit": {
+    "regions": [
+      { "id": "mar_ballenas", "name": "Mar de las Ballenas" },
+      { "id": "isla_arrecife", "name": "Isla del Arrecife Roto" }
+    ],
+    "topologies": [{
+      "id": "naufragio",
+      "entrySceneId": "cubierta_tormenta",
+      "scenes": [
+        {
+          "id": "cubierta_tormenta", "name": "Cubierta de La Pertinaz", "regionId": "mar_ballenas", "x": 0, "y": 0,
+          "question": "¿Cómo mantienen a flote La Pertinaz mientras la tormenta y los piratas se le vienen encima?",
+          "sensoryFrame": "La lluvia cae de costado sobre la cubierta del ballenero La Pertinaz. La vela mayor se soltó y golpea como un látigo, la capitana Ercilia grita órdenes aferrada al timón y el viejo arponero Tadeo amarra arpones junto a la borda. Por la popa, entre relámpagos, asoman las velas negras de un barco pirata.",
+          "npcIds": ["capitana", "arponero"],
+          "features": [
+            { "id": "vela_mayor", "name": "Vela Mayor", "zone": "cerca", "approach": "trepar por la jarcia hasta la verga de la vela mayor",
+              "initialState": "suelta", "states": ["suelta", "aferrada"],
+              "transitions": [{ "id": "aferrar_vela", "from": "suelta", "to": "aferrada", "action": "Trepar la jarcia y aferrar la vela mayor a la verga" }] },
+            { "id": "escotilla", "name": "Escotilla de la Bodega", "zone": "cerca", "approach": "cruzar la cubierta resbalosa hasta el centro del barco",
+              "initialState": "trabada", "states": ["trabada", "abierta"],
+              "transitions": [{ "id": "abrir_escotilla", "from": "trabada", "to": "abierta", "action": "Destrabar y levantar la escotilla de la bodega" }] },
+            { "id": "carta_nautica", "name": "Carta Náutica", "zone": "cerca", "approach": "agacharse bajo la toldilla del timón", "initialState": "enrollada", "states": ["enrollada"] },
+            { "id": "timon", "name": "Timón", "zone": "cerca", "approach": "subir a la toldilla junto a la capitana", "initialState": "firme", "states": ["firme"] }
+          ],
+          "clocks": [{ "id": "tormenta", "name": "Furia de la Tormenta", "segments": 4, "signal": "Una ola rompe sobre la borda y el casco gime de proa a popa.", "onFillComplicationId": "golpe_de_mar" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "relampago", "kind": "cue", "cue": "Un relámpago muestra las velas negras de los piratas, cada vez más cerca." },
+            { "id": "ola_lateral", "kind": "advance_clock", "clockId": "tormenta", "cue": "Una ola cruza la cubierta y arrastra un barril hacia la borda." }
+          ],
+          "checks": [
+            { "id": "aferrar_vela_mayor", "target": { "type": "feature", "featureId": "vela_mayor" }, "requiresReach": true, "stat": "AGI", "skill": "atletismo", "dc": 13,
+              "reason": "Trepar la jarcia mojada y aferrar la vela mayor antes de que rompa el mástil", "help": "Sostengo la driza desde abajo para que no se vuelva a soltar",
+              "success": [{ "type": "feature", "featureId": "vela_mayor", "transitionId": "aferrar_vela" }],
+              "failure": [{ "type": "clock", "clockId": "tormenta", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "tormenta", "amount": 1 }] },
+            { "id": "leer_carta", "observation": true, "target": { "type": "clue", "clueId": "canal_del_arrecife" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Descifrar en la carta náutica mojada dónde se abre el arrecife", "help": "Tapo la carta con el cuerpo para que no se moje más",
+              "success": [{ "type": "clue", "clueId": "canal_del_arrecife", "method": "inspect", "sourceId": "carta_nautica" }],
+              "failure": [{ "type": "clock", "clockId": "tormenta", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "tormenta", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "arrecifes_del_sur", "subject": "Recordar cómo se navega cerca de un arrecife", "stat": "INT", "skill": "supervivencia", "difficulty": "media",
+            "finding": "Donde el agua del arrecife se ve oscura y lisa hay fondo; donde rompe blanca, hay roca a flor de agua." }]
+        },
+        {
+          "id": "bodega", "name": "Bodega del Ballenero", "regionId": "mar_ballenas", "x": 0, "y": 1,
+          "question": "¿Pueden frenar el agua que entra y entender qué buscan los piratas?",
+          "sensoryFrame": "La bodega huele a aceite de ballena y a agua de mar. Los barriles crujen contra sus amarras, un chorro helado entra por una tabla del casco y la cocinera Marga achica con un balde junto al fogón apagado. En un rincón, un barril chico tiene un sello de lacre rojo.",
+          "npcIds": ["cocinera"],
+          "features": [
+            { "id": "via_de_agua", "name": "Vía de Agua", "zone": "cerca", "approach": "chapotear entre los barriles hasta el costado del casco",
+              "initialState": "abierta", "states": ["abierta", "tapada"],
+              "transitions": [{ "id": "tapar_via", "from": "abierta", "to": "tapada", "action": "Clavar una tabla y estopa sobre la vía de agua" }] },
+            { "id": "barril_lacrado", "name": "Barril del Sello Rojo", "zone": "cerca", "approach": "trepar sobre los barriles de aceite hasta el rincón",
+              "initialState": "sellado", "states": ["sellado", "abierto"],
+              "transitions": [{ "id": "abrir_barril", "from": "sellado", "to": "abierto", "action": "Romper el lacre y destapar el barril chico", "observation": true,
+                "finding": "Adentro, envuelto en lona encerada, hay un bloque grisáceo de ámbar gris que perfuma toda la bodega." }] },
+            { "id": "hamacas", "name": "Hamacas de la Tripulación", "zone": "cerca", "approach": "agacharse bajo las vigas hasta las hamacas", "initialState": "colgadas", "states": ["colgadas"] }
+          ],
+          "clocks": [{ "id": "inundacion", "name": "Agua en la Bodega", "segments": 3, "signal": "El agua ya llega a las rodillas y los barriles empiezan a flotar.", "onFillComplicationId": "bodega_anegada" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "chorro", "kind": "advance_clock", "clockId": "inundacion", "cue": "La tabla floja cede un poco más y el chorro se vuelve un caño." },
+            { "id": "pasos_arriba", "kind": "cue", "cue": "Arriba retumban botas y gritos que no son de la tripulación." }
+          ],
+          "checks": [
+            { "id": "tapar_la_via", "target": { "type": "feature", "featureId": "via_de_agua" }, "requiresReach": true, "stat": "FUE", "skill": "atletismo", "dc": 12,
+              "reason": "Sostener la tabla contra el chorro y clavarla antes de que la bodega se llene", "help": "Apoyo el hombro contra la tabla mientras clava",
+              "success": [{ "type": "feature", "featureId": "via_de_agua", "transitionId": "tapar_via" }],
+              "failure": [{ "type": "clock", "clockId": "inundacion", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "inundacion", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "castillo_proa", "name": "Castillo de Proa", "regionId": "mar_ballenas", "x": 1, "y": 0,
+          "question": "¿Rechazan el abordaje, negocian con los piratas o escapan en el bote?",
+          "sensoryFrame": "En el castillo de proa se clavan los garfios de abordaje. Quintana el Tuerto salta a la cubierta con el sable en la mano y su gente se queda en la borda del barco pirata, esperando su señal. Colgado de sus pescantes, el bote ballenero se hamaca sobre el agua negra.",
+          "npcIds": ["pirata_jefe"],
+          "features": [
+            { "id": "garfios", "name": "Garfios de Abordaje", "zone": "cerca", "approach": "correr por la borda hasta las cuerdas tensas",
+              "initialState": "clavados", "states": ["clavados", "cortados"],
+              "transitions": [{ "id": "cortar_garfios", "from": "clavados", "to": "cortados", "action": "Cortar las cuerdas de los garfios de abordaje" }] },
+            { "id": "bote_ballenero", "name": "Bote Ballenero", "zone": "lejos", "approach": "cruzar la proa por detrás de los piratas hasta los pescantes",
+              "passageTo": "playa_arrecife", "initialState": "colgado", "states": ["colgado", "arriado"],
+              "transitions": [{ "id": "arriar_bote", "from": "colgado", "to": "arriado", "action": "Soltar los cabos de los pescantes y arriar el bote al agua" }] },
+            { "id": "estante_arpones", "name": "Estante de Arpones", "zone": "cuerpo_a_cuerpo", "approach": "agacharse junto al palo de trinquete", "initialState": "lleno", "states": ["lleno"] }
+          ],
+          "clocks": [{ "id": "refuerzos", "name": "Refuerzos Piratas", "segments": 3, "signal": "En la borda pirata se juntan más sombras con sables y cuchillos.", "onFillComplicationId": "mas_piratas" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "senal_pirata", "kind": "advance_clock", "clockId": "refuerzos", "cue": "Quintana levanta la mano y en la borda pirata alguien prepara otro garfio." },
+            { "id": "rolido", "kind": "cue", "cue": "El ballenero se tumba de costado y todos se agarran de lo que pueden." }
+          ],
+          "checks": [
+            { "id": "intimidar_quintana", "target": { "type": "npc", "npcId": "pirata_jefe" }, "stat": "FUE", "skill": "intimidar", "dc": 14,
+              "reason": "Convencer a Quintana de que el abordaje le va a costar más de lo que vale", "help": "Me planto al lado con un arpón en cada mano",
+              "success": [{ "type": "npc", "npcId": "pirata_jefe", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "npc", "npcId": "pirata_jefe", "from": "neutral", "disposition": "hostile" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "refuerzos", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "playa_arrecife", "name": "Playa del Arrecife Roto", "regionId": "isla_arrecife", "x": 2, "y": 1,
+          "question": "¿Recuperan fuerzas en la playa y encuentran cómo llegar al faro viejo?",
+          "sensoryFrame": "La tormenta se aleja y deja una playa de arena blanca llena de restos del naufragio. Entre la playa y el peñón del faro viejo se extiende una laguna tibia donde una aleta gris corta el agua. Un hombre flaco de barba larga los mira desde una choza de caña.",
+          "npcIds": ["ermitano", "tiburon"],
+          "features": [
+            { "id": "restos_naufragio", "name": "Restos del Naufragio", "zone": "cerca", "approach": "caminar por la orilla entre tablas y cabos", "initialState": "esparcidos", "states": ["esparcidos", "revueltos"],
+              "transitions": [{ "id": "revolver_restos", "from": "esparcidos", "to": "revueltos", "action": "Revolver los restos del naufragio buscando lo que sirva", "observation": true,
+                "finding": "Entre las tablas aparecen un odre de agua dulce sano, un rollo de cabo y un arpón con la punta torcida." }] },
+            { "id": "marcas_marea", "name": "Marcas de la Marea", "zone": "lejos", "approach": "caminar hasta las rocas negras del extremo de la playa", "initialState": "visibles", "states": ["visibles"] },
+            { "id": "fogon_playa", "name": "Fogón de la Playa", "zone": "cerca", "approach": "juntar maderas secas bajo las palmeras", "initialState": "apagado", "states": ["apagado", "encendido"],
+              "transitions": [{ "id": "encender_fogon", "from": "apagado", "to": "encendido", "action": "Prender un fuego con maderas del naufragio" }] },
+            { "id": "rocas_del_canal", "name": "Rocas del Canal", "zone": "lejos", "approach": "vadear la orilla de la laguna hasta las primeras rocas",
+              "passageTo": "cumbre_faro", "initialState": "sin_marcar", "states": ["sin_marcar", "marcadas"],
+              "transitions": [{ "id": "marcar_rocas", "from": "sin_marcar", "to": "marcadas", "action": "Marcar con cabos un camino de rocas firmes hasta el peñón" }] }
+          ],
+          "clocks": [{ "id": "marea", "name": "Marea que Sube", "segments": 4, "signal": "El agua de la laguna sube y las rocas del canal se van tapando.", "onFillComplicationId": "marea_alta" }],
+          "pressureAfterTurns": 4,
+          "pressureMoves": [
+            { "id": "aleta", "kind": "cue", "cue": "La aleta gris da una vuelta lenta cerca de la orilla y se hunde." },
+            { "id": "sube_marea", "kind": "advance_clock", "clockId": "marea", "cue": "Una ola chica moja los pies del grupo más arriba que antes." }
+          ],
+          "checks": [
+            { "id": "leer_marea", "observation": true, "target": { "type": "clue", "clueId": "marea_baja" }, "stat": "PER", "skill": "supervivencia", "dc": 12,
+              "reason": "Leer en las rocas hasta dónde baja la marea y cuándo", "help": "Le marco con un palo las líneas de sal en la roca",
+              "success": [{ "type": "clue", "clueId": "marea_baja", "method": "inspect", "sourceId": "marcas_marea" }],
+              "failure": [{ "type": "clock", "clockId": "marea", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "marea", "amount": 1 }] },
+            { "id": "espantar_tiburon", "target": { "type": "npc", "npcId": "tiburon" }, "stat": "FUE", "skill": "intimidar", "dc": 14,
+              "reason": "Golpear el agua y espantar al tiburón lejos de la orilla", "help": "Golpeo el agua con un remo al mismo tiempo",
+              "success": [{ "type": "npc", "npcId": "tiburon", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "npc", "npcId": "tiburon", "from": "neutral", "disposition": "hostile" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "marea", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "tiburones_laguna", "subject": "Recordar cómo se comportan los tiburones de laguna", "stat": "INT", "skill": "supervivencia", "difficulty": "facil",
+            "finding": "Los tiburones de laguna se acercan al chapoteo y a la sangre; con el agua quieta y en grupo, rara vez atacan." }]
+        },
+        {
+          "id": "cumbre_faro", "name": "Cumbre del Faro Viejo", "regionId": "isla_arrecife", "x": 3, "y": 1, "terminal": true,
+          "question": "¿Prenden la señal a tiempo para que los vea un barco amigo?",
+          "sensoryFrame": "En lo alto del peñón, el faro viejo es una torre de piedra sin techo. El viento seca la sal en la cara y, a lo lejos, sobre el mar ya calmo, asoma la vela de un barco mercante.",
+          "npcIds": [],
+          "features": [
+            { "id": "pila_lena", "name": "Pila de Leña del Faro", "zone": "cerca", "approach": "subir la escalera de piedra hasta lo alto de la torre", "initialState": "apilada", "states": ["apilada", "ardiendo"],
+              "transitions": [{ "id": "prender_senal", "from": "apilada", "to": "ardiendo", "action": "Prender la pila de leña como señal" }] }
+          ]
+        }
+      ],
+      "routes": [
+        { "id": "bajar_bodega", "from": "cubierta_tormenta", "to": "bodega", "method": "travel", "requires": [] },
+        { "id": "subir_cubierta", "from": "bodega", "to": "cubierta_tormenta", "method": "travel", "requires": [] },
+        { "id": "ir_proa", "from": "cubierta_tormenta", "to": "castillo_proa", "method": "travel", "requires": [] },
+        { "id": "volver_popa", "from": "castillo_proa", "to": "cubierta_tormenta", "method": "travel", "requires": [] },
+        { "id": "timonear_canal", "from": "cubierta_tormenta", "to": "playa_arrecife", "method": "investigation", "clueId": "canal_del_arrecife", "requires": [],
+          "crossing": "La Pertinaz entra por el canal oscuro del arrecife, los piratas no se animan a seguirla y el ballenero encalla suave sobre la arena." },
+        { "id": "rechazar_abordaje", "from": "castillo_proa", "to": "playa_arrecife", "method": "combat", "npcId": "pirata_jefe", "requires": [],
+          "crossing": "Sin su capitán, los piratas sueltan los garfios; minutos después La Pertinaz pega contra el arrecife y el grupo llega a nado a la playa." },
+        { "id": "tregua_pirata", "from": "castillo_proa", "to": "playa_arrecife", "method": "social", "npcId": "pirata_jefe", "offerId": "ambar_por_el_bote", "requires": [],
+          "crossing": "Los piratas se llevan el barril del sello rojo y dejan bajar el bote; el grupo rema entre las olas hasta la playa." },
+        { "id": "escapar_en_bote", "from": "castillo_proa", "to": "playa_arrecife", "method": "stealth", "featureId": "bote_ballenero", "requires": [],
+          "crossing": "Arrían el bote por detrás de los piratas y reman en silencio hasta que la rompiente los deja en la playa." },
+        { "id": "vencer_tiburon", "from": "playa_arrecife", "to": "cumbre_faro", "method": "combat", "npcId": "tiburon", "requires": [],
+          "crossing": "Con el tiburón fuera de combate, cruzan la laguna nadando y suben al peñón del faro." },
+        { "id": "senda_del_ermitano", "from": "playa_arrecife", "to": "cumbre_faro", "method": "social", "npcId": "ermitano", "offerId": "guia_al_faro", "requires": [],
+          "crossing": "Anselmo los lleva por un sendero de cangrejos entre los manglares hasta la escalera del faro." },
+        { "id": "cruzar_con_marea", "from": "playa_arrecife", "to": "cumbre_faro", "method": "investigation", "clueId": "marea_baja", "requires": [],
+          "crossing": "Esperan la bajante y cruzan el canal con el agua a la cintura, lejos de la parte honda de la laguna." },
+        { "id": "saltar_rocas", "from": "playa_arrecife", "to": "cumbre_faro", "method": "stealth", "featureId": "rocas_del_canal", "requires": [],
+          "crossing": "Saltan de roca en roca sin chapotear mientras la aleta gris da vueltas del otro lado de la laguna." }
+      ]
+    }],
+    "npcs": [
+      { "id": "capitana", "name": "Ercilia", "archetype": "Capitana curtida del ballenero", "want": "Salvar el barco y a toda su tripulación.", "fear": "Perder La Pertinaz como perdió su primer barco.",
+        "boundary": "No abandona el timón mientras haya alguien a bordo.", "voice": "Grita corto y claro por encima del viento; llama a todos «grumete».",
+        "answers": [
+          { "id": "sobre_tormenta", "topic": "La tormenta o qué hacer con la vela", "line": "¡Si no aferran la vela mayor, el mástil se parte, grumete! ¡Arriba, rápido!" },
+          { "id": "sobre_piratas", "topic": "El barco de velas negras que los persigue", "line": "Es la Garza Negra, la de Quintana el Tuerto. Nos sigue desde el puerto; algo de lo que llevamos le interesa." },
+          { "id": "sobre_arrecife", "topic": "El arrecife, la isla o adónde llevar el barco", "line": "Hay un canal en el arrecife, pero solo la carta náutica dice dónde. Con esta lluvia no la puedo leer y timonear a la vez." }
+        ],
+        "offers": [] },
+      { "id": "arponero", "name": "Tadeo", "archetype": "Arponero viejo de brazos tatuados", "want": "Volver a puerto y retirarse con su parte.", "fear": "Morir ahogado lejos de una ballena.",
+        "boundary": "No le presta sus arpones a quien no sepa tirarlos.", "voice": "Lento, ronco; termina las frases con un silbido entre dientes.",
+        "answers": [
+          { "id": "sobre_barril", "topic": "El barril del sello rojo o lo que buscan los piratas", "line": "En la bodega hay un barril chico con lacre rojo. La capitana no deja que nadie lo toque. Para mí que es lo que quieren esos perros." },
+          { "id": "sobre_arpones", "topic": "Los arpones o cómo pelear en cubierta", "line": "Arpón corto para la cubierta, que el largo se traba en la jarcia. Y apoyen bien los pies, que este barco se mueve." }
+        ],
+        "offers": [ { "id": "arpones_prestados", "terms": "Les presto dos arpones cortos si me ayudan a amarrar los botes antes de que se los lleve el mar.", "cost": "Amarrar los botes con Tadeo en plena tormenta." } ] },
+      { "id": "cocinera", "name": "Marga", "archetype": "Cocinera de a bordo, práctica y gruñona", "want": "Que no se le moje la harina.", "fear": "Que los piratas se queden con su cocina.",
+        "boundary": "No fía: lo que sale de su despensa se paga.", "voice": "Rezonga todo el tiempo pero ayuda igual; dice «m'hijo» y «m'hija».",
+        "answers": [
+          { "id": "sobre_agua", "topic": "El agua que entra o cómo tapar la vía", "line": "Esa tabla se aflojó con el último golpe, m'hijo. Con estopa, una tabla y alguien que la sostenga, se tapa." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "galleta_marina", "name": "Galleta marina", "price": 1 }, { "id": "ron", "name": "Botella de ron", "price": 2 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "pirata_jefe", "name": "Quintana el Tuerto", "archetype": "Capitán pirata con un parche en el ojo", "want": "Llevarse el cargamento valioso sin perder gente.", "fear": "Que su tripulación lo vea retroceder.",
+        "boundary": "No negocia con quien le apunta a la cara.", "voice": "Burlón y teatral; habla como si tuviera público.",
+        "answers": [
+          { "id": "que_busca", "topic": "Qué quieren los piratas o por qué los persiguen", "line": "Yo no quiero su aceite, queridos. Quiero el barril chico del sello rojo. Denmelo y acá no pasó nada." }
+        ],
+        "offers": [ { "id": "ambar_por_el_bote", "terms": "Me dan el barril del sello rojo y los dejo bajar el bote ballenero para llegar a la isla.", "cost": "Entregar el ámbar gris de la capitana a los piratas." } ],
+        "loot": [ { "kind": "coins", "amount": 8 }, { "kind": "item", "id": "sable_curvo", "name": "Sable curvo", "quantity": 1 } ] },
+      { "id": "ermitano", "name": "Anselmo", "archetype": "Náufrago viejo que vive en la isla", "want": "Que alguien lo saque de la isla después de tantos años.", "fear": "El tiburón de la laguna, que ya le comió una pierna del pantalón y casi la propia.",
+        "boundary": "No pisa la laguna por nada del mundo.", "voice": "Habla rápido y salta de tema; se ríe solo.",
+        "answers": [
+          { "id": "sobre_faro", "topic": "El faro viejo o cómo pedir rescate", "line": "¡El faro! Arriba del peñón hay leña seca. Si la prenden, los mercantes la ven desde lejos. Yo nunca pude cruzar." },
+          { "id": "sobre_tiburon", "topic": "El tiburón de la laguna", "line": "Se llama Dientes Viejos, le puse yo. Viene al chapoteo. Si cruzan nadando como patos, los encuentra." }
+        ],
+        "offers": [ { "id": "guia_al_faro", "terms": "Los llevo por el sendero de los manglares hasta el faro si me prometen llevarme cuando los rescaten.", "cost": "Prometerle a Anselmo un lugar en el barco de rescate." } ],
+        "wares": [ { "id": "agua_dulce", "name": "Odre de agua dulce", "price": 1 }, { "id": "cocos", "name": "Racimo de cocos", "price": 1 } ] },
+      { "id": "tiburon", "name": "Dientes Viejos", "archetype": "Tiburón gris de la laguna", "want": "Cazar lo que chapotee en su laguna.", "fear": "Los golpes fuertes en el hocico.",
+        "boundary": "Nunca sale del agua.", "voice": "Silencio; solo la aleta y un remolino.", "offers": [] }
+    ],
+    "clues": [
+      { "id": "canal_del_arrecife", "fact": "Un canal de agua oscura atraviesa el arrecife por el lado este de la isla; un barco puede entrar por ahí sin romperse el casco.",
+        "discoveries": [
+          { "topologyId": "naufragio", "sceneId": "cubierta_tormenta", "method": "inspect", "featureId": "carta_nautica", "stakes": "Leer la carta bajo la lluvia lleva tiempo y la tormenta no espera." },
+          { "topologyId": "naufragio", "sceneId": "cubierta_tormenta", "method": "ask", "npcId": "capitana", "stakes": "Ercilia solo lo dice si alguien le toma el timón un momento.",
+            "answer": "—¡El canal está al este, donde el agua se ve oscura y lisa! ¡Si lo agarramos, los piratas no nos siguen!" }
+        ] },
+      { "id": "marea_baja", "fact": "Con la bajante, el canal entre la playa y el peñón queda con agua a la cintura, lejos de la parte honda donde caza el tiburón.",
+        "discoveries": [
+          { "topologyId": "naufragio", "sceneId": "playa_arrecife", "method": "inspect", "featureId": "marcas_marea", "stakes": "Mientras leen las rocas, la marea puede subir." },
+          { "topologyId": "naufragio", "sceneId": "playa_arrecife", "method": "ask", "npcId": "ermitano", "stakes": "Anselmo se va por las ramas si no le tienen paciencia.",
+            "answer": "—Cuando baja la marea, el canal queda bajito, ¡a la cintura! Y el bicho se queda en lo hondo. Yo igual no cruzo, ¿eh?" }
+        ] }
+    ],
+    "objectives": [ { "id": "prender_el_faro", "topologyId": "naufragio", "goal": "Sobrevivir al naufragio y llegar al faro viejo para pedir rescate.", "routeIds": ["vencer_tiburon", "senda_del_ermitano", "cruzar_con_marea", "saltar_rocas"] } ],
+    "complications": [
+      { "id": "golpe_de_mar", "topologyId": "naufragio", "sceneId": "cubierta_tormenta", "cue": "Una ola gigante barre la cubierta, se lleva un bote y deja a todos agarrados de la jarcia." },
+      { "id": "bodega_anegada", "topologyId": "naufragio", "sceneId": "bodega", "cue": "Los barriles se sueltan y flotan en la bodega anegada; el barco se escora hacia babor." },
+      { "id": "mas_piratas", "topologyId": "naufragio", "sceneId": "castillo_proa", "cue": "Tres piratas más saltan a la proa y rodean al grupo a una seña de Quintana." },
+      { "id": "marea_alta", "topologyId": "naufragio", "sceneId": "playa_arrecife", "cue": "La marea tapa las rocas del canal y la laguna se ensancha hasta los pies de las palmeras." }
+    ],
+    "twists": [],
+    "bosses": [
+      { "id": "quintana_jefe", "npcId": "pirata_jefe", "motive": "Llevarse el ámbar gris y quedar como un capitán temible.",
+        "stats": { "rank": "D", "hp": 16, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 1, "actionsPerRound": 2, "agi": 2, "telegraphedSpecial": "Estocada del Tuerto" },
+        "tactics": [ { "cue": "Quintana corta una driza y una verga cae sobre la cubierta.", "tactic": "Usa la jarcia y el rolido del barco para desequilibrar al grupo.", "effect": { "kind": "push" } } ] },
+      { "id": "tiburon_laguna", "npcId": "tiburon", "motive": "Defender su laguna y comer.",
+        "stats": { "rank": "D", "hp": 18, "def": 12, "attackBonus": 4, "damageDice": { "count": 1, "sides": 10 }, "actionsPerRound": 2, "agi": 1, "telegraphedSpecial": "Embestida desde lo hondo", "traits": ["Solo ataca a quien está en el agua o en la orilla."] },
+        "tactics": [ { "cue": "La aleta desaparece y el agua se arremolina bajo los pies de alguien.", "tactic": "Embiste desde abajo y arrastra hacia lo hondo.", "effect": { "kind": "entangle" } } ] }
+    ],
+    "palettes": [
+      { "id": "tormenta_mar", "regionId": "mar_ballenas", "details": ["Lluvia salada que pega de costado.", "Crujido del casco en cada ola.", "Olor a aceite de ballena y a brea mojada."] },
+      { "id": "isla_calma", "regionId": "isla_arrecife", "details": ["Arena blanca tibia después de la tormenta.", "Cangrejos que corren entre los restos.", "Palmeras dobladas que todavía gotean."] }
+    ]
+  }
+}

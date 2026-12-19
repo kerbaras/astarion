@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 2,
+  "id": "cripta_del_monje",
+  "title": "La Cripta del Monje",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Mazmorra de monasterio: trampas viejas, muertos que no descansan, una reliquia maldita y un novicio atrapado; la capilla es el único lugar seguro para curarse y dormir.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Burlas a creencias religiosas reales."],
+  "kit": {
+    "regions": [{ "id": "abadia", "name": "Abadía de Piedrahonda" }],
+    "topologies": [{
+      "id": "cripta_de_piedrahonda",
+      "entrySceneId": "capilla",
+      "scenes": [
+        {
+          "id": "capilla", "name": "Capilla de Piedrahonda", "regionId": "abadia", "x": 0, "y": 0,
+          "question": "¿Qué saben los monjes de la cripta antes de bajar a buscar al novicio?",
+          "sensoryFrame": "La Capilla de Piedrahonda huele a cera y a piedra húmeda. Fray Bernardo reza frente al altar, el sacristán Tadeo acomoda velas con manos temblorosas, hay bancos largos para los peregrinos y, junto al altar, una trampilla de hierro baja a la cripta.",
+          "npcIds": ["prior", "sacristan"],
+          "features": [
+            { "id": "libro_oraciones", "name": "Libro de Oraciones del Altar", "zone": "cerca", "approach": "subir los dos escalones del altar",
+              "initialState": "cerrado", "states": ["cerrado", "leido"],
+              "transitions": [{ "id": "leer_margen", "from": "cerrado", "to": "leido", "action": "Hojear el libro de oraciones y leer las notas del margen", "observation": true,
+                "finding": "En el margen, con letra vieja, alguien escribió: «Que el monje de ceniza duerma, y que nadie toque su relicario»." }] },
+            { "id": "trampilla_cripta", "name": "Trampilla de la Cripta", "zone": "cerca", "approach": "rodear el altar hasta la trampilla de hierro",
+              "passageTo": "galeria_nichos", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_trampilla", "from": "cerrada", "to": "abierta", "action": "Correr el cerrojo y levantar la trampilla de la cripta" }] },
+            { "id": "bancos_peregrinos", "name": "Bancos de los Peregrinos", "zone": "cerca", "approach": "caminar por la nave hasta los bancos", "initialState": "libres", "states": ["libres"] },
+            { "id": "pila_agua", "name": "Pila de Agua", "zone": "cerca", "approach": "acercarse a la pila de piedra junto a la puerta", "initialState": "llena", "states": ["llena"] }
+          ],
+          "checks": [
+            { "id": "convencer_sacristan", "target": { "type": "npc", "npcId": "sacristan" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Hacer que Tadeo confiese qué fue a buscar el novicio a la cripta", "help": "Le pongo una mano en el hombro y le digo que nadie lo va a culpar",
+              "success": [{ "type": "npc", "npcId": "sacristan", "from": "neutral", "disposition": "helpful" }, { "type": "clue", "clueId": "encargo_del_sacristan", "method": "ask", "sourceId": "sacristan" }],
+              "failure": [{ "type": "npc", "npcId": "sacristan", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "toque_maitines", "amount": 1 }] }
+          ],
+          "clocks": [{ "id": "toque_maitines", "name": "Toque de Maitines", "segments": 3, "signal": "La campana del claustro da otro golpe y Fray Bernardo mira la trampilla con miedo.", "onFillComplicationId": "trampilla_sellada" }],
+          "pressureAfterTurns": 4,
+          "pressureMoves": [
+            { "id": "campana_lejana", "kind": "advance_clock", "clockId": "toque_maitines", "cue": "Suena la campana del claustro y una vela del altar se apaga sola." }
+          ],
+          "recalls": [{ "id": "criptas_de_abadia", "subject": "Recordar cómo se construían las criptas de abadía", "stat": "INT", "skill": "saber_de_mazmorras", "difficulty": "facil",
+            "finding": "Las criptas de abadía protegían los pasillos de nichos con baldosas de presión, y el osario siempre queda a medio camino del relicario." }]
+        },
+        {
+          "id": "galeria_nichos", "name": "Galería de los Nichos", "regionId": "abadia", "x": 0, "y": 1,
+          "question": "¿Cómo cruzan la galería sin pisar una trampa ni despertar al guardián?",
+          "sensoryFrame": "La Galería de los Nichos es un pasillo largo y bajo. A los costados, cientos de nichos guardan huesos envueltos en tela, algunas baldosas del piso tienen una cruz gastada y, al fondo, un esqueleto con cota oxidada sostiene una lanza frente a la entrada del osario.",
+          "npcIds": ["guardian_huesos"],
+          "features": [
+            { "id": "baldosas_marcadas", "name": "Baldosas Marcadas", "zone": "cerca", "approach": "avanzar despacio hasta las primeras baldosas con cruz",
+              "initialState": "armadas", "states": ["armadas", "trabadas"],
+              "transitions": [{ "id": "trabar_baldosas", "from": "armadas", "to": "trabadas", "action": "Trabar el mecanismo de las baldosas con una cuña" }] },
+            { "id": "nicho_hueco", "name": "Nicho Hueco", "zone": "lejos", "approach": "caminar pegado al muro izquierdo hasta el nicho vacío",
+              "passageTo": "osario", "initialState": "tapiado", "states": ["tapiado"] },
+            { "id": "nichos_huesos", "name": "Nichos con Huesos", "zone": "cerca", "approach": "acercarse a la pared de nichos", "initialState": "intactos", "states": ["intactos"] }
+          ],
+          "checks": [
+            { "id": "buscar_trampas", "observation": true, "target": { "type": "clue", "clueId": "trampa_de_baldosas" }, "stat": "PER", "skill": "percibir", "dc": 13,
+              "reason": "Revisar el piso de la galería en busca de trampas", "help": "Le alumbro el piso con el farol bien bajo",
+              "success": [{ "type": "clue", "clueId": "trampa_de_baldosas", "method": "inspect", "sourceId": "baldosas_marcadas" }],
+              "failure": [{ "type": "clock", "clockId": "despertar_muertos", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "despertar_muertos", "amount": 1 }] },
+            { "id": "desarmar_baldosas", "requiresReach": true, "target": { "type": "feature", "featureId": "baldosas_marcadas" }, "stat": "AGI", "skill": "acrobacia", "dc": 13,
+              "reason": "Trabar el mecanismo de las baldosas sin dispararlo", "help": "Le sostengo el farol y le aviso si algo se mueve",
+              "success": [{ "type": "feature", "featureId": "baldosas_marcadas", "transitionId": "trabar_baldosas" }],
+              "failure": [{ "type": "clock", "clockId": "despertar_muertos", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "despertar_muertos", "amount": 2 }] }
+          ],
+          "clocks": [{ "id": "despertar_muertos", "name": "Los Muertos Despiertan", "segments": 3, "signal": "Un chasquido de huesos recorre los nichos y el guardián gira la calavera hacia ustedes.", "onFillComplicationId": "guardian_despierta" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "polvo_nichos", "kind": "cue", "cue": "Cae polvo de un nicho y una mano de hueso asoma entre las telas." },
+            { "id": "lanza_suelo", "kind": "advance_clock", "clockId": "despertar_muertos", "cue": "El guardián golpea el piso con la lanza y el eco corre por la galería." }
+          ],
+          "recalls": [{ "id": "muertos_guardianes", "subject": "Recordar qué ata a los muertos de una cripta", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Los muertos que guardan una cripta suelen obedecer a una reliquia: si la reliquia descansa, ellos también." }]
+        },
+        {
+          "id": "osario", "name": "Osario", "regionId": "abadia", "x": 1, "y": 1,
+          "question": "¿Sacan al novicio de abajo de la reja antes de que se venga abajo el osario?",
+          "sensoryFrame": "El Osario es una sala redonda con paredes hechas de calaveras. Una reja de hierro cayó del techo y dejó atrapado contra el piso al novicio Lucio, pálido y con una pierna lastimada. Más allá, unos escalones bajan hacia un resplandor gris.",
+          "npcIds": ["novicio"],
+          "features": [
+            { "id": "reja_caida", "name": "Reja Caída", "zone": "cerca", "approach": "agacharse junto al novicio y la reja",
+              "initialState": "caida", "states": ["caida", "levantada"],
+              "transitions": [{ "id": "levantar_reja", "from": "caida", "to": "levantada", "action": "Levantar la reja y trabarla con un hueso largo" }] },
+            { "id": "pared_calaveras", "name": "Pared de Calaveras", "zone": "cerca", "approach": "caminar hasta la pared de calaveras", "initialState": "firme", "states": ["firme"] }
+          ],
+          "checks": [
+            { "id": "alzar_reja", "requiresReach": true, "target": { "type": "feature", "featureId": "reja_caida" }, "stat": "FUE", "skill": "atletismo", "dc": 13,
+              "reason": "Levantar la reja de hierro que aplasta al novicio", "help": "Meto la palanca del otro lado y empujo con vos",
+              "success": [{ "type": "feature", "featureId": "reja_caida", "transitionId": "levantar_reja" }],
+              "failure": [{ "type": "clock", "clockId": "derrumbe", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "derrumbe", "amount": 1 }] },
+            { "id": "curar_novicio", "target": { "type": "npc", "npcId": "novicio" }, "stat": "INT", "skill": "medicina", "dc": 11,
+              "reason": "Entablillar la pierna del novicio y calmarlo", "help": "Le sostengo la pierna quieta mientras lo vendás",
+              "success": [{ "type": "npc", "npcId": "novicio", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "derrumbe", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "novicio", "from": "neutral", "disposition": "guarded" }] }
+          ],
+          "clocks": [{ "id": "derrumbe", "name": "Derrumbe del Osario", "segments": 3, "signal": "Una calavera se suelta de la pared y rueda por el piso; el techo cruje.", "onFillComplicationId": "huesos_caen" }]
+        },
+        {
+          "id": "relicario", "name": "Sala del Relicario", "regionId": "abadia", "x": 2, "y": 1,
+          "question": "¿Rompen la maldición del relicario, pactan con el monje de ceniza o lo vencen?",
+          "sensoryFrame": "La Sala del Relicario está iluminada por velas que arden sin consumirse. Sobre un pedestal descansa un relicario de plata ennegrecida, junto a una lápida gastada, y frente a él flota el Monje de Ceniza: una figura encapuchada que se deshace en polvo gris.",
+          "npcIds": ["monje_ceniza"],
+          "features": [
+            { "id": "relicario_ceniza", "name": "Relicario de Ceniza", "zone": "cerca", "approach": "cruzar el círculo de velas hasta el pedestal",
+              "initialState": "maldito", "states": ["maldito", "sellado"],
+              "transitions": [{ "id": "sellar_relicario", "from": "maldito", "to": "sellado", "action": "Cerrar el relicario y envolverlo en el paño del altar" }] },
+            { "id": "lapida_gastada", "name": "Lápida Gastada", "zone": "cerca", "approach": "agacharse junto al pedestal", "initialState": "cubierta", "states": ["cubierta", "leida"],
+              "transitions": [{ "id": "limpiar_lapida", "from": "cubierta", "to": "leida", "action": "Soplar el polvo de la lápida y leer lo que queda", "observation": true,
+                "finding": "La lápida dice «Aquí guarda su promesa quien fue abad de esta casa»; el nombre está raspado a propósito." }] },
+            { "id": "circulo_velas", "name": "Círculo de Velas", "zone": "cerca", "approach": "pararse en el borde del círculo", "initialState": "encendido", "states": ["encendido"] }
+          ],
+          "checks": [
+            { "id": "estudiar_relicario", "observation": true, "target": { "type": "clue", "clueId": "nombre_del_abad" }, "stat": "INT", "skill": "saber_arcano", "dc": 13,
+              "reason": "Estudiar los grabados del relicario para entender la maldición", "help": "Le leo en voz alta los grabados que alcanzo a ver",
+              "success": [{ "type": "clue", "clueId": "nombre_del_abad", "method": "inspect", "sourceId": "relicario_ceniza" }],
+              "failure": [{ "type": "clock", "clockId": "maldicion", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "maldicion", "amount": 1 }] },
+            { "id": "resistir_maldicion", "target": { "type": "clock", "clockId": "maldicion" }, "stat": "VIT", "dc": 12,
+              "reason": "Aguantar el frío del relicario sin soltarlo", "help": "Le agarro la muñeca para que no lo suelte",
+              "success": [{ "type": "feature", "featureId": "relicario_ceniza", "transitionId": "sellar_relicario" }],
+              "failure": [{ "type": "clock", "clockId": "maldicion", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "maldicion", "amount": 2 }] }
+          ],
+          "clocks": [{ "id": "maldicion", "name": "La Maldición se Extiende", "segments": 4, "signal": "Las velas se ponen grises y un frío de ceniza les sube por los dedos.", "onFillComplicationId": "velas_grises" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "susurro_monje", "kind": "cue", "cue": "El Monje de Ceniza susurra una oración al revés y el polvo gira alrededor del pedestal." },
+            { "id": "frio_relicario", "kind": "advance_clock", "clockId": "maldicion", "cue": "Una vela se apaga sola y el frío avanza un paso." }
+          ]
+        },
+        {
+          "id": "claustro_alba", "name": "Claustro al Alba", "regionId": "abadia", "x": 1, "y": 0, "terminal": true,
+          "question": "¿Qué le cuentan al prior de lo que pasó abajo?",
+          "sensoryFrame": "El Claustro al Alba está tranquilo. El sol entra entre las columnas, las campanas llaman a maitines y por primera vez en años la cripta queda en silencio.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "bajar_cripta", "from": "capilla", "to": "galeria_nichos", "method": "travel", "requires": [] },
+        { "id": "subir_capilla", "from": "galeria_nichos", "to": "capilla", "method": "travel", "requires": [] },
+        { "id": "vencer_guardian", "from": "galeria_nichos", "to": "osario", "method": "combat", "npcId": "guardian_huesos", "requires": [] },
+        { "id": "esquivar_baldosas", "from": "galeria_nichos", "to": "osario", "method": "investigation", "clueId": "trampa_de_baldosas", "requires": [] },
+        { "id": "por_el_nicho", "from": "galeria_nichos", "to": "osario", "method": "stealth", "featureId": "nicho_hueco", "requires": [],
+          "crossing": "Avanzan pegados al muro izquierdo, se meten de a uno por el nicho vacío y salen al osario a espaldas del guardián." },
+        { "id": "volver_galeria", "from": "osario", "to": "galeria_nichos", "method": "travel", "requires": [] },
+        { "id": "bajar_relicario", "from": "osario", "to": "relicario", "method": "travel", "requires": [] },
+        { "id": "volver_osario", "from": "relicario", "to": "osario", "method": "travel", "requires": [] },
+        { "id": "vencer_monje", "from": "relicario", "to": "claustro_alba", "method": "combat", "npcId": "monje_ceniza", "requires": [] },
+        { "id": "promesa_del_monje", "from": "relicario", "to": "claustro_alba", "method": "social", "npcId": "monje_ceniza", "offerId": "descanso_del_monje", "requires": [] },
+        { "id": "nombrar_al_abad", "from": "relicario", "to": "claustro_alba", "method": "investigation", "clueId": "nombre_del_abad", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "prior", "name": "Fray Bernardo", "archetype": "Prior anciano y cansado", "want": "Que traigan al novicio vivo antes de maitines.", "fear": "Que la maldición de la cripta suba a la capilla.",
+        "boundary": "No baja a la cripta ni deja que saquen el relicario de la abadía.", "voice": "Lento, grave; junta las manos antes de hablar y llama «hijos» a todos.",
+        "answers": [
+          { "id": "sobre_novicio", "topic": "El novicio perdido o desde cuándo falta", "line": "Lucio no vino a completas, hijos. Encontramos la trampilla de la cripta abierta y su farol no está." },
+          { "id": "sobre_cripta", "topic": "La cripta o qué hay abajo", "line": "Abajo están la galería de los nichos, el osario y la sala del relicario. Nadie baja desde que murió el último abad." },
+          { "id": "sobre_capilla", "topic": "Descansar, curarse o pasar la noche", "line": "Esta capilla es tierra bendita. Acá pueden dormir en los bancos; ningún muerto de abajo cruza esa trampilla." }
+        ],
+        "offers": [ { "id": "cama_y_mesa", "terms": "Si me traen al novicio, tienen cama y comida en la abadía todo el invierno sin pagar nada.", "cost": "Traer a Lucio con vida." } ],
+        "wares": [ { "id": "velas", "name": "Velas de cera", "price": 1 }, { "id": "vendas", "name": "Vendas limpias", "price": 1 }, { "id": "agua_bendita", "name": "Frasco de agua bendita", "price": 3 } ] },
+      { "id": "sacristan", "name": "Tadeo", "archetype": "Sacristán joven y culposo", "want": "Que encuentren a Lucio sin que nadie sepa que fue idea suya.", "fear": "Que el prior lo eche de la abadía.",
+        "boundary": "No baja a la cripta aunque le paguen.", "voice": "Habla rápido, tartamudea y no mira a los ojos.",
+        "answers": [
+          { "id": "sobre_lucio", "topic": "Cuándo vio al novicio por última vez", "line": "A-anoche, después de vísperas. Se llevó un farol y una palanca. Yo... yo no le pregunté para qué." }
+        ],
+        "offers": [ { "id": "farol_prestado", "terms": "Les presto el farol de la sacristía si no le cuentan al prior que hablaron conmigo.", "cost": "Callar ante el prior lo que diga Tadeo." } ],
+        "wares": [ { "id": "farol", "name": "Farol de la sacristía", "price": 2 }, { "id": "aceite", "name": "Frasco de aceite", "price": 1 }, { "id": "palanca", "name": "Palanca de hierro", "price": 2 } ] },
+      { "id": "novicio", "name": "Lucio", "archetype": "Novicio atrapado y asustado", "want": "Salir de abajo de la reja y volver a la capilla.", "fear": "Que el monje de ceniza baje por él.",
+        "boundary": "No vuelve a acercarse al relicario.", "voice": "Voz finita, llorosa; se disculpa todo el tiempo.",
+        "introduction": "—¡Ayuda! ¡Acá abajo, por favor, no siento la pierna!",
+        "answers": [
+          { "id": "que_paso", "topic": "Qué le pasó o cómo quedó atrapado", "line": "Bajé a buscar el relicario y, cuando pisé el osario, se cayó la reja del techo. Hace horas que estoy acá." },
+          { "id": "sobre_monje", "topic": "El monje de ceniza o lo que hay más abajo", "line": "Lo vi en la sala del relicario. No me persiguió... solo repetía que alguien le robó el nombre." }
+        ],
+        "offers": [ { "id": "guia_del_novicio", "terms": "Si me sacan de esta reja, les cuento cómo se llamaba el abad, que lo leí en el archivo.", "cost": "Liberarlo de la reja antes de seguir bajando." } ] },
+      { "id": "guardian_huesos", "name": "Guardián de Huesos", "archetype": "Esqueleto con cota oxidada que vigila la galería", "want": "Que nadie pase al osario.", "fear": "El agua bendita y la luz de la capilla.",
+        "boundary": "No sale de la galería.", "voice": "Chasquido de huesos y el golpe seco de la lanza en el piso.",
+        "offers": [], "loot": [ { "kind": "coins", "amount": 3 }, { "kind": "item", "id": "llave_oxidada", "name": "Llave oxidada del osario", "quantity": 1 } ] },
+      { "id": "monje_ceniza", "name": "Monje de Ceniza", "archetype": "Espectro del último abad, atado a su relicario", "want": "Que alguien diga su nombre y lo deje descansar.", "fear": "Que vuelvan a sacar el relicario de su sala.",
+        "boundary": "Ataca a quien intente llevarse el relicario sin su permiso.", "voice": "Susurro hueco, como viento en una chimenea; habla en plural.",
+        "answers": [
+          { "id": "sobre_relicario", "topic": "El relicario o por qué no descansa", "line": "Nos quitaron el nombre y lo encerraron en la plata. Mientras nadie lo diga, guardamos." }
+        ],
+        "offers": [ { "id": "descanso_del_monje", "terms": "Dejaremos ir al novicio y a ustedes si juran subir el relicario a la capilla y rezar frente al altar por quien fue abad.", "cost": "Cargar el relicario maldito hasta la capilla y prometer la oración." } ] }
+    ],
+    "clues": [
+      { "id": "trampa_de_baldosas", "fact": "Las baldosas con cruz gastada disparan dardos desde los nichos; pegados al muro izquierdo se llega al osario sin pisarlas y sin pasar frente al guardián.",
+        "discoveries": [
+          { "topologyId": "cripta_de_piedrahonda", "sceneId": "galeria_nichos", "method": "inspect", "featureId": "baldosas_marcadas", "stakes": "Agacharse a revisar el piso hace ruido cerca del guardián." },
+          { "topologyId": "cripta_de_piedrahonda", "sceneId": "capilla", "method": "ask", "npcId": "prior", "stakes": "Fray Bernardo solo lo cuenta si le preguntan por las trampas.",
+            "answer": "—Los viejos marcaban las baldosas trampa con una cruz. Caminen pegados al muro izquierdo, hijos, y no pisen ninguna." }
+        ] },
+      { "id": "nombre_del_abad", "fact": "El Monje de Ceniza fue el abad Vicencio; su nombre, dicho frente al relicario, rompe el lazo que lo ata y lo deja descansar.",
+        "discoveries": [
+          { "topologyId": "cripta_de_piedrahonda", "sceneId": "relicario", "method": "inspect", "featureId": "relicario_ceniza", "stakes": "Acercarse al relicario despierta la maldición." },
+          { "topologyId": "cripta_de_piedrahonda", "sceneId": "osario", "method": "ask", "npcId": "novicio", "stakes": "Lucio solo piensa con claridad si lo sacan de la reja.",
+            "answer": "—Se llamaba Vicencio. Lo leí en el archivo: le rasparon el nombre de la lápida cuando murió." }
+        ] },
+      { "id": "encargo_del_sacristan", "fact": "Tadeo le pidió al novicio que bajara a buscar el relicario para venderlo y pagar sus deudas.",
+        "discoveries": [
+          { "topologyId": "cripta_de_piedrahonda", "sceneId": "capilla", "method": "ask", "npcId": "sacristan", "stakes": "Tadeo solo confiesa si se siente a salvo.",
+            "answer": "—Fui yo. Le pedí a Lucio que bajara por el relicario para venderlo... Debo plata. No pensé que la cripta fuera real." }
+        ] }
+    ],
+    "objectives": [ { "id": "romper_la_maldicion", "topologyId": "cripta_de_piedrahonda", "goal": "Rescatar al novicio y dejar en paz al monje de la cripta.", "routeIds": ["vencer_monje", "promesa_del_monje", "nombrar_al_abad"] } ],
+    "complications": [
+      { "id": "trampilla_sellada", "topologyId": "cripta_de_piedrahonda", "sceneId": "capilla", "cue": "Fray Bernardo manda trabar la trampilla con un banco: quien quiera bajar tendrá que convencerlo o apurarse." },
+      { "id": "guardian_despierta", "topologyId": "cripta_de_piedrahonda", "sceneId": "galeria_nichos", "cue": "El guardián baja la lanza y avanza; dos manos de hueso salen de los nichos a su lado." },
+      { "id": "huesos_caen", "topologyId": "cripta_de_piedrahonda", "sceneId": "osario", "cue": "Se desprende una hilera de calaveras del techo y tapa a medias los escalones de bajada." },
+      { "id": "velas_grises", "topologyId": "cripta_de_piedrahonda", "sceneId": "relicario", "cue": "Todas las velas se vuelven grises a la vez y el Monje de Ceniza crece hasta tocar el techo." }
+    ],
+    "twists": [ { "id": "culpa_de_tadeo", "topologyId": "cripta_de_piedrahonda", "clueId": "encargo_del_sacristan", "description": "El novicio no bajó por curiosidad: el sacristán lo mandó a robar el relicario." } ],
+    "bosses": [
+      { "id": "guardian_jefe", "npcId": "guardian_huesos", "motive": "Cerrar el paso al osario.",
+        "stats": { "rank": "D", "hp": 15, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 1, "attackRange": "cuerpo_a_cuerpo", "traits": ["No siente dolor ni miedo."] },
+        "tactics": [ { "cue": "El guardián barre el piso con la lanza.", "tactic": "Empuja al héroe más cercano hacia las baldosas marcadas.", "effect": { "kind": "push" } } ] },
+      { "id": "monje_jefe", "npcId": "monje_ceniza", "motive": "Guardar el relicario hasta que alguien le devuelva su nombre.",
+        "stats": { "rank": "C", "hp": 20, "def": 12, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "attackRange": "cerca", "agi": 1, "traits": ["Atraviesa las paredes de la sala."] },
+        "tactics": [
+          { "cue": "El Monje de Ceniza abre los brazos y una nube de polvo gris envuelve al grupo.", "tactic": "Asusta al héroe que tiene el relicario más cerca.", "effect": { "kind": "frighten" } },
+          { "cue": "Las velas se inclinan hacia el monje como si las soplara.", "tactic": "Alimenta la maldición mientras los héroes dudan.", "effect": { "kind": "advance_clock", "clockId": "maldicion" } }
+        ] }
+    ],
+    "palettes": [ { "id": "piedra_y_cera", "regionId": "abadia", "details": ["Olor a cera derretida y a tierra húmeda.", "Eco de pasos que llega un segundo tarde.", "Polvo gris que se pega a las pestañas."] } ]
+  }
+}

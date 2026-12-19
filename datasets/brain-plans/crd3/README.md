@@ -4,10 +4,10 @@
 [CRD3](https://github.com/RevanthRameshkumar/CRD3) (`microsoft/crd3`), the Critical Role transcript corpus.
 
 Each case keeps the moment's provenance in `source` (episode, transcript turns, category). The situation is rebuilt on a
-public or synthetic Astarion d20 kit (`canon-demo`, `../kits/puerto-gris.json`, `../kits/paso-del-lobo.json`), the
+public or synthetic Astarion d20 kit (`canon-demo` or one of the synthetic kits in `../kits/`), the
 player lines are rewritten in Rioplatense Spanish, and `plan` is the `submit_turn_plan` call a Brain should make. Every
-case is accepted by the planner validator on the first call and executed by the engine. Plans were written by Devin
-sessions, not by an OpenAI model or the current Brain.
+case is accepted by the planner validator on the first call, executed by the engine, and kept by a blind judge (every
+score 4 or higher). Plans were written by Devin sessions, not by an OpenAI model or the current Brain.
 
 Rebuild the training records (exact Brain prompt, tool schemas, target plan and engine outcome):
 

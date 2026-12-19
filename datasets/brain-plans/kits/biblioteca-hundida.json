@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "biblioteca_hundida",
+  "title": "La Biblioteca Hundida",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": [
+    "Exploración arcana en una biblioteca medio inundada: guardas, tomos que flotan, una archivista espectral y un erudito rival que juega sucio.",
+    "Premia la magia, el saber arcano, la investigación y las preguntas de reglas; el combate es posible pero rara vez la mejor salida.",
+    "Kit sintético escrito para generar datos de entrenamiento del Brain (licencia: sintético, original de Astarion); no es contenido de ninguna campaña publicada ni de actual play."
+  ],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica.", "Quemar o destruir libros como chiste."],
+  "kit": {
+    "regions": [{ "id": "canales", "name": "Barrio de los Canales" }],
+    "topologies": [{
+      "id": "codice_de_las_mareas",
+      "entrySceneId": "vestibulo_anegado",
+      "scenes": [
+        {
+          "id": "vestibulo_anegado", "name": "Vestíbulo Anegado", "regionId": "canales", "x": 0, "y": 0,
+          "question": "¿Cómo entran a la biblioteca hundida y quién se les adelantó?",
+          "sensoryFrame": "El agua verde llega a las rodillas y huele a papel mojado. Remedios, la barquera, amarra su bote junto a un mostrador de mármol con una campanilla de bronce; detrás, el libro de registro de visitas descansa abierto sobre un atril seco y una escalinata sube hacia la sala de lectura.",
+          "npcIds": ["barquera"],
+          "features": [
+            { "id": "registro_visitas", "name": "Libro de Registro de Visitas", "zone": "cerca", "approach": "vadear hasta el atril seco del mostrador",
+              "initialState": "abierto", "states": ["abierto", "leido"],
+              "transitions": [{ "id": "leer_registro", "from": "abierto", "to": "leido", "action": "Leer las últimas firmas del registro de visitas", "observation": true,
+                "finding": "La última firma, de anoche, dice «Maese Teodoro Brizuela y aprendiz», con tinta todavía corrida por la humedad." }] },
+            { "id": "campanilla_mostrador", "name": "Campanilla del Mostrador", "zone": "cerca", "approach": "vadear hasta el mostrador de mármol",
+              "initialState": "quieta", "states": ["quieta", "sonando"],
+              "transitions": [{ "id": "tocar_campanilla", "from": "quieta", "to": "sonando", "action": "Tocar la campanilla para llamar a la archivista" }] },
+            { "id": "escalinata", "name": "Escalinata de Mármol", "zone": "lejos", "approach": "cruzar el vestíbulo con el agua a las rodillas", "initialState": "resbalosa", "states": ["resbalosa"] }
+          ],
+          "clocks": [{ "id": "crecida", "name": "Crecida del Canal", "segments": 4, "signal": "El agua sube un palmo y arrastra hojas sueltas contra las columnas.", "onFillComplicationId": "vestibulo_inundado" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "goteo", "kind": "cue", "cue": "Una gota cae del techo abovedado y suena como un reloj en el silencio." },
+            { "id": "sube_el_agua", "kind": "advance_clock", "clockId": "crecida", "cue": "El bote de Remedios golpea el mostrador: el agua sigue subiendo." }
+          ],
+          "checks": [
+            { "id": "regatear_remedios", "target": { "type": "npc", "npcId": "barquera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Convencer a Remedios de que cuente qué vio anoche en la biblioteca", "help": "Le sostengo el bote mientras amarra",
+              "success": [{ "type": "npc", "npcId": "barquera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "crecida", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "barquera", "from": "neutral", "disposition": "guarded" }] }
+          ],
+          "recalls": [{ "id": "historia_biblioteca", "subject": "Recordar por qué se hundió la biblioteca", "stat": "INT", "skill": "saber_arcano", "difficulty": "facil",
+            "finding": "Hace treinta años una guarda de contención contra mareas falló y el canal entró por los sótanos; los archiveros sellaron las galerías y se fueron." }]
+        },
+        {
+          "id": "sala_lectura", "name": "Sala de Lectura de las Cúpulas", "regionId": "canales", "x": 1, "y": 0,
+          "question": "¿Qué les cuenta la biblioteca sobre el Códice de las Mareas, y a qué precio?",
+          "sensoryFrame": "Bajo tres cúpulas de vidrio esmerilado flotan globos de luz pálida. Los tomos sueltos derivan en el aire como peces lentos, un tomo encadenado descansa sobre un atril de hierro y una mujer translúcida con anteojos de alambre ordena fichas que nadie más ve. En una mesa del fondo, una aprendiz copia a toda velocidad.",
+          "npcIds": ["archivista", "aprendiz"],
+          "features": [
+            { "id": "tomo_encadenado", "name": "Tomo Encadenado", "zone": "cerca", "approach": "caminar entre las mesas hasta el atril de hierro", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_tomo", "from": "cerrado", "to": "abierto", "action": "Abrir el tomo encadenado sin romper la cadena" }] },
+            { "id": "globos_de_luz", "name": "Globos de Luz", "zone": "lejos", "approach": "subirse a una mesa para alcanzar los globos", "initialState": "flotando", "states": ["flotando", "bajos"],
+              "transitions": [{ "id": "bajar_globo", "from": "flotando", "to": "bajos", "action": "Atraer un globo de luz con un gesto o una palabra" }] },
+            { "id": "tomos_a_la_deriva", "name": "Tomos a la Deriva", "zone": "cerca", "approach": "estirarse entre las sillas hacia los libros que flotan", "initialState": "flotando", "states": ["flotando"] }
+          ],
+          "clocks": [{ "id": "libros_inquietos", "name": "Libros Inquietos", "segments": 3, "signal": "Los tomos a la deriva se agitan y aletean como pájaros nerviosos.", "onFillComplicationId": "estampida_de_libros" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "ficha_cae", "kind": "cue", "cue": "Una ficha amarillenta cae del aire y la archivista la atrapa sin mirar." },
+            { "id": "aleteo", "kind": "advance_clock", "clockId": "libros_inquietos", "cue": "Un tomo pasa rozando una cabeza y se golpea contra la cúpula." }
+          ],
+          "checks": [
+            { "id": "convencer_archivista", "target": { "type": "npc", "npcId": "archivista" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer a la archivista de que el grupo viene a proteger el códice y no a llevárselo para venderlo", "help": "Le devuelvo un tomo que flotaba a su estante",
+              "success": [{ "type": "npc", "npcId": "archivista", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "archivista", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "libros_inquietos", "amount": 1 }] },
+            { "id": "descifrar_tomo", "observation": true, "target": { "type": "clue", "clueId": "palabra_de_marea" }, "stat": "INT", "skill": "saber_arcano", "dc": 13,
+              "reason": "Descifrar las runas de marea en los márgenes del tomo encadenado", "help": "Le acerco un globo de luz y le leo las runas en voz alta",
+              "success": [{ "type": "clue", "clueId": "palabra_de_marea", "method": "inspect", "sourceId": "tomo_encadenado" }],
+              "failure": [{ "type": "clock", "clockId": "libros_inquietos", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "libros_inquietos", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "custodios_de_tinta", "subject": "Recordar qué es un custodio de tinta", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Un custodio de tinta es una guarda viva hecha con la tinta de mil copias; obedece a quien pronuncia la palabra de paso y el agua limpia lo diluye." }]
+        },
+        {
+          "id": "galeria_sumergida", "name": "Galería Sumergida", "regionId": "canales", "x": 1, "y": 1,
+          "question": "¿Cómo pasan al scriptorium sin que el custodio de tinta los ahogue?",
+          "sensoryFrame": "Pasillos de estanterías altas se hunden en agua negra hasta la cintura. Una estantería volcada forma un puente de lomos podridos hacia el fondo, una compuerta de bronce retiene el canal y, sobre la puerta del scriptorium, una figura de tinta chorreante se despega de la pared y gira la cabeza hacia ustedes.",
+          "npcIds": ["custodio"],
+          "features": [
+            { "id": "estanteria_volcada", "name": "Estantería Volcada", "zone": "cerca", "approach": "trepar a los lomos de la estantería caída", "passageTo": "scriptorium",
+              "initialState": "atravesada", "states": ["atravesada"] },
+            { "id": "compuerta_bronce", "name": "Compuerta de Bronce", "zone": "lejos", "approach": "vadear hasta la rueda de la compuerta", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_compuerta", "from": "cerrada", "to": "abierta", "action": "Girar la rueda de la compuerta y dejar entrar el agua limpia del canal" }] },
+            { "id": "placa_bronce", "name": "Placa de Bronce de la Puerta", "zone": "lejos", "approach": "acercarse a la puerta del scriptorium, bajo el custodio", "initialState": "verdinosa", "states": ["verdinosa"] }
+          ],
+          "clocks": [{ "id": "despertar_custodio", "name": "El Custodio Despierta", "segments": 3, "signal": "La tinta del custodio se espesa y le crecen dedos largos hacia el agua.", "onFillComplicationId": "custodio_furioso" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "susurro_tinta", "kind": "cue", "cue": "Un susurro de páginas pasa por el agua, como si alguien hojeara la galería entera." },
+            { "id": "tinta_que_avanza", "kind": "advance_clock", "clockId": "despertar_custodio", "cue": "Un hilo de tinta se estira por el agua hacia los pies del grupo." }
+          ],
+          "checks": [
+            { "id": "leer_placa", "observation": true, "target": { "type": "clue", "clueId": "palabra_de_marea" }, "stat": "INT", "skill": "investigar", "dc": 14,
+              "reason": "Raspar el verdín de la placa y leer la inscripción bajo el custodio", "help": "Le cubro la espalda mirando al custodio",
+              "success": [{ "type": "clue", "clueId": "palabra_de_marea", "method": "inspect", "sourceId": "placa_bronce" }],
+              "failure": [{ "type": "clock", "clockId": "despertar_custodio", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "despertar_custodio", "amount": 2 }] },
+            { "id": "girar_compuerta", "requiresReach": true, "target": { "type": "feature", "featureId": "compuerta_bronce" }, "stat": "FUE", "skill": "atletismo", "dc": 13,
+              "reason": "Girar la rueda oxidada de la compuerta", "help": "Empujo la rueda con el hombro al lado suyo",
+              "success": [{ "type": "feature", "featureId": "compuerta_bronce", "transitionId": "abrir_compuerta" }],
+              "failure": [{ "type": "clock", "clockId": "despertar_custodio", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "despertar_custodio", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "scriptorium", "name": "Scriptorium de las Plumas", "regionId": "canales", "x": 2, "y": 1,
+          "question": "¿Abren el cerrojo del códice antes que el erudito rival, con él o contra él?",
+          "sensoryFrame": "El scriptorium está seco y tibio. Plumas encantadas escriben solas sobre pupitres inclinados, un mural de mareas cubre la pared del fondo y, delante de una puerta redonda con un cerrojo de anillos de bronce, un erudito de capa bordada prueba combinaciones murmurando con un libro abierto en la mano.",
+          "npcIds": ["rival"],
+          "features": [
+            { "id": "mural_mareas", "name": "Mural de las Mareas", "zone": "lejos", "approach": "cruzar entre los pupitres hasta la pared del fondo", "initialState": "descolorido", "states": ["descolorido"] },
+            { "id": "cerrojo_anillos", "name": "Cerrojo de Anillos", "zone": "cerca", "approach": "acercarse a la puerta redonda, al lado del erudito", "initialState": "trabado", "states": ["trabado", "girado"],
+              "transitions": [{ "id": "girar_anillos", "from": "trabado", "to": "girado", "action": "Girar los anillos de bronce del cerrojo" }] },
+            { "id": "plumas_encantadas", "name": "Plumas Encantadas", "zone": "cerca", "approach": "inclinarse sobre los pupitres", "initialState": "escribiendo", "states": ["escribiendo", "quietas"],
+              "transitions": [{ "id": "aquietar_plumas", "from": "escribiendo", "to": "quietas", "action": "Detener las plumas encantadas con una palabra o la mano" }] }
+          ],
+          "clocks": [{ "id": "copia_rival", "name": "El Erudito Descifra el Cerrojo", "segments": 3, "signal": "Un anillo del cerrojo hace clic bajo los dedos del erudito.", "onFillComplicationId": "brizuela_abre" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "plumas_rasgan", "kind": "cue", "cue": "Las plumas rasgan el papel más rápido, como si tuvieran apuro." },
+            { "id": "brizuela_prueba", "kind": "advance_clock", "clockId": "copia_rival", "cue": "El erudito gira otro anillo y sonríe sin mirarlos." }
+          ],
+          "checks": [
+            { "id": "estudiar_mural", "observation": true, "target": { "type": "clue", "clueId": "orden_de_mareas" }, "stat": "INT", "skill": "saber_arcano", "dc": 13,
+              "reason": "Leer en el mural el orden de las mareas que abre el cerrojo", "help": "Le leo las fases de la luna pintadas arriba del mural",
+              "success": [{ "type": "clue", "clueId": "orden_de_mareas", "method": "inspect", "sourceId": "mural_mareas" }],
+              "failure": [{ "type": "clock", "clockId": "copia_rival", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "clock", "clockId": "copia_rival", "amount": 1 }] },
+            { "id": "convencer_brizuela", "target": { "type": "npc", "npcId": "rival" }, "stat": "PER", "skill": "persuadir", "dc": 14,
+              "reason": "Convencer al erudito de que solo no abre el cerrojo a tiempo", "help": "Le señalo el anillo que tiene mal puesto",
+              "success": [{ "type": "npc", "npcId": "rival", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "clock", "clockId": "copia_rival", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "rival", "from": "neutral", "disposition": "hostile" }] }
+          ],
+          "recalls": [{ "id": "cerrojos_de_anillos", "subject": "Recordar cómo funcionan los cerrojos de anillos", "stat": "INT", "skill": "saber_arcano", "difficulty": "media",
+            "finding": "Los cerrojos de anillos de los archiveros se abren girando los anillos en el orden de un ciclo natural escrito en algún lugar de la misma sala." }]
+        },
+        {
+          "id": "camara_codice", "name": "Cámara del Códice", "regionId": "canales", "x": 3, "y": 1, "terminal": true,
+          "question": "¿Qué hacen con el Códice de las Mareas ahora que lo tienen?",
+          "sensoryFrame": "Detrás de la puerta redonda, una cámara seca guarda un solo libro sobre un pedestal de coral: el Códice de las Mareas, con tapas que se mueven como agua.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "subir_escalinata", "from": "vestibulo_anegado", "to": "sala_lectura", "method": "travel", "requires": [] },
+        { "id": "bajar_al_vestibulo", "from": "sala_lectura", "to": "vestibulo_anegado", "method": "travel", "requires": [] },
+        { "id": "bajar_a_la_galeria", "from": "sala_lectura", "to": "galeria_sumergida", "method": "travel", "requires": [] },
+        { "id": "subir_desde_galeria", "from": "galeria_sumergida", "to": "sala_lectura", "method": "travel", "requires": [] },
+        { "id": "bote_de_remedios", "from": "vestibulo_anegado", "to": "galeria_sumergida", "method": "social", "npcId": "barquera", "offerId": "remar_a_la_galeria", "requires": [],
+          "crossing": "Remedios rema por un canal interno, entre columnas cubiertas de algas, hasta la galería sumergida." },
+        { "id": "pase_de_archivista", "from": "sala_lectura", "to": "scriptorium", "method": "social", "npcId": "archivista", "offerId": "pasillo_de_copistas", "requires": [],
+          "crossing": "La archivista atraviesa una pared y les abre el viejo pasillo de los copistas, seco y lleno de polvo, hasta el scriptorium." },
+        { "id": "vencer_custodio", "from": "galeria_sumergida", "to": "scriptorium", "method": "combat", "npcId": "custodio", "requires": [] },
+        { "id": "por_la_estanteria", "from": "galeria_sumergida", "to": "scriptorium", "method": "stealth", "featureId": "estanteria_volcada", "requires": [],
+          "crossing": "Avanzan de a uno por los lomos de la estantería volcada, sin tocar el agua, mientras el custodio mira hacia la compuerta." },
+        { "id": "decir_la_palabra", "from": "galeria_sumergida", "to": "scriptorium", "method": "investigation", "clueId": "palabra_de_marea", "requires": [] },
+        { "id": "volver_a_la_galeria", "from": "scriptorium", "to": "galeria_sumergida", "method": "travel", "requires": [] },
+        { "id": "derrotar_brizuela", "from": "scriptorium", "to": "camara_codice", "method": "combat", "npcId": "rival", "requires": [] },
+        { "id": "trato_brizuela", "from": "scriptorium", "to": "camara_codice", "method": "social", "npcId": "rival", "offerId": "codice_compartido", "requires": [] },
+        { "id": "abrir_cerrojo", "from": "scriptorium", "to": "camara_codice", "method": "investigation", "clueId": "orden_de_mareas", "requires": [] },
+        { "id": "forzar_cerrojo", "from": "scriptorium", "to": "camara_codice", "method": "fail_forward", "requires": [] }
+      ]
+    }],
+    "npcs": [
+      { "id": "barquera", "name": "Remedios", "archetype": "Barquera de los canales", "want": "Cobrar el viaje y volver antes de que suba el agua.", "fear": "Que la biblioteca se trague otro bote.",
+        "boundary": "No entra a la galería sumergida si el custodio está despierto.", "voice": "Ronca y burlona; llama a todos «estudiantes».",
+        "answers": [
+          { "id": "quien_entro", "topic": "Quién entró anoche a la biblioteca", "line": "Anoche traje a un señor de capa bordada y a una chica cargada de pergaminos. Él pagó con monedas de la academia, estudiantes." },
+          { "id": "como_entrar", "topic": "Cómo llegar a la galería o al scriptorium", "line": "Por la escalinata llegan a la sala de lectura y de ahí bajan a la galería. O los llevo en el bote por el canal de adentro, si me pagan." }
+        ],
+        "offers": [{ "id": "remar_a_la_galeria", "terms": "Los llevo en el bote por el canal interno hasta la galería sumergida por tres monedas.", "cost": "Tres monedas y ayudar a remar." }],
+        "wares": [
+          { "id": "farol", "name": "Farol de aceite", "price": 1 },
+          { "id": "tiza", "name": "Tiza de runas", "price": 1 },
+          { "id": "soga", "name": "Soga de cáñamo", "price": 1 },
+          { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 }
+        ] },
+      { "id": "archivista", "name": "Ilvana", "archetype": "Archivista espectral", "want": "Que cada libro vuelva a su estante y nadie saque el Códice de las Mareas de la biblioteca.",
+        "fear": "Que la biblioteca se olvide por completo y ella con ella.",
+        "boundary": "Nunca pelea; si la amenazan, se desvanece entre los estantes.", "voice": "Susurra con precisión de bibliotecaria; corrige la pronunciación de los títulos.",
+        "introduction": "Una mujer translúcida, con anteojos de alambre y un manojo de fichas, levanta la vista con desaprobación.",
+        "answers": [
+          { "id": "el_codice", "topic": "El Códice de las Mareas o qué buscan los intrusos", "line": "El Códice de las Mareas guarda las tablas que contienen al canal. Si sale de la biblioteca sin su guarda, el barrio entero se inunda." },
+          { "id": "el_custodio", "topic": "El custodio de tinta de la galería", "line": "El custodio cuida la puerta del scriptorium. Deja pasar a quien pronuncia la palabra de marea. A los demás, los ahoga en tinta." },
+          { "id": "brizuela", "topic": "El erudito de capa bordada o su aprendiz", "line": "Brizuela. Firmó el registro y no devolvió nada en su vida. Dejó a la chica copiando acá mientras él bajaba." }
+        ],
+        "offers": [{ "id": "pasillo_de_copistas", "terms": "Les abro el pasillo de los copistas hasta el scriptorium si prometen que el códice no sale de la biblioteca.", "cost": "Prometer que el Códice de las Mareas se queda en la biblioteca." }] },
+      { "id": "aprendiz", "name": "Nilda", "archetype": "Aprendiz de copista", "want": "Terminar la copia y que Brizuela por fin la nombre escriba.", "fear": "Que la culpen si algo sale mal.",
+        "boundary": "Se defiende con un hechizo si le quieren sacar las copias.", "voice": "Rápida y nerviosa; habla sin dejar de escribir.",
+        "answers": [
+          { "id": "que_copia", "topic": "Qué está copiando o para qué", "line": "Copio índices, nada más. Maese Brizuela quiere saber en qué estante está cada tabla de mareas." },
+          { "id": "donde_esta_brizuela", "topic": "Dónde está Brizuela", "line": "Bajó al scriptorium por la galería. Dijo que el cerrojo era un juego de niños." }
+        ],
+        "offers": [],
+        "wares": [{ "id": "copia_del_plano", "name": "Copia del plano de la galería", "price": 2 }],
+        "loot": [{ "kind": "item", "id": "copia_del_plano", "name": "Copia del plano de la galería", "quantity": 1 }] },
+      { "id": "custodio", "name": "Custodio de Tinta", "archetype": "Guarda de tinta", "want": "Que nadie sin la palabra de marea cruce la puerta del scriptorium.", "fear": "El agua limpia del canal, que lo diluye.",
+        "boundary": "No persigue a nadie fuera de la galería.", "voice": "Un rumor de páginas y gotas; repite fragmentos de frases leídas hace siglos.",
+        "offers": [] },
+      { "id": "rival", "name": "Maese Teodoro Brizuela", "archetype": "Erudito de capa bordada", "want": "Llevarse el Códice de las Mareas y venderle las tablas a la academia.", "fear": "Que otro abra el cerrojo primero y se lleve el mérito.",
+        "boundary": "No se juega la vida por un libro: si pierde, se rinde.", "voice": "Pomposo y rápido; cita autores que nadie conoce.",
+        "answers": [
+          { "id": "para_que_el_codice", "topic": "Para qué quiere el códice", "line": "Para que esté en manos de alguien que sepa leerlo, obviamente. La academia paga, y paga bien." },
+          { "id": "el_cerrojo", "topic": "El cerrojo de anillos", "line": "Es un ciclo, eso es seguro. Me falta un anillo. Si ustedes no saben ni contar las lunas, no me hagan perder tiempo." }
+        ],
+        "offers": [{ "id": "codice_compartido", "terms": "Abrimos la cámara juntos: yo copio las tablas esta noche y ustedes deciden qué hacer con el códice después.", "cost": "Dejar que Brizuela copie las tablas de mareas." }],
+        "loot": [{ "kind": "coins", "amount": 8 }, { "kind": "item", "id": "libro_de_notas", "name": "Libro de notas de Brizuela", "quantity": 1 }] }
+    ],
+    "clues": [
+      { "id": "palabra_de_marea", "fact": "La palabra de paso del custodio de tinta es «Pleamar»; quien la pronuncia frente a la puerta cruza sin que la tinta lo toque.",
+        "discoveries": [
+          { "topologyId": "codice_de_las_mareas", "sceneId": "sala_lectura", "method": "inspect", "featureId": "tomo_encadenado", "stakes": "Forzar el tomo encadenado enoja a la archivista." },
+          { "topologyId": "codice_de_las_mareas", "sceneId": "sala_lectura", "method": "ask", "npcId": "archivista", "stakes": "La archivista solo la dice si confía en el grupo.",
+            "answer": "—La palabra es «Pleamar». Pronúncienla entera y en voz alta frente a la puerta, o el custodio no la reconoce." },
+          { "topologyId": "codice_de_las_mareas", "sceneId": "galeria_sumergida", "method": "inspect", "featureId": "placa_bronce", "stakes": "Leer la placa obliga a pararse justo debajo del custodio." }
+        ] },
+      { "id": "orden_de_mareas", "fact": "El cerrojo de anillos se abre girando los anillos en el orden de las mareas del mural: bajamar, creciente, pleamar, menguante.",
+        "discoveries": [
+          { "topologyId": "codice_de_las_mareas", "sceneId": "scriptorium", "method": "inspect", "featureId": "mural_mareas", "stakes": "Mientras estudian el mural, el erudito sigue probando anillos." }
+        ] }
+    ],
+    "objectives": [{ "id": "proteger_codice", "topologyId": "codice_de_las_mareas", "goal": "Llegar al Códice de las Mareas antes de que el erudito rival se lo lleve.",
+      "routeIds": ["derrotar_brizuela", "trato_brizuela", "abrir_cerrojo", "forzar_cerrojo"] }],
+    "complications": [
+      { "id": "vestibulo_inundado", "topologyId": "codice_de_las_mareas", "sceneId": "vestibulo_anegado", "cue": "El agua tapa el mostrador y Remedios grita que el bote no aguanta otra crecida." },
+      { "id": "estampida_de_libros", "topologyId": "codice_de_las_mareas", "sceneId": "sala_lectura", "cue": "Cien tomos levantan vuelo a la vez y la archivista exige silencio con un grito que apaga los globos de luz." },
+      { "id": "custodio_furioso", "topologyId": "codice_de_las_mareas", "sceneId": "galeria_sumergida", "cue": "El custodio se desprende de la pared y la tinta negra se extiende por toda el agua de la galería." },
+      { "id": "brizuela_abre", "topologyId": "codice_de_las_mareas", "sceneId": "scriptorium", "cue": "El último anillo hace clic: la puerta redonda empieza a girar y el erudito se mete primero." }
+    ],
+    "twists": [],
+    "bosses": [
+      { "id": "custodio_jefe", "npcId": "custodio", "motive": "Cumplir la guarda que le escribieron hace siglos.",
+        "stats": { "rank": "C", "hp": 22, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 2, "attackRange": "cerca", "agi": 0,
+          "traits": ["El agua limpia del canal lo debilita.", "Se rearma con la tinta derramada si nadie lo ataca."] },
+        "tactics": [
+          { "cue": "El custodio levanta un brazo de tinta que gotea sobre el agua.", "tactic": "Enreda los pies del héroe más cercano con hilos de tinta.", "effect": { "kind": "entangle" } },
+          { "cue": "La tinta se agita y el custodio crece hasta rozar el techo.", "tactic": "Empuja al grupo hacia la estantería volcada.", "effect": { "kind": "push" } }
+        ] },
+      { "id": "brizuela_jefe", "npcId": "rival", "motive": "Llegar primero al códice y llevarse el mérito.",
+        "stats": { "rank": "D", "hp": 14, "def": 12, "attackBonus": 4, "damageDice": { "count": 1, "sides": 8 }, "attackRange": "lejos", "agi": 1,
+          "traits": ["Lanza rayos de escarcha desde lejos."] },
+        "tactics": [
+          { "cue": "El erudito traza un círculo de escarcha en el piso sin dejar de hablar.", "tactic": "Congela el piso entre él y el héroe que se le acerca.", "effect": { "kind": "push" } },
+          { "cue": "El erudito gira un anillo del cerrojo en medio de la pelea.", "tactic": "Avanza en el cerrojo mientras los demás pelean.", "effect": { "kind": "advance_clock", "clockId": "copia_rival" } }
+        ] },
+      { "id": "nilda_aprendiz", "npcId": "aprendiz", "motive": "Proteger sus copias.",
+        "stats": { "rank": "E", "hp": 9, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 6 }, "attackRange": "cerca" },
+        "tactics": [{ "cue": "Nilda abraza sus pergaminos y murmura un conjuro de aturdimiento.", "tactic": "Asusta al héroe que intenta quitarle las copias.", "effect": { "kind": "frighten" } }] }
+    ],
+    "palettes": [{ "id": "humedad_archivo", "regionId": "canales", "details": ["Olor a papel mojado y a tinta vieja.", "Gotas que caen de las cúpulas y repican en el agua.", "Hojas sueltas que flotan como nenúfares."] }]
+  }
+}

@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 2,
+  "id": "feria_ceniza",
+  "title": "La Feria de la Ceniza",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es-AR",
+  "toneNotes": ["Feria de la cosecha en una ciudad de río: puestos y regateo, una carpa de dados, una banda de carteristas, la capitana de la guardia y la fiesta de un marqués; intriga social con humor de mesa.", "Kit sintético para generar datos de entrenamiento del Brain; no es contenido de ninguna campaña publicada ni de actual play."],
+  "contentToAvoid": ["Nombres, lugares o personajes de campañas publicadas o de actual play.", "Violencia gráfica."],
+  "kit": {
+    "regions": [{ "id": "cardales", "name": "Ciudad de Cardales" }],
+    "topologies": [{
+      "id": "hoz_robada",
+      "entrySceneId": "plaza_puestos",
+      "scenes": [
+        {
+          "id": "plaza_puestos", "name": "Plaza de los Puestos", "regionId": "cardales", "x": 0, "y": 0,
+          "question": "¿Quién se llevó la Hoz de Plata de la feria y cómo la recuperan antes del corte del alba?",
+          "sensoryFrame": "La Plaza de los Puestos hierve de gente: toldos de colores, pilas de zapallos, olor a pan dulce y a humo de rastrojo. Ofelia pregona quesos detrás de su mostrador, Lisandro el buhonero agita antifaces de fiesta, un puesto de telas quedó revuelto y en la pared del fondo se abre el portón de las cocinas de la casa del marqués.",
+          "npcIds": ["tendera", "buhonero"],
+          "features": [
+            { "id": "tablon_pregones", "name": "Tablón de Pregones", "initialState": "cubierto", "states": ["cubierto", "leido"],
+              "transitions": [{ "id": "leer_pregones", "from": "cubierto", "to": "leido", "action": "Leer los pregones clavados en el tablón", "observation": true,
+                "finding": "Un pregón de la intendencia ofrece quince monedas a quien devuelva la Hoz de Plata antes del corte del alba en el Estrado de la Cosecha." }] },
+            { "id": "puesto_telas", "name": "Puesto de Telas Revuelto", "zone": "cerca", "approach": "esquivar a la gente hasta el puesto de telas", "initialState": "revuelto", "states": ["revuelto", "ordenado"],
+              "transitions": [{ "id": "ordenar_telas", "from": "revuelto", "to": "ordenado", "action": "Levantar y doblar las telas tiradas del puesto" }] },
+            { "id": "porton_cocinas", "name": "Portón de las Cocinas", "zone": "lejos", "approach": "cruzar la plaza hasta la pared de la casa del marqués",
+              "passageTo": "fiesta_marques", "initialState": "entornado", "states": ["entornado", "trabado"],
+              "transitions": [{ "id": "trabar_porton", "from": "entornado", "to": "trabado", "action": "Trabar el portón de las cocinas con una cuña" }] }
+          ],
+          "clocks": [{ "id": "gentio", "name": "Empujones del Gentío", "segments": 3, "signal": "La multitud aprieta y alguien les roza los bolsillos al pasar.", "onFillComplicationId": "bolsa_cortada" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "pregonero", "kind": "cue", "cue": "Un pregonero toca la campana y anuncia que la reina de la cosecha cortará la última gavilla al alba." },
+            { "id": "apretujon", "kind": "advance_clock", "clockId": "gentio", "cue": "Una carreta de zapallos se abre paso y empuja a todos contra los puestos." }
+          ],
+          "checks": [
+            { "id": "regatear_ofelia", "target": { "type": "npc", "npcId": "tendera" }, "stat": "PER", "skill": "persuadir", "dc": 12,
+              "reason": "Ganarse a Ofelia para que cuente lo que vio en la plaza", "help": "Le elogio el queso y le compro algo",
+              "success": [{ "type": "npc", "npcId": "tendera", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "tendera", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "marca_ceniza", "method": "ask", "sourceId": "tendera" }],
+              "natural1": [{ "type": "clock", "clockId": "gentio", "amount": 1 }] },
+            { "id": "revisar_telas", "observation": true, "target": { "type": "clue", "clueId": "marca_ceniza" }, "stat": "INT", "skill": "investigar", "dc": 12,
+              "reason": "Revisar el puesto de telas revuelto en busca de lo que dejaron los carteristas", "help": "Corro a la gente para que tenga lugar",
+              "success": [{ "type": "clue", "clueId": "marca_ceniza", "method": "inspect", "sourceId": "puesto_telas" }],
+              "failure": [{ "type": "clock", "clockId": "gentio", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "gentio", "amount": 1 }] }
+          ],
+          "recalls": [{ "id": "costumbre_hoz", "subject": "Recordar la costumbre de la Hoz de Plata", "stat": "INT", "skill": "investigar", "difficulty": "facil",
+            "finding": "Cada año, al alba del último día de feria, la reina de la cosecha corta la última gavilla con la Hoz de Plata; sin ella, el gremio de labradores no paga el diezmo a la ciudad." }]
+        },
+        {
+          "id": "carpa_dados", "name": "Carpa de los Dados", "regionId": "cardales", "x": 1, "y": 0,
+          "question": "¿Quién de la carpa sabe adónde fue la hoz y qué piden a cambio?",
+          "sensoryFrame": "Bajo una carpa roja y humosa, Benicio el tahúr sacude un cubilete sobre la mesa de dados mientras los apostadores gritan. Una muchacha flaca de gorra, Pipa, se mueve entre la gente con manos rápidas, y detrás de una cortina remendada asoma un cofre lleno de bolsas vacías.",
+          "npcIds": ["banquero", "carterista"],
+          "features": [
+            { "id": "mesa_dados", "name": "Mesa de Dados", "zone": "cerca", "approach": "abrirse paso entre los apostadores hasta la mesa", "initialState": "en_juego", "states": ["en_juego", "descubierta"],
+              "transitions": [{ "id": "mirar_dados", "from": "en_juego", "to": "descubierta", "action": "Mirar de cerca cómo tira Benicio", "observation": true,
+                "finding": "Los dados de Benicio están cargados: cuando él tira, el seis sale demasiado seguido." }] },
+            { "id": "cortina_trasera", "name": "Cortina Remendada", "zone": "cerca", "approach": "rodear la mesa hasta el fondo de la carpa", "initialState": "cerrada", "states": ["cerrada", "corrida"],
+              "transitions": [{ "id": "correr_cortina", "from": "cerrada", "to": "corrida", "action": "Correr la cortina del fondo de la carpa" }] },
+            { "id": "cofre_bolsas", "name": "Cofre de Bolsas Vacías", "zone": "cerca", "approach": "pasar detrás de la cortina hasta el cofre", "initialState": "cerrado", "states": ["cerrado", "abierto"],
+              "transitions": [{ "id": "abrir_cofre", "from": "cerrado", "to": "abierto", "action": "Levantar la tapa del cofre" }] }
+          ],
+          "clocks": [{ "id": "sospecha_banca", "name": "Sospecha de la Banca", "segments": 3, "signal": "Benicio deja de sonreír y un par de apostadores se paran detrás del grupo.", "onFillComplicationId": "pelea_de_carpa" }],
+          "pressureAfterTurns": 3,
+          "pressureMoves": [
+            { "id": "grito_apuesta", "kind": "cue", "cue": "Un apostador gana doble y la carpa entera estalla en gritos." },
+            { "id": "ojo_banca", "kind": "advance_clock", "clockId": "sospecha_banca", "cue": "Benicio les clava la mirada mientras sacude el cubilete." }
+          ],
+          "checks": [
+            { "id": "ganarse_pipa", "target": { "type": "npc", "npcId": "carterista" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer a Pipa de que el grupo no la va a entregar", "help": "Le convido algo de comer y me pongo en cuclillas a su altura",
+              "success": [{ "type": "npc", "npcId": "carterista", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "carterista", "from": "neutral", "disposition": "guarded" }], "natural20": [{ "type": "clue", "clueId": "rastro_hoz", "method": "ask", "sourceId": "carterista" }],
+              "natural1": [{ "type": "clock", "clockId": "sospecha_banca", "amount": 1 }] },
+            { "id": "revisar_cofre", "observation": true, "target": { "type": "clue", "clueId": "rastro_hoz" }, "stat": "INT", "skill": "investigar", "dc": 13,
+              "reason": "Revolver el cofre de bolsas vacías sin que la banca se dé cuenta", "help": "Distraigo a Benicio con una apuesta",
+              "success": [{ "type": "clue", "clueId": "rastro_hoz", "method": "inspect", "sourceId": "cofre_bolsas" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_banca", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "sospecha_banca", "amount": 2 }] },
+            { "id": "descubrir_trampa", "observation": true, "target": { "type": "feature", "featureId": "mesa_dados" }, "stat": "PER", "skill": "percibir", "dc": 12,
+              "reason": "Pescar la trampa de Benicio en la mesa de dados", "help": "Apuesto fuerte para que tire más seguido",
+              "success": [{ "type": "feature", "featureId": "mesa_dados", "transitionId": "mirar_dados" }],
+              "failure": [{ "type": "clock", "clockId": "sospecha_banca", "amount": 1 }], "natural20": [], "natural1": [{ "type": "clock", "clockId": "sospecha_banca", "amount": 1 }] }
+          ]
+        },
+        {
+          "id": "cuartel_guardia", "name": "Cuartel de la Guardia", "regionId": "cardales", "x": 0, "y": 1,
+          "question": "¿Les sirve la capitana como aliada o les estorba?",
+          "sensoryFrame": "El cuartel de la guardia es una sala fresca de piedra con olor a cuero y a sopa. La capitana Irene Salvatierra firma denuncias detrás de un escritorio lleno de papeles, un tablero de denuncias cubre la pared y al fondo, tras unas rejas, un borracho ronca en el calabozo.",
+          "npcIds": ["capitana"],
+          "features": [
+            { "id": "tablero_denuncias", "name": "Tablero de Denuncias", "zone": "cerca", "approach": "acercarse a la pared de las denuncias", "initialState": "sin_leer", "states": ["sin_leer", "leido"],
+              "transitions": [{ "id": "leer_denuncias", "from": "sin_leer", "to": "leido", "action": "Leer las denuncias clavadas en el tablero", "observation": true,
+                "finding": "Hay once denuncias de bolsas cortadas desde que abrió la feria, todas cerca de la Carpa de los Dados." }] },
+            { "id": "calabozo", "name": "Calabozo", "zone": "lejos", "approach": "cruzar la sala hasta las rejas del fondo", "initialState": "cerrado", "states": ["cerrado"] }
+          ],
+          "checks": [
+            { "id": "convencer_capitana", "target": { "type": "npc", "npcId": "capitana" }, "stat": "PER", "skill": "persuadir", "dc": 13,
+              "reason": "Convencer a la capitana de que el grupo puede ayudar con el robo de la hoz", "help": "Le muestro que leímos las denuncias y sabemos de qué hablamos",
+              "success": [{ "type": "npc", "npcId": "capitana", "from": "neutral", "disposition": "helpful" }],
+              "failure": [{ "type": "npc", "npcId": "capitana", "from": "neutral", "disposition": "guarded" }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "capitana", "from": "neutral", "disposition": "guarded" }] }
+          ]
+        },
+        {
+          "id": "fiesta_marques", "name": "Fiesta del Marqués", "regionId": "cardales", "x": 1, "y": 1,
+          "question": "¿Cómo sacan la hoz de la casa del marqués sin un escándalo?",
+          "sensoryFrame": "El salón de la casa Montealbo brilla de velas y espejos. Músicos tocan una gavota, los invitados ríen detrás de antifaces y Don Aurelio, el marqués, brinda junto a una vitrina de cristal donde descansa la Hoz de Plata. Un ventanal abierto da a un balcón sobre la plaza.",
+          "npcIds": ["marques"],
+          "features": [
+            { "id": "vitrina", "name": "Vitrina de Cristal", "zone": "cerca", "approach": "cruzar el salón entre los invitados hasta la vitrina", "initialState": "cerrada", "states": ["cerrada", "abierta"],
+              "transitions": [{ "id": "abrir_vitrina", "from": "cerrada", "to": "abierta", "action": "Destrabar el cierre de la vitrina y levantar el vidrio" }] },
+            { "id": "balcon", "name": "Balcón del Ventanal", "zone": "lejos", "approach": "deslizarse por detrás de los músicos hasta el ventanal", "passageTo": "estrado_cosecha", "initialState": "abierto", "states": ["abierto"] },
+            { "id": "mesa_banquete", "name": "Mesa del Banquete", "zone": "cerca", "approach": "acercarse a la mesa larga del banquete", "initialState": "servida", "states": ["servida"] }
+          ],
+          "clocks": [{ "id": "alarma_fiesta", "name": "Alarma en la Fiesta", "segments": 3, "signal": "Los criados de librea verde cuchichean y uno corre a buscar al marqués.", "onFillComplicationId": "criados_armados" }],
+          "pressureAfterTurns": 2,
+          "pressureMoves": [
+            { "id": "brindis", "kind": "cue", "cue": "Don Aurelio golpea la copa con una cucharita y anuncia que tiene una sorpresa para la ciudad." },
+            { "id": "criado_mira", "kind": "advance_clock", "clockId": "alarma_fiesta", "cue": "Un criado de librea verde se queda mirando al grupo con la bandeja quieta." }
+          ],
+          "checks": [
+            { "id": "sonsacar_marques", "target": { "type": "npc", "npcId": "marques" }, "stat": "PER", "skill": "enganar", "dc": 14,
+              "reason": "Hacerle creer al marqués que el grupo ya sabe todo y conviene negociar", "help": "Asiento serio detrás y no digo nada",
+              "success": [{ "type": "npc", "npcId": "marques", "from": "neutral", "disposition": "guarded" }],
+              "failure": [{ "type": "clock", "clockId": "alarma_fiesta", "amount": 1 }], "natural20": [],
+              "natural1": [{ "type": "npc", "npcId": "marques", "from": "neutral", "disposition": "hostile" }] }
+          ]
+        },
+        {
+          "id": "estrado_cosecha", "name": "Estrado de la Cosecha", "regionId": "cardales", "x": 2, "y": 1, "terminal": true,
+          "question": "¿Qué cuentan cuando la reina de la cosecha levanta la hoz al alba?",
+          "sensoryFrame": "El Estrado de la Cosecha se tiñe de alba. La última gavilla espera atada en el centro, la gente se apiña alrededor y la Hoz de Plata brilla en manos del grupo.",
+          "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "ir_carpa", "from": "plaza_puestos", "to": "carpa_dados", "method": "travel", "requires": [] },
+        { "id": "volver_plaza", "from": "carpa_dados", "to": "plaza_puestos", "method": "travel", "requires": [] },
+        { "id": "ir_cuartel", "from": "plaza_puestos", "to": "cuartel_guardia", "method": "travel", "requires": [] },
+        { "id": "salir_cuartel", "from": "cuartel_guardia", "to": "plaza_puestos", "method": "travel", "requires": [] },
+        { "id": "seguir_marcas", "from": "plaza_puestos", "to": "carpa_dados", "method": "investigation", "clueId": "marca_ceniza", "requires": [] },
+        { "id": "colarse_cocinas", "from": "plaza_puestos", "to": "fiesta_marques", "method": "stealth", "featureId": "porton_cocinas", "requires": [],
+          "crossing": "Se cuelan por el portón de las cocinas entre ollas y criados apurados, y salen al salón con cara de invitados." },
+        { "id": "seguir_rastro", "from": "carpa_dados", "to": "fiesta_marques", "method": "investigation", "clueId": "rastro_hoz", "requires": [] },
+        { "id": "escolta_capitana", "from": "cuartel_guardia", "to": "fiesta_marques", "method": "social", "npcId": "capitana", "offerId": "refuerzo_de_guardia", "requires": [] },
+        { "id": "salir_fiesta", "from": "fiesta_marques", "to": "plaza_puestos", "method": "travel", "requires": [] },
+        { "id": "vencer_marques", "from": "fiesta_marques", "to": "estrado_cosecha", "method": "combat", "npcId": "marques", "requires": [] },
+        { "id": "trato_marques", "from": "fiesta_marques", "to": "estrado_cosecha", "method": "social", "npcId": "marques", "offerId": "hoz_por_silencio", "requires": [] },
+        { "id": "por_el_balcon", "from": "fiesta_marques", "to": "estrado_cosecha", "method": "stealth", "featureId": "balcon", "requires": [],
+          "crossing": "Con la hoz envuelta en un mantel, saltan del balcón a un toldo de la plaza y corren entre los puestos hasta el estrado." }
+      ]
+    }],
+    "npcs": [
+      { "id": "tendera", "name": "Ofelia", "archetype": "Tendera de quesos que no se pierde nada", "want": "Vender todo el queso antes de que termine la feria.", "fear": "Que los carteristas le espanten la clientela.",
+        "boundary": "No acusa a nadie con la guardia si no lo vio con sus propios ojos.", "voice": "Gritona y simpática; regatea por deporte y llama «tesoro» a todos.",
+        "answers": [
+          { "id": "sobre_hoz", "topic": "La Hoz de Plata o el robo", "line": "¡Ay, tesoro! Anoche se llevaron la Hoz de Plata del estrado y la intendencia pegó un pregón en el tablón. Sin hoz no hay corte al alba." },
+          { "id": "sobre_carteristas", "topic": "Los carteristas de la feria", "line": "Andan por todos lados, tesoro. Al de las telas le cortaron la bolsa hace un rato; dicen que se juntan en la carpa de los dados." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "queso", "name": "Horma de queso de cabra", "price": 2 }, { "id": "pan_dulce", "name": "Pan dulce de la cosecha", "price": 1 }, { "id": "vino", "name": "Jarra de vino de la feria", "price": 1 } ] },
+      { "id": "buhonero", "name": "Lisandro", "archetype": "Buhonero charlatán de antifaces y chucherías", "want": "Colocar todos los antifaces antes de la fiesta del marqués.", "fear": "Que la guardia le pida el permiso de venta.",
+        "boundary": "No fía: primero las monedas.", "voice": "Exagerado y teatral; todo lo que vende es «lo mejor de las tres ciudades».",
+        "answers": [
+          { "id": "sobre_fiesta", "topic": "La fiesta del marqués o cómo entrar", "line": "¿La fiesta de Don Aurelio? Esta noche, en la casa grande del fondo de la plaza. Sin antifaz no te dejan ni asomarte, amigo." }
+        ],
+        "offers": [],
+        "wares": [ { "id": "antifaz", "name": "Antifaz de fiesta", "price": 3 }, { "id": "soga", "name": "Soga de cáñamo", "price": 1 }, { "id": "ganzuas", "name": "Juego de ganzúas", "price": 5 }, { "id": "pocion_curacion", "name": "Poción de curación", "price": 5 } ] },
+      { "id": "banquero", "name": "Benicio", "archetype": "Tahúr que lleva la banca de dados", "want": "Que la carpa siga llena y la plata corra.", "fear": "Que la capitana le cierre la carpa.",
+        "boundary": "No habla de sus clientes delante de testigos.", "voice": "Meloso y canchero; guiña un ojo cada vez que miente.",
+        "answers": [
+          { "id": "reglas_dados", "topic": "Cómo se juega o cuánto se apuesta", "line": "Simple, amigo: dos monedas la tirada, el que saca más se lleva el doble. La banca gana empates, eso sí." },
+          { "id": "sobre_pipa", "topic": "La muchacha de gorra o los carteristas", "line": "¿Pipa? Viene a jugar como cualquiera. Lo que hace afuera de mi carpa no es asunto mío." }
+        ],
+        "offers": [ { "id": "apuesta_soplo", "terms": "Una tirada contra la banca: si ganan, les digo con quién habló Pipa anoche; si pierden, me dejan cinco monedas.", "cost": "Arriesgar cinco monedas en los dados de Benicio." } ],
+        "loot": [ { "kind": "coins", "amount": 8 }, { "kind": "item", "id": "dados_cargados", "name": "Dados cargados", "quantity": 1 } ] },
+      { "id": "carterista", "name": "Pipa", "archetype": "Carterista joven de gorra y manos rápidas", "want": "Juntar plata para irse de Cardales.", "fear": "Que la capitana la meta en el calabozo.",
+        "boundary": "No delata a nadie delante de Benicio.", "voice": "Atrevida y rápida; contesta con preguntas y se ríe nerviosa.",
+        "answers": [
+          { "id": "quien_hoz", "topic": "Quién se llevó la hoz o para quién", "line": "Yo solo la saqué del estrado, ¿eh? Me la encargó un criado de librea verde y le pagó a Benicio, no a mí." }
+        ],
+        "offers": [ { "id": "soplo_por_libertad", "terms": "Les digo adónde llevaron la hoz si no me entregan a la guardia.", "cost": "Dejarla ir sin avisarle a la capitana." } ],
+        "loot": [ { "kind": "coins", "amount": 4 } ] },
+      { "id": "capitana", "name": "Irene Salvatierra", "archetype": "Capitana de la guardia, honrada y desbordada", "want": "Que la feria termine sin escándalos.", "fear": "Tener que acusar a un noble sin pruebas.",
+        "boundary": "No entra a una casa noble sin una razón que pueda firmar.", "voice": "Cansada, seca y justa; habla en frases cortas y suspira seguido.",
+        "answers": [
+          { "id": "sobre_robo", "topic": "El robo de la hoz o qué sabe la guardia", "line": "La hoz desapareció del estrado anoche, entre el cambio de guardia y el alba. Once bolsas cortadas desde que abrió la feria. No me alcanzan los guardias." },
+          { "id": "sobre_marques", "topic": "El marqués o su fiesta", "line": "Don Aurelio da su fiesta esta noche. Quiere ser intendente el año que viene. No me gusta, pero no tengo nada contra él." }
+        ],
+        "offers": [ { "id": "refuerzo_de_guardia", "terms": "Los hago entrar a la fiesta del marqués como refuerzo de la guardia si me prometen traer la hoz al estrado sin sangre.", "cost": "Ir con el brazal de la guardia, obedecer a la capitana y no desenvainar en la casa." } ] },
+      { "id": "marques", "name": "Don Aurelio Montealbo", "archetype": "Noble anfitrión de la fiesta", "want": "Aparecer con la hoz en el brindis como el héroe de la ciudad.", "fear": "Que se sepa que encargó el robo.",
+        "boundary": "Antes de confesar en público, rompe la hoz contra el piso.", "voice": "Untuoso y elegante; sonríe con los labios y nunca con los ojos.",
+        "answers": [
+          { "id": "sobre_vitrina", "topic": "La hoz de la vitrina", "line": "¿Esa? Mis criados la encontraron tirada en un callejón, imagínense. Pienso devolverla en el brindis, como corresponde." }
+        ],
+        "offers": [ { "id": "hoz_por_silencio", "terms": "Les entrego la hoz para que la lleven al estrado si juran no decir que estuvo en mi casa.", "cost": "Callar el nombre del marqués ante la capitana y la ciudad." } ],
+        "loot": [ { "kind": "coins", "amount": 12 }, { "kind": "item", "id": "anillo_sello", "name": "Anillo con el sello Montealbo", "quantity": 1 } ] }
+    ],
+    "clues": [
+      { "id": "marca_ceniza", "fact": "Los carteristas marcan las bolsas que van a cortar con una cruz de ceniza; las marcas frescas llevan a la Carpa de los Dados.",
+        "discoveries": [
+          { "topologyId": "hoz_robada", "sceneId": "plaza_puestos", "method": "inspect", "featureId": "puesto_telas", "stakes": "Revolver el puesto en medio del gentío llama la atención de los carteristas." },
+          { "topologyId": "hoz_robada", "sceneId": "plaza_puestos", "method": "ask", "npcId": "tendera", "stakes": "Ofelia solo lo cuenta a quien le cae bien.",
+            "answer": "—Fijate las bolsas, tesoro: a las que van a cortar les hacen una crucecita de ceniza. Y todas las marcadas terminan dando vueltas por la carpa de los dados." }
+        ] },
+      { "id": "rastro_hoz", "fact": "Un criado de librea verde de la casa Montealbo pagó por la hoz y se la llevó a la fiesta del marqués.",
+        "discoveries": [
+          { "topologyId": "hoz_robada", "sceneId": "carpa_dados", "method": "inspect", "featureId": "cofre_bolsas", "stakes": "Benicio vigila el fondo de su carpa." },
+          { "topologyId": "hoz_robada", "sceneId": "carpa_dados", "method": "ask", "npcId": "carterista", "stakes": "Pipa solo habla si cree que no la van a entregar.",
+            "answer": "—Se la di a un criado de librea verde, de los de Montealbo. La llevó derecho a la casa del marqués, para la fiesta de esta noche." }
+        ] }
+    ],
+    "objectives": [ { "id": "devolver_hoz", "topologyId": "hoz_robada", "goal": "Devolver la Hoz de Plata al Estrado de la Cosecha antes del alba.", "routeIds": ["vencer_marques", "trato_marques", "por_el_balcon"] } ],
+    "complications": [
+      { "id": "bolsa_cortada", "topologyId": "hoz_robada", "sceneId": "plaza_puestos", "cue": "Un tirón en el cinturón: a uno del grupo le cortaron la bolsa y una gorra se pierde entre la gente." },
+      { "id": "pelea_de_carpa", "topologyId": "hoz_robada", "sceneId": "carpa_dados", "cue": "Benicio grita «¡tramposos!» y dos apostadores grandotes vuelcan la mesa contra el grupo." },
+      { "id": "criados_armados", "topologyId": "hoz_robada", "sceneId": "fiesta_marques", "cue": "La música se corta: cuatro criados de librea verde cierran las puertas del salón con garrotes en la mano." }
+    ],
+    "twists": [],
+    "bosses": [
+      { "id": "pipa_pelea", "npcId": "carterista", "motive": "Escaparse sin que la agarren.",
+        "stats": { "rank": "E", "hp": 9, "def": 13, "attackBonus": 3, "damageDice": { "count": 1, "sides": 4 }, "damageBonus": 1, "agi": 3 },
+        "tactics": [ { "cue": "Pipa se agacha entre las piernas de los apostadores.", "tactic": "Tira un manotazo con el cuchillito y busca la salida de la carpa.", "effect": { "kind": "push" } } ] },
+      { "id": "benicio_pelea", "npcId": "banquero", "motive": "Defender la banca y su plata.",
+        "stats": { "rank": "E", "hp": 11, "def": 11, "attackBonus": 2, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 0 },
+        "tactics": [ { "cue": "Benicio barre la mesa y tira los dados a la cara del más cercano.", "tactic": "Ciega un momento al rival y se escuda detrás de la mesa.", "effect": { "kind": "frighten" } } ] },
+      { "id": "capitana_pelea", "npcId": "capitana", "motive": "Mantener el orden en su ciudad.",
+        "stats": { "rank": "C", "hp": 22, "def": 15, "attackBonus": 5, "damageDice": { "count": 1, "sides": 8 }, "damageBonus": 2 },
+        "tactics": [ { "cue": "La capitana sopla un silbato y planta los pies.", "tactic": "Golpea con el pomo de la espada para desarmar y reducir, no para matar.", "effect": { "kind": "push" } } ] },
+      { "id": "marques_duelo", "npcId": "marques", "motive": "Salvar su nombre y la hoz.",
+        "stats": { "rank": "D", "hp": 15, "def": 13, "attackBonus": 4, "damageDice": { "count": 1, "sides": 6 }, "damageBonus": 2, "agi": 2 },
+        "tactics": [ { "cue": "Don Aurelio desenvaina un florete fino y saluda con una reverencia.", "tactic": "Tira estocadas rápidas y retrocede hacia la vitrina.", "effect": { "kind": "push" } } ] }
+    ],
+    "palettes": [ { "id": "humo_cosecha", "regionId": "cardales", "details": ["Humo de rastrojo quemado que pica en los ojos.", "Cruces de ceniza en la frente de los labradores.", "Campanas de feria y gritos de pregoneros."] } ]
+  }
+}
