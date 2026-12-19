@@ -2319,7 +2319,8 @@ function openedReplyAnswers(
   const paid = new Set(replyAnswers.flatMap(({ id, answer }) => retellsHeard(answer, owedReplies.get(id)?.heard) ? [] : [id]));
   return [...owedReplies.values()].flatMap(({ id, span, npcId, clueId }) => {
     const clue = clueId && !paid.has(id) ? npcs.find((npc) => npc.id === npcId)?.askClues.find((ask) => ask.clueId === clueId) : undefined;
-    return clue?.gateOpen && isPublic(clue.fact) ? [{ id, span, answer: clue.fact }] : [];
+    return clue?.gateOpen && isPublic(clue.fact) && replyAnswerSchema.shape.answer.safeParse(clue.fact).success
+      ? [{ id, span, answer: clue.fact }] : [];
   });
 }
 
