@@ -195,7 +195,10 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const dismissToast = useCallback(() => setToast(null), []);
   const closeInfo = useCallback(() => setInfo(null), []);
   const closeConfirm = useCallback(() => setConfirmLeave(false), []);
-  const closePanel = useCallback(() => setPanel(null), []);
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    setQuery(false);
+  }, []);
   const closeDice = useCallback(() => setDice(null), []);
 
   const open = (handout: Handout) => {
