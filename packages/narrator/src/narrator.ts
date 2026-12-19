@@ -8,7 +8,7 @@ import type { NarrationContext, NarratorContextResult } from "./narration-contex
 import { proseJson, reviewProse } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import {
-  assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome,
+  assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome, GroupSpeechRejectedError,
   maxDialogueLead, narrationSchema, proseGateEvidence, renderedOutcomeKeys, renderSceneOutcome, renderSceneOutcomeSpeech,
 } from "./scene-outcome.js";
 import type { Narration, SceneOutcome } from "./scene-outcome.js";
@@ -116,7 +116,11 @@ export async function narrateSceneOutcome(
       if (model.proseGate) {
         try {
           current = await composeNarrationOutcome(model, current, publicText, repair);
-        } catch {
+        } catch (error) {
+          if (!(error instanceof GroupSpeechRejectedError)) {
+            fallbackReasons.push({ stage: "provider" });
+            return undefined;
+          }
           repair = "Entregá el JSON de la intervención con todas las preguntas cubiertas, sin repetir muletillas ni sumar hechos.";
           fallbackReasons.push({ stage: "validator", reasons: [repair] });
           return undefined;
