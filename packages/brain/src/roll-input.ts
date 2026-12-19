@@ -22,6 +22,33 @@ export function rollInstructions(request: RollRequest) {
   return `Respondé /tirar con ${result}, ${tableRolls}`;
 }
 
+const STAT_NAMES: Record<string, string> = { FUE: "Fuerza", AGI: "Agilidad", PER: "Percepción", VIT: "Vitalidad", INT: "Inteligencia" };
+
+/** What a roll tests, in the words a player says at the table: "Persuadir", "Inteligencia", "ataque". */
+export function rollCheckName(label: string) {
+  const check = /^prueba de (.+)$/iu.exec(label.trim())?.[1] ?? label.trim();
+  return STAT_NAMES[check] ?? check;
+}
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+const edge = ({ keep }: RollRequest) => keep === "highest" ? " con ventaja" : keep === "lowest" ? " con desventaja" : "";
+
+/**
+ * The Narrator asking a hero to roll: the check and what rides on it, in plain words.
+ * The dice, the total and how to answer stay in the table's roll control.
+ */
+export function rollRequestLine(name: string, request: RollRequest, label: string, stake?: string) {
+  const roll = `tirá ${rollCheckName(label)}${edge(request)}`;
+  const goal = stake?.trim().replace(/[.!?]+$/u, "");
+  return goal ? `${name}, a ver si lográs ${lowerFirst(goal)}: ${roll}.` : `${name}, ${roll}.`;
+}
+
+/** The same request told about the hero, for a turn narrated while the roll waits. */
+export function pendingRollFact(name: string, request: RollRequest, label: string, stake?: string) {
+  const goal = stake?.trim().replace(/[.!?]+$/u, "");
+  return `${name} tiene que tirar ${rollCheckName(label)}${edge(request)}${goal ? ` para ${lowerFirst(goal)}` : ""}.`;
+}
+
 /** Shows the `/tirar` answer for what the dice showed, when that reading is unambiguous. */
 export function rollExample(request: RollRequest, shown: number) {
   const { count, sides, keep } = request;

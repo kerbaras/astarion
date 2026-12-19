@@ -21,9 +21,9 @@ import type { DmModel, Message } from "./model.js";
 import { lootLabel, lootNamed } from "./loot.js";
 import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { proseJson } from "@astarion/narrator/prose-gate";
-import { contentWords } from "@astarion/narrator/scene-outcome";
+import { contentWords, contracted } from "@astarion/narrator/scene-outcome";
 import { queryAnswers } from "./query-answers.js";
-import { rollInstructions } from "./roll-input.js";
+import { pendingRollFact, rollInstructions, rollRequestLine } from "./roll-input.js";
 import { citesPublicRules } from "./rules-manual.js";
 import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
@@ -38,7 +38,13 @@ export type PlanExecutionResult = {
   plan: TurnPlan;
   results: IntentResult[];
   committedSeqs: number[];
-  pendingRoll?: { rollId: string; playerId: string; label: string; roll: string; instructions: string; intentId: string };
+  pendingRoll?: {
+    rollId: string; playerId: string; label: string; roll: string; instructions: string; intentId: string;
+    /** The Narrator's request to the roller, in plain words; the dice stay in the table's roll control. */
+    prompt: string;
+    /** The same request told about the roller, for a narrated turn that waits on the roll. */
+    fact: string;
+  };
   /** Enemy turns and fight resolution the engine ran after the plan, in canon order. */
   combatSeqs?: number[];
   /** The Director's closing of this exploration turn: authored pressure and spotlight, in canon order. */
@@ -569,6 +575,33 @@ function isEngaged(state: Projection, sessionId: string, a: string, b: string): 
   return fight.deferredEngagementTarget !== b && (fight.engagements.get(a) === b || fight.engagements.get(b) === a);
 }
 
+/** A pending roll as the table gets it: the Narrator's request in plain words, plus the dice the roll control shows. */
+export function pendingRollFor(
+  state: Projection, sessionId: string, event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string,
+): NonNullable<PlanExecutionResult["pendingRoll"]> {
+  const { rollId, request, pending } = event.payload;
+  const knowledge = tableKnowledge(state, sessionId);
+  const label = knowledge.publicRollLabel(request.label);
+  const goal = rollStake(state, pending);
+  const visible = goal && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(goal, term))
+    && knowledge.routeText(knowledge.visibleText(goal));
+  const stake = visible && knowledge.isPublicTranscriptText(visible) ? contracted(visible) : undefined;
+  const name = projectPartyCharacters(state).find(({ id }) => id === request.roller)?.name ?? request.roller;
+  return {
+    rollId, playerId: request.roller, label, roll: formatRoll(request), instructions: rollInstructions(request), intentId,
+    prompt: rollRequestLine(name, request, label, stake), fact: pendingRollFact(name, request, label, stake),
+  };
+}
+
+/** What rides on a pending roll: the authored check's goal or the improvised maneuver's name. */
+function rollStake(state: Projection, { action, args }: Extract<CanonEvent, { type: "roll_requested" }>["payload"]["pending"]) {
+  const { sceneId, checkId, improvisation } = args as { sceneId?: string; checkId?: string; improvisation?: { name?: string } };
+  if (action === "stakes_check" && sceneId && checkId) {
+    return state.sceneWorld?.scenes.get(sceneId)?.definition.checks?.find(({ id }) => id === checkId)?.reason;
+  }
+  return action === "improvise" ? improvisation?.name : undefined;
+}
+
 export function executeTurnPlan(
   plan: TurnPlan,
   store: CanonStore,
@@ -638,14 +671,8 @@ export function executeTurnPlan(
     }
   };
 
-  const pendingRollInfo = (event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string) => ({
-    rollId: event.payload.rollId,
-    playerId: event.payload.request.roller,
-    label: tableKnowledge(replay(store.read(), ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
-    roll: formatRoll(event.payload.request),
-    instructions: rollInstructions(event.payload.request),
-    intentId,
-  });
+  const pendingRollInfo = (event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string) =>
+    pendingRollFor(replay(store.read(), ruleset), context.sessionId, event, intentId);
 
   // 1. Resume suspended roll if provided
   if (options.resumedRoll) {

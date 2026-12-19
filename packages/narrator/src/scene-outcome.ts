@@ -3,7 +3,7 @@ import type { DmModel } from "@astarion/sdk/model";
 import { withModelRole } from "@astarion/sdk/observability";
 import { deliveryCues, splitSpokenSegments } from "./spoken-segments.js";
 import type { SpokenSegment } from "./spoken-segments.js";
-import { combatPlaceholder, groupSpeechInstructions, IN_FICTION_CORRECTION, proseJson, readGroupSpeech, retractsOnAir } from "./prose-gate.js";
+import { combatPlaceholder, groupSpeechInstructions, IN_FICTION_CORRECTION, peninsularVoice, proseJson, readGroupSpeech, retractsOnAir } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { mentionsTableTerm, tableTermPattern } from "./table-terms.js";
 
@@ -105,6 +105,9 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
 export const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 export const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
 export const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+/** Spanish contracts «a el» and «de el» before a common noun: «junto al mensajero», «la carta del vigía». */
+export const contracted = (text: string) => text.replace(/(?<![\p{L}\p{M}\p{N}])([Aa]|[Dd]e) el(?![\p{L}\p{M}\p{N}])/gu,
+  (_, word: string) => `${word[0]}${word.length === 1 ? "l" : "el"}`);
 export const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
 
 const QUESTION_STOPWORDS = new Set([
@@ -230,13 +233,13 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
   const motif = outcome.motifs[0];
   const invitation = outcome.invitation;
   const prompt = invitation && invitationPrompt(invitation);
-  return [
+  return contracted([
     motif && sentence(motif.text),
     ...outcome.beats.map(({ fact, frame, alternatives, clueAtCost }) => [
       fact, ...(clueAtCost?.cost ?? []), frame, alternatives?.length && `Alternativas: ${alternatives.join("; ")}.`,
     ].filter(Boolean).join(" ")),
     invitation && (invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt),
-  ].filter(Boolean).join(" ");
+  ].filter(Boolean).join(" "));
 }
 
 /** Deterministic speech segments for fallback narration, keeping narrator and NPC voices distinct. */
@@ -278,7 +281,7 @@ export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[]
     const prompt = invitationPrompt(invitation);
     narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
   }
-  return splitSpokenSegments(speech);
+  return splitSpokenSegments(speech.map((segment) => ({ ...segment, text: contracted(segment.text) })));
 }
 
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
@@ -439,6 +442,13 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
     }
     checkSettledText(beat, text);
+    if (beat.rejectedAction?.reason === "action_used" && /\bdejan? sin \p{L}+(?:ar|er|ir)\b/iu.test(text)
+      && !/\bdejan? sin \p{L}+(?:ar|er|ir)\b/iu.test(beat.fact)) {
+      problems.push(`${ref}: contá qué no llega a hacer ${beat.rejectedAction.actor} («no llega a…»), no con «deja sin…»`);
+    }
+    if (peninsularVoice.test(text) && !peninsularVoice.test(beat.fact)) {
+      problems.push(`${ref}: la mesa habla en rioplatense: vos y ustedes, nunca vosotros («dejad», «tenéis», «os»)`);
+    }
     if (beat.kind === "rejected" && /\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(text)
       && !/\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(beat.fact)) {
       problems.push(`${ref}: no describas parálisis ni «el cuerpo no responde» para un rechazo de turno o acción`);
@@ -627,7 +637,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
+  return { text: contracted(prose.join(" ")), speech: splitSpokenSegments(speech.map((segment) => ({ ...segment, text: contracted(segment.text) }))) };
 }
 
 export function mentionsPhrase(text: string, phrase: string): boolean {

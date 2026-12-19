@@ -39,7 +39,7 @@ import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { NarrationListening, SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { commitTurnPlan } from "@astarion/brain/rulekeeper";
-import { completedConditionalDepartures, heldTripTime, narrateTurnOutcome } from "@astarion/brain/turn-plan-executor";
+import { completedConditionalDepartures, heldTripTime, narrateTurnOutcome, pendingRollFor } from "@astarion/brain/turn-plan-executor";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "@astarion/brain/turn-plan-executor";
 import { rewardText, terminalRewardCommands } from "@astarion/brain/terminal-reward";
 import type { TerminalReward } from "@astarion/brain/terminal-reward";
@@ -2031,10 +2031,10 @@ export class MultiplayerGame {
     return "done";
   }
 
-  #awaitRoll(journal: Journal, { rollId, playerId, label, roll, instructions }: NonNullable<PlanExecutionResult["pendingRoll"]>) {
+  #awaitRoll(journal: Journal, { rollId, playerId, prompt }: NonNullable<PlanExecutionResult["pendingRoll"]>) {
     journal.suspendedRollId = rollId;
     journal.eligible = [playerId];
-    this.#say("dm", `${label}: roll(${roll}). ${instructions}`, playerId);
+    this.#say("dm", prompt, playerId, undefined, [], undefined, undefined, splitSpokenSegments([{ text: prompt }]));
     return "awaiting_roll" as const;
   }
 
@@ -2149,10 +2149,14 @@ export class MultiplayerGame {
     if (execution.pendingRoll) return execution;
     // A restart after the roll request committed finds its intent already awaiting that roll.
     const waiting = execution.results.find(({ status, rollId }) => status === "awaiting_roll" && rollId);
-    const roll = waiting && this.#view().pendingRolls.find(({ rollId }) => rollId === waiting.rollId);
-    if (!waiting || !roll) return execution;
-    const { rollId, playerId, label, roll: notation, instructions } = roll;
-    return { ...execution, pendingRoll: { rollId, playerId, label, roll: notation, instructions, intentId: waiting.intentId } };
+    if (!waiting) return execution;
+    const events = this.#store.read();
+    const state = replay(events);
+    const request = state.rolls.get(waiting.rollId!)?.status === "pending"
+      && events.find((event): event is Extract<CanonEvent, { type: "roll_requested" }> =>
+        event.type === "roll_requested" && event.payload.rollId === waiting.rollId);
+    if (!request) return execution;
+    return { ...execution, pendingRoll: pendingRollFor(state, this.id, request, waiting.intentId) };
   }
 
   /**
