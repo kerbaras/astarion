@@ -13,23 +13,23 @@ import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20"
 import type { JsonValue } from "@astarion/engine";
 import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
-import type { DmModel } from "../src/index.js";
-import { createNarrationAudio } from "@astarion/narrator/narration-audio";
+import { openHostBudget, spendCapNotice } from "@astarion/brain/host-budget";
+import type { DmModel } from "@astarion/brain";
+import { createNarrationAudio } from "@astarion/voices/narration-audio";
 import { createGameServer } from "../src/serve.js";
-import { loadDemoKitCampaign } from "../src/text-session.js";
-import { maxAudioBytes } from "../src/speech.js";
-import { loadExternalKit } from "../src/kit.js";
+import { loadDemoKitCampaign, textSnapshot } from "@astarion/brain/text-session";
+import { maxAudioBytes } from "@astarion/voices/speech";
+import { loadExternalKit } from "@astarion/brain/kit";
 import { fileURLToPath } from "node:url";
-import { EvalStop } from "../src/request-budget.js";
-import { tableKnowledge } from "../src/context-system.js";
-import { describeTool } from "../src/describe.js";
-import { executeTurnPlan } from "../src/turn-plan-executor.js";
-import { rulekeeperTools } from "../src/rulekeeper.js";
-import { adventureEnding } from "../src/scene-outcome.js";
-import { planTurn } from "../src/turn-plan.js";
-import type { PlanContext } from "../src/turn-plan.js";
-import { systemTable } from "../src/system-table.js";
+import { EvalStop } from "@astarion/brain/request-budget";
+import { tableKnowledge } from "@astarion/brain/context";
+import { describeTool } from "@astarion/brain/describe";
+import { executeTurnPlan } from "@astarion/brain/turn-plan-executor";
+import { rulekeeperTools } from "@astarion/brain/rulekeeper";
+import { adventureEnding } from "@astarion/brain/scene-outcome";
+import { planTurn } from "@astarion/brain/turn-plan";
+import type { PlanContext } from "@astarion/brain/turn-plan";
+import { systemTable } from "@astarion/brain/system-table";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
@@ -1224,10 +1224,9 @@ test("hosted canon replays from SQLite and the same players can continue after r
 
   assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock").sort(),
     [".seat-revocations.sqlite", `${game.gameId}.sqlite`]);
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
-  ]);
-  const replayed = JSON.parse(stdout.trim().slice("[estado] ".length));
+  const saved = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), undefined, { readOnly: true });
+  const replayed = JSON.parse(textSnapshot(saved));
+  saved.close();
   assert.deepEqual(replayed.party.map(([id]: [string, unknown]) => id), [first.playerId, second.playerId]);
   assert.equal(replayed.world.partyLocationId, before.locationId);
 

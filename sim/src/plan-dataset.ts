@@ -13,7 +13,7 @@ import type { DmModel, Message, Tool } from "@astarion/brain";
 import { advanceCombat, openEncounter } from "@astarion/brain/combat-driver";
 import { createDefaultContextSystem } from "@astarion/brain/context";
 import type { ContextNarrationEntry, ContextPlayerEntry, ContextTranscript } from "@astarion/brain/context";
-import { starters } from "@astarion/brain/multiplayer";
+import { starters } from "@astarion/chatroom/multiplayer";
 import { buildSceneOutcome, renderSceneOutcome } from "@astarion/brain/scene-outcome";
 import { planTurn } from "@astarion/brain/turn-plan";
 import type { TurnPlan } from "@astarion/brain/turn-plan";

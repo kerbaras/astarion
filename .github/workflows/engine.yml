@@ -21,6 +21,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Generated protobuf code is current
+        run: pnpm proto && git status --porcelain && test -z "$(git status --porcelain)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install "protobuf>=6.33.2,<7" && python .proto/check_python.py
       - run: pnpm test
       - run: pnpm --filter @astarion/table check
       - run: pnpm replay

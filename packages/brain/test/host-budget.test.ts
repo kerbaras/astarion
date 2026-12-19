@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openHostBudget } from "../src/host-budget.js";
-import { openaiTranscriber } from "../src/speech.js";
+import { openaiTranscriber } from "@astarion/voices/speech";
 
 test("host spend persists charges, unresolved reservations and the cap across restarts", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-budget-"));

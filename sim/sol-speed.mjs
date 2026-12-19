@@ -8,7 +8,7 @@ import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openai, openaiResponses, openrouter } from "@astarion/brain/providers";
-import { createGameServer } from "../packages/brain/dist/src/serve.js";
+import { createGameServer } from "@astarion/api/serve";
 import { estimate, rates } from "./sol-speed-cost.mjs";
 
 const fixture = JSON.parse(await readFile(new URL("sol-speed-fixture.json", import.meta.url), "utf8"));

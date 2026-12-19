@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  castNarration,
-  createNarrationAudio,
-  DEFAULT_NARRATOR_VOICE_ID,
-  normalizeVoiceId,
-  splitSpokenSegments,
-} from "@astarion/narrator/narration-audio";
-import { renderSceneOutcomeSpeech } from "../src/scene-outcome.js";
-import type { SceneOutcome } from "../src/scene-outcome.js";
+import { castNarration, createNarrationAudio, DEFAULT_NARRATOR_VOICE_ID, normalizeVoiceId } from "../src/narration-audio.js";
 
 test("each NPC keeps a distinct voice when the committed speech is restored or extended", () => {
   const speech = [{ text: "Se acerca un guardia." }, { npcId: "guard", text: "¿Quién sos?" }];
@@ -57,23 +49,6 @@ test("castNarration respects explicit narrator/NPC voice IDs, reserves them, ign
   assert.equal(castNarration(entries, { narratorVoiceId: "placeholder" })(), DEFAULT_NARRATOR_VOICE_ID);
 });
 
-test("splitSpokenSegments splits long narrator and NPC text while preserving npcId", () => {
-  const longNarration = `${"La antorcha ilumina la bóveda húmeda. ".repeat(45)}`.trim();
-  const longQuote = `${"No pises la losa floja junto a la reja. ".repeat(45)}`.trim();
-  const segments = splitSpokenSegments([
-    { text: longNarration },
-    { npcId: "vigia", text: longQuote },
-  ], 400);
-  assert.ok(segments.length >= 6);
-  for (const segment of segments) {
-    assert.ok(segment.text.length > 0 && segment.text.length <= 400);
-  }
-  const narratorParts = segments.filter((segment) => !segment.npcId);
-  const npcParts = segments.filter((segment) => segment.npcId === "vigia");
-  assert.ok(narratorParts.length >= 3);
-  assert.ok(npcParts.length >= 3);
-});
-
 test("plain synthesis uses v2, coalesces requests, evicts oldest clips on byte limit, and falls back on provider failure", async () => {
   let calls = 0;
   const audio = createNarrationAudio("test-key", async (url, options) => {
@@ -114,37 +89,6 @@ test("plain synthesis uses v2, coalesces requests, evicts oldest clips on byte l
   const offline = createNarrationAudio("test-key", async () => { throw new Error("provider timeout"); });
   assert.equal(await offline("voice", "Pasá."), null);
 });
-test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallback narration", () => {
-  const outcome: SceneOutcome = {
-    scene: { name: "Encrucijada", question: "¿Cómo siguen?" },
-    party: ["Ana"],
-    motifs: [{ id: "m1", text: "El agua corre fría bajo la compuerta" }],
-    recentImagery: [],
-    callbacks: [],
-    beats: [
-      { ref: "b1", kind: "event", fact: "Ana se acerca a la reja.", numbers: [] },
-      {
-        ref: "b2",
-        kind: "utterance",
-        fact: "Mireya, la Vigía le dice a Ana: «Lo llamaban «El Paso» antes de la brecha.»",
-        numbers: [],
-        npcId: "vigia",
-        npc: { name: "Mireya, la Vigía", archetype: "Centinela", voice: "Seca" },
-        quote: "Lo llamaban «El Paso» antes de la brecha.",
-      },
-    ],
-    invitation: { question: "¿Qué hacen ahora?", choices: ["Hablar con Mireya"] },
-  };
-  const speech = renderSceneOutcomeSpeech(outcome);
-  assert.equal(speech.length, 3);
-  assert.equal(speech[0].npcId, undefined);
-  assert.match(speech[0].text, /Mireya, la Vigía le dice a Ana:/u);
-  assert.deepEqual(speech[1], { text: "Lo llamaban «El Paso» antes de la brecha.", npcId: "vigia" });
-  assert.equal(speech[2].npcId, undefined);
-  assert.doesNotMatch(speech[2].text, /antes de la brecha/u);
-  assert.match(speech[2].text, /¿Qué hacen ahora\?/u);
-});
-
 test("expressive synthesis sends only allowlisted tags and keeps uncued clips in Spanish on the expressive model", async () => {
   const requests: unknown[] = [];
   const audio = createNarrationAudio("test-key", async (_url, options) => {

@@ -1,0 +1,388 @@
+syntax = "proto3";
+
+package astarion.v1;
+
+import "google/protobuf/struct.proto";
+
+// The Brain's turn plan, shared by the TypeScript game and the Python training code.
+//
+// The JSON form of these messages is the plan JSON the game already reads and writes: field
+// names map to the same camelCase keys, and enumerations stay strings (the allowed values
+// are listed per field). Zod in packages/brain/src/turn-plan.ts stays the runtime validator;
+// packages/brain/test/turn-plan-proto.test.ts fails when the two drift apart.
+
+// What the Brain submits through `submit_turn_plan`: the model's output and the training target.
+message TurnPlanDraft {
+  repeated TurnPlanIntent intents = 1;
+  repeated DraftDisposition dispositions = 2;
+  repeated DraftReplyAnswer reply_answers = 3;
+  repeated Declaration declarations = 4;
+  optional ClarificationDraft clarification = 5;
+  // advance | wait
+  optional string decision = 6;
+  repeated string consumed_input_ids = 7;
+  optional bool frustrated = 8;
+  repeated SceneChange scene_changes = 9;
+  repeated EntityMove entity_moves = 10;
+  optional TableActions table_actions = 11;
+  optional string show_asset_id = 12;
+  optional NarratorCue narrator_cue = 13;
+}
+
+// A draft the engine accepted, bound to its run, turn, canon sequence and the table's inputs.
+message TurnPlan {
+  string run_id = 1;
+  int32 turn = 2;
+  // Always set; `optional` keeps a 0 in the JSON.
+  optional int32 sequence = 3;
+  repeated PlanInput inputs = 4;
+  repeated TurnPlanIntent intents = 5;
+  repeated Disposition dispositions = 6;
+  repeated MessageReply message_replies = 7;
+  repeated ReplyAnswer reply_answers = 8;
+  repeated HeldDeparture held_departures = 9;
+  repeated StayVeto stay_vetoes = 10;
+  optional Clarification clarification = 11;
+  // advance | wait
+  optional string decision = 12;
+  repeated string consumed_input_ids = 13;
+  optional bool frustrated = 14;
+  repeated SceneChange scene_changes = 15;
+  repeated EntityMove entity_moves = 16;
+  optional TableActions table_actions = 17;
+  optional string show_asset_id = 18;
+  optional NarratorCue narrator_cue = 19;
+}
+
+message TurnPlanIntent {
+  string id = 1;
+  // One of TURN_PLAN_KINDS in turn-plan.ts: attack, skill, item, stunt, improvise, move_local, observe, travel, ...
+  string kind = 2;
+  string actor = 3;
+  string span = 4;
+  repeated string depends_on = 5;
+  optional FallbackRule fallback_for = 6;
+  optional string target_id = 7;
+  optional string ability_id = 8;
+  optional string item_id = 9;
+  optional string ware_id = 10;
+  optional int32 quantity = 11;
+  optional string job_id = 12;
+  optional bool steal = 13;
+  optional string feature_id = 14;
+  optional string observation_result = 15;
+  optional string reach_feature_id = 16;
+  optional bool reach_question = 17;
+  optional string transition_id = 18;
+  optional string check_id = 19;
+  optional SystemAction system_action = 20;
+  optional string recall_id = 21;
+  optional string finding_ref = 22;
+  optional string finding_from_intent_id = 23;
+  optional bool inspiration = 24;
+  optional bool shield_up = 25;
+  optional string participation = 26;
+  // cover | guard | watch | listen | assist | position
+  optional string support_action = 27;
+  optional string helped_player_id = 28;
+  optional string npc_id = 29;
+  // inspect | search | take
+  optional string body_action = 30;
+  optional string item_span = 31;
+  // answer | identity | known | local_guidance | lead | agenda | fear | refusal_boundary | refusal_gated |
+  // refusal_unknown | offer | deal | acknowledge | escort | part | threat | plea | banter | farewell | callout
+  optional string dialogue_kind = 32;
+  // say | ask | shout
+  optional string callout_mode = 33;
+  optional string answer_id = 34;
+  optional string clue_id = 35;
+  optional string from_id = 36;
+  optional bool open_prop = 37;
+  optional string offer_id = 38;
+  optional bool escort = 39;
+  optional string route_id = 40;
+  optional Navigation navigation = 41;
+  optional bool intermediate_stop = 42;
+  optional bool shared_departure = 43;
+  repeated DepartureCondition departure_condition = 44;
+  optional string exit_id = 45;
+  optional string carry_id = 46;
+  optional string destination_id = 47;
+  // cuerpo_a_cuerpo | cerca | lejos
+  optional string zone = 48;
+  // step | stand_up | engage | disengage
+  optional string move_action = 49;
+  optional string gesture_span = 50;
+  // corto | largo
+  optional string rest_kind = 51;
+  // FUE | AGI | PER | VIT | INT
+  optional string stat = 52;
+  optional string question = 53;
+  optional RuleAnswer rule_answer = 54;
+  optional QuestionOutcome question_outcome = 55;
+  optional StuntSource stunt_source = 56;
+  optional SceneImprovisation improvisation = 57;
+  repeated Involvement involves = 58;
+  optional bool quick_look = 59;
+}
+
+message FallbackRule {
+  string intent_id = 1;
+  // REJECTION_CODES in turn-plan.ts.
+  repeated string on_rejection = 2;
+}
+
+message SystemAction {
+  string action = 1;
+  google.protobuf.Struct args = 2;
+}
+
+message Navigation {
+  string from_location_id = 1;
+  repeated string connection_ids = 2;
+}
+
+// A travel's requirement, one shape per `kind`:
+// item_received (clue_id, or npc_id + answer_id), terms_heard and deal_accepted (npc_id + offer_id),
+// act_completed (intent_id?), feature_changed (feature_id + state, intent_id?).
+message DepartureCondition {
+  string kind = 1;
+  optional string clue_id = 2;
+  optional string npc_id = 3;
+  optional string answer_id = 4;
+  optional string offer_id = 5;
+  optional string intent_id = 6;
+  optional string feature_id = 7;
+  optional string state = 8;
+}
+
+message RuleAnswer {
+  string text = 1;
+  repeated string citations = 2;
+}
+
+// One shape per `status`: answered, partially_answered (confirmed?, unresolved),
+// unknown (reason, voice? = narrator), social (reply), visible (description).
+message QuestionOutcome {
+  string status = 1;
+  optional string confirmed = 2;
+  optional string unresolved = 3;
+  optional string reason = 4;
+  optional string voice = 5;
+  optional string reply = 6;
+  optional string description = 7;
+}
+
+message StuntSource {
+  // skill | item | feature
+  string kind = 1;
+  string id = 2;
+  optional string transition_id = 3;
+}
+
+message SceneImprovisation {
+  string id = 1;
+  string name = 2;
+  // self | ally | enemy | any
+  string target = 3;
+  // cuerpo_a_cuerpo | cerca | lejos
+  optional string range = 4;
+  // attack | check | none
+  string roll = 5;
+  optional string stat = 6;
+  optional string difficulty = 7;
+  optional string damage = 8;
+  optional string healing = 9;
+  optional bool heal_self = 10;
+  optional string condition = 11;
+  optional string skill = 12;
+  repeated string consumed_item_ids = 13;
+  optional ImprovisationFailure on_failure = 14;
+  optional string finding = 15;
+}
+
+message ImprovisationFailure {
+  string cost = 1;
+  optional string harm = 2;
+  optional string condition = 3;
+}
+
+message Involvement {
+  // person | sought_person | carried_item | common_gear
+  string kind = 1;
+  string name = 2;
+  optional string id = 3;
+}
+
+message PlanInput {
+  optional string id = 1;
+  string seat = 2;
+  string text = 3;
+  optional bool carried_over = 4;
+}
+
+// status: acknowledged | held | refused | table_talk | ooc | answered_by | rejected
+message DraftDisposition {
+  string span = 1;
+  string status = 2;
+  string reason = 3;
+  // Always set; `optional` keeps a 0 in the JSON.
+  optional int32 input = 4;
+}
+
+// status: acknowledged | held | refused | table_talk | ooc | answered_by | rejected
+message Disposition {
+  string span = 1;
+  string status = 2;
+  string reason = 3;
+  string seat = 4;
+}
+
+message DraftReplyAnswer {
+  string id = 1;
+  string span = 2;
+  string answer = 3;
+}
+
+message ReplyAnswer {
+  string id = 1;
+  string message_id = 2;
+  int32 turn = 3;
+  string seat = 4;
+  string span = 5;
+  repeated string heard = 6;
+  string answer = 7;
+}
+
+message MessageReply {
+  string id = 1;
+  string message_id = 2;
+  int32 turn = 3;
+  string seat = 4;
+  string span = 5;
+  repeated string heard = 6;
+  // intent | answered_by | table_talk | ooc | held | rejected
+  string status = 7;
+  repeated string intent_ids = 8;
+  optional bool clarification = 9;
+}
+
+message HeldDeparture {
+  string actor = 1;
+  string route_id = 2;
+  string destination_id = 3;
+  repeated string veto_ids = 4;
+}
+
+message StayVeto {
+  string actor = 1;
+  repeated string agreed_route_ids = 2;
+}
+
+// kind: observe | guard | stay | attack, or skill with ability_id.
+message Declaration {
+  string actor = 1;
+  string span = 2;
+  string kind = 3;
+  optional string ability_id = 4;
+}
+
+message ClarificationDraft {
+  string seat = 1;
+  optional string span = 2;
+  string question = 3;
+  repeated ClarificationOption options = 4;
+}
+
+message ClarificationOption {
+  string label = 1;
+  TurnPlanIntent intent = 2;
+}
+
+message Clarification {
+  string seat = 1;
+  string question = 2;
+  repeated string readings = 3;
+  repeated TurnPlanIntent option_intents = 4;
+}
+
+message SceneChange {
+  string location_id = 1;
+  string scene_id = 2;
+  string reason = 3;
+}
+
+message EntityMove {
+  string entity_id = 1;
+  string location_id = 2;
+  Navigation navigation = 3;
+  string reason = 4;
+}
+
+message TableActions {
+  repeated TableRoll rolls = 1;
+  repeated TableReveal reveals = 2;
+  repeated TableInvention inventions = 3;
+  repeated AgentEffect apply_effects = 4;
+  repeated EndEffect end_effects = 5;
+  optional PassTime pass_time = 6;
+}
+
+message TableRoll {
+  optional string table_id = 1;
+  optional bool rumors = 2;
+  optional string actor_id = 3;
+  optional bool reveal = 4;
+  string reason = 5;
+}
+
+message TableReveal {
+  int32 roll_seq = 1;
+}
+
+message TableInvention {
+  int32 roll_seq = 1;
+  TableEffect effect = 2;
+}
+
+message TableEffect {
+  string name = 1;
+  string text = 2;
+  // actor | party | location
+  string target = 3;
+  optional int32 duration_minutes = 4;
+  optional string ends_when = 5;
+}
+
+message AgentEffect {
+  string name = 1;
+  string text = 2;
+  EffectTarget target = 3;
+  int32 duration_minutes = 4;
+  optional string ends_when = 5;
+}
+
+// kind: party, or hero | npc | entity | location with id.
+message EffectTarget {
+  string kind = 1;
+  optional string id = 2;
+}
+
+message EndEffect {
+  string effect_id = 1;
+  string reason = 2;
+}
+
+message PassTime {
+  int32 minutes = 1;
+  string reason = 2;
+}
+
+// The Game Master's public note to the Narrator.
+message NarratorCue {
+  optional string focus = 1;
+  repeated string spotlight = 2;
+  // linger | brisk
+  optional string pacing = 3;
+  repeated string ambience = 4;
+}

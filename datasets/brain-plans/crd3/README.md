@@ -1,6 +1,6 @@
 # Brain plans derived from Critical Role (CRD3)
 
-`cases/` holds Astarion Brain training cases, one file per kit, rebuilt from table moments in
+`cases/` holds 6,704 Astarion Brain training cases, split by kit into files under 500 KB, rebuilt from table moments in
 [CRD3](https://github.com/RevanthRameshkumar/CRD3) (`microsoft/crd3`), the Critical Role transcript corpus.
 
 Each case keeps the moment's provenance in `source` (episode, transcript turns, category). The situation is rebuilt on a
