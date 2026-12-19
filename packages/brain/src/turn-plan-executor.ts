@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
+  actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, SKILL_LABELS, STATS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
@@ -2801,6 +2801,12 @@ async function heldAcknowledgment(model: DmModel, inputs: readonly { seat: strin
     : `${names.slice(0, -1).join(", ")} y ${names.at(-1)}, no llegué a resolver lo que plantearon. ¿Me lo cuentan de otra forma?`;
 }
 
+const offrollMark = /\boffroll\b/iu;
+const rulesTalk = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...Object.values(SKILL_LABELS), ...STATS].join("|")}|d\\d+|dados?|tiradas?|CD|PV|PM|XP|(?:des)?ventaja)(?![\\p{L}\\p{N}])`, "u");
+
+/** An owed reply to an offroll message or about the rules is table business for the asker, not fiction the Narrator voices. */
+const privateReplyAnswer = ({ span, answer }: { span: string; answer: string }) => offrollMark.test(span) || rulesTalk.test(answer);
+
 export async function narrateTurnOutcome(
   model: DmModel,
   params: {
@@ -2820,8 +2826,12 @@ export async function narrateTurnOutcome(
     priorRejections?: readonly string[];
   },
 ): Promise<Narration> {
-  const { execution, state, sessionId } = params;
+  const { state, sessionId } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
+  const privateReplies = (params.execution.plan.replyAnswers ?? []).filter((reply) =>
+    privateReplyAnswer(reply) && knowledge.visibleText(reply.answer) === reply.answer);
+  const execution = privateReplies.length ? { ...params.execution, plan: { ...params.execution.plan,
+    replyAnswers: params.execution.plan.replyAnswers!.filter((reply) => !privateReplies.includes(reply)) } } : params.execution;
   const defeated = isPartyDefeated(state);
   const plain: Narration = { text: "", motifIds: [], fallback: false };
   const clarification = !defeated && execution.plan.clarification;
@@ -2841,19 +2851,20 @@ export async function narrateTurnOutcome(
     if (!visible) return [];
     if (status === "applied" && queryAnswer && !unansweredQuery) answeredIntents.add(intentId);
     return [{ seat: actor, text: visible }];
-  });
+  }).concat(privateReplies.map(({ seat, answer }) => ({ seat, text: answer })));
+  const privateReplyIds = privateReplies.map(({ id }) => id);
   const clarificationReplies = execution.plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "intent");
   const resolvedClarifications = () => (clarificationReplies ?? [])
     .filter(({ intentIds }) => intentIds?.some((id) => answeredIntents.has(id))).map(({ id }) => id);
   if (privateQueries.length && !execution.plan.dispositions?.length && !execution.plan.replyAnswers?.length
     && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    const answeredReplyIds = resolvedClarifications();
+    const answeredReplyIds = [...privateReplyIds, ...resolvedClarifications()];
     return { ...plain, ...followUp, privateQueries, ...(answeredReplyIds.length && { answeredReplyIds }) };
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
-  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
+  const outcome = buildSceneOutcome({ ...params, execution, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
   const refs = new Set(outcome.beats.map(({ ref }) => ref));
   if (clarificationReplies?.length) {
     const events = new Map(params.events.map((event) => [event.seq, event]));
@@ -2879,6 +2890,7 @@ export async function narrateTurnOutcome(
     }
   }
   const answeredReplyIds = [
+    ...privateReplyIds,
     ...(execution.plan.replyAnswers ?? []).filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id),
     ...resolvedClarifications(),
   ];
