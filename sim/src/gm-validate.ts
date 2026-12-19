@@ -88,7 +88,8 @@ async function main() {
   const report = derived.map(({ turn }) => {
     const journal = journals.find((entry) => entry.turn === turn);
     const results = (journal?.planResults ?? []) as { kind: string; status: string; rejection?: { code: string } }[];
-    const empty = !journal?.plan?.intents?.length;
+    const draft = plans.get(turn) as { intents?: unknown[]; replyAnswers?: unknown[]; dispositions?: unknown[]; declarations?: unknown[] } | undefined;
+    const empty = !(draft?.intents?.length || draft?.replyAnswers?.length || draft?.dispositions?.length || draft?.declarations?.length);
     const accepted = Boolean(journal?.plan) && !empty && !journal?.plannerFallback && !journal?.plan?.clarification;
     return { turn, accepted, empty, fallback: Boolean(journal?.plannerFallback), held: Boolean(journal?.plan?.clarification),
       results: results.map(({ kind, status, rejection }) => ({ kind, status, ...(rejection && { code: rejection.code }) })) };
