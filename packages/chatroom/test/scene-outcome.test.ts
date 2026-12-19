@@ -663,6 +663,34 @@ test("a question an NPC deferred behind a gate is paid with its clue once the ga
   assert.ok(table.state().narration.some(({ turn, text }) => turn === 3 && text.toLowerCase().includes(fact.toLowerCase())), "the herbolaria says the clue to the asker");
 });
 
+test("an NPC can defer a new question in the beat its opened clue pays the old one", async (t) => {
+  const question = "¿Cómo se abre la reja?";
+  const next = "¿Y quién la cerró?";
+  const fact = "Un pestillo oculto abre la reja";
+  const campaign = kit();
+  const discovery = campaign.kit.clues[0].discoveries[0];
+  assert.equal(discovery.method, "ask");
+  discovery.gate = { featureId: "lantern", state: "lit", refusal: "Primero prendan el farol." };
+  campaign.kit.topologies[0].scenes[0].features[0].transitions![0].finding = `${fact}.`;
+  const table = hostedBeats(t, ({ inputs }) => {
+    const [{ text }] = inputs;
+    if (text === question) return { intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist",
+      dialogueKind: "refusal_gated", clueId: "latch", questionOutcome: { status: "unknown", reason: "Primero prendan el farol." } }] };
+    if (text === "Enciendo el farol.") return { intents: [
+      { id: "light", kind: "interact", actor: "hero_1", span: text, featureId: "lantern", transitionId: "light" }] };
+    if (text === next) return { intents: [{ id: "who", kind: "talk", actor: "hero_1", span: next, npcId: "herbalist",
+      dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: "No lo sé." } }] };
+    return { intents: [] };
+  }, 1, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  for (const [turn, line] of [question, "Enciendo el farol.", next, "Sigo."].entries()) {
+    table.submit(ana, line, `msg-${turn}`);
+    await table.until((state) => state.turn === turn + 2);
+  }
+  assert.ok(!table.seen.at(-1)?.owedReplies?.some(({ span }) => span === question), "the opened clue pays the old debt");
+  assert.ok(table.state().narration.some(({ turn, text }) => turn === 3 && text.toLowerCase().includes(fact.toLowerCase())), "the herbolaria says the clue to the asker");
+});
+
 test("a partial answer to a numbered clarification does not create a debt for the number", async (t) => {
   const { table, original, play } = await playNumberedQuestion(t, false);
   await play("Retomemos la pregunta.", 3);
@@ -856,6 +884,25 @@ test("an NPC that cannot answer yet leaves the question owed until it pays it", 
   assert.deepEqual(table.seen[1].owedReplies?.map(({ span, heard }) => ({ span, heard: heard?.includes(reason) })),
     [{ span: question, heard: true }]);
   assert.deepEqual(table.seen[2].owedReplies ?? [], [], "the answer given on return pays the debt");
+});
+
+test("an owed answer that only promises to tell it later leaves the question owed", async (t) => {
+  const question = "¿Quién recibe el envío?";
+  const reason = "Todavía no lo sé; falta abrir el sobre.";
+  const stall = "Aún no se sabe: cuando abramos el sobre, te lo digo.";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs[0].text === question
+    ? { intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist", dialogueKind: "refusal_unknown",
+      questionOutcome: { status: "unknown", reason } }] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer: stall })) }, 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo.", "next");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "Sigo.", "after");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.seen[1].owedReplies?.[0]?.span, question);
+  assert.equal(table.seen[2].owedReplies?.[0]?.span, question, "promising to tell it later does not pay the debt");
 });
 
 test("a question an NPC deflects stays owed without recording the unspoken reason as heard", async (t) => {
