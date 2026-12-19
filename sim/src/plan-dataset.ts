@@ -111,8 +111,22 @@ function setup(situation: Situation, sessionId: string) {
 
 const SESSION_ID = "dataset";
 
+/** What the table holds once a case's final beat ran, for tools that narrate it. */
+export type CaseRun = {
+  sessionId: string;
+  events: CanonEvent[];
+  state: ReturnType<typeof replay>;
+  execution: ReturnType<typeof executeTurnPlan>;
+  transcript: ContextTranscript;
+};
+
 /** Runs every beat of a case; a beat is accepted only if the validator takes its plan on the first call. */
 export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
+  return (await runCase(planCase)).result;
+}
+
+/** Like validateCase, and for an accepted case also the table as its final beat left it. */
+export async function runCase(planCase: PlanCase): Promise<{ result: CaseResult; run?: CaseRun }> {
   const { store, ctx } = setup(planCase.situation, SESSION_ID);
   try {
     return await runBeats(planCase, store, ctx);
@@ -121,7 +135,8 @@ export async function validateCase(planCase: PlanCase): Promise<CaseResult> {
   }
 }
 
-async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessionId: string; actor: string }): Promise<CaseResult> {
+async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessionId: string; actor: string }):
+  Promise<{ result: CaseResult; run?: CaseRun }> {
   const sessionId = SESSION_ID;
   const names = new Map(planCase.situation.party.map(({ id, name }) => [id, name]));
   const narration: ContextNarrationEntry[] = [];
@@ -129,6 +144,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
   const beats = [...(planCase.history ?? []), planCase];
   for (const [index, beat] of beats.entries()) {
     const events: CanonEvent[] = store.read();
+    const head = events.at(-1)?.seq ?? 0;
     const state = replay(events);
     const visits = state.sceneWorld?.visits.get(sessionId);
     const transcript: ContextTranscript = { enteredAt: visits?.at(-1)?.entered.seq ?? 0, narration, players, rolls: [], names };
@@ -139,7 +155,7 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
         return { calls: [{ id: "plan", name: PLAN_TOOL, args: beat.plan }] };
       },
     };
-    const fail = (problem: string): CaseResult => ({ id: planCase.id, accepted: false, beat: index, problem, ...(calls[0] && { call: calls[0] }) });
+    const fail = (problem: string) => ({ result: { id: planCase.id, accepted: false, beat: index, problem, ...(calls[0] && { call: calls[0] }) } });
     let plan: TurnPlan;
     try {
       plan = await planTurn(model, {
@@ -157,8 +173,9 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
     }
     let outcome: string;
     let intents: CaseResult["intents"];
+    let execution: CaseRun["execution"];
     try {
-      const execution = executeTurnPlan(plan, store, ctx);
+      execution = executeTurnPlan(plan, store, ctx);
       intents = execution.results.map(({ intentId, kind, status, summary, rejection }) => ({
         id: intentId, kind, status, ...(summary && { summary }), ...(rejection && { rejection: rejection.message }),
       }));
@@ -168,13 +185,22 @@ async function runBeats(planCase: PlanCase, store: SqliteCanonLog, ctx: { sessio
       return fail(`Engine: ${error instanceof Error ? error.message : String(error)}`);
     }
     for (const { seat, text } of beat.inputs) {
-      players.push({ afterNarration: narration.length, afterRoll: 0, playerId: seat, text });
+      players.push({ afterNarration: narration.length, afterRoll: head, playerId: seat, text });
     }
     if (index < beats.length - 1) {
-      if (beat.narration) narration.push({ cursor: narration.length + 1, turn: index + 1, kind: "dm", text: beat.narration });
+      if (beat.narration) {
+        narration.push({ cursor: narration.length + 1, seq: store.read().at(-1)?.seq ?? head, turn: index + 1, kind: "dm", text: beat.narration });
+      }
       continue;
     }
-    return { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] };
+    const finalEvents = store.read();
+    const finalState = replay(finalEvents);
+    // Like the hosted table, the Narrator files dialogue against the scene the turn ended in.
+    const enteredAt = finalState.sceneWorld?.visits.get(sessionId)?.at(-1)?.entered.seq ?? transcript.enteredAt;
+    return {
+      result: { id: planCase.id, accepted: true, beat: index, intents, outcome, call: calls[0] },
+      run: { sessionId, events: finalEvents, state: finalState, execution, transcript: { ...transcript, enteredAt } },
+    };
   }
   throw new Error("unreachable");
 }
@@ -191,7 +217,7 @@ export async function caseContext(planCase: PlanCase) {
   return first.role === "user" ? JSON.parse(first.text) as unknown : undefined;
 }
 
-function readCases(path: string): PlanCase[] {
+export function readCases(path: string): PlanCase[] {
   if (statSync(path).isDirectory()) {
     return readdirSync(path).filter((name) => /\.jsonl?$/.test(name)).sort()
       .flatMap((name) => readCases(join(path, name)));
