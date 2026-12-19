@@ -6,6 +6,8 @@ Each request is the stored system prompt and user turns of a record; the reply m
 `segments` (a lite model's `<think>` plan is dropped first). Prints p50/p90 latency, decode speed and the JSON rate.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import time
@@ -32,7 +34,8 @@ def narration(content: str) -> dict | None:
         parsed = json.loads(content)
     except json.JSONDecodeError:
         return None
-    return parsed if isinstance(parsed.get("segments"), list) else None
+    ok = isinstance(parsed, dict) and isinstance(parsed.get("segments"), list)
+    return parsed if ok else None
 
 
 def main() -> None:
