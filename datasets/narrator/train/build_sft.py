@@ -1,6 +1,6 @@
 """Turns judged Narrator records into chat SFT files for the two arms.
 
-fast: system + the Narrator request; the assistant answers with the narration JSON.
+fast: system + the Narrator request (tool rounds included, tools in the template); the assistant answers with the narration JSON.
 lite: the same, with a short plan inside <think> before the JSON.
 
 Usage: python build_sft.py <narrations.jsonl>... --out <dir> [--eval-size n]
@@ -35,17 +35,36 @@ def plan(record: dict) -> str:
     return "Plan:\n" + "\n".join(lines)
 
 
+def turn(message: dict) -> dict:
+    """One stored Narrator message in the chat template's shape, tool rounds included."""
+    if message["role"] == "assistant":
+        calls = [
+            {
+                "type": "function",
+                "function": {"name": c["name"], "arguments": c["args"]},
+            }
+            for c in message.get("calls", [])
+        ]
+        return {
+            "role": "assistant",
+            "content": message.get("text", ""),
+            **({"tool_calls": calls} if calls else {}),
+        }
+    if message["role"] == "tool":
+        return {
+            "role": "tool",
+            "content": json.dumps(message["result"], ensure_ascii=False),
+        }
+    return {"role": "user", "content": message["text"]}
+
+
 def chat(record: dict, answer: str) -> dict:
-    asked = [
-        {"role": "user", "content": m["text"]}
-        for m in record["messages"]
-        if m["role"] == "user"
-    ]
     return {
         "id": record["id"],
+        "tools": [{"type": "function", "function": tool} for tool in record["tools"]],
         "messages": [
             {"role": "system", "content": record["system"]},
-            *asked,
+            *(turn(m) for m in record["messages"]),
             {"role": "assistant", "content": answer},
         ],
     }
@@ -66,6 +85,7 @@ def main() -> None:
                 continue
             seen.add(record["id"])
             record["system"] = (path.parent / record["system"]).read_text()
+            record["tools"] = json.loads((path.parent / record["tools"]).read_text())
             rows.append(record)
     random.Random(7).shuffle(rows)
     splits = {"eval": rows[: args.eval_size], "train": rows[args.eval_size :]}

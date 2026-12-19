@@ -53,9 +53,11 @@ def main() -> None:
     model = get_peft_model(model, lora)
     model.print_trainable_parameters()
 
-    def encode(messages: list[dict]) -> tuple[list[int], list[int]]:
+    def encode(row: dict) -> tuple[list[int], list[int]]:
+        messages = row["messages"]
         prompt = tok.apply_chat_template(
             messages[:-1],
+            tools=row.get("tools") or None,
             tokenize=False,
             add_generation_prompt=True,
             enable_thinking=args.thinking,
@@ -69,7 +71,7 @@ def main() -> None:
         return prompt_ids + answer_ids, [-100] * len(prompt_ids) + answer_ids
 
     with open(args.data) as handle:
-        data = [encode(json.loads(line)["messages"]) for line in handle]
+        data = [encode(json.loads(line)) for line in handle]
     print("examples", len(data), "max tokens", max(len(ids) for ids, _ in data))
 
     params = [p for p in model.parameters() if p.requires_grad]
