@@ -2337,6 +2337,30 @@ test("an NPC line that only discloses a clue about a prop it holds, or refuses i
     .map(({ id, kind }) => ({ id, kind })), [{ id: "promise:herbalist:latch", kind: "promise" }], "a «not now» before a promise by pronoun still promises the prop the player asked for");
 });
 
+test("a promise the plan declares is the open item, and once one is declared the line's wording no longer makes promises", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  const items = () => {
+    const state = replay(store.read(), d20Ruleset);
+    return openItems({ state, sessionId: ctx.sessionId, owedReplies: [], knowledge: tableKnowledge(state, ctx.sessionId) });
+  };
+  const what = "Prestarle la llave de hierro a Ana cuando vuelvan.";
+  play(store, ctx, 1, [{ id: "bluff", kind: "talk", actor: "ana", span: "¿Vos me prestás la llave de hierro?", npcId: "guard",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "Cuando vuelvan." }, promise: { what, clueId: "latch" } }]);
+  assert.deepEqual(items(), [], "an NPC cannot promise a prop it does not hold");
+  play(store, ctx, 2, [{ id: "loan", kind: "talk", actor: "ana", span: "¿Me prestás la llave de hierro?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "Cuando vuelvan, Ana." }, promise: { what, clueId: "latch" } }]);
+  assert.deepEqual(items(), [{ id: "promise:herbalist:latch", kind: "promise", owedBy: "herbalist", owedTo: ["ana"], what,
+    status: "open", settleWith: { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: "ana" } }],
+  "a declared promise needs no promising words in the line");
+  play(store, ctx, 3, [{ id: "hand", kind: "handoff", actor: "ana", span: "Pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
+  play(store, ctx, 4, [{ id: "back", kind: "handoff", actor: "ana", span: "Te devuelvo la llave", clueId: "latch", fromId: "ana", targetId: "herbalist" }]);
+  play(store, ctx, 5, [{ id: "again", kind: "talk", actor: "ana", span: "¿Y la llave de hierro?", npcId: "herbalist",
+    dialogueKind: "banter", questionOutcome: { status: "social", reply: "No te la presto; al volver te explico cómo se usa." } }]);
+  assert.deepEqual(items(), [], "the kept promise closed, and an undeclared refusal is not read as a new one");
+});
+
 test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {
   const campaign = kit();
   campaign.kit.npcs[0].offers[0].seal = "Bueno. Me quedo acá hasta que pase la ronda; después probamos el dique.";

@@ -159,6 +159,10 @@ const recordNpcUtterance = z.strictObject({
   narrativeHandoff: z.strictObject({ answerId: idSchema, lead: z.string().min(1) }).optional(),
   propIds: z.array(idSchema).min(1).optional(),
 });
+const recordNpcPromise = z.strictObject({
+  ...sceneScope, npcId: idSchema, owedTo: recipients, what: z.string().trim().min(1),
+  clueId: idSchema.optional(), featureId: idSchema.optional(),
+});
 const advanceClock = z.strictObject({ ...sceneScope, clockId: idSchema, amount: z.int().positive() });
 const useBossTactic = z.strictObject({ actorId: idSchema });
 const bossTacticUsed = z.strictObject({
@@ -270,6 +274,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
   npcDialogue.extend({ type: z.literal("npc_dialogue") }),
+  recordNpcPromise.extend({ type: z.literal("record_npc_promise") }),
   advanceClock.extend({ type: z.literal("advance_clock") }),
 ]);
 export const commandSchema = z.discriminatedUnion("type", [
@@ -378,6 +383,7 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
       response: dialogueResponse.optional(), ceasefire: z.literal(true).optional(),
     }),
   }),
+  z.strictObject({ ...envelope, type: z.literal("npc_promised"), payload: recordNpcPromise }),
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
 const locationSceneChangedEvent = z.strictObject({

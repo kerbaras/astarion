@@ -185,6 +185,11 @@ export const turnPlanIntentSchema = z.strictObject({
     citations: z.array(z.string().min(1)).min(1).max(4),
   }).optional(),
   questionOutcome: questionOutcomeSchema.optional(),
+  promise: z.strictObject({
+    what: z.string().trim().min(1).max(200),
+    clueId: idSchema.optional(),
+    featureId: idSchema.optional(),
+  }).optional().describe("Solo talk con npcId: el PNJ se compromete en esta réplica a algo para más adelante. what: el compromiso en una oración; clueId: la pista-objeto que tiene y promete dar; featureId: el elemento de la escena que promete cambiar (uno de los dos). Omitilo si se niega, solo explica o no promete nada."),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   involves: z.array(z.strictObject({
@@ -193,9 +198,15 @@ export const turnPlanIntentSchema = z.strictObject({
     id: idSchema.optional(),
   })).max(6).optional().describe("Solo improvise: cada persona o criatura que la maniobra busca, llama o afecta (con su id de party, scene.npcs, scene.bodies o combat.monsters) y cada objeto propio que el actor usa, muestra o gasta (con su id de weapons, consumables o scene.props que tiene). sought_person solo para la persona que una prueba de Percibir o Investigar sale a buscar. common_gear solo para equipo común de aventurero sin magia ni peso en la trama (soga, antorcha, pedernal). Omití el id si no figura en el contexto. [] si no involucra ninguno."),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
+}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, promise, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
   if ((kind === "buy") !== Boolean(wareId) || (kind === "buy" && !npcId) || (quantity !== undefined && kind !== "buy")) {
     ctx.addIssue({ code: "custom", path: ["wareId"], message: "Solo kind:buy lleva wareId y quantity, y requiere npcId del vendedor." });
+  }
+  if (promise && (kind !== "talk" || !npcId)) {
+    ctx.addIssue({ code: "custom", path: ["promise"], message: "Solo kind:talk con npcId lleva promise: el PNJ que promete." });
+  }
+  if (promise && Boolean(promise.clueId) === Boolean(promise.featureId)) {
+    ctx.addIssue({ code: "custom", path: ["promise"], message: "promise lleva clueId o featureId, uno de los dos." });
   }
   if ((kind === "claim_reward") !== Boolean(jobId)) {
     ctx.addIssue({ code: "custom", path: ["jobId"], message: "Solo kind:claim_reward lleva jobId, y lo requiere." });
@@ -608,6 +619,7 @@ Reglas estrictas:
   - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Si varios héroes hacen preguntas distintas al mismo PNJ en un turno, emití un talk separado por cada pregunta distinta. No uses "refusal_unknown" para una pregunta que ya tiene respuesta. Si hay otra pregunta realmente desconocida, usá "refusal_unknown" con un span textual del input que contenga solo esa pregunta. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
   - En exploración, mantené juntos en el mismo momento el saludo, las preguntas y la acción que tengan un propósito común. No conviertas un saludo que acompaña preguntas en otro intento, pero una pregunta concreta sobre cómo está alguien no es un saludo. Conservá un talk por cada pregunta distinta con su propio span, incluso si también hay una prueba. Si una oración pide dos datos separables, citá cada fragmento por separado para poder dar una respuesta parcial sin ocultar el otro dato. Hablar y preguntar no gastan la acción primaria; amenazar, suplicar o negociar no son preguntas informativas.
   - Para cada pregunta de ficción en exploración, marcá questionOutcome en talk o scene_question, con span textual de esa pregunta. Si hay respuesta, status:"answered" y seleccioná su fuente canónica; no inventes la respuesta. Si una fuente responde solo parte, status:"partially_answered" con unresolved que diga concretamente qué dato falta y por qué esa fuente no lo aclara. Si no hay respuesta, status:"unknown" con reason: escribí una oración lista para decir que precise el dato y la limitación de la fuente, no una muletilla ni una repetición de la pregunta. Compará todas las fuentes antes de declarar un dato desconocido, sin confundir roles distintos (por ejemplo quien firma algo no necesariamente paga). No inventes hechos para justificar que no se sabe. Para un cómo estás, cortesía u otro interés social, usá talk con dialogueKind:"banter" y questionOutcome:{status:"social",reply:"…"}: una réplica breve, en primera persona y en la voz del PNJ, que acuse recibo sin revelar información privada ni presentar hechos nuevos del mundo; no lo trates como un dato desconocido. Si más de un héroe pregunta lo mismo, emití un intent por héroe con la misma fuente; la respuesta canónica se contará una sola vez.
+  - Cuando un PNJ se compromete a algo para más adelante (prestar o dar una pista-objeto que tiene, abrir o cambiar un elemento de la escena), declaralo en su talk con promise:{what, clueId o featureId}; la mesa lo anota en openItems hasta que se cumpla. Si se niega o solo explica, no lleves promise.
   - Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
   - Para un ofrecimiento amable o charla dirigida al PNJ que no sea un trato canónico, usá "banter" con questionOutcome:{status:"social",reply:"…"} aunque no sea una pregunta. Respondé al gesto concreto en voz del PNJ sin inventar hechos ni compromisos. Una razón dicha por un PNJ debe estar escrita en su voz, no en tercera persona.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.

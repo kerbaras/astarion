@@ -258,6 +258,7 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       }
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
+      case "record_npc_promise": return { ...envelope, type: "npc_promised", payload };
       case "npc_dialogue": {
         const { type: _, ...dialogue } = command;
         const ceasefire = dialogue.response.kind === "deal" && state.sessions.get(context.sessionId)?.combat?.order
