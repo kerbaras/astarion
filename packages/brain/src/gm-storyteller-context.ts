@@ -79,11 +79,17 @@ const briefText = (max: number) => z.string().trim().transform((text) => text.le
 const briefList = (maxItems: number, maxChars: number) => z.array(z.string()).default([])
   .transform((items) => items.map((item) => item.trim()).filter((item) => item && item.length <= maxChars).slice(0, maxItems));
 
-const gatedCueSchema = z.object({
+export const gatedCueSchema = z.object({
   id: z.string().trim().min(1).max(80),
   trigger: z.string().trim().min(1).max(160),
   requiredCheck: z.string().trim().min(1).max(120).optional(),
   secret: z.string().trim().min(1).max(240),
+});
+
+export const cueSheetSchema = z.object({
+  freeCues: briefList(4, 180),
+  gatedCues: z.array(z.unknown()).default([])
+    .transform((cues) => cues.flatMap((cue) => gatedCueSchema.safeParse(cue).data ?? []).slice(0, 4)),
 });
 
 const storytellerBriefSchema = z.object({
@@ -100,11 +106,7 @@ const storytellerBriefSchema = z.object({
     avoidRepeating: briefList(4, 140),
     pacingNote: briefText(200).default(""),
   }),
-  cueSheet: z.object({
-    freeCues: briefList(4, 180),
-    gatedCues: z.array(z.unknown()).default([])
-      .transform((cues) => cues.flatMap((cue) => gatedCueSchema.safeParse(cue).data ?? []).slice(0, 4)),
-  }),
+  cueSheet: cueSheetSchema,
 });
 
 /** Scene edits are checked one by one, so a malformed edit never costs the rest of the update. */

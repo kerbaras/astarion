@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.10",
-  "engines": { "node": ">=22.13.0 <23" },
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
   "scripts": {
     "build": "tsc -b",
+    "proto": "buf lint && buf generate",
     "test": "pnpm build && node --test packages/*/dist/test/*.test.js apps/api/dist/test/*.test.js apps/cli/dist/test/*.test.js sim/dist/test/*.test.js",
     "replay": "pnpm build && node packages/engine/dist/example/replay.js",
     "replay:fight": "pnpm build && node packages/engine/dist/example/fight-replay.js",
@@ -21,6 +24,8 @@
     "sim:fireball": "pnpm build && node sim/dist/src/fireball-run.js"
   },
   "devDependencies": {
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
     "@types/node": "^22.13.0",
     "typescript": "~5.9.3"
   }
