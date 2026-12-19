@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chimeInInstructions, narrateChimeIn } from "../src/chime-in.js";
-import type { DmModel, Message } from "../src/model.js";
+import type { DmModel, Message } from "@astarion/sdk/model";
 
 const cues = { freeCues: ["Martillazos de obreros llegan desde la calle."] };
 const talk = [{ speaker: "Ana", text: "¿Alguien trajo vino?" }, { speaker: "Bea", text: "Jaja, solo agua del pozo." }];

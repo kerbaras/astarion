@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { DmModel, Reply } from "@astarion/dm-agent";
+import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { rngDice } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -160,6 +161,22 @@ test("verification catches missing dungeon, fallback narration, and a non-d20 da
   assert.throws(() => verifyReplay(path), { name: "AssertionError" });
   assert.notEqual(campaign.ruleset.id, "legacy");
   assert.equal(campaign.ruleset.id, d20Ruleset.id);
+});
+
+test("replay verification uses the ruleset the kit's canon was started with", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-verify-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const kit of ["lantern-watch", "ink-and-iron"]) {
+    const path = join(dir, `${kit}.sqlite`);
+    const campaign = loadExternalKit(fileURLToPath(new URL(`../../../campaigns/${kit}/kit.json`, import.meta.url)), "test kit");
+    const log = new SqliteCanonLog(path);
+    try {
+      log.initialize(campaign, 7, { sessionId: "sim", actor: "test" });
+    } finally {
+      log.close();
+    }
+    assert.deepEqual(verifyReplay(path).run.ruleset, campaign.ruleset);
+  }
 });
 
 test("canon verification checks narration against the generated dungeon name and the timing of the Queen's death", () => {

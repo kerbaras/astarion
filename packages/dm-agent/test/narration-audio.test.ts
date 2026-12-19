@@ -6,7 +6,7 @@ import {
   DEFAULT_NARRATOR_VOICE_ID,
   normalizeVoiceId,
   splitSpokenSegments,
-} from "../src/narration-audio.js";
+} from "@astarion/narrator/narration-audio";
 import { renderSceneOutcomeSpeech } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 

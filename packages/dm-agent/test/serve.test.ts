@@ -15,7 +15,7 @@ import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
-import { createNarrationAudio } from "../src/narration-audio.js";
+import { createNarrationAudio } from "@astarion/narrator/narration-audio";
 import { createGameServer } from "../src/serve.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { maxAudioBytes } from "../src/speech.js";
