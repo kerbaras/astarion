@@ -15,6 +15,18 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
 
+  apps/cli:
+    dependencies:
+      '@astarion/brain':
+        specifier: workspace:*
+        version: link:../../packages/brain
+      '@astarion/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
+      '@astarion/voices':
+        specifier: workspace:*
+        version: link:../../packages/voices
+
   apps/table:
     dependencies:
       livekit-client:
