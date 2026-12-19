@@ -2298,7 +2298,7 @@ function advanceProjectedFeatures(
 }
 
 /** An owed answer that retells what the table heard or puts the question off again leaves it owed. */
-const settlesNothing = (answer: string, heard?: readonly string[]) => retellsHeard(answer, heard) || putsOffAnswer(answer);
+const settlesNothing = (answer: string, heard?: readonly string[]) => retellsHeard(answer, heard) || putsOffAnswer(answer, heard);
 
 /** An NPC who left a reply owed must settle it before deferring another answer, or the table hears the same stall every beat. */
 function redeferredOwedReply(

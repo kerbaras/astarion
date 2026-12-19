@@ -212,6 +212,8 @@ test("an owed answer retells what was heard only when each sentence was said as 
 test("an owed answer that promises to tell it later only puts the question off", () => {
   assert.equal(putsOffAnswer("Aún no se sabe, Kael: el sobre de despacho no está abierto. Cuando lo abramos, te lo digo."), true);
   assert.equal(putsOffAnswer("Cuando lo abramos, yo misma le contesto."), true);
+  assert.equal(putsOffAnswer("El sobre de despacho no está abierto. Cuando lo abramos, te lo digo.", ["El sobre de despacho no está abierto."]), true, "a heard line plus a promise still puts it off");
+  assert.equal(putsOffAnswer("El sobre de despacho no está abierto. Cuando lo abramos, te lo digo."), false, "a line the table never heard answers something");
   assert.equal(putsOffAnswer("Todavía no saben quién tiene la llave."), false, "a plain not-known-yet is a final answer");
   assert.equal(putsOffAnswer("No lo sé, y nadie en el registro lo sabe."), false, "a final I-don't-know settles it");
   assert.equal(putsOffAnswer("La destinataria es Mara del Molino."), false);
