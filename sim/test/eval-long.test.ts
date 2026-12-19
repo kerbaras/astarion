@@ -18,7 +18,7 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   assert.equal(longCampaign.schemaVersion, 2);
   assert.equal(longScene.scripted.length, 42);
   assert.ok(longScene.scripted.every((beat) => beat.length === 2));
-  assert.match(longScene.scripted[7][0], /Varadero/u);
+  assert.match(longScene.scripted[8][0], /Varadero/u);
   assert.match(longScene.scripted[38][0], /regreso al Registro/u);
   for (const { match } of owedCheckpoints) {
     assert.ok(!longScene.scripted.slice(4).flat().some((line) => line.includes(match)));
@@ -46,6 +46,7 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   const board = topologies[0].scenes[0].features.find(({ id }) => id === "tablero");
   assert.equal(board?.transitions?.[0].to, "archivado");
   assert.match(longScene.scripted[7][1], /Guardo las fichas/u);
+  assert.doesNotMatch(longScene.scripted[7].join(" "), /Varadero/u);
 });
 
 test("long-horizon setup must commit the archive before the first trip out of Registro", () => {
