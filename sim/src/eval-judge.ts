@@ -1,4 +1,4 @@
-import type { DmModel } from "@astarion/dm-agent";
+import type { DmModel } from "@astarion/brain";
 import { replay, resolvePinnedCampaign } from "@astarion/engine";
 import type { TableResult } from "./eval-table.js";
 

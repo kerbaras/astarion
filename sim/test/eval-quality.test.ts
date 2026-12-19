@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { EvalBudget } from "@astarion/brain/request-budget";
 import { resolveEvalArm } from "../src/eval-arms.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";

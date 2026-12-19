@@ -60,7 +60,7 @@ Queries (current PV/MP, known skills, rules, ranges) route to a read-only projec
 
 Rejections carry a typed reason and legal alternatives at the relevant projection cursor. Tell the obstacle and give an actionable option in-world; show the rules explanation separately when useful. Don't replace player consent with a legal suggestion.
 
-The write boundary changes in `packages/dm-agent/src/index.ts`: replace the loop that decides and calls the next tool after seeing a tool result. Move action legality out of the adapter in `packages/dm-agent/src/d20.ts` and into the engine, not into a longer prompt. Replan only on explicit clarification or fresh player input, not to seek a second price or roll on the same action.
+The write boundary changes in `packages/brain/src/index.ts`: replace the loop that decides and calls the next tool after seeing a tool result. Move action legality out of the adapter in `packages/brain/src/d20.ts` and into the engine, not into a longer prompt. Replan only on explicit clarification or fresh player input, not to seek a second price or roll on the same action.
 
 Minimum plan contract:
 
@@ -200,13 +200,13 @@ An idempotent recorder makes the duplicate check and the write against the same 
 | Mechanics sealed, provider fails | Expose a retryable narration stage; use the same outcome or deterministic fallback. |
 | Recap published, response lost | Replay the recorded recap/cursor; don't duplicate text or re-execute. |
 
-Provider errors don't end a game. Retry on the same journal with user-visible phase and retry action, not a silent new turn. The current SQLite canon and hosted checkpoint are separate writes in `packages/dm-agent/src/multiplayer.ts` and `packages/engine/src/sqlite.ts`; #71 handles the no-commit resolving case. #70 adds provider retry, but after partial resolution it continues from canon and can drop accepted actions not yet processed. The per-action log closes that gap; neither canon sequence nor a turn-wide stage alone identifies outstanding actions.
+Provider errors don't end a game. Retry on the same journal with user-visible phase and retry action, not a silent new turn. The current SQLite canon and hosted checkpoint are separate writes in `packages/brain/src/multiplayer.ts` and `packages/engine/src/sqlite.ts`; #71 handles the no-commit resolving case. #70 adds provider retry, but after partial resolution it continues from canon and can drop accepted actions not yet processed. The per-action log closes that gap; neither canon sequence nor a turn-wide stage alone identifies outstanding actions.
 
 Use seat tokens for identity and NFC-normalized name comparison (retaining existing case-insensitive uniqueness); naming never grants access. Offer an authenticated, short-lived/one-time seat recovery link for a fresh tab. No credentials in traces; keep protected invitations, logs and transcripts private. Show confirmed submissions, presence/readiness, deadline, explicit exploration timeout/absent-seat notices, and deterministic reconnect delivery. Release finished tables' SQLite handles after flushing, with read-only summary/replay available on demand. Hosts can explicitly close abandoned lobbies without deleting canon.
 
 ## 9. Versioning and cutover
 
-- Pin the immutable package hash and runtime/ruleset version in new `run_started` events, and resolve a pinned package on restore. Current `packages/dm-agent/src/text-session.ts` loads the checked-in demo and overwrites its ruleset ref; restore must not apply today's package or mechanics to old canon.
+- Pin the immutable package hash and runtime/ruleset version in new `run_started` events, and resolve a pinned package on restore. Current `packages/brain/src/text-session.ts` loads the checked-in demo and overwrites its ruleset ref; restore must not apply today's package or mechanics to old canon.
 - Preserve old event schemas, historical RNGs and reducers as read-only replay adapters, with fixtures from existing canon-demo games. Legacy checkpoints may opt out of live continuation on cutover but retain playable-history viewing and replay; never migrate by rewriting events or pretending acknowledged work executed. Keep legacy play available until the v2 pilot clears parity and announce the cutoff before archiving old live runs.
 - Convert canon-demo into a v2 kit: ≥3 routes, about four recurring NPCs with agendas, two clocks, multiple palettes and a Bóveda Feature puzzle; multiple objectives and resolutions that don't all require killing the Queen. Keep the original package pinned for replay. Golden cases: the southern dungeon stays in place for the run; killing the Queen still makes the Druidas hostile.
 - Roll out behind a new-run selector until v2 passes replay, acceptance, privacy and cost gates. Remove legacy active code after parity; preserve historical adapters. No public deployment or new data collection is part of the cutover.

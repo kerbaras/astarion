@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { DmModel, Message, Tool } from "@astarion/dm-agent";
+import type { DmModel, Message, Tool } from "@astarion/brain";
 
 const planTool = "submit_turn_plan";
 const exchangeFile = /^\d{4}\.(?:request|reply)\.json$/u;

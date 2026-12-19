@@ -8,7 +8,7 @@ import type { CanonEvent } from "@astarion/engine";
 import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { tableKnowledge } from "@astarion/dm-agent/context";
+import { tableKnowledge } from "@astarion/brain/context";
 import { summarizeMetrics } from "../src/eval-judge.js";
 import { longEvidence, longValues } from "../src/eval-long-judge.js";
 import { longCampaign, longScene, longSetupArchived, owedCheckpoints, recallCheckpoints } from "../src/eval-long-scene.js";

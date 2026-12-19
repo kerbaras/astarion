@@ -1,4 +1,4 @@
-import type { DmModel } from "@astarion/dm-agent";
+import type { DmModel } from "@astarion/brain";
 import { axes, rubric } from "./eval-review.js";
 import type { Line } from "./eval-table.js";
 

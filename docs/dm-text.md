@@ -297,7 +297,7 @@ Para reproducir por HTTP el combate, las recompensas, el descanso y el final
 con la reina sin una clave de modelo:
 
 ```sh
-pnpm build && ASTARION_HOSTED_TRACE=1 node --test --test-name-pattern='a hosted party' packages/dm-agent/dist/test/serve.test.js
+pnpm build && ASTARION_HOSTED_TRACE=1 node --test --test-name-pattern='a hosted party' packages/brain/dist/test/serve.test.js
 ```
 
 La prueba usa el mismo `createGameServer` que `pnpm dm serve`, con un DM
@@ -309,5 +309,5 @@ con semilla fija. `hosted` juega una mesa HTTP en loopback; `cli` ejecuta
 `pnpm dm play` con el mismo director simulado:
 
 ```sh
-pnpm build && node packages/dm-agent/test/roll-display-demo.mjs hosted && node packages/dm-agent/test/roll-display-demo.mjs cli
+pnpm build && node packages/brain/test/roll-display-demo.mjs hosted && node packages/brain/test/roll-display-demo.mjs cli
 ```

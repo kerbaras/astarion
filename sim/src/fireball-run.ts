@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
-import { openaiResponses } from "@astarion/dm-agent/providers";
-import { EvalBudget, EvalStop } from "@astarion/dm-agent/request-budget";
+import { openaiResponses } from "@astarion/brain/providers";
+import { EvalBudget, EvalStop } from "@astarion/brain/request-budget";
 import {
   selectTriple, translationFormat, translationPrompt, translationSystem, validateCandidate,
 } from "./fireball.js";

@@ -1,4 +1,4 @@
-import type { DmModel } from "@astarion/dm-agent";
+import type { DmModel } from "@astarion/brain";
 import type { BrainPrompt, DraftCheck } from "./brain-data.js";
 
 const checks = ["consistency", "accuracy", "legality", "experience", "playability"] as const;

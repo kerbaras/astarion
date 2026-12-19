@@ -10,7 +10,7 @@
     "replay": "pnpm build && node packages/engine/dist/example/replay.js",
     "replay:fight": "pnpm build && node packages/engine/dist/example/fight-replay.js",
     "balance:sweep": "pnpm build && node packages/engine/dist/example/balance-sweep.js",
-    "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js",
+    "dm": "pnpm build && node packages/brain/dist/src/cli.js",
     "sim": "pnpm build && node sim/dist/src/run.js",
     "sim:eval": "pnpm build && node sim/dist/src/eval.js",
     "sim:brain": "pnpm build && node sim/dist/src/brain-data-cli.js",
