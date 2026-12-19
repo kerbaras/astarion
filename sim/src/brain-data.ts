@@ -92,10 +92,14 @@ export async function atSavedTurn<T>(save: string, turn: number, use: (context: 
   try {
     const events = store.read();
     const state = replay(events);
-    // The table entries the players saw when they spoke this beat, including any said earlier in the same turn (the lobby opening).
-    const heard = Math.max(0, ...inputsOf(journal).map(({ seat, text }) =>
-      checkpoint.actions.find((action) => action.playerId === seat && action.text === text)?.afterNarration ?? 0));
-    const narration = checkpoint.entries.filter((entry, index) => entry.turn < turn || index < heard);
+    // The table entries the players had heard when they spoke this beat, including ones said earlier in the same turn
+    // (the lobby opening, a combat handoff). A repeated declaration is matched to its first utterance after the earlier turns.
+    const prior = checkpoint.entries.filter((entry) => entry.turn < turn).length;
+    const spokenAfter = ({ seat, text }: TurnPlan["inputs"][number]) => Math.min(...checkpoint.actions
+      .filter((action) => action.playerId === seat && action.text === text && action.afterNarration >= prior)
+      .map(({ afterNarration }) => afterNarration));
+    const heard = Math.max(prior, ...inputsOf(journal).map(spokenAfter).filter(Number.isFinite));
+    const narration = checkpoint.entries.slice(0, heard);
     const names = new Map(events.flatMap((event) => event.type === "sheet_set"
       ? [[event.payload.playerId, String(event.payload.sheet.name)] as const] : []));
     const transcript: ContextTranscript = {
