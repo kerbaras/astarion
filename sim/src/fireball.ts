@@ -7,11 +7,11 @@ import {
 import type { CharacterSheet, JobId, MonsterRankId, SkillId, StatBlock, WeaponId, ZoneId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import type { DmModel, Message, Tool } from "@astarion/dm-agent";
-import { advanceCombat } from "@astarion/dm-agent/combat-driver";
-import { planTurn } from "@astarion/dm-agent/turn-plan";
-import type { TurnPlanIntent } from "@astarion/dm-agent/turn-plan";
-import { executeTurnPlan } from "@astarion/dm-agent/turn-plan-executor";
+import type { DmModel, Message, Tool } from "@astarion/brain";
+import { advanceCombat } from "@astarion/brain/combat-driver";
+import { planTurn } from "@astarion/brain/turn-plan";
+import type { TurnPlanIntent } from "@astarion/brain/turn-plan";
+import { executeTurnPlan } from "@astarion/brain/turn-plan-executor";
 
 /** One FIREBALL triple (lara-martin/FIREBALL, CC BY 4.0), keeping only the fields the conversion reads. */
 export type FireballActor = {

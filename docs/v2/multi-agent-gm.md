@@ -1,7 +1,7 @@
 # Multi-Agent Game Master Architecture (TypeScript)
 
-**Status:** Built. The Game Master runtime (`packages/dm-agent/src/game-master.ts`) is the default for hosted games; `--context default` keeps the single Brain.  
-**Scope:** Runner orchestration in `packages/dm-agent` and `packages/engine` (TypeScript, Node 22, SQLite event log, Langfuse tracing).
+**Status:** Built. The Game Master runtime (`packages/brain/src/game-master.ts`) is the default for hosted games; `--context default` keeps the single Brain.  
+**Scope:** Runner orchestration in `packages/brain` and `packages/engine` (TypeScript, Node 22, SQLite event log, Langfuse tracing).
 
 ### Optional long context and Qdrant
 
@@ -16,7 +16,7 @@ pnpm sim:eval --quality --live --long-horizon --arm gm-long-qdrant \
 
 ## 1. Why TypeScript and Framework Pick
 
-Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser table (`apps/table`), shared protocol (`packages/package-schema`), deterministic engine (`packages/engine`), DM runtime (`packages/dm-agent`), and sim/eval harness (`sim/`) already share ~3 MB of typed code and 1,265+ passing tests. The motivation for moving to Python was better agentic structure and iteration visibility — both of which we can achieve directly in TypeScript without pausing DM quality work or duplicating schemas.
+Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser table (`apps/table`), shared protocol (`packages/package-schema`), deterministic engine (`packages/engine`), DM runtime (`packages/brain`), and sim/eval harness (`sim/`) already share ~3 MB of typed code and 1,265+ passing tests. The motivation for moving to Python was better agentic structure and iteration visibility — both of which we can achieve directly in TypeScript without pausing DM quality work or duplicating schemas.
 
 ### Framework Comparison (TypeScript)
 
@@ -25,7 +25,7 @@ Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser tab
 | **Execution model** | Explicit `StateGraph` with typed channels, conditional edges, parallel fan-out/fan-in | Agent-to-agent handoffs and agents-as-tools (chat-centric loop) | Explicit turn pipeline + async `onTurnEnd` background updates |
 | **Hidden-canon isolation** | Strong: separate graph state channels (`gmState` vs `narratorState`) prevent accidental bleed | Weak by default: shared conversation history on handoffs requires manual input filters | Strong: `tableKnowledge` + `sanitizeNarratorBundle` enforce public-only boundary |
 | **Provider support** | Provider-agnostic (wraps Astarion's existing `DmModel` for OpenAI Responses, Gemini, OpenRouter) | OpenAI-first (Gemini/OpenRouter require custom `ModelProvider` adapters) | Native `DmModel` + `EvalBudget` hard spend-cap interceptors |
-| **Tracing (Langfuse)** | Native callback/OTel hooks or direct `DmTracer` -> `langfuse.ts` | Built-in `TracingProcessor` bridged to Langfuse | Native `DmTracer` -> `langfuse.ts` (`packages/dm-agent/src/langfuse.ts`) |
+| **Tracing (Langfuse)** | Native callback/OTel hooks or direct `DmTracer` -> `langfuse.ts` | Built-in `TracingProcessor` bridged to Langfuse | Native `DmTracer` -> `langfuse.ts` (`packages/brain/src/langfuse.ts`) |
 | **Checkpointing & replay** | Built-in checkpointers (would duplicate SQLite `hosted_game.checkpoint` unless disabled) | Stateless per run | Native SQLite `hosted_game.checkpoint` (`$.contextState`) + deterministic `CanonEvent` replay |
 | **Latency overhead** | Low runtime overhead; parallel node execution keeps fan-out fast | Low overhead, but serial handoffs add round-trips | Zero extra hops on routine beats (background Storyteller) |
 
@@ -33,7 +33,7 @@ Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser tab
 
 1. **Target orchestration framework (Phase 2–3): LangGraph.js (`@langchain/langgraph`) + existing `DmTracer` -> Langfuse.**
    - Astarion's GM loop is a **stateful multi-phase graph with parallel subagent consultation and strict visibility channels**, not an open-ended chatbot handoff loop. LangGraph.js models that directly while remaining provider-agnostic (OpenAI Responses `gpt-6.2-sol` / `gpt-6.1-terra`, Gemini, OpenRouter) and reusing Astarion's `EvalBudget` request interceptors and SQLite canon log (using Astarion's event log as the sole source of truth rather than LangGraph's checkpointer).
-2. **Phase 1 prototype (this PR): `--arm gm-storyteller` implemented directly behind `DmContextSystem` (`packages/dm-agent/src/gm-storyteller-context.ts`).**
+2. **Phase 1 prototype (this PR): `--arm gm-storyteller` implemented directly behind `DmContextSystem` (`packages/brain/src/gm-storyteller-context.ts`).**
    - Keeps zero new runtime dependencies for the first A/B comparison, plugs straight into `MultiplayerGame`, `pnpm sim:eval --quality --arm gm-storyteller`, SQLite checkpoints, and Langfuse tracing (new `"storyteller"` observation role in `observability.ts`), and defines the exact typed state channels (`StorytellerState`, `CueSheet`, `GmBrief`, `NarratorBrief`) that drop straight into LangGraph.js nodes once Cartographer and Rulekeeper join.
 
 ---
@@ -110,7 +110,7 @@ In the multi-agent model (Phase 2 Cartographer upgrade):
 
 **Implemented (location & scene model):** a topology may declare `locations` (`initialSceneId`, coordinates, the media fields above), `connections` (`between`, `kind`: road, trail, door, stairs, river or hidden passage, optional `oneWay`, `hidden`, `requires`, `travelHours`, `crossing`) and `sceneTriggers` (`when` conditions, `setScene`); each scene names its `locationId`. Kits without locations migrate on load to one location per scene, linked by their routes (`locationGraph`). The engine replays an `Atlas` with each location's `currentSceneId`; travel arrives at the destination location's current scene. After every SQLite commit it fires due triggers as `location_scene_changed` events stamped by `ENGINE_ACTOR` (deferred while a fight is running there), and the Brain's `sceneChanges` plan field commits off-screen switches through the same event with `cause.kind: "proposal"`. GM notes and GM-image captions are chunked behind the Brain-only `lookup_gm_notes` tool, refused by `isPublicFactText`, and unvisited location names are withheld like scene names. Roll tables and the Cartographer build on `SceneCondition`, `conditionHolds`, `locationExits` and `sessionsAtLocation`.
 
-**Implemented (Cartographer):** `packages/dm-agent/src/cartographer.ts` answers map questions with deterministic graph code over the replayed `Atlas`: `partyLocationId`, `findRoute` (fastest by `travelHours`, one-way edges honored, `openOnly` skips connections whose `requires` fail), `planRoute`/`planSceneRoute` (`here`, `open`, `blocked` with the failing legs, or `unreachable`, plus `routeSightings` of every roaming entity at the start, on the way, at the destination or one connection off it), `mapOverview`, and `cartographerAlerts` (an entity now where the party is, one that moved next to it, or one that took the party's connection the opposite way, all since the Brain's previous turn). `withCartographer(factory)` wraps any context system: the Brain gets those alerts in its addendum and the tools `map_overview`, `map_route` and `ask_cartographer` (the only model call: it phrases an answer from the computed map and is refused if it cites ids not on it). Hidden passages and entities stay flagged `hidden` for the Brain; the narrator context is untouched. Everything is traced under the `cartographer` role (`cartographer.alerts`, `.overview`, `.route`, `.ask`). Eval arms: `gm-cartographer`, `gm-storyteller-rulekeeper-cartographer`.
+**Implemented (Cartographer):** `packages/brain/src/cartographer.ts` answers map questions with deterministic graph code over the replayed `Atlas`: `partyLocationId`, `findRoute` (fastest by `travelHours`, one-way edges honored, `openOnly` skips connections whose `requires` fail), `planRoute`/`planSceneRoute` (`here`, `open`, `blocked` with the failing legs, or `unreachable`, plus `routeSightings` of every roaming entity at the start, on the way, at the destination or one connection off it), `mapOverview`, and `cartographerAlerts` (an entity now where the party is, one that moved next to it, or one that took the party's connection the opposite way, all since the Brain's previous turn). `withCartographer(factory)` wraps any context system: the Brain gets those alerts in its addendum and the tools `map_overview`, `map_route` and `ask_cartographer` (the only model call: it phrases an answer from the computed map and is refused if it cites ids not on it). Hidden passages and entities stay flagged `hidden` for the Brain; the narrator context is untouched. Everything is traced under the `cartographer` role (`cartographer.alerts`, `.overview`, `.route`, `.ask`). Eval arms: `gm-cartographer`, `gm-storyteller-rulekeeper-cartographer`.
 
 ### No-Hints / Frustration Contract
 
@@ -154,7 +154,7 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
 - `onTurnEnd` Storyteller updates only persist `narratorBrief` and `freeCues` entries that pass `knowledge.isPublicTranscriptText`; anything containing unrevealed NPC names, hidden features, private NPC wants/fears/boundaries, or unvisited scene names is dropped.
 
 ### Observability (Langfuse)
-- `packages/dm-agent/src/observability.ts` adds `"storyteller"` to the `Role` union (with `"cartographer"` and `"rulekeeper"` reserved for Phase 2).
+- `packages/brain/src/observability.ts` adds `"storyteller"` to the `Role` union (with `"cartographer"` and `"rulekeeper"` reserved for Phase 2).
 - Every Storyteller background refresh (`onTurnEnd`) and on-demand `consult_storyteller` call runs inside `withModelRole("storyteller", ...)`, exporting generation spans, token counts, reasoning summaries, and estimated USD cost to `langfuse.ts` and `EvalBudget`.
 
 ---
@@ -163,7 +163,7 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
 
 1. **Phase 1 (this PR — opt-in `--arm gm-storyteller`):**
    - Design doc (`docs/v2/multi-agent-gm.md`).
-   - `createGmStorytellerContextSystem` (`packages/dm-agent/src/gm-storyteller-context.ts`): async Storyteller (`onTurnEnd`) maintaining `gmBrief`, `narratorBrief`, `freeCues`, `gatedCues`, and `frustration`; Brain `consult_storyteller` + `remember_story` tools; Narrator public-only `remember_story` + `get_table_knowledge` tools; Langfuse `"storyteller"` role tracing; OpenAI Responses routing when `reasoning_effort` + `tools` are combined.
+   - `createGmStorytellerContextSystem` (`packages/brain/src/gm-storyteller-context.ts`): async Storyteller (`onTurnEnd`) maintaining `gmBrief`, `narratorBrief`, `freeCues`, `gatedCues`, and `frustration`; Brain `consult_storyteller` + `remember_story` tools; Narrator public-only `remember_story` + `get_table_knowledge` tools; Langfuse `"storyteller"` role tracing; OpenAI Responses routing when `reasoning_effort` + `tools` are combined.
    - Wired into `sim/src/eval-arms.ts` as `--arm gm-storyteller` and scored against `main` via `pnpm sim:eval --quality --live`.
 2. **Phase 2 (Cartographer + Rulekeeper tools):**
    - Add Cartographer spatial graph & roaming-entity patrol tracker (`navigate`, `check_interception`) and Rulekeeper `ask` manual lookup + `apply(entity, modifier, value, op, ttl)` timed effect events.

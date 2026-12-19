@@ -1,4 +1,4 @@
-import type { DmModel } from "@astarion/dm-agent";
+import type { DmModel } from "@astarion/brain";
 import { departureBeat, longSetupArchived, owedCheckpoints, recallCheckpoints } from "./eval-long-scene.js";
 import type { TableResult } from "./eval-table.js";
 

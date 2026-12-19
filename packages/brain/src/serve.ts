@@ -1,0 +1,528 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { DatabaseSync } from "node:sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { z } from "zod";
+import { GameError, MultiplayerGame } from "./multiplayer.js";
+import type { Audit } from "./multiplayer.js";
+import type { DmContextSystemOption } from "./context-system.js";
+import type { RulesSearch } from "./rules-index.js";
+import type { DmModel } from "./index.js";
+import { createNarrationAudio } from "@astarion/voices/narration-audio";
+import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
+import { gamePage, gameScript } from "./web.js";
+import { mesaAssets, playerPage } from "./mesa-assets.js";
+import { openSeatRevocations } from "./seat-revocations.js";
+import { EvalStop } from "./request-budget.js";
+import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
+import type { Transcriber } from "@astarion/voices/speech";
+import type { TerminalReward } from "./terminal-reward.js";
+
+const help = `Astarion multiplayer playtest
+
+Host: POST /games with {"size":3} (2–4, default 3) and Authorization: Bearer $HOST_TOKEN.
+New games use runtime 2 with the canon-demo adventure kit; add "runtime":1 for the legacy runtime.
+Share only the returned gameId, not the host token.
+Players set BASE to this URL and GAME to the gameId supplied by your host.
+
+  curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
+    -d '{"name":"Mira","job":"sanador","gender":"femenino"}'
+  curl -s "$BASE/games/$GAME?after=0&afterRoll=0&afterAction=0" -H "Authorization: Bearer $TOKEN"
+  curl -s "$BASE/games/$GAME/actions" -H "Authorization: Bearer $TOKEN" \\
+    -H 'Content-Type: application/json' -d '{"turn":1,"text":"Busco huellas en el sendero."}'
+
+Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
+Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+Seat polls include panels.scene and panels.sheet with visible scene information and your own sheet.
+turnOrder.text shows who acts now, who's next, and the initiative order.
+rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
+Use actionCursor as afterAction to receive only new confirmed submissions.
+Pass the last version as since to hold the poll until something you see changes (up to 25 seconds) instead of polling on a timer.
+POST /games/$GAME/messages accepts action, roll, query and ready envelopes with your seat token.
+Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; use ready to pass,
+or roll with the pending rollId and optional answer (omit it for a table roll).
+Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 200 reply
+with kind, current turn and answer. Queries work outside your turn and do not submit an action.
+POST /games/$GAME/transcribe with a held voice clip (audio/webm, ogg, mp4, mpeg or wav; up to 4 MB) and your token
+returns {"text":"..."} to send as your action; the audio is transcribed in memory and never stored.
+POST /games/$GAME/activity with {"activity":"typing"|"talking"|"idle"} and your token while you compose;
+outside combat the narrator waits for you before closing a burst of table talk (at most 20 seconds).
+Clients that play the narration post {"listening":"playing"} every few seconds while it plays, then "heard" or "off";
+outside combat the story waits until everyone listening has heard the last narration (at most 60 seconds).
+POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
+Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
+Hosts can POST /games/$GAME/pause and /games/$GAME/resume with the host token to freeze and rearm a waiting round. A round already resolving cannot be paused.
+Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
+Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
+Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
+In exploration, the first action starts the deadline; the DM resolves all submitted actions
+in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
+combat and resolve before the regular initiative turns.
+In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
+(use the current turn) and their Bearer token when unpaused, or the host can POST /games/$GAME/retry
+with the host token to unpause and retry canon-safely (narration-only when mechanics already committed). Do not resubmit the stored actions.
+Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
+When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
+Submit "/tirar" alone to let the table roll; pendingRolls lists your open rolls. A missed turn cancels its roll.
+deadline is Unix time in milliseconds or null. Stop when phase is finished.
+Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
+`;
+
+const createInput = z.strictObject({
+  size: z.int().min(2).max(4).default(3),
+  runtime: z.union([z.literal(1), z.literal(2)]).optional(),
+  topologyId: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional(),
+});
+const joinInput = z.strictObject({
+  name: z.string().trim().normalize("NFC").min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
+  job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
+  gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
+});
+const actionInput = z.strictObject({
+  turn: tableTurn, text: actionText,
+  commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
+});
+const retryInput = z.strictObject({ turn: tableTurn });
+const activityInput = z.union([
+  z.strictObject({ activity: z.enum(["typing", "talking", "idle"]) }),
+  z.strictObject({ listening: z.enum(["playing", "heard", "off"]) }),
+]);
+const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+const seatInput = recoveryInput.extend({ character: joinInput.optional() });
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
+const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
+const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+function sendWeb(response: ServerResponse, type: string, content: string) {
+  response.writeHead(200, {
+    "content-type": `${type}; charset=utf-8`,
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(content);
+}
+
+async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 4096) throw new GameError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new GameError(400, "Supply a JSON request body.");
+  }
+  const result = schema.safeParse(raw);
+  if (!result.success) throw new GameError(400, "Invalid fields; see GET / for the request format.");
+  return result.data;
+}
+
+async function audioBody(request: IncomingMessage) {
+  const type = request.headers["content-type"];
+  if (!audioExtension(type)) throw new GameError(415, "Send the recording as audio/webm, ogg, mp4, mpeg or wav.");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxAudioBytes) throw new GameError(413, "La grabación es demasiado larga.");
+    chunks.push(chunk);
+  }
+  if (!size) throw new GameError(400, "La grabación está vacía.");
+  return new Blob([new Uint8Array(Buffer.concat(chunks))], { type });
+}
+
+/** A state poll that passes the `version` it last saw is held until something that seat sees changes, or this long. */
+const stateHoldMs = 25_000;
+const stateRecheckMs = 1_000;
+
+/** Fingerprint of a state poll without its cursor-relative deltas, which only grow when the cursors move. */
+function stateVersion({ narration: _narration, actions: _actions, rollResults: _rollResults, ...view }:
+  { narration: unknown[]; actions: unknown[]; rollResults: unknown[] }) {
+  return createHash("sha256").update(JSON.stringify(view)).digest("base64url").slice(0, 22);
+}
+
+function send(response: ServerResponse, status: number, data: unknown) {
+  const plain = typeof data === "string";
+  response.writeHead(status, {
+    "content-type": plain ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  response.end(plain ? data : JSON.stringify(data));
+}
+
+export function fileAudit(path: string): Audit {
+  return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n", { mode: 0o600 });
+}
+
+function lockDataDir(dataDir: string) {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(join(dataDir, ".host.lock"));
+  try {
+    // Keep the transaction open for the host's lifetime; SQLite releases the lock on process exit.
+    lock.exec("BEGIN EXCLUSIVE");
+    return lock;
+  } catch (error) {
+    lock.close();
+    if (error instanceof Error && "errcode" in error && error.errcode === 5) {
+      throw new Error(`Hosted data directory is already in use: ${dataDir}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
+type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
+  terminalReward?: TerminalReward; transcribe?: Transcriber; contextSystem?: DmContextSystemOption; narratorVoiceId?: string;
+  rulesSearch?: RulesSearch };
+
+export function createGameServer(model: DmModel, options: HostRunOptions & {
+  audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
+  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string; resumeGame?: string;
+  narrationAudio?: ReturnType<typeof createNarrationAudio>;
+}) {
+  const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
+  const canShowAssets = Boolean(mesa);
+  const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
+  const hostDigest = digest(options.hostToken);
+  const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
+  const games = new Map<string, MultiplayerGame>();
+  let auditWarning = false;
+  const audit: Audit = (event) => {
+    try {
+      options.audit(event);
+    } catch {
+      if (!auditWarning) console.warn("Astarion could not write to the audit log.");
+      auditWarning = true;
+    }
+  };
+  const lock = lockDataDir(options.dataDir);
+  let seatRevocations: ReturnType<typeof openSeatRevocations> | undefined;
+  try {
+    seatRevocations = openSeatRevocations(options.dataDir);
+    for (const file of readdirSync(options.dataDir, { withFileTypes: true })) {
+      const match = gameFile.exec(file.name);
+      if (!file.isFile() || !match) continue;
+      const [, gameId] = match;
+      try {
+        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined,
+          { ...options, seatRevocations, canShowAssets });
+        games.set(gameId, game);
+      } catch {
+        const game = games.get(gameId);
+        if (game) void game.close().catch(() => {});
+        games.delete(gameId);
+        console.warn(`Astarion could not restore ${gameId} from SQLite.`);
+      }
+    }
+    if (options.resumeGame) {
+      const game = games.get(options.resumeGame);
+      if (!game) throw new Error(`No se encontró la partida ${options.resumeGame}.`);
+      if (!mesa && game.seatInvites().length) {
+        throw new Error("--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento.");
+      }
+    }
+    for (const [gameId, game] of games) {
+      try {
+        game.resume();
+      } catch {
+        void game.close().catch(() => {});
+        games.delete(gameId);
+        console.warn(`Astarion could not restore ${gameId} from SQLite.`);
+      }
+    }
+  } catch (error) {
+    for (const game of games.values()) void game.close().catch(() => {});
+    try { seatRevocations?.close(); } finally { lock.close(); }
+    throw error;
+  }
+  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false) {
+    if (runtime === 1 && topologyId !== undefined) {
+      throw new GameError(400, "topologyId is only supported for runtime 2.");
+    }
+    const gameId = `game_${randomBytes(16).toString("hex")}`;
+    const path = join(options.dataDir, `${gameId}.sqlite`);
+    writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+    const game = new MultiplayerGame(model, gameId, path, audit, {
+      seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
+      runtime, seatInvites, ...(topologyId !== undefined && { topologyId }),
+      ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
+    }, { ...options, seatRevocations, canShowAssets });
+    games.set(gameId, game);
+    return { gameId, size, runtime };
+  }
+  const stopping = new AbortController();
+  const server = createServer(async (request, response) => {
+    const method = request.method;
+    let route = "unknown";
+    let gameId: string | undefined;
+    let auditRequest = !passwordDigest;
+    try {
+      const url = new URL(request.url ?? "/", "http://localhost");
+      if (passwordDigest && method === "GET") {
+        const play = playerPage.test(url.pathname);
+        if (mesa?.(url.pathname, response)) return;
+        if (play) return sendWeb(response, "text/html", gamePage);
+        if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
+      }
+      if (!passwordDigest && url.pathname === "/") {
+        route = "help";
+        if (method === "GET") return send(response, 200, help);
+      }
+      if (url.pathname === "/games") {
+        route = "create";
+        if (method === "POST") {
+          if (!isHost(bearer(request))) {
+            throw new GameError(401, "Supply the host token as a Bearer credential.");
+          }
+          const { size, runtime, topologyId } = await body(request, createInput);
+          if ([...games.values()].filter((game) => !game.finished).length >= 8) {
+            throw new GameError(503, "This playtest server has reached its game limit.");
+          }
+          const lobby = createLobby(size, runtime, topologyId);
+          gameId = lobby.gameId;
+          return send(response, 201, lobby);
+        }
+      }
+      const match = gamePath.exec(url.pathname);
+      if (match) {
+        route = match[2] ?? "state";
+        const token = bearer(request);
+        const host = isHost(token);
+        const hostOnlyCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
+        const hostRetry = method === "POST" && route === "retry" && host;
+        if (hostOnlyCommand && !host) {
+          throw new GameError(401, "Supply the host token as a Bearer credential.");
+        }
+        if (passwordDigest && !hostOnlyCommand && !hostRetry) {
+          const password = request.headers["x-astarion-password"];
+          if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
+            throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
+          }
+        }
+        auditRequest = true;
+        gameId = match[1];
+        const game = games.get(gameId);
+        if (!game) throw new GameError(404, "Game not found.");
+        if (route === "lobby" && method === "GET") return send(response, 200, game.lobby());
+        if (route === "state" && method === "GET") {
+          const after = url.searchParams.get("after") ?? "0";
+          const cursor = Number(after);
+          if (!/^\d+$/.test(after) || !Number.isSafeInteger(cursor)) throw new GameError(400, "Invalid after cursor.");
+          const afterRoll = url.searchParams.get("afterRoll") ?? "0";
+          const rollCursor = Number(afterRoll);
+          if (!/^\d+$/.test(afterRoll) || !Number.isSafeInteger(rollCursor)) throw new GameError(400, "Invalid afterRoll cursor.");
+          const afterAction = url.searchParams.get("afterAction") ?? "0";
+          const actionCursor = Number(afterAction);
+          if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
+          const since = url.searchParams.get("since");
+          const read = () => {
+            const state = host ? game.state(cursor, rollCursor, actionCursor, null)
+              : game.playerState(cursor, rollCursor, actionCursor, token, Boolean(options.narrationAudio));
+            const pauseReason = options.pauseReason?.();
+            const speech = Boolean(options.transcribe) && !host;
+            const view = pauseReason && state.phase !== "finished"
+              ? { ...state, speech, pauseReason, deadline: null, canAct: false, canAside: false } : { ...state, speech };
+            return { ...view, version: stateVersion(view) };
+          };
+          let state = read();
+          if (since) {
+            let open = true;
+            response.once("close", () => { open = false; });
+            const until = Date.now() + stateHoldMs;
+            while (open && !stopping.signal.aborted && Date.now() < until && state.version === since
+              && !state.narration.length && !state.actions.length && !state.rollResults.length) {
+              await delay(stateRecheckMs, undefined, { signal: stopping.signal }).catch(() => {});
+              state = read();
+            }
+            if (!open) {
+              auditRequest = false;
+              return;
+            }
+            // A poll released by shutdown closes its connection, or the client's next poll would keep the host open.
+            if (stopping.signal.aborted) response.shouldKeepAlive = false;
+          }
+          return send(response, 200, state);
+        }
+        if (route === "narration-audio" && method === "GET") {
+          const cursor = Number(url.searchParams.get("cursor"));
+          const segment = Number(url.searchParams.get("segment") ?? NaN);
+          if (!Number.isSafeInteger(cursor) || cursor < 1 || !Number.isSafeInteger(segment) || segment < 0) {
+            throw new GameError(400, "Invalid narration cursor or segment.");
+          }
+          const part = game.narrationAudio(token, cursor, segment);
+          if (!options.narrationAudio || !part) throw new GameError(404, "Narration audio is unavailable.");
+          const clip = await options.narrationAudio(part.voice, part.text, part);
+          if (!clip) throw new GameError(503, "Narration audio is unavailable.");
+          response.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff",
+            ...(part.delivery && { "x-narration-delivery": part.delivery }) });
+          return response.end(clip);
+        }
+        if (route === "join" && method === "POST") {
+          const { name, job, gender } = await body(request, joinInput);
+          return send(response, 201, game.join(name, job, gender));
+        }
+        if (route === "seat" && method === "POST" && passwordDigest) {
+          const { code, character } = await body(request, seatInput);
+          return send(response, 200, game.invitedSeat(code, character));
+        }
+        if (route === "actions" && method === "POST") {
+          const { turn, text, commandId } = await body(request, actionInput);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
+          game.submit(token, turn, text, commandId);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "retry" && method === "POST") {
+          const { turn } = await body(request, retryInput);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
+          if (host) return send(response, 202, game.hostRetry(turn));
+          game.retry(token, turn);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "messages" && method === "POST") {
+          const message = await body(request, tableMessage);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason && message.kind !== "query") throw new GameError(409, pauseReason);
+          const result = game.message(token, message);
+          return send(response, result.kind === "query" ? 200 : 202, result);
+        }
+        if (route === "activity" && method === "POST") {
+          const input = await body(request, activityInput);
+          if ("activity" in input) game.activity(token, input.activity);
+          else game.listening(token, input.listening);
+          auditRequest = false;
+          return send(response, 202, { accepted: true });
+        }
+        if (route === "transcribe" && method === "POST") {
+          if (!options.transcribe) throw new GameError(404, "Voice input is not enabled on this host.");
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
+          const names = game.speakerNames(token);
+          const audio = await audioBody(request);
+          let text: string;
+          try {
+            text = await options.transcribe(audio, names);
+          } catch (error) {
+            if (error instanceof EvalStop && error.kind === "spend_cap") {
+              throw new GameError(409, options.pauseReason?.() ?? "El límite de gasto no alcanza para transcribir ahora. Escribilo o probá en un momento.");
+            }
+            throw new GameError(502, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
+          }
+          return send(response, 200, { text: text.trim() });
+        }
+        if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
+        if (route === "recover" && method === "POST") {
+          const { code } = await body(request, recoveryInput);
+          return send(response, 200, game.recover(code));
+        }
+        if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
+        if ((route === "pause" || route === "resume") && method === "POST") {
+          return send(response, 200, game.setPaused(route === "pause"));
+        }
+      }
+      throw new GameError(route === "unknown" ? 404 : 405, "See GET / for available endpoints.");
+    } catch (error) {
+      if (error instanceof GameError) send(response, error.status, { error: error.message, code: error.code });
+      else send(response, 500, { error: "The server could not process the request." });
+    } finally {
+      request.resume();
+      if (auditRequest) audit({ event: "request", method, route, gameId, status: response.statusCode });
+    }
+  });
+  server.requestTimeout = 15_000;
+  return {
+    server,
+    createLobby,
+    seatInvites(gameId: string) {
+      const game = games.get(gameId);
+      if (!game) throw new Error(`No se encontró la partida ${gameId}.`);
+      return game.seatInvites();
+    },
+    async close() {
+      stopping.abort();
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      }
+      const results = await Promise.allSettled([...games.values()].map((game) => game.close()));
+      try { seatRevocations?.close(); } finally { lock.close(); }
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    },
+  };
+}
+
+export async function serve(
+  model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
+  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0"; seats?: number; resumeGame?: string },
+  defaultRuntime: 1 | 2 = 2,
+  kitCampaign?: CampaignPackageV2,
+  runOptions?: HostRunOptions,
+) {
+  const configuredToken = process.env.ASTARION_HOST_TOKEN;
+  if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
+    throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
+  }
+  const hostToken = configuredToken ?? randomBytes(32).toString("hex");
+  const password = web ? web.password ?? randomBytes(18).toString("base64url") : undefined;
+  if (password !== undefined && (!/^[!-~]{12,128}$/.test(password) || password === hostToken)) {
+    throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
+  }
+  const mesaDir = process.env.ASTARION_MESA_DIR;
+  const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
+  const game = createGameServer(model, {
+    audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
+    mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
+    narrationAudio: password && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
+  });
+  const localOrigin = `http://127.0.0.1:${port}`;
+  let gameId: string | undefined;
+  try {
+    if (web?.resumeGame) {
+      gameId = web.resumeGame;
+    }
+    await new Promise<void>((resolve, reject) => {
+      game.server.once("error", reject);
+      game.server.listen(port, web?.bind ?? "127.0.0.1", () => {
+        game.server.off("error", reject);
+        resolve();
+      });
+    });
+    if (web && !gameId) {
+      gameId = game.createLobby(web.seats ?? 2, defaultRuntime).gameId;
+    }
+  } catch (error) {
+    await game.close();
+    throw error;
+  }
+  console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${dataDir})`);
+  const runtimeLabel = defaultRuntime === 2
+    ? `runtime 2 (kit ${kitCampaign?.id ?? "canon-demo"} v2)` : "runtime 1 (legado)";
+  console.log(`Partidas nuevas: ${runtimeLabel}, ${
+    seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
+  if (gameId) {
+    const invitePath = `/play/${gameId}/`;
+    const inviteUrl = `${web?.publicOrigin ?? localOrigin}${invitePath}`;
+    console.log(`Invitación: ${inviteUrl}`);
+    if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
+    if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
+  }
+  if (!configuredToken) {
+    console.log(`Host token (keep private): ${hostToken}`);
+  }
+  const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}

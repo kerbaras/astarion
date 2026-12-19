@@ -78,7 +78,7 @@ Web first (responsive, installable PWA) so a phone browser works on day one with
 | Client | React + Vite PWA, LiveKit client SDK | Native app first: store friction for a friend group |
 | Hosting | Kerb's machine or a small VM for the server; LiveKit Cloud free plan for the room | Paid hosting until a real need |
 
-Layout: `packages/engine`, `packages/package-schema`, `packages/dm-agent`, `apps/server`, `apps/web`, `apps/creator` (phase 4), `campaigns/` (hand-written adventure for phases 2 and 3), `sim/` (simulated players).
+Layout: `packages/engine`, `packages/package-schema`, `packages/brain`, `apps/server`, `apps/web`, `apps/creator` (phase 4), `campaigns/` (hand-written adventure for phases 2 and 3), `sim/` (simulated players).
 
 ## 8. Test strategy
 

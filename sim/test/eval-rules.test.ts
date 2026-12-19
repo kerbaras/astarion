@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rulesTextFor } from "@astarion/dm-agent/rules-index";
+import { rulesTextFor } from "@astarion/brain/rules-index";
 import { firstHit, loadRulesQuestions, retrievalSummary } from "../src/eval-rules.js";
 
 test("every rules eval question expects sections that exist in the SRD index", () => {

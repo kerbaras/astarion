@@ -1,0 +1,33 @@
+{
+  "name": "@astarion/brain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./combat-driver": "./dist/src/combat-driver.js",
+    "./context": "./dist/src/context-system.js",
+    "./kit": "./dist/src/kit.js",
+    "./multiplayer": "./dist/src/multiplayer.js",
+    "./pricing": "./dist/src/pricing.js",
+    "./providers": "./dist/src/providers.js",
+    "./request-budget": "./dist/src/request-budget.js",
+    "./rulekeeper": "./dist/src/rulekeeper.js",
+    "./rules-index": "./dist/src/rules-index.js",
+    "./rules-manual": "./dist/src/rules-manual.js",
+    "./scene-outcome": "./dist/src/scene-outcome.js",
+    "./serve": "./dist/src/serve.js",
+    "./turn-plan": "./dist/src/turn-plan.js",
+    "./turn-plan-executor": "./dist/src/turn-plan-executor.js"
+  },
+  "dependencies": {
+    "@astarion/engine": "workspace:*",
+    "@astarion/narrator": "workspace:*",
+    "@astarion/sdk": "workspace:*",
+    "@astarion/voices": "workspace:*",
+    "@astarion/package-schema": "workspace:*",
+    "@langchain/core": "^1.5.6",
+    "@langchain/langgraph": "1.8.1",
+    "zod": "^4.6.7"
+  }
+}

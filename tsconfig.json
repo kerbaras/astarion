@@ -5,7 +5,8 @@
     { "path": "./packages/engine" },
     { "path": "./packages/sdk" },
     { "path": "./packages/narrator" },
-    { "path": "./packages/dm-agent" },
+    { "path": "./packages/voices" },
+    { "path": "./packages/brain" },
     { "path": "./sim" }
   ]
 }

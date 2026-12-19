@@ -1,0 +1,14 @@
+{
+  "name": "@astarion/voices",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./narration-audio": "./dist/src/narration-audio.js",
+    "./speech": "./dist/src/speech.js"
+  },
+  "dependencies": {
+    "@astarion/narrator": "workspace:*",
+    "@astarion/sdk": "workspace:*"
+  }
+}

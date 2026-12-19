@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { defaultGeminiModel, gemini } from "@astarion/dm-agent/providers";
+import { defaultGeminiModel, gemini } from "@astarion/brain/providers";
 import { createSessionUsage, pricing, runSession, sessionUsd } from "./session.js";
 import type { SessionResult } from "./session.js";
 
