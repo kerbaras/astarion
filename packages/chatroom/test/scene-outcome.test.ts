@@ -1038,6 +1038,37 @@ test("a quoted public answer pays its debt without publishing a quoted private f
   assert.deepEqual(table.seen[2].openItems?.map(({ span }) => span), [privateQuestion]);
 });
 
+test("owed answers to rules and offroll questions reach only the asker and stay out of the narration", async (t) => {
+  const rollQuestion = "¿Tiro Investigar?";
+  const offrollQuestion = "offroll ¿Tengo que tirar algo para forzar la reja?";
+  const rollAnswer = "Sí: para ubicar la baldosa tanteando bajo el agua, va una prueba de Investigar.";
+  const offrollAnswer = "No hace falta tirar Atletismo: agarrar los barrotes y tirar ya es forzar la reja.";
+  const table = hostedBeats(t, ({ inputs, openItems }) => ({
+    intents: [],
+    dispositions: inputs.map(({ text }, input) => ({
+      input, span: text, status: openItems?.length ? "acknowledged" : "held", reason: "Te escucho.",
+    })),
+    replyAnswers: openItems?.map(({ id, span }) => ({ id, span, answer: span === rollQuestion ? rollAnswer : offrollAnswer })),
+  }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, rollQuestion, "ask-ana");
+  table.submit(bea, offrollQuestion, "ask-bea");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo.", "next-ana");
+  table.submit(bea, "Sigo.", "next-bea");
+  await table.until(({ turn }) => turn === 3);
+  const heard = (token: string) => table.player(token).narration.map(({ text }) => text).join(" ");
+  assert.ok(heard(ana).includes(rollAnswer) && !heard(ana).includes("Atletismo"), heard(ana));
+  assert.ok(heard(bea).includes(offrollAnswer) && !heard(bea).includes("Investigar"), heard(bea));
+  const narrated = JSON.stringify(table.outcomes);
+  assert.ok(!narrated.includes("Investigar") && !narrated.includes("Atletismo"), narrated);
+  table.submit(ana, "Espero.", "wait-ana");
+  table.submit(bea, "Espero.", "wait-bea");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[2].openItems ?? [], []);
+});
+
 test("a future-turn message left over from a rewind does not enter the exploration inbox", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 1);
   const ana = table.join("Ana");
