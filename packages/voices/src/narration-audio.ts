@@ -72,6 +72,8 @@ export function createNarrationAudio(
   fetcher: typeof fetch = fetch,
   maxCharacters = 100_000,
   maxRetainedBytes = 32_000_000,
+  /** Counted from when a clip is requested, queue wait included, so it ends before the browser stops waiting at 15 s. */
+  timeoutMs = 12_000,
 ) {
   const clips = new Map<string, Promise<Buffer | null>>();
   const retainedSizes = new Map<string, number>();
@@ -88,12 +90,12 @@ export function createNarrationAudio(
     if (next) next();
     else active--;
   };
-  const synthesize = async (voice: string, input: string, id: string) => {
+  const synthesize = async (voice: string, input: string, id: string, signal: AbortSignal) => {
     const response = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_64`, {
       method: "POST",
       headers: { "xi-api-key": apiKey, "content-type": "application/json" },
       body: JSON.stringify({ text: input, model_id: MODEL_ID, language_code: "es" }),
-      signal: AbortSignal.timeout(12_000),
+      signal,
       redirect: "error",
     });
     if (!response.ok || !response.body) {
@@ -137,9 +139,10 @@ export function createNarrationAudio(
     if (!prose.trim() || input.length > 2_000 || input.length > remaining) return Promise.resolve(null);
     remaining -= input.length;
     const clip = (async () => {
+      const signal = AbortSignal.timeout(timeoutMs);
       await acquire();
       try {
-        return await synthesize(voice, input, id);
+        return signal.aborted ? null : await synthesize(voice, input, id, signal);
       } finally {
         release();
       }
