@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { DmModel, Message } from "@astarion/dm-agent";
@@ -13,7 +13,8 @@ import type { GmLine } from "./gm-table.js";
 /**
  * Replays a GM-table transcript through the real hosted game with derived plans standing in for the Brain:
  * each turn's player lines are submitted as written, the planner receives that turn's derived plan, and the
- * validator, critiques and executor decide whether it holds. No model is called.
+ * validator, critiques and executor decide whether it holds. No model is called. The replayed game is kept as
+ * `save.sqlite` with the accepted plans as `drafts.jsonl`, ready for `pnpm sim:brain prompts|check|judge`.
  */
 
 type DerivedPlan = { turn: number; plan: unknown };
@@ -41,8 +42,8 @@ function brainFromPlans(plans: Map<number, unknown>, inputs: Map<number, string[
 
 async function main() {
   const [dir, ...rest] = process.argv.slice(2);
-  const { values } = parseArgs({ args: rest, options: { plans: { type: "string" }, out: { type: "string" } } });
-  if (!dir || !values.plans) throw new Error("Usage: pnpm sim:gm-validate <gm dir> --plans <plans.jsonl> [--out <report.json>]");
+  const { values } = parseArgs({ args: rest, options: { plans: { type: "string" }, out: { type: "string" }, label: { type: "string" } } });
+  if (!dir || !values.plans) throw new Error("Usage: pnpm sim:gm-validate <gm dir> --plans <plans.jsonl> [--label <name>] [--out <report.json>]");
   const game = JSON.parse(readFileSync(join(dir, "game.json"), "utf8"));
   const lines = readTranscript(dir);
   const inputs = new Map<number, string[]>();
@@ -57,7 +58,8 @@ async function main() {
   const scripted = Array.from({ length: turns }, (_, i) => game.seats.map(({ id }: { id: string }) =>
     lines.find((line): line is Extract<GmLine, { kind: "player" }> => line.kind === "player" && line.turn === i + 1 && line.seat === id)
       ?.text ?? "Paso."));
-  const path = join(dir, `validate-${Date.now()}.sqlite`);
+  const path = join(dir, "save.sqlite");
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(path + suffix, { force: true });
   const refuse: DmModel = { generate: () => Promise.reject(new Error("Players are scripted from the GM transcript")) };
   const kitCampaign = game.kit.path ? loadExternalKit(game.kit.path, "kit") : longCampaign;
   if (kitCampaign.schemaVersion !== 2) throw new Error("The GM table needs a runtime 2 kit");
@@ -78,6 +80,9 @@ async function main() {
   });
   const out = values.out ?? join(dir, "validate-report.json");
   writeFileSync(out, JSON.stringify({ outcome: table.outcome, issues: table.issues, turns: report, rejections }, null, 2) + "\n");
+  const label = values.label ?? game.scenario;
+  writeFileSync(join(dir, "drafts.jsonl"), report.filter(({ accepted }) => accepted)
+    .map(({ turn }) => JSON.stringify({ promptId: `${label}:t${turn}`, draft: plans.get(turn), meta: { source: game.source, kit: game.kit.id } }) + "\n").join(""));
   console.log(`${report.filter(({ accepted }) => accepted).length}/${report.length} derived plans accepted; ${table.outcome}; report ${out}`);
   for (const issue of table.issues) console.log(`  issue turn ${issue.turn}: ${issue.message}`);
 }

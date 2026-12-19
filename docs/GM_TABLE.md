@@ -33,7 +33,15 @@ For each turn with player lines, write the `submit_turn_plan` arguments (`turnPl
 ```
 
 ```sh
-pnpm sim:gm-validate ~/table --plans plans.jsonl
+pnpm sim:gm-validate ~/table --plans plans.jsonl --label tide-gm-1
 ```
 
 The validator replays the transcript's player lines through the hosted game with each derived plan standing in for the Brain (no model calls). A plan is accepted when the planner takes it without falling back or holding the turn; `validate-report.json` lists each turn's intent results and the validator's feedback on rejected drafts. Plans are replayed in order, so a rejected turn leaves later turns on a different canon.
+
+The replayed game is kept as `save.sqlite` and the accepted plans as `drafts.jsonl`, so the shared Brain-data tools turn them into `astarion.brain-sample.v1` samples with the exact Brain request of each beat:
+
+```sh
+pnpm sim:brain prompts --save ~/table/save.sqlite --label tide-gm-1 --out prompts.jsonl
+pnpm sim:brain check --save ~/table/save.sqlite --label tide-gm-1 --drafts ~/table/drafts.jsonl --source devin-human-gm --out samples.jsonl
+pnpm sim:brain judge --prompts prompts.jsonl --samples samples.jsonl --cap-usd 2 --out judged.jsonl
+```
