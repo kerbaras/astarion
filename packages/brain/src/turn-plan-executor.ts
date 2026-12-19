@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "@astarion/narrator/spoken-segments";
 import { isDeepStrictEqual } from "node:util";
-import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, objectiveOutcome, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, SKILL_LABELS, STATS, WEAPONS, ZONE_ORDER, ZONES,
@@ -184,6 +184,25 @@ function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView
     [...text.toLowerCase().matchAll(/(?<!\p{L})(el|la|los|las)\s+(\p{L}+)/gu)]
       .filter(([, , word]) => word === noun).map(([, determiner]) => determiner))[0];
   return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
+}
+
+/** A true answer to "is the adventure over?" from canon as the beat leaves it: an open way to the ending is named, with where it starts and whether it fulfils the objective. */
+function progressAnswer(state: Projection, sessionId: string) {
+  const scene = projectScene(state, sessionId);
+  if (scene?.terminal) {
+    const outcome = objectiveOutcome(state, sessionId);
+    const objective = !outcome?.objective ? "" : outcome.achieved ? ", con el objetivo cumplido" : ", sin cumplir el objetivo";
+    return `Sí: la aventura terminó al llegar a ${scene.name}${objective}.`;
+  }
+  const ending = openEnding(state, sessionId);
+  if (!ending) return "La aventura todavía no terminó: el paso hacia el final sigue cerrado.";
+  const knowledge = tableKnowledge(state, sessionId);
+  const to = knowledge.sceneName(ending.route.to);
+  const from = knowledge.sceneName(ending.route.from);
+  const open = `${to ? `el paso hacia ${to}` : "el paso final"} ${ending.here || !from ? "está abierto desde acá" : `los espera en ${from}`}`;
+  return ending.objectiveMet
+    ? `La aventura todavía no terminó: lo que hacía falta ya está resuelto y ${open}; cruzarlo la cierra.`
+    : `La aventura todavía no terminó: ${open}, pero cruzarlo ahora la cierra sin cumplir el objetivo.`;
 }
 
 function reject(
@@ -1130,6 +1149,10 @@ export function executeTurnPlan(
     continuing = queued.length > 1;
   }
   const state = read();
+  for (const result of results) {
+    if (result.status !== "applied" || !plan.intents.some(({ id, progressQuery }) => id === result.intentId && progressQuery)) continue;
+    result.queryAnswer = result.summary = progressAnswer(state, context.sessionId);
+  }
   const combat = state.sessions.get(context.sessionId)?.combat;
   const heldDeclarations = waiting().filter(({ intent }) => combat && turnIndex(combat, intent.actor) >= turnIndex(combat, combat.actor));
   for (const held of declared) {
@@ -1422,6 +1445,11 @@ function adjudicateIntent(
         const hero = sheets.get(intent.actor);
         if (!hero && !projectPartyCharacters(state).some(({ id }) => id === intent.actor)) {
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
+        }
+        if (intent.progressQuery) {
+          const answer = progressAnswer(state, sessionId);
+          return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+            queryAnswer: answer, summary: answer, spentAction: false } };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== intent.actor).map(({ name }) => name);
         const { sheet: own, rules, answersQuestion: answeredBySheet } = hero

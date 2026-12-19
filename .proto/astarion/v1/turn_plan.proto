@@ -125,6 +125,7 @@ message TurnPlanIntent {
   repeated Involvement involves = 58;
   optional bool quick_look = 59;
   optional NpcPromise promise = 60;
+  optional bool progress_query = 61;
 }
 
 message NpcPromise {

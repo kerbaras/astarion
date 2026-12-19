@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { objectiveOutcome, projectScene, replay, rngDice } from "../src/index.js";
+import { objectiveOutcome, openEnding, projectScene, replay, rngDice } from "../src/index.js";
 import type { Command } from "../src/index.js";
 import { d20Ruleset } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -103,6 +103,27 @@ test("flooded sluice has no travel exit, yet stealth Features and clues reach a 
     assert.equal(outcome?.objective?.id, "contener_la_brecha");
     assert.equal(outcome?.route.id, "evacuar_con_rastreador");
     assert.equal(outcome?.achieved, false);
+  } finally { run.log.close(); }
+});
+
+test("an open ending is any met route into the finale, one that fulfils the objective first", () => {
+  const run = canonDemoRun(0);
+  try {
+    const ending = () => {
+      const open = openEnding(run.log.project(), context.sessionId);
+      return open && { routeId: open.route.id, here: open.here, objectiveMet: open.objectiveMet };
+    };
+    run.transition("crossroads", "pasarela_alta", "atar_cuerda");
+    run.travel("crossroads", "cruzar_pasarela");
+    run.transition("boveda_de_raices", "reja_boveda", "forzar_reja");
+    run.transition("boveda_de_raices", "reja_boveda", "abrir_reja");
+    run.travel("boveda_de_raices", "colarse_por_reja");
+    assert.equal(ending(), undefined);
+    run.deal("camara_del_portal", "rastreador", "ruta_de_escape");
+    assert.deepEqual(ending(), { routeId: "evacuar_con_rastreador", here: true, objectiveMet: false },
+      "the escape deal opens the finale before the seal is stabilized, without containing the breach");
+    run.deal("camara_del_portal", "queen", "alianza_de_contencion");
+    assert.deepEqual(ending(), { routeId: "aliarse_con_reina", here: true, objectiveMet: true });
   } finally { run.log.close(); }
 });
 
