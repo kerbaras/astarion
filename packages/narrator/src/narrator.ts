@@ -81,7 +81,8 @@ export async function narrateSceneOutcome(
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
-  onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
+  /** Receives the speech of the draft that passed every check, before it is returned for publication. */
+  onAcceptedSpeech?: (speech: readonly SpokenSegment[]) => void,
   /** Why each earlier draft of this same outcome was rejected, so a host retry never resends a request that failed. */
   priorRejections: readonly string[] = [],
 ): Promise<Narration> {
@@ -89,7 +90,6 @@ export async function narrateSceneOutcome(
   const messageHistory: Message[] = [];
   const fallbackReasons: NonNullable<Narration["fallbackReasons"]> = [];
   const proseReviews: ProseReview[] = [];
-  let spoken: readonly SpokenSegment[] | undefined;
   let styleRejected: Narration | undefined;
   const forbidden = [...withheld, ...hidden, ...privateNpcTerms];
   const publicText = (text: string) => (publicFactText?.(text) ?? true) && !forbidden.some((term) => mentionsTableTerm(text, term));
@@ -164,8 +164,6 @@ export async function narrateSceneOutcome(
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
           .filter((id) => id !== undefined);
         const { text, speech } = assembleNarration(draft, current);
-        spoken = speech;
-        onDraftSpeech?.(speech);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt, publicText);
           proseReviews.push(review);
@@ -179,6 +177,7 @@ export async function narrateSceneOutcome(
             return undefined;
           }
         }
+        onAcceptedSpeech?.(speech);
         return { text, speech, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
       }
       const draftText = [reply.text, ...problems].join(" ");
@@ -216,7 +215,7 @@ export async function narrateSceneOutcome(
   }
   // A style-only finding never costs the table its narration: the faithful draft beats the engine recap.
   if (styleRejected) {
-    if (styleRejected.speech && spoken !== styleRejected.speech) onDraftSpeech?.(styleRejected.speech);
+    if (styleRejected.speech) onAcceptedSpeech?.(styleRejected.speech);
     return { ...styleRejected, proseGateOverride: true, proseReviews };
   }
   return { text: renderSceneOutcome(outcome), speech: renderSceneOutcomeSpeech(outcome), motifIds: renderedOutcomeKeys(outcome),
