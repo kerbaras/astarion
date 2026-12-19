@@ -987,6 +987,10 @@ export function executeTurnPlan(
       combatSeqs,
       heard,
     );
+    if (outcome.result.status === "applied") {
+      const promised = recordPromise(intent, read(), context.sessionId, recordIdempotent);
+      if (promised) outcome.result.eventSeqs.push(promised.seq);
+    }
 
     results.push(outcome.result);
     resultsById.set(intent.id, outcome.result);
@@ -1076,6 +1080,10 @@ export function executeTurnPlan(
         : adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
           syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
     outcome.result.heldIntent = intent;
+    if (outcome.result.status === "applied") {
+      const promised = recordPromise(intent, read(), context.sessionId, recordIdempotent);
+      if (promised) outcome.result.eventSeqs.push(promised.seq);
+    }
     if (outcome.result.status === "rejected" || outcome.result.status === "not_chosen") combatSeqs.push(...turns);
     else outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
     results.push(outcome.result);
@@ -1101,6 +1109,23 @@ export function executeTurnPlan(
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
     ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
     ...(tableRejections.length && { tableRejections }) };
+}
+
+/** Commits the promise a talk declares when its NPC is here and can still keep it: a prop it holds, or a feature with a change left. */
+function recordPromise(intent: TurnPlanIntent, state: Projection, sessionId: string, recordIdempotent: IntentRecorder) {
+  const { promise, npcId, actor } = intent;
+  const world = state.sceneWorld;
+  const scene = projectScene(state, sessionId);
+  if (intent.kind !== "talk" || !promise || !npcId || !world || !scene?.npcs.has(npcId)) return undefined;
+  const feature = promise.featureId ? world.scenes.get(scene.id)?.features.get(promise.featureId) : undefined;
+  const keepable = promise.clueId
+    ? clueProp(world, sessionId, scene.id, promise.clueId)?.holderId === npcId
+    : Boolean(feature?.transitions?.some(({ from }) => from === feature.state));
+  if (!keepable) return undefined;
+  return recordIdempotent.previous(intent.id, "promise") ?? recordIdempotent({
+    type: "record_npc_promise", sceneId: scene.id, npcId, owedTo: [actor], what: promise.what,
+    ...(promise.clueId ? { clueId: promise.clueId } : { featureId: promise.featureId }), cause: { sourceId: actor },
+  }, intent.id, "promise");
 }
 
 /** Scene switches the engine committed on its own right after the event at `seq`, through kit triggers. */

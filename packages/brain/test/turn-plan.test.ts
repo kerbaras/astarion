@@ -37,6 +37,22 @@ test("local guidance names the place or the person being asked about", () => {
   assert.equal(turnPlanIntentSchema.safeParse({ ...ask, routeId: "walk" }).success, true);
 });
 
+test("a promise rides on the promising NPC's talk and names one prop or one feature", () => {
+  const talk = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", span: "¿Me la prestás?", dialogueKind: "banter",
+    questionOutcome: { status: "social", reply: "Al volver, Ana." } };
+  const what = "Prestarle la llave a Ana al volver.";
+  assert.equal(turnPlanIntentSchema.safeParse({ ...talk, promise: { what, clueId: "latch" } }).success, true);
+  for (const [intent, message] of [
+    [{ ...talk, promise: { what } }, /uno de los dos/u],
+    [{ ...talk, promise: { what, clueId: "latch", featureId: "gate" } }, /uno de los dos/u],
+    [{ id: "look", actor: "ana", kind: "observe", span: "Miro", promise: { what, clueId: "latch" } }, /Solo kind:talk con npcId/u],
+  ] as const) {
+    const parsed = turnPlanIntentSchema.safeParse(intent);
+    assert.equal(parsed.success, false);
+    assert.ok(parsed.error!.issues.some((issue) => message.test(issue.message)), JSON.stringify(parsed.error!.issues));
+  }
+});
+
 test("a motive question repair names the outcome its dialogue kind accepts", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

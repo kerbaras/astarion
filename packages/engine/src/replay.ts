@@ -56,6 +56,7 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
     case "ware_bought":
     case "npc_disposition_changed":
     case "npc_utterance":
+    case "npc_promised":
     case "clock_advanced":
       return applySceneEvent(state, event);
     case "boss_tactic_used":

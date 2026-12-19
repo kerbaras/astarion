@@ -25,6 +25,8 @@ type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"],
   & Provenance & { sceneId: string };
 type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response" | "narrativeHandoff" | "propIds">
   & Provenance & { sceneId: string };
+type NpcPromise = Pick<Extract<SceneEvent, { type: "npc_promised" }>["payload"], "what" | "owedTo" | "clueId" | "featureId">
+  & Provenance & { sceneId: string };
 type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "fromId" | "toId" | "open"> & Provenance;
 type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
 type FeatureState = Scene["features"][number] & { state: string; changedBy?: Provenance };
@@ -33,6 +35,7 @@ type ClockState = NonNullable<Scene["clocks"]>[number] & {
 };
 type NpcState = Kit["npcs"][number] & {
   disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
+  promises?: NpcPromise[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
   lootedBy?: (Provenance & { playerId: string })[];
 };
@@ -604,6 +607,16 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       if (coins === price * quantity) player.inventory.delete("coins");
       else player.inventory.set("coins", coins - price * quantity);
       player.inventory.set(wareId, (player.inventory.get(wareId) ?? 0) + quantity);
+      break;
+    }
+    case "npc_promised": {
+      const { npcId, what, owedTo, clueId, featureId } = event.payload;
+      const npc = npcInScene(world, sessionId, sceneId, npcId);
+      if (!npc) throw new Error(`NPC ${npcId} is not present in scene ${sceneId}`);
+      if (Boolean(clueId) === Boolean(featureId)) throw new Error(`Promise by ${npcId} needs exactly one of clueId or featureId`);
+      if (clueId && !world.clues.has(clueId)) throw new Error(`Unknown clue: ${clueId}`);
+      if (featureId && !scene.features.has(featureId)) throw new Error(`Unknown feature ${featureId} in scene ${sceneId}`);
+      (npc.promises ??= []).push({ ...provenance, sceneId, what, owedTo, ...(clueId && { clueId }), ...(featureId && { featureId }) });
       break;
     }
     case "npc_disposition_changed":

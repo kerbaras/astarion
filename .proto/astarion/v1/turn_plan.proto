@@ -124,6 +124,13 @@ message TurnPlanIntent {
   optional SceneImprovisation improvisation = 57;
   repeated Involvement involves = 58;
   optional bool quick_look = 59;
+  optional NpcPromise promise = 60;
+}
+
+message NpcPromise {
+  string what = 1;
+  optional string clue_id = 2;
+  optional string feature_id = 3;
 }
 
 message FallbackRule {
