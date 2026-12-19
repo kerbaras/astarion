@@ -45,6 +45,24 @@ node sim/dist/src/narrator-dataset.js generate datasets/narrator/eval/cases.json
 python datasets/narrator/train/compare.py datasets/narrator/eval/eval-terra out/eval-local
 ```
 
+## Results
+
+Same 100 held-out cases, Narrator served by llama.cpp on one A100 (OpenAI over its API). Kept means it passed the
+runtime checks, the prose gate and the blind judge; scores are judge means over all judged cases.
+
+| Narrator | GGUF | kept | fallback | fidelity | voice | craft | agency | economy | p50 | p90 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| OpenAI `gpt-6.1-terra` (today) | - | 40 | 2 | 4.88 | 4.64 | 2.82 | 4.84 | 4.86 | 3.1 s | 5.0 s |
+| fast, Qwen3.5-2B, 554 records | 1.3 GB | 34 | 19 | 4.90 | 4.33 | 2.72 | 4.70 | 4.72 | 1.6 s | 3.3 s |
+| fast, Qwen3.5-2B, all 846 records | 1.3 GB | 31 | 13 | 4.79 | 4.40 | 2.92 | 4.59 | 4.68 | 1.1 s | 1.7 s |
+| lite reasoning, Qwen3.5-4B, 554 records | 2.7 GB | 38 | 7 | 4.77 | 4.44 | 2.92 | 4.69 | 4.65 | 4.4 s | 7.2 s |
+
+`train/bench.py` times a model served by Ollama on the target machine (latency, decode speed, JSON validity):
+
+```sh
+python datasets/narrator/train/bench.py datasets/narrator/narrations/puerto-gris.jsonl --model narrator-fast-2b
+```
+
 ## License
 
 CRD3 is released under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); its transcripts come from the
