@@ -64,6 +64,12 @@ function play(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, 
   return { execution, rolls, state, text, status };
 }
 
+/** Mireya warns the table about the trap under the threshold, as she did before the latch was first refused. */
+function pointOutLatch(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }) {
+  play(store, ctx, [{ id: "aviso", kind: "talk", actor: "hero_2", span: "¿Qué hay bajo el agua?", npcId: "vigia",
+    dialogueKind: "answer", clueId: "mecanismo_baldosa" }]);
+}
+
 const featureState = (state: ReturnType<SqliteCanonLog["project"]>, featureId: string) =>
   projectScene(state, "run_1")?.features.get(featureId)?.state;
 
@@ -72,8 +78,9 @@ const wedge: TurnPlanIntent = {
   span: "Vuelvo a meter las manos en el agua y calzo el pasador de la izquierda.",
 };
 
-test("wedging the hidden latch rolls the search for the tile and wedges it on a success", (t) => {
+test("wedging the latch an NPC pointed out rolls the search for the tile and wedges it on a success", (t) => {
   const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  pointOutLatch(store, ctx);
   const { rolls, state, status, text } = play(store, ctx, [wedge], [[18]]);
   assert.deepEqual(rolls, ["calzar_pasador"]);
   assert.equal(status.calzar_pasador, "applied");
@@ -81,8 +88,9 @@ test("wedging the hidden latch rolls the search for the tile and wedges it on a 
   assert.doesNotMatch(text, /sigue sin aparecer|no calza/u);
 });
 
-test("a failed search while wedging the latch has its cost and leaves the latch unwedged", (t) => {
+test("a failed search while wedging the latch has its cost, leaves the latch unwedged and is not rerolled unchanged", (t) => {
   const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  pointOutLatch(store, ctx);
   const alarm = (state: ReturnType<SqliteCanonLog["project"]>) =>
     state.sceneWorld!.scenes.get("boveda_de_raices")!.clocks.get("la_reina_se_entera")?.progress ?? 0;
   const before = alarm(store.project());
@@ -91,6 +99,18 @@ test("a failed search while wedging the latch has its cost and leaves the latch 
   assert.equal(status.calzar_pasador, "applied");
   assert.equal(featureState(state, "baldosa_umbral"), "oculta");
   assert.equal(alarm(state), before + 1);
+  const again = play(store, ctx, [{ ...wedge, id: "calzar_otra_vez" }], [[18]]);
+  assert.deepEqual(again.rolls, []);
+  assert.equal(again.execution.results[0]?.rejection?.code, "invalid_timing");
+  assert.match(again.text, /Tomasa: Baldosa del Umbral sigue sin aparecer: antes hay que ubicar la baldosa trampa bajo el agua del umbral, y como ya falló una vez, hace falta otro héroe o una nueva Ayuda\./u);
+});
+
+test("a latch nobody has pointed out is still refused without naming the hidden trap", (t) => {
+  const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  const { rolls, execution, text } = play(store, ctx, [wedge], [[18]]);
+  assert.deepEqual(rolls, []);
+  assert.equal(execution.results[0]?.rejection?.code, "invalid_timing");
+  assert.doesNotMatch(text, /baldosa|trampa|campana/iu);
 });
 
 test("finding the tile and wedging the latch in one declaration wedges it after a successful search", (t) => {
@@ -121,6 +141,7 @@ test("tracing the closure on the unstable Seal rolls the stabilization with the 
 
 test("a roll-free gesture does not use up the hero's action for what she declares next", (t) => {
   const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  pointOutLatch(store, ctx);
   const { status } = play(store, ctx, [
     { id: "escurrir_falda", kind: "improvise", actor: "hero_1", span: "Me escurro la falda", involves: [],
       improvisation: { id: "escurrir_falda", name: "Escurrirse la falda", target: "self", roll: "none" } },

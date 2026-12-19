@@ -1859,8 +1859,8 @@ test("a companion whose own first step fails does not count as going, and a hero
       { id: "t2", kind: "travel", actor: "bea", span: "la sigo", routeId: "enter_travel", dependsOn: ["o1"] },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.deepEqual(companion.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
-    ["o1", "rejected", "invalid_timing"], ["t1", "applied", undefined], ["t2", "rejected", "dependency_not_met"],
+  assert.deepEqual(companion.results.map(({ intentId, status, rejection, gateFailed }) => [intentId, status, rejection?.code ?? gateFailed]), [
+    ["o1", "applied", true], ["t1", "applied", undefined], ["t2", "rejected", "dependency_not_met"],
   ]);
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
   store.record({ type: "travel", sceneId: "inside", routeId: "back", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
@@ -1891,8 +1891,8 @@ test("a companion whose own first step fails does not count as going, and a hero
       { id: "s2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search", fallbackFor: { intentId: "o1" } },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
-    ["o1", "rejected", "invalid_timing"], ["t1", "applied", undefined], ["s2", "rejected", "route_unavailable"],
+  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection, gateFailed }) => [intentId, status, rejection?.code ?? gateFailed]), [
+    ["o1", "applied", true], ["t1", "applied", undefined], ["s2", "rejected", "route_unavailable"],
   ]);
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
 });
@@ -3639,6 +3639,8 @@ test("a second rescue attempt names the ally already out of the fight", (t) => {
 
 test("an out-of-order feature transition names its authored prerequisite", (t) => {
   const { store, ctx, state, play } = combatTable(t);
+  const gated = play("ana", { kind: "interact", featureId: "door", transitionId: "open" }, "Empujo la puerta");
+  assert.match(gated.results[0].summary ?? "", /Forzar la puerta trabada/);
   for (const action of [
     { kind: "interact", featureId: "door", transitionId: "open" },
     { kind: "stunt", stuntSource: { kind: "feature", id: "door", transitionId: "open" } },
@@ -3731,8 +3733,8 @@ test("a successful boost grants only the beneficiary reach to the specified feat
   assert.equal(attempt("bea").rejection?.code, "out_of_range");
   boost(18);
   assert.equal(attempt("ana").rejection?.code, "out_of_range");
-  assert.equal(play("bea", { kind: "interact", featureId: "door", transitionId: "force" }, "Fuerzo la puerta").results[0].rejection?.code,
-    "gate_closed");
+  assert.match(play("bea", { kind: "interact", featureId: "door", transitionId: "force" }, "Fuerzo la puerta").results[0].summary ?? "",
+    /Forzar la puerta trabada/);
   assert.equal(projectScene(state(), ctx.sessionId)?.positions.get("bea"), undefined, "a boost is not a move");
   assert.equal(attempt("bea").status, "applied");
 });
