@@ -693,6 +693,23 @@ export function navigationAllowsTravel(state: Projection, sessionId: string, rou
 type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[];
   replyIds?: string[] };
 
+/** Replies still held after the narrated turns, in order: what the Brain owes the table at the next beat. */
+export function owedReplies(turns: Iterable<{ replyLedger: readonly MessageReply[]; intents?: readonly TurnPlanIntent[] }>): OwedReply[] {
+  const owed = new Map<string, OwedReply>();
+  for (const { replyLedger, intents = [] } of turns) {
+    const talks = new Map(intents.flatMap(({ id, kind, npcId }) => kind === "talk" && npcId ? [[id, npcId] as const] : []));
+    for (const { status, intentIds, clarification: _clarification, ...reply } of replyLedger) {
+      if (status !== "held") owed.delete(reply.id);
+      else {
+        const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
+        const npcId = intentIds?.map((id) => talks.get(id)).find(Boolean) ?? owed.get(reply.id)?.npcId;
+        owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }) });
+      }
+    }
+  }
+  return [...owed.values()];
+}
+
 export function pendingClarification(plan: TurnPlan, displayedReadings?: readonly string[]): PendingClarification | undefined {
   const clarification = plan.clarification;
   if (!clarification) return undefined;

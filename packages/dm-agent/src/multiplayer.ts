@@ -29,7 +29,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
+import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, owedReplies, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
@@ -489,26 +489,16 @@ export class MultiplayerGame {
   }
 
   #owedReplies(): OwedReply[] {
-    const owed = new Map<string, OwedReply>();
     const rows = this.#db.prepare(`
       SELECT json_extract(journal, '$.replyLedger') AS ledger, json_extract(journal, '$.plan.intents') AS intents
       FROM turn_journal
       WHERE turn < ? AND stage = 'narrated' AND json_type(journal, '$.replyLedger') = 'array'
       ORDER BY turn
     `).iterate(this.#turn);
-    for (const { ledger, intents } of rows) {
-      const talks = new Map((JSON.parse(String(intents ?? "[]")) as TurnPlan["intents"])
-        .flatMap(({ id, kind, npcId }) => kind === "talk" && npcId ? [[id, npcId] as const] : []));
-      for (const { status, intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
-        if (status !== "held") owed.delete(reply.id);
-        else {
-          const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
-          const npcId = intentIds?.map((id) => talks.get(id)).find(Boolean) ?? owed.get(reply.id)?.npcId;
-          owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }) });
-        }
-      }
-    }
-    return [...owed.values()];
+    return owedReplies([...rows].map(({ ledger, intents }) => ({
+      replyLedger: JSON.parse(String(ledger)) as MessageReply[],
+      intents: JSON.parse(String(intents ?? "[]")) as TurnPlan["intents"],
+    })));
   }
 
   #seatRevision(playerId: string) {
