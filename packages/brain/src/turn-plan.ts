@@ -2571,7 +2571,8 @@ export async function planTurn(
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
       const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
-      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, replyAnswers);
+      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, [...replyAnswers ?? [],
+        ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, replyAnswers)]);
       if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
         problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
       } else if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
