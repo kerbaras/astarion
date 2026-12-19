@@ -2215,11 +2215,14 @@ test("a legal move blocked by the flooded tile hints at what is missing instead 
     assert.ok(outcome.beats.some(({ requiredText }) => requiredText === "ubicar la baldosa trampa bajo el agua del umbral"));
   }
   assert.match(renderSceneOutcome(seven.outcome), /Reja de la Bóveda todavía no cede: antes hay que forzar los barrotes/iu);
-  const waiting = renderSceneOutcome(play(store, ctx, 8, [
+  const eight = play(store, ctx, 8, [
     { ...latch("ramira_traba", "Trabo el pasador"), actor: "ana" },
     { id: "brunela_espera", kind: "interact", actor: "bea", dependsOn: ["ramira_traba"], featureId: "reja_boveda",
       transitionId: "forzar_reja", span: "Cuando Ramira lo trabe, fuerzo los barrotes." },
-  ]).outcome);
+  ]).outcome;
+  const waiting = renderSceneOutcome(eight);
+  assert.deepEqual(eight.beats.flatMap(({ requiredText }) => requiredText ?? []),
+    ["ubicar la baldosa trampa bajo el agua del umbral", "forzar los barrotes resbaladizos de la Bóveda"]);
   assert.match(waiting, /Ana: Baldosa del Umbral sigue sin aparecer: antes hay que ubicar la baldosa trampa/iu);
   assert.match(waiting, /Bea: deja para después forzar los barrotes resbaladizos de la Bóveda: antes hay que ubicar la baldosa trampa/iu);
 });

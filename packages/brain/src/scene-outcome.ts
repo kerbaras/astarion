@@ -1724,7 +1724,7 @@ export function buildSceneOutcome(params: {
         continue;
       }
       const blocker = prior?.need && featureNeed
-        ? { need: prior.need, text: `deja para después ${featureNeed.need}: antes hay que ${prior.need}` } : featureNeed;
+        ? { need: featureNeed.need, text: `deja para después ${featureNeed.need}: antes hay que ${prior.need}` } : featureNeed;
       let obstacle = result.rejection.obstacle ?? blocker?.text;
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
         && intent?.kind === "support" && intent.supportAction === "cover") {
