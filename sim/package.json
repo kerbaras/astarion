@@ -5,6 +5,7 @@
   "dependencies": {
     "@astarion/api": "workspace:*",
     "@astarion/brain": "workspace:*",
+    "@astarion/chatroom": "workspace:*",
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*"
   }

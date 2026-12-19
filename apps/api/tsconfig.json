@@ -4,6 +4,7 @@
   "include": ["src", "test"],
   "references": [
     { "path": "../../packages/brain" },
+    { "path": "../../packages/chatroom" },
     { "path": "../../packages/engine" },
     { "path": "../../packages/package-schema" },
     { "path": "../../packages/voices" }

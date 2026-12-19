@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@astarion/brain": "workspace:*",
+    "@astarion/chatroom": "workspace:*",
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",
     "@astarion/voices": "workspace:*",

@@ -1,0 +1,20 @@
+{
+  "name": "@astarion/chatroom",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./multiplayer": "./dist/src/multiplayer.js",
+    "./seat-revocations": "./dist/src/seat-revocations.js",
+    "./table-pacing": "./dist/src/table-pacing.js",
+    "./table-protocol": "./dist/src/table-protocol.js"
+  },
+  "dependencies": {
+    "@astarion/brain": "workspace:*",
+    "@astarion/engine": "workspace:*",
+    "@astarion/narrator": "workspace:*",
+    "@astarion/package-schema": "workspace:*",
+    "@astarion/voices": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
