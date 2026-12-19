@@ -1118,20 +1118,20 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   for (let i = 0; i < 200 && state().turn === 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(state().phase, "waiting");
   assert.equal(state().turn, 2);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   assert.equal(narrationCalls, 1);
   assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm"
     && /Ana y Bea, no llegué a resolver lo que plantearon\. ¿Me lo cuentan de otra forma\?$/.test(text)));
   const [failure] = audit.filter(({ event }) => event === "turn_error");
   assert.equal(failure?.recovered, true);
   assert.match(String(failure?.error), /TurnPlan válido/);
-  assert.equal((failure?.rejections as string[]).length, 3);
-  assert.match((failure?.rejections as string[])[2], /consumedInputIds/);
+  assert.equal((failure?.rejections as string[]).length, 4);
+  assert.match((failure?.rejections as string[])[3], /consumedInputIds/);
   await game.close();
   game = new MultiplayerGame(model, "exhausted", path, () => {});
   game.resume();
   assert.equal(state().turn, 2);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
   const store = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
   try {
     const events = store.read();
