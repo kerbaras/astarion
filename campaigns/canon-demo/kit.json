@@ -192,7 +192,7 @@
               { "id": "gravilla_umbral", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un puñado de gravilla rueda hacia la reja y retumba en el pasillo interior." },
               { "id": "baston_piedra", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Dos golpes secos de bastón suben desde la Cámara del Portal; adentro ya escucharon algo." },
               { "id": "cadena_reja", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un eslabón de la reja choca contra el hierro y manda un eco metálico hacia el fondo." },
-              { "id": "voces_camara", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Las voces detrás de la cámara se callan de golpe; pasos lentos suben hacia la Bóveda." },
+              { "id": "voces_camara", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Las voces de la Cámara del Portal se callan de golpe; pasos lentos suben hacia la Bóveda." },
               { "id": "savia_fresca", "kind": "cue", "cue": "Las raíces negras del arco se tensan con un crujido húmedo, como si alguien las llamara desde abajo." }
             ],
             "checks": [
@@ -610,7 +610,7 @@
           },
           {
             "id": "salvoconducto_contencion",
-            "terms": "Si me entregás el tubo del mensajero con su sello de corteza, te escolto hasta la cámara sin tocar la campana.",
+            "terms": "Si me entregás el tubo del mensajero con su sello de corteza, te escolto hasta la Cámara del Portal sin tocar la campana.",
             "cost": "Entregar el tubo con el sello reconocible y avanzar sin armas desenvainadas.",
             "seal": "Conozco ese sello. Dejen las armas en las vainas y síganme; la campana no va a sonar."
           }
@@ -652,9 +652,9 @@
         "offers": [
           {
             "id": "paso_del_mensajero",
-            "terms": "Los guío por la pasarela alta si me cubren hasta la Bóveda. Ahí les puedo contar qué dice la carta o le entrego el tubo sellado a Mireya para que lleve la prueba a la Cámara.",
+            "terms": "Los guío por la pasarela alta si me cubren hasta la Bóveda. Ahí les puedo contar qué dice la carta o le entrego el tubo sellado a Mireya para que lleve la prueba a la Cámara del Portal.",
             "cost": "Avanzar juntos y no abandonarlo si suena la alerta.",
-            "seal": "Bueno, che. Por la pasarela alta. Si suena la alerta, no me dejen atrás. En la Bóveda les puedo contar qué dice la carta o podemos entregarle el tubo sellado a Mireya para que lleve la prueba a la Cámara."
+            "seal": "Bueno, che. Por la pasarela alta. Si suena la alerta, no me dejen atrás. En la Bóveda les puedo contar qué dice la carta o podemos entregarle el tubo sellado a Mireya para que lleve la prueba a la Cámara del Portal."
           }
         ]
       },
@@ -735,7 +735,7 @@
         },
         "discoveries": [
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "No lo abran, che. Si rompemos el sello, Mireya no va a reconocer la prueba. Yo sé lo que dice: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo. Cúbranme hasta la Bóveda y se lo entrego a Mireya." },
-          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Mireya necesita reconocer el sello de corteza para llevar la prueba a la Cámara.", "answer": "No lo abran, che. Si rompemos el sello, Mireya no va a reconocer la prueba. Yo sé lo que dice: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo. Díganme y le entrego el tubo sellado a Mireya para que nos lleve a la Cámara." },
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Mireya necesita reconocer el sello de corteza para llevar la prueba a la Cámara del Portal.", "answer": "No lo abran, che. Si rompemos el sello, Mireya no va a reconocer la prueba. Yo sé lo que dice: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo. Díganme y le entrego el tubo sellado a Mireya para que nos lleve a la Cámara del Portal." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque.", "answer": "—Es su marca, sí. Inundó la compuerta para enfriar el pulso del portal, no para cazar viajeros." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "inspect", "featureId": "pasarela_alta", "stakes": "Las marcas de cera en las raíces coinciden con el sello real." }
         ]

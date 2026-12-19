@@ -910,6 +910,21 @@ function crossingBeats(text: string): Omit<OutcomeBeat, "ref">[] {
   return beats;
 }
 
+/** What settled, since an NPC's clue answer, about a feature that clue is read from: that answer no longer holds as spoken. */
+function settledSince(state: Projection, events: readonly CanonEvent[],
+  utterance: Extract<CanonEvent, { type: "npc_utterance" }>, until: number): string | undefined {
+  const { response, sceneId } = utterance.payload;
+  const clue = response?.kind === "answer" ? state.sceneWorld?.clues.get(response.clueId)?.definition : undefined;
+  const features = new Set(clue?.discoveries.flatMap((discovery) => "featureId" in discovery ? [discovery.featureId] : []));
+  const scene = state.sceneWorld?.scenes.get(sceneId)?.definition;
+  const change = [...events].reverse().find((event): event is Extract<CanonEvent, { type: "feature_transitioned" }> =>
+    event.type === "feature_transitioned" && event.seq > utterance.seq && event.seq <= until
+    && event.sessionId === utterance.sessionId && event.payload.sceneId === sceneId && features.has(event.payload.featureId));
+  const action = change && scene?.features.find(({ id }) => id === change.payload.featureId)?.transitions
+    ?.find(({ id }) => id === change.payload.transitionId)?.action;
+  return action && action.charAt(0).toLowerCase() + action.slice(1);
+}
+
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
 function tell(
   event: CanonEvent, state: Projection, sessionId: string, privatePayoffs: PrivatePayoff[] | undefined, events: readonly CanonEvent[],
@@ -1396,7 +1411,8 @@ export function buildSceneOutcome(params: {
     else beats.push(beat);
     spokenAnswers.set(key, shared);
   };
-  const farewells = new Set<string>();
+  const farewells = new Map<string, string[]>();
+  const talkSummaries = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
   const refusalCauses = new Map<string, string>();
@@ -1797,6 +1813,14 @@ export function buildSceneOutcome(params: {
       if (told.has(result.repeatOf) || repeated.has(result.repeatOf)) continue;
       repeated.add(result.repeatOf);
       const previous = bySeq.get(result.repeatOf);
+      const settled = previous?.type === "npc_utterance" ? settledSince(state, events, previous, execution.plan.sequence) : undefined;
+      if (previous?.type === "npc_utterance" && settled) {
+        const npc = nameOf(previous.payload.npcId);
+        const fact = sentence(`${npc} ya les había contado lo que sabía antes de ${settled}`);
+        beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact, ...questionsFor(result.repeatOf) }) });
+        onRepetition?.({ kind: "stale_npc_line", detail: `${npc}: se omitió repetir una línea dicha antes de ${settled}.` });
+        continue;
+      }
       if (previous?.type === "npc_utterance" && structuredAnswers.has(previous.seq)) {
         beats.push(...tell(previous, state, sessionId, privatePayoffs, events)
           .flatMap((beat) => sealAnswer(previous.seq, { ...beat, ...questionsFor(previous.seq) })));
@@ -1834,10 +1858,20 @@ export function buildSceneOutcome(params: {
       if (event && !told.has(seq)) {
         const utterance = event.type === "npc_utterance" ? event.payload : undefined;
         if (utterance?.response?.kind === "farewell") {
-          const key = JSON.stringify([utterance.npcId, utterance.gist, [...utterance.recipients].sort()]);
-          if (farewells.has(key)) suppressed = true;
-          else beats.push(...tell(event, state, sessionId, privatePayoffs, events));
-          farewells.add(key);
+          const key = JSON.stringify([utterance.gist, [...utterance.recipients].sort()]);
+          const speakers = farewells.get(key);
+          if (!speakers) {
+            beats.push(...tell(event, state, sessionId, privatePayoffs, events));
+            farewells.set(key, [utterance.npcId]);
+          } else {
+            suppressed = true;
+            const npc = nameOf(utterance.npcId);
+            if (!speakers.includes(utterance.npcId)) {
+              speakers.push(utterance.npcId);
+              beats.push({ ref: `e${seq}`, ...eventBeat(sentence(`${npc} también se despide`)) });
+            }
+            onRepetition?.({ kind: "repeated_npc_line", detail: `${npc}: se omitió repetir «${utterance.gist}», ya dicho en este turno.` });
+          }
         } else if (utterance?.response?.kind === "acknowledge") {
           const key = JSON.stringify([utterance.npcId, utterance.response.offerId, [...utterance.recipients].sort()]);
           if (substantiveNpcs.has(utterance.npcId) || acknowledgments.has(key)) suppressed = true;
@@ -1891,6 +1925,11 @@ export function buildSceneOutcome(params: {
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
       const fact = sentence(summary);
       const confirmedStep = allyStep && result.status === "applied" && !result.eventSeqs.length;
+      if (result.kind === "talk" && talkSummaries.has(fact)) {
+        onRepetition?.({ kind: "repeated_npc_line", detail: `Se omitió repetir «${fact}», ya dicho en este turno.` });
+        continue;
+      }
+      if (result.kind === "talk") talkSummaries.add(fact);
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(summary),

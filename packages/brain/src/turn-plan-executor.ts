@@ -1210,7 +1210,10 @@ function partyDeparture(
   if (results.some(({ kind, status, intentId, eventSeqs }) => kind === "travel" && status === "applied"
     && !eventSeqs.some((seq) => stops.has(seq))
     && !plan.intents.some((other) => other.id === intentId && other.intermediateStop && dependencies.has(intentId)))) {
-    return reject(intent, "route_unavailable", "Esa ruta no está disponible desde la escena actual.", state, sessionId);
+    const onward = openTravelRoute(state, sessionId, intent);
+    const next = onward && tableKnowledge(state, sessionId).sceneName(arrivalSceneId(state.sceneWorld!, onward.to));
+    return reject(intent, "route_unavailable", "Esa ruta no está disponible desde la escena actual.", state, sessionId,
+      next ? `el tramo hasta ${next} queda para el próximo paso` : undefined);
   }
   const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
@@ -1819,6 +1822,10 @@ function adjudicateIntent(
           };
         }
         const mode = intent.dialogueKind;
+        if (mode === "farewell" && npc.escorting) {
+          return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
+            summary: `${npcName(npc.id, npc.name)} sigue con el grupo.`, spentAction: false } };
+        }
         if (mode === "local_guidance") {
           const world = state.sceneWorld;
           const person = intent.targetId && world?.npcs.has(intent.targetId) ? intent.targetId : undefined;
