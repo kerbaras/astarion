@@ -105,7 +105,8 @@
         "boundary": "No delata a un cliente sin una buena razón.", "voice": "Rápida, maternal y mandona; trata a todos de «querido».",
         "answers": [
           { "id": "sobre_libro", "topic": "El libro de cuentas robado o quién lo busca", "line": "La capitanía anda como loca, querido: se les voló el libro de cuentas anoche y pegaron un aviso en el tablón." },
-          { "id": "sobre_bruno", "topic": "El marinero borracho de la barra", "line": "Ese es Bruno. Anoche volvió con las manos negras de brea y no paró de pedir." }
+          { "id": "sobre_bruno", "topic": "El marinero borracho de la barra", "line": "Ese es Bruno. Anoche volvió con las manos negras de brea y no paró de pedir." },
+          { "id": "promesa_llave", "topic": "El cuarto de arriba", "line": "Te prometo la llave del cuarto de arriba en cuanto pagues la cena." }
         ],
         "offers": [], "wares": [ { "id": "guiso", "name": "Plato de guiso", "price": 1 }, { "id": "jarra", "name": "Jarra de cerveza", "price": 1 }, { "id": "cuarto", "name": "Cuarto por la noche", "price": 3 } ] },
       { "id": "marinero", "name": "Bruno", "archetype": "Marinero borracho y charlatán", "want": "Que alguien le pague la cuenta.", "fear": "Que Vito sepa que habló.",
@@ -130,7 +131,10 @@
           { "topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "inspect", "featureId": "puerta_sotano", "stakes": "Revolver el sótano hace ruido en la sala." },
           { "topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "ask", "npcId": "marinero", "stakes": "Bruno solo habla si le pagan o le caen bien.",
             "answer": "—Las manchas de brea son del callejón, donde Vito arregla el bote. Ahí se metió anoche con un paquete bajo el brazo." }
-        ] }
+        ] },
+      { "id": "llave_cuarto", "fact": "La llave de Doña Rufina es de hierro y abre el cuarto de arriba de la taberna.", "prop": {"name": "Llave del cuarto de arriba", "holderNpcId": "tabernera", "releases": [{"topologyId": "libro_robado", "sceneId": "taberna_ancla"}]}, "discoveries": [{"topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "ask", "npcId": "tabernera"}] },
+      { "id": "gancho_abordaje", "fact": "El gancho de Olga es de hierro forjado, con tres puntas y una soga de cáñamo.", "prop": {"name": "Gancho de abordaje", "holderNpcId": "herrera", "releases": [{"topologyId": "libro_robado", "sceneId": "mercado_redes"}]}, "discoveries": [{"topologyId": "libro_robado", "sceneId": "mercado_redes", "method": "ask", "npcId": "herrera"}] },
+      { "id": "paquete_del_sotano", "fact": "Anoche Vito dejó un paquete envuelto en lona en el sótano de la taberna y volvió a buscarlo antes del alba.", "discoveries": [{"topologyId": "libro_robado", "sceneId": "taberna_ancla", "method": "ask", "npcId": "tabernera", "answer": "—Ya que bajaron: anoche Vito dejó ahí un paquete envuelto en lona y volvió a buscarlo antes del alba.", "gate": {"featureId": "puerta_sotano", "state": "abierta", "refusal": "—Lo del sótano es cosa de los clientes, querido. Bajen ustedes y después hablamos."}}]}
     ],
     "objectives": [ { "id": "recuperar_libro", "topologyId": "libro_robado", "goal": "Recuperar el libro de cuentas de la capitanía.", "routeIds": ["derrotar_vito", "trato_vito", "por_los_techos"] } ],
     "complications": [ { "id": "pelea_de_taberna", "topologyId": "libro_robado", "sceneId": "taberna_ancla", "cue": "Un estibador tumba una mesa y grita que ustedes son espías de la capitanía." } ],

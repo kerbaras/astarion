@@ -156,7 +156,8 @@
         "boundary": "No acusa a nadie con la guardia si no lo vio con sus propios ojos.", "voice": "Gritona y simpática; regatea por deporte y llama «tesoro» a todos.",
         "answers": [
           { "id": "sobre_hoz", "topic": "La Hoz de Plata o el robo", "line": "¡Ay, tesoro! Anoche se llevaron la Hoz de Plata del estrado y la intendencia pegó un pregón en el tablón. Sin hoz no hay corte al alba." },
-          { "id": "sobre_carteristas", "topic": "Los carteristas de la feria", "line": "Andan por todos lados, tesoro. Al de las telas le cortaron la bolsa hace un rato; dicen que se juntan en la carpa de los dados." }
+          { "id": "sobre_carteristas", "topic": "Los carteristas de la feria", "line": "Andan por todos lados, tesoro. Al de las telas le cortaron la bolsa hace un rato; dicen que se juntan en la carpa de los dados." },
+          { "id": "promesa_horma", "topic": "Una horma para quien cuide el puesto", "line": "Te prometo una horma de queso ahumado si me cuidan el puesto de los carteristas." }
         ],
         "offers": [],
         "wares": [ { "id": "queso", "name": "Horma de queso de cabra", "price": 2 }, { "id": "pan_dulce", "name": "Pan dulce de la cosecha", "price": 1 }, { "id": "vino", "name": "Jarra de vino de la feria", "price": 1 } ] },
@@ -209,7 +210,11 @@
           { "topologyId": "hoz_robada", "sceneId": "carpa_dados", "method": "inspect", "featureId": "cofre_bolsas", "stakes": "Benicio vigila el fondo de su carpa." },
           { "topologyId": "hoz_robada", "sceneId": "carpa_dados", "method": "ask", "npcId": "carterista", "stakes": "Pipa solo habla si cree que no la van a entregar.",
             "answer": "—Se la di a un criado de librea verde, de los de Montealbo. La llevó derecho a la casa del marqués, para la fiesta de esta noche." }
-        ] }
+        ] },
+      { "id": "horma_ahumada", "fact": "La horma de Ofelia es de queso ahumado con corteza negra y sello de su tambo.", "prop": {"name": "Horma de queso ahumado", "holderNpcId": "tendera", "releases": [{"topologyId": "hoz_robada", "sceneId": "plaza_puestos"}]}, "discoveries": [{"topologyId": "hoz_robada", "sceneId": "plaza_puestos", "method": "ask", "npcId": "tendera"}] },
+      { "id": "silbato_guardia", "fact": "El silbato de la guardia es de latón y lleva grabado el escudo de Cardales.", "prop": {"name": "Silbato de la guardia", "holderNpcId": "capitana", "releases": [{"topologyId": "hoz_robada", "sceneId": "cuartel_guardia"}]}, "discoveries": [{"topologyId": "hoz_robada", "sceneId": "cuartel_guardia", "method": "ask", "npcId": "capitana"}] },
+      { "id": "dados_cargados", "fact": "Los dados de Benicio están cargados con plomo en la cara del uno, para que el seis quede arriba.", "discoveries": [{"topologyId": "hoz_robada", "sceneId": "carpa_dados", "method": "ask", "npcId": "banquero", "answer": "—Bueno, ya los vieron: plomo en la cara del uno, así el seis cae arriba. Pero acá nadie se quejó nunca.", "gate": {"featureId": "mesa_dados", "state": "descubierta", "refusal": "—Mientras la mesa esté en juego, de mis dados no se habla. Descúbranla si se animan."}}]},
+      { "id": "ultima_denuncia", "fact": "La denuncia más reciente del tablero es de Ofelia: le cortaron la bolsa junto al puesto de telas.", "discoveries": [{"topologyId": "hoz_robada", "sceneId": "cuartel_guardia", "method": "ask", "npcId": "capitana", "answer": "—Es la de Ofelia, la tendera: le cortaron la bolsa junto al puesto de telas.", "gate": {"featureId": "tablero_denuncias", "state": "leido", "refusal": "—Las denuncias se leen en el tablero, no salen de mi boca. Léanlo primero."}}]}
     ],
     "objectives": [ { "id": "devolver_hoz", "topologyId": "hoz_robada", "goal": "Devolver la Hoz de Plata al Estrado de la Cosecha antes del alba.", "routeIds": ["vencer_marques", "trato_marques", "por_el_balcon"] } ],
     "complications": [
