@@ -448,7 +448,7 @@ export const turnPlanSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
   dispositions: z.array(dispositionSchema.extend({ seat: idSchema })).optional(),
   messageReplies: z.array(messageReplySchema).optional(),
-  replyAnswers: z.array(replySourceSchema.extend({ answer: replyAnswerSchema.shape.answer })).optional(),
+  replyAnswers: z.array(replySourceSchema.extend({ answer: replyAnswerSchema.shape.answer, npcId: idSchema.optional() })).optional(),
   heldDepartures: z.array(heldDepartureSchema).optional(),
   stayVetoes: z.array(stayVetoSchema).optional(),
   clarification: clarificationSchema.optional(),
@@ -2672,7 +2672,7 @@ export async function planTurn(
       const plannedAnswers = parsed.data.replyAnswers ?? [];
       const freshAnswers = [...plannedAnswers,
         ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, plannedAnswers)].flatMap(({ id, answer }) => {
-        const { npcId: _npcId, clueId: _clueId, ...owed } = owedReplies.get(id)!;
+        const { clueId: _clueId, ...owed } = owedReplies.get(id)!;
         return settlesNothing(answer, owed.heard) ? [] : [{ ...owed, answer }];
       });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
