@@ -89,6 +89,8 @@ export async function narrateSceneOutcome(
   const messageHistory: Message[] = [];
   const fallbackReasons: NonNullable<Narration["fallbackReasons"]> = [];
   const proseReviews: ProseReview[] = [];
+  let spoken: readonly SpokenSegment[] | undefined;
+  let styleRejected: Narration | undefined;
   const forbidden = [...withheld, ...hidden, ...privateNpcTerms];
   const publicText = (text: string) => (publicFactText?.(text) ?? true) && !forbidden.some((term) => mentionsTableTerm(text, term));
   const sanitizedBundle = contextBundle ? sanitizeNarratorBundle(contextBundle, publicText, publicFactText ?? publicText) : undefined;
@@ -162,12 +164,14 @@ export async function narrateSceneOutcome(
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
           .filter((id) => id !== undefined);
         const { text, speech } = assembleNarration(draft, current);
+        spoken = speech;
         onDraftSpeech?.(speech);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt, publicText);
           proseReviews.push(review);
           if (!review.accepted) {
             model.captureRejectedDraft?.({ ...draftContext, attempt, stage: "prose_gate", draft: text });
+            if (review.styleOnly) styleRejected = { text, speech, motifIds, fallback: false };
             const failed = Object.entries(review.hard ?? {}).map(([key, reason]) => `${key}: ${reason}`);
             repair = failed.length ? `La revisión detectó estos defectos: ${failed.join("; ")}`
               : "La revisión de prosa no completó. Entregá otro borrador fiel y fluido.";
@@ -209,6 +213,11 @@ export async function narrateSceneOutcome(
       return narration ? { ok: true as const, narration } : { ok: false as const };
     }));
     if (result.ok) return result.narration;
+  }
+  // A style-only finding never costs the table its narration: the faithful draft beats the engine recap.
+  if (styleRejected) {
+    if (styleRejected.speech && spoken !== styleRejected.speech) onDraftSpeech?.(styleRejected.speech);
+    return { ...styleRejected, proseGateOverride: true, proseReviews };
   }
   return { text: renderSceneOutcome(outcome), speech: renderSceneOutcomeSpeech(outcome), motifIds: renderedOutcomeKeys(outcome),
     fallback: true, fallbackReasons, ...(proseReviews.length && { proseReviews }) };
