@@ -1408,7 +1408,7 @@ export function buildSceneOutcome(params: {
       || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
     const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
     const questions = question ? { questions: [{ asker: nameOf(seat), text: question }] } : {};
-    const npc = npcId ? state.sceneWorld?.npcs.get(npcId) : undefined;
+    const npc = npcId ? projectScene(planState, sessionId)?.npcs.get(npcId) : undefined;
     if (npc) {
       const label = nameOf(npc.id);
       const fact = `${label} le responde a ${nameOf(seat)}: «${safeAnswer}»`;
