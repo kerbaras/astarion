@@ -90,8 +90,9 @@
           "features": [
             { "id": "ventanuco", "name": "Ventanuco de la Torre", "zone": "cerca", "approach": "subir los tres escalones hasta el ventanuco que da al ábside", "initialState": "trabado", "states": ["trabado", "abierto"],
               "transitions": [{ "id": "abrir_ventanuco", "from": "trabado", "to": "abierto", "action": "Destrabar a golpes el ventanuco helado y abrirlo de par en par" }] },
-            { "id": "campana_mayor", "name": "Campana Mayor", "zone": "cerca", "approach": "agacharse bajo el yugo de la campana grande", "initialState": "quieta", "states": ["quieta", "tocada"],
-              "transitions": [{ "id": "tocar_campana", "from": "quieta", "to": "tocada", "action": "Tirar de la cuerda de la campana mayor con todo el cuerpo" }] },
+            { "id": "campana_mayor", "name": "Campana Mayor", "zone": "cerca", "approach": "agacharse bajo el yugo de la campana grande", "initialState": "quieta", "states": ["quieta", "tocada", "sujeta"],
+              "transitions": [{ "id": "tocar_campana", "from": "quieta", "to": "tocada", "action": "Tirar de la cuerda de la campana mayor con todo el cuerpo" },
+                { "id": "frenar_campana", "from": "quieta", "to": "sujeta", "action": "Frenar la campana mayor con la cuerda y atarla al yugo" }] },
             { "id": "troneras", "name": "Troneras de la Torre", "zone": "cerca", "approach": "asomarse a las aberturas de piedra", "initialState": "abiertas", "states": ["abiertas"] }
           ],
           "clocks": [{ "id": "viento_en_la_torre", "name": "Viento en la Torre", "segments": 3, "signal": "El viento empuja la campana mayor, que se mece sola y larga un zumbido grave.", "onFillComplicationId": "repique_suelto" }],
@@ -108,7 +109,7 @@
               "natural1": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }] },
             { "id": "sujetar_campana", "requiresReach": true, "target": { "type": "feature", "featureId": "campana_mayor" }, "stat": "FUE", "skill": "atletismo", "dc": 12,
               "reason": "Frenar la campana mayor antes de que el viento la haga repicar sola", "help": "Tiro de la otra cuerda para frenarla del otro lado",
-              "success": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }],
+              "success": [{ "type": "feature", "featureId": "campana_mayor", "transitionId": "frenar_campana" }],
               "failure": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 1 }], "natural20": [],
               "natural1": [{ "type": "clock", "clockId": "viento_en_la_torre", "amount": 2 }] }
           ],
