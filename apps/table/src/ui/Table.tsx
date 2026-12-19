@@ -78,6 +78,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const [characterTab, setCharacterTab] = useState<CharacterTab>("ficha");
   const draftKey = draftScope ? `astarion.draft:${draftScope}:${seat.id}` : undefined;
   const actionDraft = useComposerDraft(draftKey && `${draftKey}:action`);
+  const actionText = useRef(actionDraft.text);
+  actionText.current = actionDraft.text;
   const queryDraft = useComposerDraft(draftKey && `${draftKey}:query`);
   const [composing, setComposing] = useState(false);
   const [diceSelection, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
@@ -294,7 +296,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
     }
     const heard = await voice.release();
     if (!heard) return;
-    const spoken = [actionDraft.text.trim(), heard].filter(Boolean).join(" ");
+    const spoken = [actionText.current.trim(), heard].filter(Boolean).join(" ");
     actionDraft.setText(spoken);
     try {
       await sendText(spoken);
