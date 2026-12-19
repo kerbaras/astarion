@@ -1794,6 +1794,9 @@ export class MultiplayerGame {
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
     }
+    if (narration.proseGateOverride) {
+      this.audit({ event: "prose_gate_overridden", gameId: this.id, turn: this.#turn, reasons: narration.proseReviews?.at(-1)?.hard });
+    }
     if (narration.fallback) {
       this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
       const rejections = narration.fallbackReasons?.flatMap(({ stage, reasons }) =>

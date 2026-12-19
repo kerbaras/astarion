@@ -795,20 +795,66 @@ test("a hard prose finding spends the one repair, then rejects the draft", async
   };
   const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
   let checks = 0;
-  const reason = "Repite la misma frase de plantilla.";
+  const reason = "Inventa un trueno que no está en los hechos.";
   const captured: unknown[] = [];
   const model: DmModel = { ...narrator.model, captureRejectedDraft: (entry) => { captured.push(entry); }, proseGate: { async generate() {
     checks++;
-    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 },
-      reasons: { stubs: reason } }) };
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 0, droppedAction: 2, flat: 2 },
+      reasons: { stubs: "Nombra una prueba.", grounding: reason } }) };
   } } };
   const result = await narrateSceneOutcome(model, outcome, []);
   assert.equal(checks, 2);
   assert.equal(result.fallback, true);
-  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
-  assert.equal(result.proseReviews?.[0].hard?.stubs, reason);
+  assert.equal(result.proseGateOverride, undefined);
+  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.grounding]), [[false, 0], [false, 0]]);
+  assert.equal(result.proseReviews?.[0].hard?.grounding, reason);
   assert.deepEqual(captured, [1, 2].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
   assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
+});
+
+test("a draft the prose gate rejects only for stubs is published after the repair instead of the recap", async () => {
+  const roll = "Ramira tantea bajo el agua del umbral y su 17 le alcanza para dar con la baldosa floja.";
+  const answer = "Sí, Ramira: para ubicar la baldosa tanteando bajo el agua, va una prueba de Percepción con Investigar.";
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "q:m15", kind: "event", fact: answer, numbers: [] }, { ref: "e66", kind: "event", fact: roll, numbers: [17] }],
+  };
+  const drafts = [answer, "Ramira responde a su propia duda con las manos en el agua."].map((lead) => ({ ambience: null, callback: null,
+    invitation: null, segments: [{ kind: "narration", text: lead }, { kind: "narration", text: roll }] }));
+  const narrator = narratorReturning(...drafts);
+  const spoken: string[] = [];
+  const reasons = ["El texto anuncia una prueba de Percepción con Investigar.", "El borrador nombra una prueba de Percepción."];
+  let checks = 0;
+  const model: DmModel = { ...narrator.model, proseGate: { async generate() {
+    const reason = reasons[checks++];
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 0, repetition: 2, localVoice: 2, failForward: 2, grounding: 2,
+      droppedAction: 2, flat: 2 }, reasons: { stubs: reason, rollCall: "Enumera acciones." } }) };
+  } } };
+  const result = await narrateSceneOutcome(model, outcome, [], [], undefined, [], undefined, undefined, undefined,
+    (speech) => spoken.push(speech.map(({ text }) => text).join(" ")));
+  assert.equal(checks, 2);
+  assert.equal(result.fallback, false);
+  assert.equal(result.fallbackReasons, undefined);
+  assert.equal(result.proseGateOverride, true);
+  assert.match(result.text, /Ramira responde a su propia duda/u);
+  assert.ok(result.text.includes(roll));
+  assert.equal(spoken.at(-1), result.speech?.map(({ text }) => text).join(" "));
+  assert.deepEqual(result.proseReviews?.map(({ accepted, hard }) => [accepted, hard]), reasons.map((stubs) => [false, { stubs }]));
+});
+
+test("a model name the prose gate catches still rejects the draft", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
+  };
+  const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve. Terra lo cuenta." }], callback: null, invitation: null });
+  const model: DmModel = { ...narrator.model, proseGate: { async generate() {
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 } }) };
+  } } };
+  const result = await narrateSceneOutcome(model, outcome, []);
+  assert.equal(result.fallback, true);
+  assert.equal(result.proseGateOverride, undefined);
+  assert.deepEqual(result.proseReviews?.map(({ hard }) => Object.keys(hard ?? {})), [["stubs"], ["stubs"]]);
 });
 
 test("Sol's grouped sentences must cover all question IDs without leaking a hidden term", () => {

@@ -10,7 +10,9 @@ const reasonSchema = z.string().trim().min(1).max(180);
 const reviewSchema = z.strictObject({ scores: rubric, reasons: z.unknown().optional() });
 type Reasons = Partial<Record<keyof Scores, string>>;
 export type ProseReview = { attempt: number; scores?: Scores; reasons?: Reasons;
-  hard?: Reasons; soft?: Reasons; unavailable?: true; accepted: boolean };
+  hard?: Reasons; soft?: Reasons; unavailable?: true; accepted: boolean;
+  /** Rejected only for metacommentary (`stubs`): the draft is still faithful to the committed outcome. */
+  styleOnly?: true };
 export const combatPlaceholder = /\bla criatura que embiste la puerta\b/giu;
 const modelName = /(?<![\p{L}\p{N}_])(?:Sol|Terra|Tierra|Gemini|OpenAI|ChatGPT|GPT)(?![\p{L}\p{N}_])/u;
 const exactName = (name: string) => new RegExp(
@@ -70,6 +72,7 @@ export async function reviewProse(model: NonNullable<DmModel["proseGate"]>, draf
   const modelLeak = modelName.test(named.reduce((text, name) => text.replace(exactName(name), " "), draft));
   const fixed: Reasons = { ...(placeholder && { flat: placeholderReason }), ...(engineWording && { stubs: engineReason }),
     ...(modelLeak && { stubs: "Quitá el nombre de modelo que se filtró en la ficción." }) };
+  const styleOnly = (hard: Reasons) => !modelLeak && Object.keys(hard).length > 0 && Object.keys(hard).every((key) => key === "stubs");
   try {
     const reply = await withModelRole("prose-gate", () => model.generate(proseGateInstructions, [{
       role: "user", text: JSON.stringify({ ...evidence, draft }),
@@ -90,10 +93,11 @@ export async function reviewProse(model: NonNullable<DmModel["proseGate"]>, draf
     if (fixed.stubs) scores.stubs = 0;
     return { attempt, scores, reasons: { ...soft, ...hard },
       ...(Object.keys(hard).length && { hard }), ...(Object.keys(soft).length && { soft }),
-      accepted: !Object.keys(hard).length };
+      ...(styleOnly(hard) && { styleOnly: true as const }), accepted: !Object.keys(hard).length };
   } catch {
     const hard = Object.keys(fixed).length ? fixed : undefined;
-    return { attempt, unavailable: true, ...(hard && { hard, reasons: hard }), accepted: !hard };
+    return { attempt, unavailable: true, ...(hard && { hard, reasons: hard }),
+      ...(hard && styleOnly(hard) && { styleOnly: true as const }), accepted: !hard };
   }
 }
 
