@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/src/index.js",
+    "./combat-driver": "./dist/src/combat-driver.js",
     "./context": "./dist/src/context-system.js",
     "./kit": "./dist/src/kit.js",
     "./multiplayer": "./dist/src/multiplayer.js",
@@ -14,7 +15,9 @@
     "./rulekeeper": "./dist/src/rulekeeper.js",
     "./rules-index": "./dist/src/rules-index.js",
     "./rules-manual": "./dist/src/rules-manual.js",
-    "./serve": "./dist/src/serve.js"
+    "./serve": "./dist/src/serve.js",
+    "./turn-plan": "./dist/src/turn-plan.js",
+    "./turn-plan-executor": "./dist/src/turn-plan-executor.js"
   },
   "dependencies": {
     "@astarion/engine": "workspace:*",
