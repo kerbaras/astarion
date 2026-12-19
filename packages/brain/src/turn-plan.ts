@@ -2300,14 +2300,17 @@ function advanceProjectedFeatures(
 /** An owed answer that retells what the table heard or puts the question off again leaves it owed. */
 const settlesNothing = (answer: string, heard?: readonly string[]) => retellsHeard(answer, heard) || putsOffAnswer(answer, heard);
 
-/** An NPC who left a reply owed must settle it before deferring another answer, or the table hears the same stall every beat. */
+/** An NPC who left a reply owed must settle it before deferring another answer, or the table hears the same stall every beat; a refusal behind a gate that is still closed is not a stall. */
 function redeferredOwedReply(
   intents: readonly TurnPlanIntent[],
   owedReplies: ReadonlyMap<string, OwedReply>,
+  npcs: readonly { id: string; askClues: readonly { clueId: string; gateOpen: boolean }[] }[],
   replyAnswers: readonly { id: string; answer: string }[] = [],
 ): OwedReply | undefined {
-  const deferring = new Set(intents.flatMap(({ kind, npcId, questionOutcome }) => kind === "talk" && npcId
-    && (questionOutcome?.status === "unknown" || questionOutcome?.status === "partially_answered") ? [npcId] : []));
+  const stillGated = ({ npcId, dialogueKind, clueId }: TurnPlanIntent) => dialogueKind === "refusal_gated"
+    && npcs.find(({ id }) => id === npcId)?.askClues.some((clue) => clue.clueId === clueId && !clue.gateOpen);
+  const deferring = new Set(intents.flatMap((intent) => intent.kind === "talk" && intent.npcId && !stillGated(intent)
+    && (intent.questionOutcome?.status === "unknown" || intent.questionOutcome?.status === "partially_answered") ? [intent.npcId] : []));
   const paid = new Set(replyAnswers.flatMap(({ id, answer }) => settlesNothing(answer, owedReplies.get(id)?.heard) ? [] : [id]));
   return [...owedReplies.values()].find(({ id, npcId }) => npcId && deferring.has(npcId) && !paid.has(id));
 }
@@ -2571,7 +2574,7 @@ export async function planTurn(
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
       const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
-      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, [...replyAnswers ?? [],
+      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, context.scene?.npcs ?? [], [...replyAnswers ?? [],
         ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, replyAnswers)]);
       if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
         problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
