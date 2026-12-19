@@ -37,7 +37,7 @@ export function planEvidence(prompt: BrainPrompt, check: DraftCheck) {
       clarification: plan.clarification, decision: plan.decision, sceneChanges: plan.sceneChanges, entityMoves: plan.entityMoves,
       tableActions: plan.tableActions,
     },
-    engine: { results: check.results, pendingRoll: check.pendingRoll, outcome: check.outcome },
+    engine: { results: check.results, rejections: check.rejections, pendingRoll: check.pendingRoll, outcome: check.outcome },
   };
 }
 

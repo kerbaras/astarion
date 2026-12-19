@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { brainPrompt, checkDraft, replayLivePlan, savedTurns } from "../src/brain-data.js";
@@ -30,6 +31,10 @@ test("a saved beat yields the exact Brain request and replays external drafts th
   assert.ok(prompt.tools.some(({ name }) => name === "submit_turn_plan"));
   const request = JSON.parse(prompt.messages[0].role === "user" ? prompt.messages[0].text : "{}") as { inputs: { text: string }[] };
   assert.deepEqual(request.inputs.map(({ text }) => text), beat.inputs.map(({ text }) => text));
+  const db = new DatabaseSync(save, { readOnly: true });
+  const [opening] = (JSON.parse(String(db.prepare("SELECT checkpoint FROM hosted_game").get()?.checkpoint)) as { entries: { text: string }[] }).entries;
+  db.close();
+  assert.ok(opening && JSON.stringify(prompt.messages).includes(JSON.stringify(opening.text).slice(1, -1)), "the lobby opening reaches the first beat");
 
   const draft = { intents: beat.inputs.map(({ seat, text }, i) =>
     ({ id: `travel_${i}`, kind: "travel", actor: seat, span: text, routeId: "bajar_al_umbral" })) };

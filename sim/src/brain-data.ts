@@ -12,7 +12,7 @@ import { buildSceneOutcome, renderSceneOutcome } from "@astarion/dm-agent/scene-
 import { departureStayVetoes, heldDepartures, owedReplies, pendingClarification, planTurn, TurnPlanRejectedError }
   from "@astarion/dm-agent/turn-plan";
 import type { IntentResult, MessageReply, TurnPlan } from "@astarion/dm-agent/turn-plan";
-import { executeTurnPlan } from "@astarion/dm-agent/turn-plan-executor";
+import { executeTurnPlan, type PlanExecutionResult } from "@astarion/dm-agent/turn-plan-executor";
 
 /** Version tag on every exported Brain sample, so sources produced by different pipelines merge into one dataset. */
 export const BRAIN_SAMPLE_SCHEMA = "astarion.brain-sample.v1";
@@ -38,6 +38,8 @@ export type DraftCheck = {
   feedback: string[];
   plan?: TurnPlan;
   results?: Pick<IntentResult, "intentId" | "kind" | "actor" | "status" | "summary" | "rejection">[];
+  /** Scene changes, entity moves and table actions the engine refused. */
+  rejections?: Pick<PlanExecutionResult, "sceneChangeRejections" | "entityMoveRejections" | "tableRejections">;
   pendingRoll?: boolean;
   outcome?: string;
   error?: string;
@@ -93,7 +95,10 @@ export async function atSavedTurn<T>(save: string, turn: number, use: (context: 
   try {
     const events = store.read();
     const state = replay(events);
-    const narration = checkpoint.entries.filter((entry) => entry.turn < turn);
+    // The table entries the players saw when they spoke this beat, including any said earlier in the same turn (the lobby opening).
+    const heard = Math.max(0, ...inputsOf(journal).map(({ seat, text }) =>
+      checkpoint.actions.find((action) => action.playerId === seat && action.text === text)?.afterNarration ?? 0));
+    const narration = checkpoint.entries.filter((entry, index) => entry.turn < turn || index < heard);
     const names = new Map(events.flatMap((event) => event.type === "sheet_set"
       ? [[event.payload.playerId, String(event.payload.sheet.name)] as const] : []));
     const transcript: ContextTranscript = {
@@ -159,10 +164,14 @@ function execute(plan: TurnPlan, context: TurnContext): Omit<DraftCheck, "accept
   const execution = executeTurnPlan(plan, context.store, { sessionId: context.sessionId, actor: "dm" });
   const results = execution.results.map(({ intentId, kind, actor, status, summary, rejection }) =>
     ({ intentId, kind, actor, status, ...(summary && { summary }), ...(rejection && { rejection }) }));
-  if (execution.pendingRoll) return { plan, results, pendingRoll: true };
+  const { sceneChangeRejections, entityMoveRejections, tableRejections } = execution;
+  const refused = { ...(sceneChangeRejections && { sceneChangeRejections }), ...(entityMoveRejections && { entityMoveRejections }),
+    ...(tableRejections && { tableRejections }) };
+  const checked = { plan, results, ...(Object.keys(refused).length > 0 && { rejections: refused }) };
+  if (execution.pendingRoll) return { ...checked, pendingRoll: true };
   const events = context.store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: context.sessionId, execution, delivered: [] });
-  return { plan, results, outcome: renderSceneOutcome(outcome) };
+  return { ...checked, outcome: renderSceneOutcome(outcome) };
 }
 
 /**
