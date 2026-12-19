@@ -687,8 +687,30 @@ test("an NPC can defer a new question in the beat its opened clue pays the old o
     table.submit(ana, line, `msg-${turn}`);
     await table.until((state) => state.turn === turn + 2);
   }
-  assert.ok(!table.seen.at(-1)?.openItems?.some(({ span }) => span === question), "the opened clue pays the old debt");
+  assert.deepEqual(table.seen.at(-1)?.openItems?.map(({ span }) => span), [next], "the opened clue pays the old debt and the new question stays owed");
   assert.ok(table.state().narration.some(({ turn, text }) => turn === 3 && text.toLowerCase().includes(fact.toLowerCase())), "the herbolaria says the clue to the asker");
+});
+
+test("a player re-asking while the gate is still closed gets another gated refusal and the question stays owed", async (t) => {
+  const question = "¿Cómo se abre la reja?";
+  const reask = "¿Seguro que no sabés cómo se abre?";
+  const campaign = kit();
+  const discovery = campaign.kit.clues[0].discoveries[0];
+  assert.equal(discovery.method, "ask");
+  discovery.gate = { featureId: "lantern", state: "lit", refusal: "Primero prendan el farol." };
+  const table = hostedBeats(t, ({ inputs }) => {
+    const [{ text }] = inputs;
+    if (text === question || text === reask) return { intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: text, npcId: "herbalist",
+      dialogueKind: "refusal_gated", clueId: "latch", questionOutcome: { status: "unknown", reason: "Primero prendan el farol." } }] };
+    return { intents: [] };
+  }, 1, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  for (const [turn, line] of [question, reask, "Sigo."].entries()) {
+    table.submit(ana, line, `msg-${turn}`);
+    await table.until((state) => state.turn === turn + 2);
+  }
+  assert.deepEqual(table.seen.at(-1)?.openItems?.map(({ span }) => span), [question, reask], "both asks wait on the gate");
+  assert.ok(table.state().narration.some(({ turn, text }) => turn === 2 && text.includes("Primero prendan el farol.")), "the herbolaria refuses the re-ask behind the gate");
 });
 
 test("a partial answer to a numbered clarification does not create a debt for the number", async (t) => {

@@ -313,10 +313,10 @@ test("an NPC who left a reply owed settles it instead of deferring it again", as
         if (input.text === ask) return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...talk,
           dialogueKind: "known", answerId: "buscar_a_tomas",
           questionOutcome: { status: "partially_answered", unresolved: "No sé si me quedan antorchas." } }] } }] };
-        if (owed.length) return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
-          intents: [{ ...talk, dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: stall } }],
-          ...(repair && { replyAnswers: owed.map(({ id, span }) => ({ id, span, answer })) }),
-        } }] };
+        if (owed.length) return { calls: [{ id: "plan", name: "submit_turn_plan", args: repair ? {
+          intents: [], dispositions: [{ input: 0, span: input.text, status: "answered_by", reason: "Lo contesta la respuesta pendiente." }],
+          replyAnswers: owed.map(({ id, span }) => ({ id, span, answer })),
+        } : { intents: [{ ...talk, dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: stall } }] } }] };
         return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
           dispositions: [{ input: 0, span: input.text, status: "table_talk", reason: "Te escucho." }] } }] };
       }
