@@ -1119,13 +1119,17 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
   });
   if (!next.length) return;
   const need = listed(next);
+  const retry = options.map((edge) => checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id)))
+    .map((check) => check && stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, check.id))
+    .find((blocker) => blocker?.startsWith("Cannot retry the same unchanged check"));
+  const after = retry ? `, y como ya falló una vez, hace falta otro héroe${retry.endsWith("without new Ayuda") ? " o una nueva Ayuda" : ""}` : "";
   if (hidden) {
-    return { need, text: `${knowledge.isPublicFactText(feature.name) ? feature.name : "lo que busca"} sigue sin aparecer: antes hay que ${need}` };
+    return { need, text: `${knowledge.isPublicFactText(feature.name) ? feature.name : "lo que busca"} sigue sin aparecer: antes hay que ${need}${after}` };
   }
   const ready = feature.state === requested.from && code !== "gate_closed";
   return { need, ready, text: ready
     ? `ahora sí queda al alcance: ${need}`
-    : `${feature.name} todavía no cede: antes hay que ${need}` };
+    : `${feature.name} todavía no cede: antes hay que ${need}${after}` };
 }
 
 /** Dialogue kinds whose unknown answer the table hears only as the NPC's own line, never as the planned reason. */

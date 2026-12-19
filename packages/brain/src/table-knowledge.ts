@@ -220,6 +220,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     privateNpcTerms,
     publicNpcText,
     isPublicFactText,
+    /** Whether a clue the whole table heard has pointed out this hidden feature. */
+    isDisclosedFeature: (sceneId: string, featureId: string) => disclosedFeatures.get(sceneId)?.has(featureId) ?? false,
     isPublicTranscriptText: (text: string) => isPublicFactText(text) && !mentionsPrivateNpcTerm(text)
       && !privateEffectRelatedTerms.some((term) => mentionsTableTerm(text, term)),
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
