@@ -614,7 +614,9 @@ test("stationary positioning does not put a hero beside an ally who fled", (t) =
   ]);
   assert.equal(execution.results[0].status, "applied");
   assert.equal(execution.results[0].spentAction, false);
-  assert.equal(outcome.beats.find(({ ref }) => ref === "r:stay_close")?.confirmedResult, "Ana se queda donde está.");
+  const stay = outcome.beats.find(({ ref }) => ref === "r:stay_close");
+  assert.equal(stay?.confirmedResult, "Ana se queda donde está.");
+  assert.equal(stay?.localActions, undefined);
 });
 
 test("knocking resolves without changing scenery; actual distance has a reason", (t) => {
