@@ -24,6 +24,7 @@ async function main() {
     quality: { type: "boolean" }, "long-horizon": { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
     sessions: { type: "boolean" }, "long-context-tokens": { type: "string" },
     "local-brain": { type: "string" }, "local-narrator": { type: "string" }, "local-url": { type: "string" },
+    "external-brain": { type: "string" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
@@ -33,26 +34,31 @@ async function main() {
   const timeoutMs = Number(values["timeout-ms"] ?? "180000");
   if (values.quality) {
     const kit = values.kit ?? process.env.ASTARION_KIT_PATH;
+    const externalBrain = values["external-brain"];
+    // An outside agent may take many minutes per plan, and the round deadline must outlast it.
+    const maxTimeoutMs = externalBrain ? 7_200_000 : 600_000;
     if (!live || !dir || (!kit && !values["long-horizon"]) || (values["long-horizon"] && values.kit !== undefined)
       || values.runtime !== "2" || values.turns !== undefined
       || values.personas !== undefined || values.seed !== undefined
-      || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000
-      || [values["local-brain"], values["local-narrator"]].some((name) => name === "")
+      || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
+      || [values["local-brain"], values["local-narrator"], externalBrain].some((name) => name === "")
+      || (externalBrain !== undefined && values["local-brain"] !== undefined)
       || (values["local-url"] !== undefined && !values["local-brain"] && !values["local-narrator"])) {
-      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model>] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1]");
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model>] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1] [--external-brain <dir>]");
     }
     const local = values["local-brain"] || values["local-narrator"] ? {
       url: values["local-url"] ?? "http://127.0.0.1:11434/v1", brain: values["local-brain"], narrator: values["local-narrator"],
     } : undefined;
     await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
       judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs, sessions: values.sessions,
-      longContextTokens: values["long-context-tokens"] === undefined ? undefined : Number(values["long-context-tokens"]), local });
+      longContextTokens: values["long-context-tokens"] === undefined ? undefined : Number(values["long-context-tokens"]), local, externalBrain });
     return;
   }
   if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]
     || values.sessions || values["long-context-tokens"] !== undefined
-    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined) {
-    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens and --local-* require --quality");
+    || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined
+    || values["external-brain"] !== undefined) {
+    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens, --local-* and --external-brain require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30

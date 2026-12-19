@@ -37,6 +37,13 @@ at most one validation retry under the shared spend cap.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 
+To have an outside agent (for example a Devin session) play the Brain, add `--external-brain <dir>`
+(and a longer `--timeout-ms`, up to 7,200,000). Each turn-plan request is written to
+`<dir>/<scene>-<play>/NNNN.request.json`; its `system` and `tools` fields name files written once per
+distinct content. The agent answers with the `submit_turn_plan` arguments as `NNNN.reply.json`; a
+plan the validator rejects comes back as the next request with the reason appended. Intent checks,
+narration and players still use OpenAI. `log.jsonl` records when each request was asked and answered.
+
 The OpenAI direct judge runs independently at medium reasoning with a strict JSON schema and
 checks every player line for asks, citing later evidence for each response. It sees the hidden facts
 and reveal events but the player models do not. With the current reasoning model, the official API

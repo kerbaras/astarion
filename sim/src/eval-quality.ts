@@ -11,6 +11,7 @@ import { judgeLong, longEvidence, longFormat } from "./eval-long-judge.js";
 import { longCampaign, longScene, sessionBreaks } from "./eval-long-scene.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
+import { externalBrain } from "./external-brain.js";
 import type { TableResult } from "./eval-table.js";
 
 const brain = "gpt-6.2-sol";
@@ -23,9 +24,11 @@ export async function runQuality(
     sessions?: boolean; longContextTokens?: number;
     /** Self-hosted brain and/or narrator served by an OpenAI-compatible endpoint (e.g. Ollama) at `localUrl`. */
     local?: { url: string; brain?: string; narrator?: string };
+    /** Directory where an outside agent answers each play's turn plans (see `externalBrain`). */
+    externalBrain?: string;
   },
 ) {
-  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens, local } = options;
+  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens, local, externalBrain: externalBrainDir } = options;
   if (sessions && !longHorizon) throw new Error("--sessions requires --long-horizon");
   if (longContextTokens !== undefined && (arm !== "gm-long-qdrant"
     || !Number.isSafeInteger(longContextTokens) || longContextTokens < 1_000 || longContextTokens > 128_000)) {
@@ -83,7 +86,8 @@ export async function runQuality(
       mkdirSync(runDir, { mode: 0o700 });
       const startSpend = budget.report().estimatedUsd;
       retrievals = retrievalCounts();
-      const table = await playTable(models, budget, {
+      const dm = externalBrainDir ? externalBrain(join(externalBrainDir, `${scene.id}-${play}`), models.dm, { timeoutMs }) : models.dm;
+      const table = await playTable({ ...models, dm }, budget, {
         ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
         sessionBreaks: sessions ? sessionBreaks : undefined,
       });
@@ -136,7 +140,7 @@ export async function runQuality(
     });
   }
   const spend = budget.report();
-  const modelPolicy = { brain: local?.brain ?? brain, narrator: local?.narrator ?? terra, player: terra, judge: terra,
+  const modelPolicy = { brain: externalBrainDir ? `external agent (${brain} for intent checks)` : local?.brain ?? brain, narrator: local?.narrator ?? terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier",
     ...((local?.brain || local?.narrator) && { localProvider: `OpenAI-compatible server at ${local.url}` }), judgeSampling: "Reasoning API defaults; no temperature or seed control" };
   const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name,
