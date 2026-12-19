@@ -266,8 +266,8 @@ test("narrator story tool loop is bounded by maxToolRounds and falls back cleanl
     contextSystem: loopingContext,
   });
 
-  // 2 narrator attempts * 2 maxToolRounds = 4 total tool executions, then deterministic fallback.
-  assert.equal(toolCalls, 4);
+  // 3 narrator attempts * 2 maxToolRounds = 6 total tool executions, then deterministic fallback.
+  assert.equal(toolCalls, 6);
   assert.equal(narration.fallback, true);
 });
 

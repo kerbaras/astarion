@@ -73,9 +73,9 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - invitation: si outcome.invitation existe, cerrá con una pregunta abierta y breve. Nunca sugieras acciones, caminos ni soluciones: el grupo decide qué explorar. Si trae choices, son la decisión pendiente de una salida del grupo: conservá esa decisión. Si trae addressedTo, dirigila naturalmente a quien(es) nombra, sin fórmulas mecánicas ni pedir que una persona responda por otra. No ofrezcas un camino bloqueado. Si es null, null, sin invitaciones en otros campos.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
-const NARRATION_ATTEMPTS = 2;
+const NARRATION_ATTEMPTS = 3;
 
-/** Voices the committed outcome, with one repair before falling back to the deterministic recap. */
+/** Voices the committed outcome, with two repairs before falling back to the deterministic recap. */
 export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
@@ -159,8 +159,8 @@ export async function narrateSceneOutcome(
       stage = "parse";
       candidate = reply.text;
       const raw = proseJson(reply.text);
-      // A steer only nudges a stuck table; on the last draft, missing it never pauses the game.
-      const checked = attempt === NARRATION_ATTEMPTS
+      // A steer only nudges a stuck table; a repair never fails for missing it.
+      const checked = attempt > 1
         ? { ...current, beats: current.beats.map(({ steer: _steer, ...beat }) => beat) } : current;
       const problems = checkNarration(checked, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {

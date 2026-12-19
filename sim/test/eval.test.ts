@@ -185,7 +185,7 @@ test("playTable pins the supplied kit instead of the bundled demo", async (t) =>
   assert.equal(header?.type === "run_started" && header.payload.campaignId, kitCampaign.id);
 });
 
-test("the runtime 2 canon report counts the hosted fallback after two rejected drafts", async (t) => {
+test("the runtime 2 canon report counts the hosted fallback after three rejected drafts", async (t) => {
   const config = options(t);
   const models = fixtureModels(2);
   let drafts = 0;
@@ -198,7 +198,7 @@ test("the runtime 2 canon report counts the hosted fallback after two rejected d
   } };
   const table = await playTable(models, new EvalBudget(1), { ...config, seed: 43, personas: [...config.personas] });
   assert.deepEqual(table.issues, []);
-  assert.equal(drafts, 2);
+  assert.equal(drafts, 3);
   assert.match(table.transcript.at(-1)?.text ?? "", /El grupo llega a Bóveda de Raíces/);
   assert.deepEqual(table.canon?.contradictions, ["1 fallbacks del guard de narración"]);
 });

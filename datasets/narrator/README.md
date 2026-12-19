@@ -81,6 +81,26 @@ rows ran without contention. Source: `eval/eval-{terra-v3,fast2b-v2-fixedinputs,
 Retraining on the fixed set lifts the lite model from 37 to 42 kept, two short of OpenAI, with higher craft and
 fidelity; the fast 2B does not improve (32 to 28 is within run-to-run noise) and still needs a repair round on 15 cases.
 
+### Fewer fallbacks
+
+The same 100 cases after the Narrator got a third draft before the deterministic recap and a stay-put result stopped
+carrying the player's declared position (the Narrator must say the engine's exact sentence, so the prose gate's demand
+for the position could never be met). The local runs used llama.cpp on an 8-vCPU box with no GPU, so their latency is
+not comparable; the A100 numbers above stand.
+
+| Narrator | kept | repaired | fallback | prose gate | judge |
+|---|---|---|---|---|---|
+| OpenAI `gpt-6.1-terra`, two drafts (above) | 44 | 6 | 2 | 16 | 32 |
+| OpenAI `gpt-6.1-terra`, three drafts | 39 | 6 | 3 | 13 | 39 |
+| lite reasoning v3, two drafts (above) | 42 | 10 | 9 | 16 | 23 |
+| lite reasoning v3, three drafts | 31 | 16 | 5 | 11 | 37 |
+| lite reasoning v3, three drafts + stay-put fix | 37 | 15 | 5 | 18 | 25 |
+
+Kept only counts first drafts, which the extra draft never changes, so 31 vs 37 on the same model is run-to-run noise.
+The lite model's five remaining fallbacks are drafts the gate rightly blocks on all three tries: a rejected run told as
+done, a broken entry order, an invented scorpion, a name the table has not learned, and initiative read out as numbers;
+OpenAI fails two of the same cases. Source: `eval/eval-{terra-main,lite4b-v3-3att,lite4b-v3-fix}`.
+
 Serve a non-reasoning model with thinking off, or llama.cpp files its whole answer as reasoning and every case falls
 back: `llama-server -m <gguf> --jinja --chat-template-kwargs '{"enable_thinking":false}'`.
 

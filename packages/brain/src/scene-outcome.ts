@@ -1444,12 +1444,8 @@ export function buildSceneOutcome(params: {
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
     }
     if (intent && stationaryPosition(intent) && ((result.status === "applied" && !result.deferredAttack) || recoveredPosition(result))) {
-      const actor = nameOf(result.actor);
-      const declaration = publicQuestionText(intent.span);
-      const confirmedResult = result.status === "applied" && result.summary || `${actor} se queda donde está.`;
-      beats.push({ ref, ...eventBeat(confirmedResult, { confirmedResult,
-        ...(declaration && { localActions: [{ actor, declaration }] }),
-      }) });
+      const confirmedResult = result.status === "applied" && result.summary || `${nameOf(result.actor)} se queda donde está.`;
+      beats.push({ ref, ...eventBeat(confirmedResult, { confirmedResult }) });
       continue;
     }
     if (result.status === "applied" && (intent?.dialogueKind === "local_guidance" || intent?.dialogueKind === "lead") && intent.npcId) {
