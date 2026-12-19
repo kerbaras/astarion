@@ -788,7 +788,7 @@ test("a soft prose finding is logged and publishes the first draft without repai
   assert.equal(result.proseReviews?.[0].soft?.flat, "La frase es demasiado llana.");
 });
 
-test("a hard prose finding spends the one repair, then rejects the draft", async () => {
+test("a hard prose finding spends both repairs, then rejects the draft", async () => {
   const outcome: SceneOutcome = {
     scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
     beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
@@ -803,11 +803,11 @@ test("a hard prose finding spends the one repair, then rejects the draft", async
       reasons: { stubs: reason } }) };
   } } };
   const result = await narrateSceneOutcome(model, outcome, []);
-  assert.equal(checks, 2);
+  assert.equal(checks, 3);
   assert.equal(result.fallback, true);
-  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
+  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0], [false, 0]]);
   assert.equal(result.proseReviews?.[0].hard?.stubs, reason);
-  assert.deepEqual(captured, [1, 2].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
+  assert.deepEqual(captured, [1, 2, 3].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
   assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
 });
 
@@ -1201,7 +1201,7 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
   assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
 });
 
-test("narrator gets one repair against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
+test("narrator gets two repairs against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, firstTurn);
   const events = store.read();
@@ -1220,11 +1220,11 @@ test("narrator gets one repair against the same outcome, then a deterministic re
 
   const failing = narratorReturning(new Error("provider down"));
   const fallback = await narrateTurnOutcome(failing.model, params);
-  assert.equal(failing.seen.length, 2);
+  assert.equal(failing.seen.length, 3);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.text, renderSceneOutcome(outcome));
   assert.deepEqual(fallback.motifIds, []);
-  assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }]);
+  assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }, { stage: "provider" }]);
 
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
   const wrongShape = narratorReturning({ ...goodDraft(outcome), invitation: [] });
@@ -1237,15 +1237,16 @@ test("narrator gets one repair against the same outcome, then a deterministic re
     new ProviderRejection("private refusal", "refusal"));
   const unavailable = await narrateTurnOutcome(provider.model, params);
   assert.deepEqual(unavailable.fallbackReasons, [
-    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] },
+    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] }, { stage: "provider", reasons: ["refusal"] },
   ]);
   const rejected = await narrateTurnOutcome(stubborn.model, params);
   assert.equal(rejected.fallback, true);
   assert.deepEqual(rejected.fallbackReasons, [
     { stage: "validator", reasons: ["Callback no ofrecido"] },
     { stage: "validator", reasons: ["Callback no ofrecido"] },
+    { stage: "validator", reasons: ["Callback no ofrecido"] },
   ]);
-  assert.equal(stubborn.seen.length, 2);
+  assert.equal(stubborn.seen.length, 3);
 });
 
 test("mixed rules queries are private and the gate receives the whole public entry", async (t) => {
@@ -5444,7 +5445,7 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.match(steerTold("Un martillo cae al piso.", digger).join(" "), /volver a atraer la atención hacia excavador/u);
   const { model, seen } = narratorReturning(vague);
   const narration = await narrateSceneOutcome(model, steered, []);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 3);
   assert.match(JSON.stringify(seen[1].messages), /volver a atraer la atención hacia Farol del patio/u, "the first miss is repaired");
   assert.equal(narration.fallback, false, "a steer the last draft misses never pauses the table");
 

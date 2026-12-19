@@ -241,7 +241,7 @@ test("a live host pauses rather than publishing deterministic narration when Ter
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const state = game.state(0, 0, 0, null);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.equal(state.turn, 1);
   assert.equal(state.phase, "retryable");
   assert.equal(state.paused, true);
@@ -277,22 +277,22 @@ test("a host retry hands the narrator the rejection that paused the turn instead
   game.submit(ana.token, 1, "Espero.");
   game.submit(bea.token, 1, "Espero.");
   await fallbacks(1);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   const [paused] = audit.filter(({ event }) => event === "narration_fallback") as { attempts: { reasons?: string[] }[] }[];
   const reason = paused.attempts.at(-1)?.reasons?.[0];
   assert.ok(reason);
   assert.ok(!requests[0].includes("borradores anteriores"));
   game.hostRetry(1);
   await fallbacks(2);
-  assert.equal(requests.length, 4);
-  assert.notEqual(requests[2], requests[0], "the retry never rebuilds the request that already failed");
-  assert.ok(requests[2].includes("2 borradores anteriores de este mismo outcome no pasaron el control"));
-  assert.ok(requests[2].includes(JSON.stringify(reason).slice(1, -1)));
+  assert.equal(requests.length, 6);
+  assert.notEqual(requests[3], requests[0], "the retry never rebuilds the request that already failed");
+  assert.ok(requests[3].includes("3 borradores anteriores de este mismo outcome no pasaron el control"));
+  assert.ok(requests[3].includes(JSON.stringify(reason).slice(1, -1)));
   game.hostRetry(1);
   await fallbacks(3);
-  assert.equal(requests.length, 6);
-  assert.notEqual(requests[4], requests[2], "a second retry of the same rejection still asks differently");
-  assert.ok(requests[4].includes("4 borradores anteriores de este mismo outcome no pasaron el control"));
+  assert.equal(requests.length, 9);
+  assert.notEqual(requests[6], requests[3], "a second retry of the same rejection still asks differently");
+  assert.ok(requests[6].includes("6 borradores anteriores de este mismo outcome no pasaron el control"));
 });
 
 test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {
