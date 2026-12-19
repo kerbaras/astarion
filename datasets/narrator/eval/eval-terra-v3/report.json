@@ -1,0 +1,17 @@
+{
+  "teacher": "gpt-6.1-terra medium",
+  "proseGate": "gpt-6.2-sol low",
+  "judge": "gpt-6.1-terra low",
+  "capUsd": 1.5,
+  "spentUsd": 0.68936615,
+  "calls": 274,
+  "judged": 100,
+  "kept": 44,
+  "dropped": {
+    "prose gate": 16,
+    "judge": 32,
+    "repaired": 6,
+    "fallback": 2
+  },
+  "remaining": 0
+}
