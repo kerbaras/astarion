@@ -704,6 +704,11 @@ export function executeTurnPlan(
       const intent = plan.intents.find(({ id }) => id === waiting.intentId);
       if (intent) waiting.eventSeqs.push(...systemCheckEffects(intent, resumedEvent, stateAfterAnswer,
         context.sessionId, recordIdempotent).map(({ seq }) => seq));
+      if (intent?.kind === "interact") {
+        waiting.eventSeqs.push(...completeFeatureTransition(intent, replay(store.read(), ruleset),
+          context.sessionId, recordIdempotent).map(({ seq }) => seq));
+        if (!maneuverReached(intent, resumedEvent, replay(store.read(), ruleset), context.sessionId)) waiting.gateFailed = true;
+      }
       if (intent) Object.assign(waiting, theftAfter(intent, waiting, resumedEvent, () => replay(store.read(), ruleset), recordIdempotent));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), ruleset), context.sessionId);
@@ -871,7 +876,7 @@ export function executeTurnPlan(
     // Check dependencies
     if (intent.dependsOn?.length) {
       const failedDep = intent.dependsOn.map((id) => resultsById.get(id))
-        .find((dep) => dep?.status !== "applied");
+        .find((dep) => !dependencyMet(dep));
       if (failedDep !== undefined || intent.dependsOn.some((id) => !resultsById.has(id))) {
         let carryObstacle: string | undefined;
         if (intent.kind === "flee" && intent.carryId && failedDep?.status === "rejected") {
@@ -884,8 +889,9 @@ export function executeTurnPlan(
             ? `no puede cargar a ${allyName} para huir sin llegar antes a su zona`
             : `no pudo concretar la huida cargando a ${allyName}`;
         }
-        const depResult: IntentResult = failedDep?.status === "rejected"
-          ? reject(intent, "dependency_not_met", "El paso previo requerido no se aplicó.", state, context.sessionId, carryObstacle)
+        const depResult: IntentResult = failedDep?.status === "rejected" || failedDep?.gateFailed
+          ? reject(intent, "dependency_not_met", "El paso previo requerido no se aplicó.", state, context.sessionId,
+            carryObstacle ?? (failedDep?.gateFailed ? "no puede hacerlo porque el paso anterior no se concretó" : undefined))
           : {
             intentId: intent.id,
             kind: intent.kind,
@@ -946,7 +952,9 @@ export function executeTurnPlan(
       continue;
     }
     const freeImprovisation = !combat && freeExplorationImprovisation(intent, state, context.sessionId);
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeImprovisation && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
+    const followThrough = followsFeatureCheck(intent, plan.intents, resultsById, state, context.sessionId);
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeImprovisation && !followThrough && !freeCombatIntent(intent)
+      && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -964,10 +972,10 @@ export function executeTurnPlan(
         const pending = ordered.slice(index + 1);
         const localFallback = pending.find(({ kind, fallbackFor, id, dependsOn }) => kind !== "travel" && fallbackFor
           && (!fallbackFor.onRejection || fallbackFor.onRejection.includes("route_unavailable")) && !resultsById.has(id)
-          && !dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+          && !dependsOn?.some((id) => !dependencyMet(resultsById.get(id)))
           && pending.some((other) => other.id === fallbackFor.intentId && other.kind === "travel"
             && !resultsById.has(other.id) && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resultsById.get(other.fallbackFor.intentId)))
-            && !other.dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+            && !other.dependsOn?.some((id) => !dependencyMet(resultsById.get(id)))
             && !openTravelRoute(state, context.sessionId, other)));
         if (localFallback) {
           const primaryIndex = ordered.findIndex(({ id }) => id === localFallback.fallbackFor!.intentId);
@@ -1078,7 +1086,7 @@ export function executeTurnPlan(
       findingFromIntentId: `held:${held.turn}:${held.intent.findingFromIntentId}`,
     }) };
     const obstacle = intent.dependsOn?.map((id) => resultsById.get(`held:${held.turn}:${id}`))
-      .some((dependency) => dependency?.status === "rejected");
+      .some((dependency) => dependency?.status === "rejected" || dependency?.gateFailed);
     const budgetSpent = PRIMARY_ACTION_KINDS.has(intent.kind) && !freeCombatIntent(intent)
       && (handOff === intent.actor || Boolean(state.sceneWorld?.actions.get(context.sessionId)?.actions.get(intent.actor)?.used));
     const rejectedHelp = combatHelpRejection(intent, state, context.sessionId, plan.intents);
@@ -1159,6 +1167,7 @@ function engineFollowUps(events: readonly CanonEvent[], seq: number): CanonEvent
 }
 
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
+  if (primary?.gateFailed) return !rule.onRejection;
   return primary?.status === "rejected"
     && (!rule.onRejection || (primary.rejection !== undefined && rule.onRejection.includes(primary.rejection.code)));
 }
@@ -1197,7 +1206,7 @@ function partyDeparture(
   const present = new Set(presentHeroes(state, sessionId));
   const sameDestination = (other: TurnPlanIntent) => other.kind === "travel" && travelDestination(state, other) === destination;
   const headingThere = (other: TurnPlanIntent) => sameDestination(other)
-    && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
+    && !other.dependsOn?.some((id) => resolved.has(id) && !dependencyMet(resolved.get(id)))
     && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
   const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
@@ -1242,7 +1251,7 @@ function partyDeparture(
   const vetoIds = [...new Set([...stays, ...priorVetoes])]
     .filter((actor) => present.has(actor) && (sheets.get(actor)?.hp ?? 0) > 0
       && (stays.includes(actor) || !plan.intents.some((other) => other.actor === actor && headingThere(other)
-        && !other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
+        && !other.dependsOn?.some((id) => !dependencyMet(resolved.get(id)))
         && openTravelRoute(state, sessionId, other)?.id === route.id)));
   if (vetoIds.length) {
     return {
@@ -1264,7 +1273,7 @@ function partyDeparture(
   for (const other of plan.intents) {
     if (other.kind !== "travel" || other.actor === intent.actor || conflicts.has(other.actor) || !present.has(other.actor)
       || (sheets.get(other.actor)?.hp ?? 0) <= 0
-      || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
+      || other.dependsOn?.some((id) => !dependencyMet(resolved.get(id)))
       || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) continue;
     const alternative = openTravelRoute(state, sessionId, other);
     if (alternative && alternative.id !== route.id) conflicts.set(other.actor, alternative.to);
@@ -2078,16 +2087,7 @@ function adjudicateIntent(
             result: reject(intent, "invalid_source", "Falta la prueba canónica de la escena (checkId).", state, sessionId),
           };
         }
-        const helpSeqs = helpSeqByTarget.get(`${intent.checkId}:${intent.actor}`) ?? [];
-        const event = recordIdempotent({
-          type: "resolve_stakes_check",
-          playerId: intent.actor,
-          checkId: intent.checkId,
-          ...(helpSeqs.length === 1 && { helpSeq: helpSeqs[0] }),
-          ...(helpSeqs.length > 1 && { helpSeqs }),
-          ...(manualRolls && { manual: true }),
-          ...(intent.inspiration && { inspiration: true }),
-        }, intent.id, "stakes-check");
+        const event = recordIdempotent(stakesCheckCommand(intent, intent.checkId, helpSeqByTarget, manualRolls), intent.id, "stakes-check");
         if (event.type === "roll_requested") {
           return {
             result: {
@@ -2142,6 +2142,35 @@ function adjudicateIntent(
               `esa maniobra en ${feature.name} ya quedó hecha`),
           };
         }
+        const gate = state.sceneWorld?.scenes.get(scene.id)?.definition.checks
+          ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+        const disclosed = !hiddenFeature(feature)
+          || (knowledge ??= tableKnowledge(state, sessionId)).isDisclosedFeature(scene.id, feature.id);
+        const opening = (feature.state !== transition.from || gate) && disclosed
+          && featureGateCheck(state, sessionId, feature.id, transition.id);
+        const command = opening && stakesCheckCommand(intent, opening.id, helpSeqByTarget, manualRolls);
+        if (command && !stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, command.checkId, command)) {
+          const event = recordIdempotent(command, intent.id, "stakes-check");
+          if (event.type === "roll_requested") {
+            return {
+              result: {
+                intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "awaiting_roll", eventSeqs: [event.seq],
+                rollId: event.payload.rollId,
+                summary: `Esperando tirada ${formatRoll(event.payload.request)} (${event.payload.request.label}).`,
+                spentAction: true,
+              },
+              pendingRollEvent: event,
+            };
+          }
+          const completed = completeFeatureTransition(intent, read(), sessionId, recordIdempotent);
+          return {
+            result: {
+              intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+              eventSeqs: [event.seq, ...completed.map(({ seq }) => seq)], summary: summarizeRuleOutcome(event), spentAction: true,
+              ...(!maneuverReached(intent, event, read(), sessionId) && { gateFailed: true as const }),
+            },
+          };
+        }
         if (feature.state !== transition.from) {
           return {
             result: reject(
@@ -2153,8 +2182,6 @@ function adjudicateIntent(
             ),
           };
         }
-        const gate = state.sceneWorld?.scenes.get(scene.id)?.definition.checks
-          ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
         if (gate) {
           return { result: reject(intent, "gate_closed", `La maniobra requiere: ${gate.reason}.`, state, sessionId) };
         }
@@ -2163,14 +2190,7 @@ function adjudicateIntent(
           const obstacle = featureReachLine(scene, hero, feature);
           if (obstacle) return { result: reject(intent, "out_of_range", obstacle, state, sessionId, obstacle) };
         }
-        const event = recordIdempotent({
-          ...(feature.zone !== undefined
-            ? { type: "stunt" as const, source: { kind: "feature" as const, id: feature.id }, actorId: intent.actor }
-            : { type: "transition_feature" as const, featureId: feature.id }),
-          sceneId: scene.id,
-          transitionId: transition.id,
-          cause: { sourceId: intent.actor },
-        }, intent.id, "feature");
+        const event = recordFeatureTransition(intent, scene.id, feature, transition.id, recordIdempotent);
         return {
           result: {
             intentId: intent.id,
@@ -2303,6 +2323,14 @@ function adjudicateIntent(
               sessionId,
             ),
           };
+        }
+        const preset = builtinPresets({ actorKind: "character", sheet: hero }).find(({ id }) => id === skillId);
+        const patient = !inCombat && preset?.target === "ally" && intent.targetId && !sheets.has(intent.targetId)
+          ? scene?.npcs.get(intent.targetId) : undefined;
+        if (patient && patient.disposition !== DEFEATED) {
+          // An NPC has no sheet to heal: out of combat the skill is a narrative act that still spends its mana.
+          const tended: Improvisation = { id: skillId, name: skill.name, target: "any", effects: [], requiredSkills: [skillId] };
+          return adjudicateAct(intent, tended, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
         }
         return adjudicateAct(intent, skillId, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
@@ -2535,6 +2563,97 @@ function theftAfter(intent: TurnPlanIntent, result: IntentResult, event: CanonEv
   return { ...result, eventSeqs: [...result.eventSeqs, robbed.seq] };
 }
 
+function stakesCheckCommand(intent: TurnPlanIntent, checkId: string, helpSeqByTarget: Map<string, number[]>,
+  manualRolls: boolean): Extract<Command, { type: "resolve_stakes_check" }> {
+  const helpSeqs = helpSeqByTarget.get(`${checkId}:${intent.actor}`) ?? [];
+  return {
+    type: "resolve_stakes_check",
+    playerId: intent.actor,
+    checkId,
+    ...(helpSeqs.length === 1 && { helpSeq: helpSeqs[0] }),
+    ...(helpSeqs.length > 1 && { helpSeqs }),
+    ...(manualRolls && { manual: true }),
+    ...(intent.inspiration && { inspiration: true }),
+  };
+}
+
+/** The scene check whose success moves a feature from its current state toward the transition a hero asks for. */
+function featureGateCheck(state: Projection, sessionId: string, featureId: string, transitionId: string) {
+  const scene = projectScene(state, sessionId);
+  const feature = scene?.features.get(featureId);
+  const edges = feature?.transitions ?? [];
+  const requested = edges.find(({ id }) => id === transitionId);
+  const checks = scene && state.sceneWorld?.scenes.get(scene.id)?.definition.checks;
+  if (!feature || !requested || !checks || feature.state === requested.to) return undefined;
+  const reachable = new Set([requested.from]);
+  for (let size = 0; size !== reachable.size;) {
+    size = reachable.size;
+    for (const edge of edges) if (reachable.has(edge.to)) reachable.add(edge.from);
+  }
+  const next = feature.state === requested.from ? [requested]
+    : edges.filter(({ from, to }) => from === feature.state && reachable.has(to));
+  return checks.find((check) => next.some((edge) => isCheckSuccessTransition(check, feature.id, edge.id)));
+}
+
+/** An interact that finishes what its hero's same-turn check on that feature opened is one maneuver, not a second action. */
+function followsFeatureCheck(intent: TurnPlanIntent, intents: readonly TurnPlanIntent[], resultsById: Map<string, IntentResult>,
+  state: Projection, sessionId: string) {
+  if (intent.kind !== "interact" || !intent.featureId) return false;
+  const scene = projectScene(state, sessionId);
+  const checks = scene && state.sceneWorld?.scenes.get(scene.id)?.definition.checks;
+  return Boolean(intent.dependsOn?.some((id) => {
+    const check = intents.find((other) => other.id === id && other.kind === "check" && other.actor === intent.actor);
+    const target = checks?.find(({ id: checkId }) => checkId === check?.checkId)?.target;
+    return resultsById.get(id)?.status === "applied" && target?.type === "feature" && target.featureId === intent.featureId;
+  }));
+}
+
+function recordFeatureTransition(intent: TurnPlanIntent, sceneId: string, feature: { id: string; zone?: unknown },
+  transitionId: string, record: IntentRecorder) {
+  return record({
+    ...(feature.zone !== undefined
+      ? { type: "stunt" as const, source: { kind: "feature" as const, id: feature.id }, actorId: intent.actor }
+      : { type: "transition_feature" as const, featureId: feature.id }),
+    sceneId,
+    transitionId,
+    cause: { sourceId: intent.actor },
+  }, intent.id, "feature");
+}
+
+/** Whether the gating check succeeded and left the feature at or past the state the interact asked for (a critical can carry it further). */
+function maneuverReached(intent: TurnPlanIntent, check: CanonEvent, state: Projection, sessionId: string) {
+  const outcome = check.type === "rule_resolved" ? check.payload.outcome : undefined;
+  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return false;
+  const feature = intent.featureId ? projectScene(state, sessionId)?.features.get(intent.featureId) : undefined;
+  const edges = feature?.transitions ?? [];
+  const requested = edges.find(({ id }) => id === intent.transitionId);
+  if (!feature || !requested) return false;
+  const reached = new Set([requested.to]);
+  for (let size = 0; size !== reached.size;) {
+    size = reached.size;
+    for (const edge of edges) if (reached.has(edge.from)) reached.add(edge.to);
+  }
+  return reached.has(feature.state);
+}
+
+const dependencyMet = (result: IntentResult | undefined) => result?.status === "applied" && !result.gateFailed;
+
+/** After the check that opened it, applies the transition an interact asked for, once it is legal and in reach. */
+function completeFeatureTransition(intent: TurnPlanIntent, state: Projection, sessionId: string, record: IntentRecorder): CanonEvent[] {
+  if (intent.kind !== "interact" || !intent.featureId || !intent.transitionId) return [];
+  const previous = record.previous(intent.id, "feature");
+  if (previous) return [previous];
+  const scene = projectScene(state, sessionId);
+  const feature = scene?.features.get(intent.featureId);
+  const transition = feature?.transitions?.find(({ id }) => id === intent.transitionId);
+  if (!scene || !feature || !transition || feature.state !== transition.from) return [];
+  if (state.sceneWorld?.scenes.get(scene.id)?.definition.checks
+    ?.some((check) => isCheckSuccessTransition(check, feature.id, transition.id))) return [];
+  const hero = projectCharacterSheets(state).get(intent.actor);
+  if (hero && feature.zone !== undefined && !hiddenFeature(feature) && featureReachLine(scene, hero, feature)) return [];
+  return [recordFeatureTransition(intent, scene.id, feature, transition.id, record)];
+}
+
 function systemCheckEffects(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
   record: IntentRecorder): CanonEvent[] {
   if (!intent.systemAction || event.type !== "rule_resolved") return [];
@@ -2606,11 +2725,13 @@ function shareEngagedFoe(engagements: ReadonlyMap<string, string> | undefined, a
 function freeExplorationImprovisation(intent: TurnPlanIntent, state: Projection, sessionId: string) {
   const action = intent.improvisation;
   const scene = state.sessions.get(sessionId)?.sceneId;
-  return intent.kind === "improvise" && action?.target === "any" && action.roll === "none"
+  return intent.kind === "improvise" && action !== undefined && action.target !== "enemy" && action.roll === "none"
     && !action.damage && !action.healing && !action.condition && !action.consumedItemIds?.length
     && !intent.reachFeatureId && !state.sessions.get(sessionId)?.combat
-    && (intent.targetId === undefined || projectScene(state, sessionId)?.features.has(intent.targetId)
-      || scene && state.sceneWorld && defeatedNpcInScene(state.sceneWorld, sessionId, scene, intent.targetId));
+    && (intent.targetId === undefined || state.party.has(intent.targetId)
+      || projectScene(state, sessionId)?.features.has(intent.targetId)
+      || Boolean(scene && state.sceneWorld && (npcInScene(state.sceneWorld, sessionId, scene, intent.targetId)
+        || defeatedNpcInScene(state.sceneWorld, sessionId, scene, intent.targetId))));
 }
 
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */

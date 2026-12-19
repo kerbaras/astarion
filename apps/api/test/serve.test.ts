@@ -881,7 +881,7 @@ test("a listening table synthesizes the faithful draft published after stubs-onl
   await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
   await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
   const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
-  assert.equal(drafts, 2);
+  assert.equal(drafts, 3);
   const published = state.narration.at(-1);
   assert.ok(published.text.startsWith(leads[1]));
   assert.deepEqual(bodies, [{ text: `${leads[1]} ¿Qué hacen ahora?`, model_id: "eleven_v4_turbo", language_code: "es" }]);
@@ -4232,7 +4232,7 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
     ({ paused, phase }) => paused === true && phase === "retryable",
   );
   assert.equal(planCalls, 1);
-  assert.equal(narratorCalls, 2);
+  assert.equal(narratorCalls, 3);
   assert.deepEqual(pausedHost.pause, {
     cause: "narration",
     retryable: true,
@@ -4308,7 +4308,7 @@ test("narrator-failure pause distinguishes itself from disconnect and host retry
     ({ turn, phase, paused }) => turn === 2 && phase === "waiting" && paused === false,
   );
   assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
-  assert.equal(narratorCalls - callsBeforeRetry, 4, "Terra gets a second round before the recap");
+  assert.equal(narratorCalls - callsBeforeRetry, 6, "Terra gets a second round before the recap");
   assert.ok(second.audit.some(({ event, turn }) => event === "narration_recap_published" && turn === 1));
   assert.equal(recovered.pause, undefined);
   const turnOne = recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm");

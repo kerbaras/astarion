@@ -1205,6 +1205,41 @@ test("a feature action prefix does not override a literal rope throw, but securi
   assert.equal(walkway(), "secured");
 });
 
+test("an improvise missing involves is flagged with the draft's schema slips, so later repairs still fit the draft budget", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "ana-1", seat: "ana", text: "offroll ¿Queda algún objetivo?" },
+    { id: "bea-1", seat: "bea", text: "Me siento en el hito del sur a escurrir las botas" },
+  ];
+  const slips = { name: true, disposition: true, involves: true };
+  const repairs: string[] = [];
+  let attempt = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (attempt++ > 0 && repair?.role === "user") {
+        repairs.push(repair.text);
+        if (/improvisation\.name/u.test(repair.text)) slips.name = false;
+        if (/Cada disposición/u.test(repair.text)) slips.disposition = false;
+        if (/listá en involves/u.test(repair.text)) slips.involves = false;
+      }
+      const improvisation = { id: "escurrir_botas", target: "self", roll: "none",
+        name: slips.name ? "Sentarse en el hito del sur a escurrir las botas empapadas de la grieta" : "Escurrir las botas" };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "botas", kind: "improvise", actor: "bea", span: inputs[1].text, improvisation,
+          ...(!slips.involves && { involves: [] }) }],
+        dispositions: [{ input: 0, span: slips.disposition ? "¿Qué nos falta?" : inputs[0].text, status: "ooc",
+          reason: "Ana pregunta fuera de juego." }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempt, 3);
+  assert.match(repairs[0], /improvisation\.name.*listá en involves/su);
+  assert.deepEqual(plan.intents.map(({ kind, involves }) => [kind, involves]), [["improvise", []]]);
+  assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["ooc", "intent"]);
+});
+
 test("a search for someone not in the scene is a real check whose success finds what is there", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -1859,8 +1894,8 @@ test("a companion whose own first step fails does not count as going, and a hero
       { id: "t2", kind: "travel", actor: "bea", span: "la sigo", routeId: "enter_travel", dependsOn: ["o1"] },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.deepEqual(companion.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
-    ["o1", "rejected", "invalid_timing"], ["t1", "applied", undefined], ["t2", "rejected", "dependency_not_met"],
+  assert.deepEqual(companion.results.map(({ intentId, status, rejection, gateFailed }) => [intentId, status, rejection?.code ?? gateFailed]), [
+    ["o1", "applied", true], ["t1", "applied", undefined], ["t2", "rejected", "dependency_not_met"],
   ]);
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
   store.record({ type: "travel", sceneId: "inside", routeId: "back", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
@@ -1891,8 +1926,8 @@ test("a companion whose own first step fails does not count as going, and a hero
       { id: "s2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search", fallbackFor: { intentId: "o1" } },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
-    ["o1", "rejected", "invalid_timing"], ["t1", "applied", undefined], ["s2", "rejected", "route_unavailable"],
+  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection, gateFailed }) => [intentId, status, rejection?.code ?? gateFailed]), [
+    ["o1", "applied", true], ["t1", "applied", undefined], ["s2", "rejected", "route_unavailable"],
   ]);
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
 });
@@ -2890,8 +2925,10 @@ for (const hold of [
     ? { ...result, status: "rejected" as const, rejection: coverRejection } : result) };
   const replayed = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
     execution: legacy, delivered: [] });
-  assert.deepEqual(replayed.beats.find(({ ref }) => ref === "r:hold")?.localActions, [{ actor: "Ana", declaration: hold }]);
-  assert.equal(replayed.beats.find(({ ref }) => ref === "r:hold")?.kind, "event");
+  const held = replayed.beats.find(({ ref }) => ref === "r:hold");
+  assert.equal(held?.confirmedResult, "Ana se queda donde está.");
+  assert.equal(held?.localActions, undefined);
+  assert.equal(held?.kind, "event");
 });
 
 for (const cover of ["Me quedo al lado de Bea para cubrirla.", "Cubro a Bea sin moverme.", "La protejo."]) {
@@ -3639,6 +3676,8 @@ test("a second rescue attempt names the ally already out of the fight", (t) => {
 
 test("an out-of-order feature transition names its authored prerequisite", (t) => {
   const { store, ctx, state, play } = combatTable(t);
+  const gated = play("ana", { kind: "interact", featureId: "door", transitionId: "open" }, "Empujo la puerta");
+  assert.match(gated.results[0].summary ?? "", /Forzar la puerta trabada/);
   for (const action of [
     { kind: "interact", featureId: "door", transitionId: "open" },
     { kind: "stunt", stuntSource: { kind: "feature", id: "door", transitionId: "open" } },
@@ -3731,8 +3770,8 @@ test("a successful boost grants only the beneficiary reach to the specified feat
   assert.equal(attempt("bea").rejection?.code, "out_of_range");
   boost(18);
   assert.equal(attempt("ana").rejection?.code, "out_of_range");
-  assert.equal(play("bea", { kind: "interact", featureId: "door", transitionId: "force" }, "Fuerzo la puerta").results[0].rejection?.code,
-    "gate_closed");
+  assert.match(play("bea", { kind: "interact", featureId: "door", transitionId: "force" }, "Fuerzo la puerta").results[0].summary ?? "",
+    /Forzar la puerta trabada/);
   assert.equal(projectScene(state(), ctx.sessionId)?.positions.get("bea"), undefined, "a boost is not a move");
   assert.equal(attempt("bea").status, "applied");
 });

@@ -241,7 +241,7 @@ test("a live host pauses rather than publishing deterministic narration when Ter
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const state = game.state(0, 0, 0, null);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.equal(state.turn, 1);
   assert.equal(state.phase, "retryable");
   assert.equal(state.paused, true);
@@ -283,8 +283,8 @@ test("a live host publishes a draft the prose gate rejects only for stubs instea
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const state = game.state(0, 0, 0, null);
-  assert.equal(drafts, 2, "the one repair is still spent before publishing");
-  assert.equal(reviews, 2);
+  assert.equal(drafts, 3, "both repairs are still spent before publishing");
+  assert.equal(reviews, 3);
   assert.ok(!audit.some(({ event }) => event === "turn_error" || event === "narration_fallback"));
   assert.equal(state.paused, false);
   assert.notEqual(state.phase, "retryable");
@@ -327,16 +327,16 @@ const rejectedDraft = { ambience: null, segments: [{ kind: "reply", replyId: "r:
 
 test("a rejected narration goes back to the narrator with its rejection and never waits for a host retry", async (t) => {
   const { game, audit, requests } = await rejectedNarrationGame(t, "narration-rejected-once", (outcome, request) =>
-    request <= 2 ? rejectedDraft : goodDraft(outcome));
+    request <= 3 ? rejectedDraft : goodDraft(outcome));
   const state = game.state(0, 0, 0, null);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   const [rejected] = audit.filter(({ event }) => event === "narration_fallback") as { attempts: { reasons?: string[] }[] }[];
   const reason = rejected.attempts.at(-1)?.reasons?.[0];
   assert.ok(reason);
   assert.ok(!requests[0].includes("borradores anteriores"));
-  assert.notEqual(requests[2], requests[0], "the second round never rebuilds the request that already failed");
-  assert.ok(requests[2].includes("2 borradores anteriores de este mismo outcome no pasaron el control"));
-  assert.ok(requests[2].includes(JSON.stringify(reason).slice(1, -1)));
+  assert.notEqual(requests[3], requests[0], "the second round never rebuilds the request that already failed");
+  assert.ok(requests[3].includes("3 borradores anteriores de este mismo outcome no pasaron el control"));
+  assert.ok(requests[3].includes(JSON.stringify(reason).slice(1, -1)));
   assert.ok(!audit.some(({ event }) => event === "turn_error" || event === "narration_recap_published"));
   assert.equal(state.paused, false);
   assert.notEqual(state.phase, "retryable");
@@ -346,7 +346,7 @@ test("a rejected narration goes back to the narrator with its rejection and neve
 test("a narration rejected in every round publishes the recap of the committed outcome without a host retry", async (t) => {
   const { game, audit, requests } = await rejectedNarrationGame(t, "narration-rejected-always", () => rejectedDraft);
   const state = game.state(0, 0, 0, null);
-  assert.equal(requests.length, 4, "the narrator gets a second round before the recap");
+  assert.equal(requests.length, 6, "the narrator gets a second round before the recap");
   assert.equal(audit.filter(({ event }) => event === "narration_fallback").length, 2);
   assert.ok(audit.some(({ event, turn }) => event === "narration_recap_published" && turn === 1));
   assert.ok(!audit.some(({ event }) => event === "turn_error"));
@@ -409,7 +409,7 @@ test("the narration check accepts Terra's «tampoco llega» line for a second ac
 
 test("a host retry of a turn whose drafts keep failing the outcome check narrates the committed outcome instead of pausing again", async (t) => {
   const { drafts, audit, text } = await retryTurn3Save(t, "Vespera le guiña un ojo al mensajero.");
-  assert.equal(drafts, 2);
+  assert.equal(drafts, 3);
   assert.ok(audit.some(({ event }) => event === "narration_fallback"));
   assert.ok(audit.some(({ event }) => event === "narration_recap_published"));
   assert.match(text, /Vespera se concentra en lo primero y deja lo demás pendiente/u);

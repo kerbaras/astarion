@@ -660,7 +660,9 @@ test("stationary positioning does not put a hero beside an ally who fled", (t) =
   ]);
   assert.equal(execution.results[0].status, "applied");
   assert.equal(execution.results[0].spentAction, false);
-  assert.equal(outcome.beats.find(({ ref }) => ref === "r:stay_close")?.confirmedResult, "Ana se queda donde está.");
+  const stay = outcome.beats.find(({ ref }) => ref === "r:stay_close");
+  assert.equal(stay?.confirmedResult, "Ana se queda donde está.");
+  assert.equal(stay?.localActions, undefined);
 });
 
 test("knocking resolves without changing scenery; actual distance has a reason", (t) => {
@@ -854,7 +856,7 @@ test("a soft prose finding is logged and publishes the first draft without repai
   assert.equal(result.proseReviews?.[0].soft?.flat, "La frase es demasiado llana.");
 });
 
-test("a hard prose finding spends the one repair, then rejects the draft", async () => {
+test("a hard prose finding spends both repairs, then rejects the draft", async () => {
   const outcome: SceneOutcome = {
     scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
     beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
@@ -869,16 +871,16 @@ test("a hard prose finding spends the one repair, then rejects the draft", async
       reasons: { stubs: "Nombra una prueba.", grounding: reason } }) };
   } } };
   const result = await narrateSceneOutcome(model, outcome, []);
-  assert.equal(checks, 2);
+  assert.equal(checks, 3);
   assert.equal(result.fallback, true);
   assert.equal(result.proseGateOverride, undefined);
-  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.grounding]), [[false, 0], [false, 0]]);
+  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.grounding]), [[false, 0], [false, 0], [false, 0]]);
   assert.equal(result.proseReviews?.[0].hard?.grounding, reason);
-  assert.deepEqual(captured, [1, 2].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
+  assert.deepEqual(captured, [1, 2, 3].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
   assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
 });
 
-test("a draft the prose gate rejects only for stubs is published after the repair instead of the recap", async () => {
+test("a draft the prose gate rejects only for stubs is published after the repairs instead of the recap", async () => {
   const roll = "Ramira tantea bajo el agua del umbral y su 17 le alcanza para dar con la baldosa floja.";
   const answer = "Sí, Ramira: para ubicar la baldosa tanteando bajo el agua, va una prueba de Percepción con Investigar.";
   const outcome: SceneOutcome = {
@@ -889,7 +891,8 @@ test("a draft the prose gate rejects only for stubs is published after the repai
     invitation: null, segments: [{ kind: "narration", text: lead }, { kind: "narration", text: roll }] }));
   const narrator = narratorReturning(...drafts);
   const spoken: string[] = [];
-  const reasons = ["El texto anuncia una prueba de Percepción con Investigar.", "El borrador nombra una prueba de Percepción."];
+  const reasons = ["El texto anuncia una prueba de Percepción con Investigar.", "El borrador nombra una prueba de Percepción.",
+    "El borrador vuelve a nombrar la prueba."];
   let checks = 0;
   const model: DmModel = { ...narrator.model, proseGate: { async generate() {
     const reason = reasons[checks++];
@@ -898,7 +901,7 @@ test("a draft the prose gate rejects only for stubs is published after the repai
   } } };
   const result = await narrateSceneOutcome(model, outcome, [], [], undefined, [], undefined, undefined, undefined,
     (speech) => spoken.push(speech.map(({ text }) => text).join(" ")));
-  assert.equal(checks, 2);
+  assert.equal(checks, 3);
   assert.equal(result.fallback, false);
   assert.equal(result.fallbackReasons, undefined);
   assert.equal(result.proseGateOverride, true);
@@ -920,7 +923,7 @@ test("a model name the prose gate catches still rejects the draft", async () => 
   const result = await narrateSceneOutcome(model, outcome, []);
   assert.equal(result.fallback, true);
   assert.equal(result.proseGateOverride, undefined);
-  assert.deepEqual(result.proseReviews?.map(({ hard }) => Object.keys(hard ?? {})), [["stubs"], ["stubs"]]);
+  assert.deepEqual(result.proseReviews?.map(({ hard }) => Object.keys(hard ?? {})), [["stubs"], ["stubs"], ["stubs"]]);
 });
 
 test("Sol's grouped sentences must cover all question IDs without leaking a hidden term", () => {
@@ -1001,9 +1004,9 @@ test("a grouped NPC reply that fails its check is a draft rejection, a Sol outag
     proseGate: { async generate() { throw new Error("gate should not be reached"); } },
   }, outcome, []);
   const rejected = await narrate(async () => ({ text: "{\"speeches\":[]}" }));
-  assert.deepEqual(rejected.fallbackReasons?.map(({ stage }) => stage), ["validator", "validator"]);
+  assert.deepEqual(rejected.fallbackReasons?.map(({ stage }) => stage), ["validator", "validator", "validator"]);
   const outage = await narrate(async () => { throw new Error("503"); });
-  assert.deepEqual(outage.fallbackReasons?.map(({ stage }) => stage), ["provider", "provider"]);
+  assert.deepEqual(outage.fallbackReasons?.map(({ stage }) => stage), ["provider", "provider", "provider"]);
 });
 
 test("question fallback does not reveal an unvisited destination from a social reply", async (t) => {
@@ -1332,7 +1335,7 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
   assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
 });
 
-test("narrator gets one repair against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
+test("narrator gets two repairs against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, firstTurn);
   const events = store.read();
@@ -1351,11 +1354,11 @@ test("narrator gets one repair against the same outcome, then a deterministic re
 
   const failing = narratorReturning(new Error("provider down"));
   const fallback = await narrateTurnOutcome(failing.model, params);
-  assert.equal(failing.seen.length, 2);
+  assert.equal(failing.seen.length, 3);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.text, renderSceneOutcome(outcome));
   assert.deepEqual(fallback.motifIds, []);
-  assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }]);
+  assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }, { stage: "provider" }]);
 
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
   const wrongShape = narratorReturning({ ...goodDraft(outcome), invitation: [] });
@@ -1368,15 +1371,16 @@ test("narrator gets one repair against the same outcome, then a deterministic re
     new ProviderRejection("private refusal", "refusal"));
   const unavailable = await narrateTurnOutcome(provider.model, params);
   assert.deepEqual(unavailable.fallbackReasons, [
-    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] },
+    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] }, { stage: "provider", reasons: ["refusal"] },
   ]);
   const rejected = await narrateTurnOutcome(stubborn.model, params);
   assert.equal(rejected.fallback, true);
   assert.deepEqual(rejected.fallbackReasons, [
     { stage: "validator", reasons: ["Callback no ofrecido"] },
     { stage: "validator", reasons: ["Callback no ofrecido"] },
+    { stage: "validator", reasons: ["Callback no ofrecido"] },
   ]);
-  assert.equal(stubborn.seen.length, 2);
+  assert.equal(stubborn.seen.length, 3);
 });
 
 test("mixed rules queries are private and the gate receives the whole public entry", async (t) => {
@@ -2310,7 +2314,7 @@ test("Mireya's disclosed tile clue stays visible while the flooded tile is physi
   assert.match(renderSceneOutcome(outcome), /el agua tapa la baldosa del umbral/iu);
 });
 
-test("a legal move blocked by the flooded tile hints at what is missing instead of stalling (playtest turns 6-7)", (t) => {
+test("the flooded latch is refused with a hint until it is pointed out, then rolls the search once per hero (playtest turns 6-8)", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
   topology.entrySceneId = "boveda_de_raices";
@@ -2331,7 +2335,11 @@ test("a legal move blocked by the flooded tile hints at what is missing instead 
     { id: "brunela-fuerza", kind: "interact", actor: "bea", dependsOn: ["brunela-traba"], featureId: "reja_boveda",
       transitionId: "forzar_reja", span: "y después agarro los barrotes con las dos manos y hago fuerza para abrir la reja." },
   ]);
-  assert.deepEqual(six.execution.results.map(({ rejection }) => rejection?.code), ["invalid_timing", "dependency_not_met"]);
+  assert.deepEqual(six.execution.results.map(({ status, rejection }) => rejection?.code ?? status), ["applied", "dependency_not_met"]);
+  const sixText = renderSceneOutcome(six.outcome);
+  assert.doesNotMatch(sixText, stall);
+  assert.match(sixText, /Bea no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
+  assert.match(sixText, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
   const seven = play(store, ctx, 7, [
     latch("brunela_traba_pasador", "Insisto: trabo el pasador"),
     { id: "brunela_fuerza_reja", kind: "interact", actor: "bea", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
@@ -2339,23 +2347,21 @@ test("a legal move blocked by the flooded tile hints at what is missing instead 
     { id: "ramira_empuja_reja", kind: "interact", actor: "ana", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
       transitionId: "abrir_reja", span: "y después empujo la reja con el hombro, firme pero despacito, para que no rechine." },
   ]);
-  for (const { outcome } of [six, seven]) {
-    const text = renderSceneOutcome(outcome);
-    assert.doesNotMatch(text, stall);
-    assert.match(text, /Bea\b.*antes hay que ubicar la baldosa trampa bajo el agua del umbral/iu);
-    assert.ok(outcome.beats.some(({ requiredText }) => requiredText === "ubicar la baldosa trampa bajo el agua del umbral"));
-  }
+  const sevenText = renderSceneOutcome(seven.outcome);
+  assert.doesNotMatch(sevenText, stall);
+  assert.match(sevenText, /Bea\b.*antes hay que ubicar la baldosa trampa bajo el agua del umbral/iu);
+  assert.ok(seven.outcome.beats.some(({ requiredText }) => requiredText === "ubicar la baldosa trampa bajo el agua del umbral"));
   assert.match(renderSceneOutcome(seven.outcome), /Reja de la Bóveda todavía no cede: antes hay que forzar los barrotes/iu);
   const eight = play(store, ctx, 8, [
     { ...latch("ramira_traba", "Trabo el pasador"), actor: "ana" },
     { id: "brunela_espera", kind: "interact", actor: "bea", dependsOn: ["ramira_traba"], featureId: "reja_boveda",
       transitionId: "forzar_reja", span: "Cuando Ramira lo trabe, fuerzo los barrotes." },
-  ]).outcome;
-  const waiting = renderSceneOutcome(eight);
-  assert.deepEqual(eight.beats.flatMap(({ requiredText }) => requiredText ?? []),
-    ["ubicar la baldosa trampa bajo el agua del umbral", "forzar los barrotes resbaladizos de la Bóveda"]);
-  assert.match(waiting, /Ana: Baldosa del Umbral sigue sin aparecer: antes hay que ubicar la baldosa trampa/iu);
-  assert.match(waiting, /Bea: deja para después forzar los barrotes resbaladizos de la Bóveda: antes hay que ubicar la baldosa trampa/iu);
+  ]);
+  const waiting = renderSceneOutcome(eight.outcome);
+  assert.deepEqual(eight.execution.results.map(({ status, rejection }) => rejection?.code ?? status), ["applied", "dependency_not_met"]);
+  assert.doesNotMatch(waiting, stall);
+  assert.match(waiting, /Ana no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
+  assert.match(waiting, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
 });
 
 test("asking for help in the Vault offers no exits, features or NPCs to try", (t) => {
@@ -5627,9 +5633,9 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.match(steerTold("Un martillo cae al piso.", digger).join(" "), /volver a atraer la atención hacia excavador/u);
   const { model, seen } = narratorReturning(vague);
   const narration = await narrateSceneOutcome(model, steered, []);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 2, "the repair that still misses the steer is kept");
   assert.match(JSON.stringify(seen[1].messages), /volver a atraer la atención hacia Farol del patio/u, "the first miss is repaired");
-  assert.equal(narration.fallback, false, "a steer the last draft misses never pauses the table");
+  assert.equal(narration.fallback, false, "a steer a repair misses never pauses the table");
 
   const lit = turn(4, { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }, true);
   assert.deepEqual(steers(lit), [], "the turn that makes progress is not idle");
@@ -5637,17 +5643,19 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.equal(steers(vent(6)).length, 1, "two idle turns after progress steer again");
 });
 
-test("a seal that still needs steadying asks for the step in the table's words, not as an engine requirement", (t) => {
+test("a seal that still needs steadying, once the steadying failed, asks for the step in the table's words", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
   topology.entrySceneId = "camara_del_portal";
   const { store, ctx } = setup(t, campaign, topology);
   store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
     targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
-  const { execution, outcome } = play(store, ctx, 1, [
-    { id: "close", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
-      featureId: "sello_de_raices", transitionId: "invertir_sello" },
-  ]);
+  const close: TurnPlanIntent = { id: "close", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+    featureId: "sello_de_raices", transitionId: "invertir_sello" };
+  const attempt = play(store, ctx, 1, [close]);
+  assert.equal(attempt.execution.results[0]?.gateFailed, true);
+  assert.match(renderSceneOutcome(attempt.outcome), /Ana no consigue estabilizar el Sello de Raíces/u);
+  const { execution, outcome } = play(store, ctx, 2, [close]);
   assert.equal(execution.results[0]?.rejection?.code, "invalid_timing");
   const refusal = outcome.beats.find(({ ref }) => ref === "r:close");
   assert.equal(refusal?.requiredText, "estabilizar el Sello de Raíces antes de que ceda por la crecida");
