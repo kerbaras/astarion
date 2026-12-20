@@ -1210,6 +1210,18 @@ test("an open room seats each device by cookie without a password and starts whe
   assert.deepEqual(state.party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
   assert.ok(audit.some((event) => event.event === "start" && event.playerId === "hero_2"));
 
+  const staleBearer = await fetch(base + path + "/me", { headers: { cookie: miraDevice, authorization: `Bearer ${"x".repeat(43)}` } });
+  assert.equal(staleBearer.status, 401);
+  assert.equal(deviceCookie(staleBearer, "astarion_seat"), undefined, "a bad bearer does not erase the device's seat");
+  const fillToStart = await request("/games", 201, { size: 2 }, hostToken);
+  const early = await fetch(base + `/games/${fillToStart.gameId}/join`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Ana", job: "mago" }),
+  });
+  const earlyDevice = deviceCookie(early, "astarion_seat")!.split(";")[0];
+  assert.equal((await fetch(base + `/games/${fillToStart.gameId}/start`, {
+    method: "POST", headers: { cookie: earlyDevice, "content-type": "application/json" }, body: "{}",
+  })).status, 409, "a fill-to-start table cannot be started early");
+
   const forged = await call("/me", `astarion_seat=${"x".repeat(43)}`);
   assert.equal(forged.status, 401);
   assert.match(deviceCookie(forged, "astarion_seat")!, /^astarion_seat=; Path=[^;]+; Max-Age=0;/);

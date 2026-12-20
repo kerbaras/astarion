@@ -65,8 +65,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
 
   const store = hostedSeatStore(gameId);
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
+    // The host's cookie now holds this seat; an invite or older token kept here would only shadow it.
     const saved = store.read();
-    if (saved && "invite" in saved) store.clear(saved);
+    if (saved) store.clear(saved);
     setApi(client);
     setSession({ seat, source: new HostedSource(client, seat), attempt });
     setInvite(null);

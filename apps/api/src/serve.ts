@@ -422,7 +422,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           try {
             return send(response, 200, seated(game.me(token)));
           } catch (error) {
-            if (deviceSeat && error instanceof GameError && error.code === "invalid_seat") {
+            if (deviceSeat && !bearer(request) && error instanceof GameError && error.code === "invalid_seat") {
               setCookie(request, response, gameId, seatCookie, null);
             }
             throw error;
