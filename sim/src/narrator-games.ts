@@ -215,7 +215,7 @@ class Games {
     if (stopped) console.error(`Stopped: ${stopped}`);
   }
 
-  /** Every voiced turn and every game, judged once per judge in an order that mixes arms. */
+  /** Every voiced turn and every game, judged once per judge. */
   async judge(concurrency: number) {
     const budget = new EvalBudget(this.spend.capUsd, this.spend);
     const games = this.games();
@@ -236,7 +236,10 @@ class Games {
       const judge = specModel(budget, spec, "judge");
       return [...new Map(items.map((item) => [item.key, item])).values()]
         .filter(({ key }) => !seen.has(`${spec.id} ${key}`)).map((item) => ({ spec, judge, ...item }));
-    }).sort((a, b) => hash(`${a.spec.id} ${a.key}`).localeCompare(hash(`${b.spec.id} ${b.key}`)));
+    // Whole games first, then turns in an order that mixes arms with every judge of a turn side by side, so a run the
+    // cap stops early leaves an unbiased sample of fully judged turns.
+    }).sort((a, b) => Number(b.path === gamesPath) - Number(a.path === gamesPath)
+      || hash(a.key).localeCompare(hash(b.key)) || a.spec.id.localeCompare(b.spec.id));
     let next = 0;
     let stopped: string | undefined;
     const worker = async () => {
