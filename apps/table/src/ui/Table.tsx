@@ -380,10 +380,10 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     entry.kind === "narration" || entry.kind === "action");
   const captionSource: CaptionSource | null = lastLine
     ? lastLine.kind === "narration"
-      ? { id: lastLine.id, text: lastLine.text, animate: atStart.current !== null && !atStart.current.has(lastLine.id) }
+      ? { id: lastLine.id, text: lastLine.text, animate: atStart.current !== null && !atStart.current.has(lastLine.id), audio: lastLine.audio }
       : { id: lastLine.id, text: lastLine.text, label: nameOf(lastLine.playerId), animate: false }
     : null;
-  const caption = useCaption(captionSource);
+  const caption = useCaption(captionSource, narrationAudio.playhead);
   const revealing = Boolean(caption && caption.pending && lastLine?.kind === "narration");
   const narrating = narrationAudio.speaking || dmSpeaking || revealing;
 
@@ -551,7 +551,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     <main className={`as-root table-call${tray ? " has-tray" : ""}${short ? " is-short" : ""}`} inert={overlay}
       {...swipeHandlers}>
       {topBar(false)}
-      <Aura className="table-aura" state={ciro.aura} size={tray || short ? 200 : 330} />
+      <Aura className="table-aura" state={ciro.aura} level={narrationAudio.level} size={tray || short ? 200 : 330} />
       {latestMap && (
         <SwipeHandle className={`table-edge${mapHandout ? " is-left" : ""}`} side={mapHandout ? "left" : "right"}
           label={mapHandout ? "Volver a la mesa, deslizá a la derecha" : "Mapa, deslizá a la izquierda"}

@@ -168,7 +168,8 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string,
       }
       events.push(entry.kind === "dm"
         ? { kind: "narration", id: `dm-${entry.cursor}`, turn: entry.turn, text: entry.text,
-          ...(entry.audioSegments && { audio: { cursor: entry.cursor, segments: entry.audioSegments } }) }
+          ...(entry.audioSegments && { audio: { cursor: entry.cursor, segments: entry.audioSegments,
+            ...(entry.audioChars && { chars: entry.audioChars }) } }) }
         : { kind: "table_note", id: `table-${entry.cursor}`, turn: entry.turn, text: entry.text });
     }
   };

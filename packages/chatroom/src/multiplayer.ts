@@ -74,7 +74,8 @@ type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
   recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[]; clarification?: true;
 };
-type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech" | "clarification"> & { audioSegments?: number };
+/** A voiced entry names its clips and how many characters each speaks, so a seat can pace its captions to the voice. */
+type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech" | "clarification"> & { audioSegments?: number; audioChars?: number[] };
 const voiced = ({ kind, speech, recipients }: Entry) => kind === "dm" && Boolean(speech?.length) && !recipients;
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
@@ -771,7 +772,9 @@ export class MultiplayerGame {
       ...poll,
       ...(voiced && { narration: poll.narration.map((entry) => {
         const spoken = this.#entries[entry.cursor - 1];
-        return spoken.speech?.length && !spoken.recipients ? { ...entry, audioSegments: spoken.speech.length } : entry;
+        return spoken.speech?.length && !spoken.recipients
+          ? { ...entry, audioSegments: spoken.speech.length, audioChars: spoken.speech.map(({ text }) => text.length) }
+          : entry;
       }) }),
       party: view.party.map(({ id, name }) => ({ id, name })),
       combat: { currentActor, monsters: active

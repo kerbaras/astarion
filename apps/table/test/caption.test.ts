@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionPages } from "../src/ui/caption";
+import { captionPages, wordsSpoken } from "../src/ui/caption";
 
 describe("captionPages", () => {
   it("keeps short sentences together on one page", () => {
@@ -17,5 +17,26 @@ describe("captionPages", () => {
     const pages = captionPages("Mantengo el bastón bajo y le pregunto a la reina: «¿Qué hay adentro que necesitás vigilar?»");
     expect(pages.at(-1)).toContain("¿Qué hay adentro que necesitás vigilar?»");
     expect(pages.every((page) => page.length <= 84)).toBe(true);
+  });
+});
+
+describe("wordsSpoken", () => {
+  const words = "La puerta cede. Adentro, el agua sube despacio.".split(" ");
+
+  it("lights no word before the voice starts and every word once it ends", () => {
+    expect(wordsSpoken(words, 0)).toBe(0);
+    expect(wordsSpoken(words, 1)).toBe(words.length);
+  });
+
+  it("holds on a sentence end for the breath the voice takes there", () => {
+    // "cede." carries a pause, so the next sentence starts later than its letters alone would say.
+    const letters = words.slice(0, 3).join(" ").length + 1;
+    const total = words.join(" ").length + 1;
+    expect(wordsSpoken(words, letters / total + 0.01)).toBe(3);
+  });
+
+  it("never goes back as the voice moves on", () => {
+    const counts = Array.from({ length: 101 }, (_, step) => wordsSpoken(words, step / 100));
+    expect(counts.every((count, index) => index === 0 || count >= counts[index - 1])).toBe(true);
   });
 });

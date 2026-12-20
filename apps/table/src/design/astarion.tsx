@@ -157,15 +157,19 @@ function auraPalette(raw: string) {
   return { c1: [r, g, b] as const, c2: [f(0), f(8), f(4)] as const };
 }
 
-/** Ciro. The still ring shows until WebGL draws, and stays when it cannot. */
-export function Aura({ state = "speaking", size = 330, accent, label, grid = true, className }: {
-  state?: NarratorState; size?: number; accent?: string; label?: string; grid?: boolean; className?: string;
+/**
+ * Ciro. The still ring shows until WebGL draws, and stays when it cannot. While speaking, `level`
+ * reads his voice's loudness each frame (0 to 1, null when no voice plays) and the ring swells with it.
+ */
+export function Aura({ state = "speaking", size = 330, accent, label, grid = true, level, className }: {
+  state?: NarratorState; size?: number; accent?: string; label?: string; grid?: boolean; level?: () => number | null; className?: string;
 }) {
   const ring = size === 330 ? 204 : size === 200 ? 124 : Math.round(size * 0.618);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const live = useRef<{ state: NarratorState; accent?: string; kick?: (() => void) | null }>({ state });
+  const live = useRef<{ state: NarratorState; accent?: string; level?: () => number | null; kick?: (() => void) | null }>({ state });
   live.current.state = state;
   live.current.accent = accent;
+  live.current.level = level;
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -205,7 +209,7 @@ export function Aura({ state = "speaking", size = 330, accent, label, grid = tru
     setReady(true);
 
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let raf = 0, last = 0, clock = 0, dead = false;
+    let raf = 0, last = 0, clock = 0, heard = 0, dead = false;
     let cur: AuraFrame | null = null;
     let palKey: string | null = null;
     let pal = auraPalette(AURA_FALLBACK);
@@ -222,18 +226,24 @@ export function Aura({ state = "speaking", size = 330, accent, label, grid = tru
       if (!cur || still) cur = { ...target };
       const k = 1 - Math.exp(-dt * 5);
       for (const key of Object.keys(target) as (keyof AuraFrame)[]) cur[key] += (target[key] - cur[key]) * k;
-      clock = still ? 2.4 : clock + dt * cur.speed;
-      const env = 0.5 + 0.5 * Math.sin(clock * 6.1) * Math.sin(clock * 2.3 + 1.0);
-      const amp = cur.amp * (1 - cur.voice + cur.voice * (0.6 + 0.6 * env));
-      const width = cur.width * (1 - cur.voice + cur.voice * (0.8 + 0.4 * env));
-      const bright = cur.bright * (1 - cur.pulse * 0.6 * (0.5 + 0.5 * Math.sin(clock * 5.2)));
+      // A real voice: the ring follows its loudness, rising fast on a stressed word and easing off in a pause.
+      const voice = still ? null : live.current.level?.() ?? null;
+      if (voice !== null) heard += (voice - heard) * (1 - Math.exp(-dt / (voice > heard ? 0.035 : 0.16)));
+      else heard *= Math.exp(-dt / 0.16);
+      const real = voice !== null;
+      clock = still ? 2.4 : clock + dt * cur.speed * (real ? 0.7 + 1.6 * heard * cur.voice : 1);
+      const env = real ? heard : 0.5 + 0.5 * Math.sin(clock * 6.1) * Math.sin(clock * 2.3 + 1.0);
+      const amp = cur.amp * (1 - cur.voice + cur.voice * (real ? 0.25 + 1.35 * env : 0.6 + 0.6 * env));
+      const width = cur.width * (1 - cur.voice + cur.voice * (real ? 0.5 + 1.0 * env : 0.8 + 0.4 * env));
+      const radius = cur.radius + (real ? cur.voice * 0.022 * env : 0);
+      const bright = cur.bright * (1 - cur.pulse * 0.6 * (0.5 + 0.5 * Math.sin(clock * 5.2))) * (real ? 1 + cur.voice * (0.4 * env - 0.28) : 1);
       const p = palette();
       context.clearColor(0, 0, 0, 0);
       context.clear(context.COLOR_BUFFER_BIT);
       context.uniform2f(u.res, cv.width, cv.height);
       context.uniform1f(u.time, clock);
       context.uniform1f(u.amp, amp);
-      context.uniform1f(u.radius, cur.radius);
+      context.uniform1f(u.radius, radius);
       context.uniform1f(u.width, width);
       context.uniform1f(u.bright, bright);
       context.uniform1f(u.sweep, cur.sweep);
