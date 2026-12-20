@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { EvalBudget } from "@astarion/brain/request-budget";
+import { EvalBudget, EvalStop } from "@astarion/brain/request-budget";
 import { callKind, parseGameJudgment, recordingNarrator, SharedSpend, summarize, turnRecords } from "../src/narrator-games.js";
 import type { GameRecord, GamesConfig, NarratorCall } from "../src/narrator-games.js";
 
@@ -29,6 +29,10 @@ test("the recording Narrator files drafts, tool rounds and consults under the tu
   await assert.rejects(failing.generate(narration, [{ role: "user", text: "{}" }], []));
   assert.deepEqual(calls.at(-1), { ...calls.at(-1), turn: 3, kind: "narration", draft: true, usd: 0 },
     "a draft that fails still counts, so its turn is judged on the fallback the table heard");
+  const capped = recordingNarrator({ generate: async () => { throw new EvalStop("spend_cap", "cap"); } },
+    { provider: "openrouter", model: "x/y", reasoning: { effort: "low" } }, () => turn, calls);
+  await assert.rejects(capped.generate(narration, [{ role: "user", text: "{}" }], []));
+  assert.equal(calls.at(-1)?.capped, true, "a draft the spend cap stopped marks its game for replay");
 });
 
 const game = (arm: string, number: number, heard: string): GameRecord => ({

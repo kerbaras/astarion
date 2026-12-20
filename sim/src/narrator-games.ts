@@ -32,7 +32,7 @@ export type GamesConfig = {
   arms: { id: string; narrator: ModelSpec }[];
 };
 type CallKind = "narration" | "storyteller" | "other";
-export type NarratorCall = { turn: number; kind: CallKind; draft: boolean; facts?: string; ms: number; usd: number };
+export type NarratorCall = { turn: number; kind: CallKind; draft: boolean; facts?: string; ms: number; usd: number; capped?: true };
 export type GameRecord = {
   arm: string; game: number; seed: number; outcome: TableResult["outcome"];
   issues: { kind: string; turn: number; message: string }[];
@@ -82,12 +82,17 @@ export function recordingNarrator(model: Pick<DmModel, "generate">, spec: ModelS
       const facts = draft ? messages.find((message) => message.role === "user") : undefined;
       const started = performance.now();
       let reply: Reply | undefined;
+      let capped = false;
       try {
         reply = await model.generate(system, messages, tools);
         return reply;
+      } catch (error) {
+        // The Narrator turns a failed call into a fallback, so the spend stop is kept here for the game to see.
+        capped = error instanceof EvalStop && error.kind === "spend_cap";
+        throw error;
       } finally {
         calls.push({ turn: turn(), kind, draft, ...(facts?.role === "user" && { facts: facts.text }), ms: performance.now() - started,
-          usd: reply ? replyUsd(spec, reply) : 0 });
+          usd: reply ? replyUsd(spec, reply) : 0, ...(capped && { capped: true as const }) });
       }
     },
   };
@@ -189,7 +194,7 @@ class Games {
         turn = current;
       },
     });
-    if (table.issues.some(({ kind }) => kind === "spend_cap")) {
+    if (table.issues.some(({ kind }) => kind === "spend_cap") || calls.some(({ capped }) => capped)) {
       rmSync(dir, { recursive: true, force: true });
       throw new EvalStop("spend_cap", `${arm.id} game ${game} stopped at the spend cap; a rerun with a higher cap replays it`);
     }
