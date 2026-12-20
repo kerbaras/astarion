@@ -1,0 +1,438 @@
+{
+ "sets": {
+  "eval": {
+   "cases": [
+    "datasets/narrator/eval/cases.jsonl"
+   ],
+   "take": 20
+  },
+  "history": {
+   "cases": [
+    "datasets/brain-plans/followthrough-eval/cases/fteval-caravana-salina-owed.jsonl",
+    "datasets/brain-plans/followthrough-eval/cases/fteval-caravana-salina-promise.jsonl",
+    "datasets/brain-plans/followthrough-eval/cases/fteval-observatorio-eclipse-owed.jsonl",
+    "datasets/brain-plans/followthrough-eval/cases/fteval-observatorio-eclipse-promise.jsonl"
+   ],
+   "take": 20
+  }
+ },
+ "brain": {
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "medium"
+ },
+ "gate": {
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "low"
+ },
+ "judges": [
+  {
+   "id": "astra",
+   "provider": "openrouter",
+   "model": "openai/gpt-6.3-astra",
+   "reasoning": {
+    "effort": "low"
+   }
+  },
+  {
+   "id": "fable",
+   "provider": "openrouter",
+   "model": "anthropic/claude-fable-5.2",
+   "reasoning": {
+    "effort": "low"
+   },
+   "route": "anthropic"
+  }
+ ],
+ "arms": [
+  {
+   "id": "terra-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "none"
+   }
+  },
+  {
+   "id": "terra-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "low"
+   }
+  },
+  {
+   "id": "terra-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   }
+  },
+  {
+   "id": "sol-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "effort": "low"
+   }
+  },
+  {
+   "id": "sol-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "effort": "medium"
+   }
+  },
+  {
+   "id": "sonnet-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-sonnet-5.5",
+    "reasoning": {
+     "effort": "minimal"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "sonnet-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-sonnet-5.5",
+    "reasoning": {
+     "effort": "low"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "sonnet-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-sonnet-5.5",
+    "reasoning": {
+     "effort": "medium"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "opus-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-opus-5.5",
+    "reasoning": {
+     "effort": "minimal"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "opus-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-opus-5.5",
+    "reasoning": {
+     "effort": "low"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "opus-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-opus-5.5",
+    "reasoning": {
+     "effort": "medium"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "gemini-flash-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemini-3.8-flash",
+    "reasoning": {
+     "effort": "minimal"
+    }
+   }
+  },
+  {
+   "id": "gemini-flash-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemini-3.8-flash",
+    "reasoning": {
+     "effort": "low"
+    }
+   }
+  },
+  {
+   "id": "gemini-flash-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemini-3.8-flash",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "qwen3.8-27b-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "qwen/qwen3.8-27b",
+    "reasoning": {
+     "enabled": false
+    }
+   }
+  },
+  {
+   "id": "qwen3.8-27b-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "qwen/qwen3.8-27b",
+    "reasoning": {
+     "effort": "low"
+    }
+   }
+  },
+  {
+   "id": "qwen3.8-27b-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "qwen/qwen3.8-27b",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "gemma4-31b-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemma-4-31b-it",
+    "reasoning": {
+     "enabled": false
+    }
+   }
+  },
+  {
+   "id": "gemma4-31b-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemma-4-31b-it",
+    "reasoning": {
+     "effort": "low"
+    }
+   }
+  },
+  {
+   "id": "gemma4-31b-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemma-4-31b-it",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "deepseek-v4.1-flash-none",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash",
+    "reasoning": {
+     "enabled": false
+    }
+   }
+  },
+  {
+   "id": "deepseek-v4.1-flash-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash",
+    "reasoning": {
+     "effort": "low"
+    }
+   }
+  },
+  {
+   "id": "deepseek-v4.1-flash-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v4.1-flash",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "gpt-oss-120b-low",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "openai/gpt-oss-120b",
+    "reasoning": {
+     "effort": "low"
+    }
+   }
+  },
+  {
+   "id": "gpt-oss-120b-medium",
+   "set": "eval",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "openai/gpt-oss-120b",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "tuned-lite-4b",
+   "set": "eval",
+   "narrator": {
+    "provider": "local",
+    "model": "narrator-lite-4b-v3",
+    "url": "http://127.0.0.1:18091/v1"
+   }
+  },
+  {
+   "id": "tuned-fast-2b",
+   "set": "eval",
+   "narrator": {
+    "provider": "local",
+    "model": "narrator-fast-2b-v3",
+    "url": "http://127.0.0.1:18092/v1"
+   }
+  },
+  {
+   "id": "base-qwen3.5-4b",
+   "set": "eval",
+   "narrator": {
+    "provider": "local",
+    "model": "qwen3.5-4b",
+    "url": "http://127.0.0.1:18093/v1"
+   }
+  },
+  {
+   "id": "cue-off",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "direction": "none"
+  },
+  {
+   "id": "prompt-craft",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "prompt": "craft"
+  },
+  {
+   "id": "prompt-terse",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "prompt": "terse"
+  },
+  {
+   "id": "prompt-examples",
+   "set": "eval",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "prompt": "examples"
+  },
+  {
+   "id": "history-scene",
+   "set": "history",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "history": "scene"
+  },
+  {
+   "id": "history-full",
+   "set": "history",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "history": "full"
+  },
+  {
+   "id": "history-compact",
+   "set": "history",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "history": "compact"
+  },
+  {
+   "id": "history-none",
+   "set": "history",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "history": "none"
+  },
+  {
+   "id": "brain-brief",
+   "set": "history",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   },
+   "direction": "brief"
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DmModel, Message } from "@astarion/brain";
-import { narrateCase } from "../src/narrator-dataset.js";
+import { narrateCase, voiceCase } from "../src/narrator-dataset.js";
 import type { PlanCase } from "../src/plan-dataset.js";
 
 const text = "Le compro una soga a Olga.";
@@ -57,4 +57,13 @@ test("the style reference reaches the teacher but never the stored record", asyn
 test("a draft that names what the table has not discovered never becomes a record", async () => {
   const { models: stub } = models(draft.replace("herrera de anzuelos y cerraduras", "Olga"));
   assert.match(String(await narrateCase(buyRope, stub)), /^fallback: .*todavía no descubrió/u);
+});
+
+test("a cue handed to voiceCase reaches the narrator the way the Game Master passes it", async () => {
+  const { models: stub, asked } = models();
+  const voiced = await voiceCase(buyRope, stub, { cue: { focus: "Lu cierra el trato con una sonrisa", pacing: "brisk" } });
+  assert.ok(typeof voiced !== "string", voiced as string);
+  assert.match(JSON.stringify(asked[0]), /cierra el trato con una sonrisa/u);
+  await voiceCase(buyRope, stub);
+  assert.doesNotMatch(JSON.stringify(asked.at(-1)), /cierra el trato/u);
 });
