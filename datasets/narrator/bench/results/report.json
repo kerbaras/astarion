@@ -9,51 +9,51 @@
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.75,
-      "voice": 3.525,
+      "fidelity": 4.725,
+      "voice": 3.55,
       "craft": 2.675,
-      "agency": 4.1,
-      "economy": 4.4
+      "agency": 4.05,
+      "economy": 4.475
     },
-    "total": 19.45,
+    "total": 19.475,
     "byJudge": {
       "astra": 21.3,
-      "fable": 17.6
+      "fable": 17.65
     },
-    "firstDraftP50": 6600,
-    "firstDraftP90": 8108,
-    "turnP50": 7928,
+    "firstDraftP50": 2294,
+    "firstDraftP90": 3237,
+    "turnP50": 4205,
     "reasoningTokens": 0,
-    "outputTokens": 92.3,
-    "usdPerTurn": 0.0028779499999999998
+    "outputTokens": 93.05,
+    "usdPerTurn": 0.0017941900000000004
   },
   {
     "arm": "terra-low",
     "set": "eval",
     "n": 20,
     "judged": 20,
-    "kept": 20,
-    "repaired": 0,
+    "kept": 19,
+    "repaired": 1,
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.775,
+      "fidelity": 4.85,
       "voice": 3.5,
-      "craft": 2.625,
-      "agency": 4.1,
-      "economy": 4.425
+      "craft": 2.675,
+      "agency": 4.125,
+      "economy": 4.325
     },
-    "total": 19.425,
+    "total": 19.475,
     "byJudge": {
-      "astra": 21.2,
-      "fable": 17.65
+      "astra": 21.35,
+      "fable": 17.6
     },
-    "firstDraftP50": 2554,
-    "firstDraftP90": 4804,
-    "turnP50": 4557,
-    "reasoningTokens": 19.5,
-    "outputTokens": 113.8,
-    "usdPerTurn": 0.0012942599999999998
+    "firstDraftP50": 2395,
+    "firstDraftP90": 4754,
+    "turnP50": 4060,
+    "reasoningTokens": 20.35,
+    "outputTokens": 124.05,
+    "usdPerTurn": 0.0013870375000000002
   },
   {
     "arm": "terra-medium",
@@ -65,222 +65,110 @@
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.775,
-      "voice": 3.525,
-      "craft": 2.675,
-      "agency": 4.1,
-      "economy": 4.525
+      "fidelity": 4.8,
+      "voice": 3.475,
+      "craft": 2.65,
+      "agency": 4.125,
+      "economy": 4.475
     },
-    "total": 19.6,
+    "total": 19.525,
     "byJudge": {
-      "astra": 21.4,
-      "fable": 17.8
+      "astra": 21.15,
+      "fable": 17.9
     },
-    "firstDraftP50": 2997,
-    "firstDraftP90": 6343,
-    "turnP50": 5113,
-    "reasoningTokens": 67.75,
-    "outputTokens": 166.1,
-    "usdPerTurn": 0.001265995
+    "firstDraftP50": 3589,
+    "firstDraftP90": 7525,
+    "turnP50": 5270,
+    "reasoningTokens": 85.4,
+    "outputTokens": 186.5,
+    "usdPerTurn": 0.001699385
   },
   {
     "arm": "sol-low",
     "set": "eval",
     "n": 20,
     "judged": 20,
-    "kept": 18,
-    "repaired": 2,
+    "kept": 17,
+    "repaired": 3,
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.775,
-      "voice": 3.85,
-      "craft": 3.075,
-      "agency": 4.1,
-      "economy": 4.575
+      "fidelity": 4.675,
+      "voice": 3.8,
+      "craft": 3.125,
+      "agency": 4.075,
+      "economy": 4.375
     },
-    "total": 20.375,
+    "total": 20.05,
     "byJudge": {
-      "astra": 22.05,
-      "fable": 18.7
+      "astra": 21.45,
+      "fable": 18.65
     },
-    "firstDraftP50": 2121,
-    "firstDraftP90": 3497,
-    "turnP50": 4652,
+    "firstDraftP50": 2025,
+    "firstDraftP90": 3378,
+    "turnP50": 4262,
     "reasoningTokens": 0,
-    "outputTokens": 139.5,
-    "usdPerTurn": 0.0108423
+    "outputTokens": 150.35,
+    "usdPerTurn": 0.011615799999999999
   },
   {
     "arm": "sol-medium",
     "set": "eval",
     "n": 20,
     "judged": 20,
-    "kept": 15,
-    "repaired": 5,
+    "kept": 18,
+    "repaired": 2,
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.875,
-      "voice": 3.85,
-      "craft": 3.025,
-      "agency": 4.2,
-      "economy": 4.55
+      "fidelity": 4.825,
+      "voice": 3.875,
+      "craft": 2.95,
+      "agency": 4.05,
+      "economy": 4.45
     },
-    "total": 20.5,
+    "total": 20.15,
     "byJudge": {
-      "astra": 22.3,
-      "fable": 18.7
+      "astra": 21.55,
+      "fable": 18.75
     },
-    "firstDraftP50": 2306,
-    "firstDraftP90": 4904,
-    "turnP50": 4803,
-    "reasoningTokens": 45.8,
-    "outputTokens": 212.9,
-    "usdPerTurn": 0.012902300000000002
+    "firstDraftP50": 2352,
+    "firstDraftP90": 4276,
+    "turnP50": 4565,
+    "reasoningTokens": 23.75,
+    "outputTokens": 180.05,
+    "usdPerTurn": 0.012397500000000002
   },
   {
     "arm": "sonnet-none",
     "set": "eval",
     "n": 20,
     "judged": 20,
-    "kept": 15,
-    "repaired": 4,
+    "kept": 13,
+    "repaired": 6,
     "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.325,
-      "voice": 3.875,
-      "craft": 3.5,
-      "agency": 4.125,
-      "economy": 4.35
+      "fidelity": 4.475,
+      "voice": 3.825,
+      "craft": 3.45,
+      "agency": 4.25,
+      "economy": 4.25
     },
-    "total": 20.175,
+    "total": 20.25,
     "byJudge": {
-      "astra": 21.45,
-      "fable": 18.9
+      "astra": 21.3,
+      "fable": 19.2
     },
-    "firstDraftP50": 2425,
-    "firstDraftP90": 3622,
-    "turnP50": 5011,
+    "firstDraftP50": 2407,
+    "firstDraftP90": 3838,
+    "turnP50": 4991,
     "reasoningTokens": 0,
-    "outputTokens": 252.55,
-    "usdPerTurn": 0.022519699999999997
+    "outputTokens": 287.9,
+    "usdPerTurn": 0.024929299999999998
   },
   {
     "arm": "sonnet-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 15,
-    "repaired": 5,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.525,
-      "voice": 3.9,
-      "craft": 3.5,
-      "agency": 4.15,
-      "economy": 4.4
-    },
-    "total": 20.475,
-    "byJudge": {
-      "astra": 21.55,
-      "fable": 19.4
-    },
-    "firstDraftP50": 2591,
-    "firstDraftP90": 3642,
-    "turnP50": 4466,
-    "reasoningTokens": 0,
-    "outputTokens": 278.2,
-    "usdPerTurn": 0.0236122
-  },
-  {
-    "arm": "sonnet-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 14,
-    "repaired": 6,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.45,
-      "voice": 3.825,
-      "craft": 3.5,
-      "agency": 4.175,
-      "economy": 4.35
-    },
-    "total": 20.3,
-    "byJudge": {
-      "astra": 21.5,
-      "fable": 19.1
-    },
-    "firstDraftP50": 2758,
-    "firstDraftP90": 3935,
-    "turnP50": 5351,
-    "reasoningTokens": 0,
-    "outputTokens": 253.6,
-    "usdPerTurn": 0.022502200000000007
-  },
-  {
-    "arm": "opus-none",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 18,
-    "repaired": 2,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.45,
-      "voice": 4.125,
-      "craft": 4.025,
-      "agency": 4.425,
-      "economy": 4.45
-    },
-    "total": 21.475,
-    "byJudge": {
-      "astra": 22.4,
-      "fable": 20.55
-    },
-    "firstDraftP50": 3611,
-    "firstDraftP90": 5003,
-    "turnP50": 5707,
-    "reasoningTokens": 0,
-    "outputTokens": 255.8,
-    "usdPerTurn": 0.0389432
-  },
-  {
-    "arm": "opus-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 19,
-    "repaired": 1,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.625,
-      "voice": 4.075,
-      "craft": 3.8,
-      "agency": 4.3,
-      "economy": 4.3
-    },
-    "total": 21.1,
-    "byJudge": {
-      "astra": 22.15,
-      "fable": 20.05
-    },
-    "firstDraftP50": 3149,
-    "firstDraftP90": 4463,
-    "turnP50": 4831,
-    "reasoningTokens": 0,
-    "outputTokens": 239.9,
-    "usdPerTurn": 0.0370844
-  },
-  {
-    "arm": "opus-medium",
     "set": "eval",
     "n": 20,
     "judged": 20,
@@ -289,23 +177,135 @@
     "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.675,
-      "voice": 4,
-      "craft": 3.825,
-      "agency": 4.45,
-      "economy": 4.275
+      "fidelity": 4.45,
+      "voice": 3.925,
+      "craft": 3.375,
+      "agency": 4.175,
+      "economy": 4.325
     },
-    "total": 21.225,
+    "total": 20.25,
     "byJudge": {
-      "astra": 22.35,
-      "fable": 20.1
+      "astra": 21.55,
+      "fable": 18.95
     },
-    "firstDraftP50": 4783,
-    "firstDraftP90": 8056,
-    "turnP50": 6752,
-    "reasoningTokens": 200.65,
-    "outputTokens": 529.2,
-    "usdPerTurn": 0.050698200000000006
+    "firstDraftP50": 2306,
+    "firstDraftP90": 3753,
+    "turnP50": 4938,
+    "reasoningTokens": 0,
+    "outputTokens": 239.8,
+    "usdPerTurn": 0.022048400000000003
+  },
+  {
+    "arm": "sonnet-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 17,
+    "repaired": 3,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.275,
+      "voice": 3.875,
+      "craft": 3.55,
+      "agency": 4.1,
+      "economy": 4.35
+    },
+    "total": 20.15,
+    "byJudge": {
+      "astra": 21.5,
+      "fable": 18.8
+    },
+    "firstDraftP50": 2250,
+    "firstDraftP90": 3594,
+    "turnP50": 4100,
+    "reasoningTokens": 0,
+    "outputTokens": 222.65,
+    "usdPerTurn": 0.0202892
+  },
+  {
+    "arm": "opus-none",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 19,
+    "repaired": 1,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.275,
+      "voice": 4.075,
+      "craft": 3.9,
+      "agency": 4.25,
+      "economy": 4.4
+    },
+    "total": 20.9,
+    "byJudge": {
+      "astra": 21.55,
+      "fable": 20.25
+    },
+    "firstDraftP50": 3549,
+    "firstDraftP90": 4947,
+    "turnP50": 5306,
+    "reasoningTokens": 0,
+    "outputTokens": 246.55,
+    "usdPerTurn": 0.03791
+  },
+  {
+    "arm": "opus-low",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 16,
+    "repaired": 4,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.425,
+      "voice": 4.075,
+      "craft": 3.95,
+      "agency": 4.35,
+      "economy": 4.325
+    },
+    "total": 21.125,
+    "byJudge": {
+      "astra": 22,
+      "fable": 20.25
+    },
+    "firstDraftP50": 3660,
+    "firstDraftP90": 4814,
+    "turnP50": 5500,
+    "reasoningTokens": 6.75,
+    "outputTokens": 314.55,
+    "usdPerTurn": 0.045711199999999994
+  },
+  {
+    "arm": "opus-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 19,
+    "repaired": 1,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.4,
+      "voice": 4.125,
+      "craft": 3.75,
+      "agency": 4.375,
+      "economy": 4.15
+    },
+    "total": 20.8,
+    "byJudge": {
+      "astra": 21.9,
+      "fable": 19.7
+    },
+    "firstDraftP50": 4484,
+    "firstDraftP90": 8300,
+    "turnP50": 7260,
+    "reasoningTokens": 159.1,
+    "outputTokens": 422.9,
+    "usdPerTurn": 0.0431332
   },
   {
     "arm": "gemini-flash-none",
@@ -317,418 +317,26 @@
     "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.65,
-      "voice": 3.85,
-      "craft": 3.4,
-      "agency": 4.15,
+      "fidelity": 4.725,
+      "voice": 3.725,
+      "craft": 3.35,
+      "agency": 4.125,
       "economy": 4.3
     },
-    "total": 20.35,
+    "total": 20.225,
     "byJudge": {
-      "astra": 21.55,
-      "fable": 19.15
+      "astra": 21.4,
+      "fable": 19.05
     },
-    "firstDraftP50": 2577,
-    "firstDraftP90": 4068,
-    "turnP50": 4482,
-    "reasoningTokens": 42.65,
-    "outputTokens": 238.7,
-    "usdPerTurn": 0.004743944999999999
+    "firstDraftP50": 2511,
+    "firstDraftP90": 4436,
+    "turnP50": 4653,
+    "reasoningTokens": 28,
+    "outputTokens": 214.85,
+    "usdPerTurn": 0.004650675000000001
   },
   {
     "arm": "gemini-flash-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 16,
-    "repaired": 3,
-    "fallback": 1,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.65,
-      "voice": 3.7,
-      "craft": 3.275,
-      "agency": 4.125,
-      "economy": 4.35
-    },
-    "total": 20.1,
-    "byJudge": {
-      "astra": 21.35,
-      "fable": 18.85
-    },
-    "firstDraftP50": 2827,
-    "firstDraftP90": 5200,
-    "turnP50": 4935,
-    "reasoningTokens": 0,
-    "outputTokens": 207.4,
-    "usdPerTurn": 0.0038831099999999995
-  },
-  {
-    "arm": "gemini-flash-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 18,
-    "repaired": 1,
-    "fallback": 1,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.7,
-      "voice": 3.7,
-      "craft": 3.35,
-      "agency": 4.175,
-      "economy": 4.225
-    },
-    "total": 20.15,
-    "byJudge": {
-      "astra": 21.25,
-      "fable": 19.05
-    },
-    "firstDraftP50": 8601,
-    "firstDraftP90": 13550,
-    "turnP50": 10624,
-    "reasoningTokens": 1039.1,
-    "outputTokens": 1229.05,
-    "usdPerTurn": 0.008377995
-  },
-  {
-    "arm": "qwen3.8-27b-none",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 5,
-    "repaired": 4,
-    "fallback": 11,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.45,
-      "voice": 2.95,
-      "craft": 2.375,
-      "agency": 3.65,
-      "economy": 3.75
-    },
-    "total": 17.175,
-    "byJudge": {
-      "astra": 18.55,
-      "fable": 15.8
-    },
-    "firstDraftP50": 1867,
-    "firstDraftP90": 3131,
-    "turnP50": 5482,
-    "reasoningTokens": 0,
-    "outputTokens": 264.35,
-    "usdPerTurn": 0.0019225291500000006
-  },
-  {
-    "arm": "qwen3.8-27b-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 11,
-    "repaired": 4,
-    "fallback": 5,
-    "error": 0,
-    "axes": {
-      "fidelity": 3.975,
-      "voice": 3.05,
-      "craft": 2.775,
-      "agency": 3.85,
-      "economy": 3.625
-    },
-    "total": 17.275,
-    "byJudge": {
-      "astra": 18.3,
-      "fable": 16.25
-    },
-    "firstDraftP50": 7447,
-    "firstDraftP90": 17057,
-    "turnP50": 11381,
-    "reasoningTokens": 2784,
-    "outputTokens": 3063.65,
-    "usdPerTurn": 0.00637430165
-  },
-  {
-    "arm": "qwen3.8-27b-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 9,
-    "repaired": 6,
-    "fallback": 5,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.125,
-      "voice": 3.2,
-      "craft": 2.85,
-      "agency": 3.775,
-      "economy": 3.75
-    },
-    "total": 17.7,
-    "byJudge": {
-      "astra": 18.65,
-      "fable": 16.75
-    },
-    "firstDraftP50": 10575,
-    "firstDraftP90": 34695,
-    "turnP50": 19948,
-    "reasoningTokens": 3710.55,
-    "outputTokens": 4014.05,
-    "usdPerTurn": 0.00810042155
-  },
-  {
-    "arm": "gemma4-31b-none",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 13,
-    "repaired": 3,
-    "fallback": 4,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.475,
-      "voice": 3.375,
-      "craft": 2.8,
-      "agency": 3.95,
-      "economy": 4.1
-    },
-    "total": 18.7,
-    "byJudge": {
-      "astra": 20,
-      "fable": 17.4
-    },
-    "firstDraftP50": 1230,
-    "firstDraftP90": 2879,
-    "turnP50": 3269,
-    "reasoningTokens": 0,
-    "outputTokens": 231.4,
-    "usdPerTurn": 0.0008952337500000001
-  },
-  {
-    "arm": "gemma4-31b-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 15,
-    "repaired": 4,
-    "fallback": 1,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.5,
-      "voice": 3.55,
-      "craft": 2.975,
-      "agency": 4.05,
-      "economy": 4.175
-    },
-    "total": 19.25,
-    "byJudge": {
-      "astra": 20.75,
-      "fable": 17.75
-    },
-    "firstDraftP50": 5768,
-    "firstDraftP90": 8896,
-    "turnP50": 8249,
-    "reasoningTokens": 2146.6,
-    "outputTokens": 2411,
-    "usdPerTurn": 0.00149684125
-  },
-  {
-    "arm": "gemma4-31b-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 15,
-    "repaired": 3,
-    "fallback": 2,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.425,
-      "voice": 3.45,
-      "craft": 2.875,
-      "agency": 3.825,
-      "economy": 4.125
-    },
-    "total": 18.7,
-    "byJudge": {
-      "astra": 20.15,
-      "fable": 17.25
-    },
-    "firstDraftP50": 6064,
-    "firstDraftP90": 16052,
-    "turnP50": 12993,
-    "reasoningTokens": 2235.85,
-    "outputTokens": 2492.35,
-    "usdPerTurn": 0.0015396239999999999
-  },
-  {
-    "arm": "deepseek-v4.1-flash-none",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 5,
-    "repaired": 8,
-    "fallback": 7,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.25,
-      "voice": 3.4,
-      "craft": 2.875,
-      "agency": 3.825,
-      "economy": 3.75
-    },
-    "total": 18.1,
-    "byJudge": {
-      "astra": 19,
-      "fable": 17.2
-    },
-    "firstDraftP50": 1325,
-    "firstDraftP90": 3214,
-    "turnP50": 5050,
-    "reasoningTokens": 0,
-    "outputTokens": 399.35,
-    "usdPerTurn": 0.001017922033
-  },
-  {
-    "arm": "deepseek-v4.1-flash-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 15,
-    "repaired": 4,
-    "fallback": 1,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.2,
-      "voice": 3.85,
-      "craft": 3.625,
-      "agency": 4.1,
-      "economy": 4.125
-    },
-    "total": 19.9,
-    "byJudge": {
-      "astra": 20.4,
-      "fable": 19.4
-    },
-    "firstDraftP50": 3875,
-    "firstDraftP90": 9791,
-    "turnP50": 6570,
-    "reasoningTokens": 1046.7,
-    "outputTokens": 1261.25,
-    "usdPerTurn": 0.001433997803
-  },
-  {
-    "arm": "deepseek-v4.1-flash-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 16,
-    "repaired": 4,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.225,
-      "voice": 3.8,
-      "craft": 3.55,
-      "agency": 4.125,
-      "economy": 4.025
-    },
-    "total": 19.725,
-    "byJudge": {
-      "astra": 20.5,
-      "fable": 18.95
-    },
-    "firstDraftP50": 4497,
-    "firstDraftP90": 8322,
-    "turnP50": 6006,
-    "reasoningTokens": 803.35,
-    "outputTokens": 1012.55,
-    "usdPerTurn": 0.0007894551660000001
-  },
-  {
-    "arm": "gpt-oss-120b-low",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 11,
-    "repaired": 4,
-    "fallback": 5,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.075,
-      "voice": 2.875,
-      "craft": 2.45,
-      "agency": 3.625,
-      "economy": 3.825
-    },
-    "total": 16.85,
-    "byJudge": {
-      "astra": 18.25,
-      "fable": 15.45
-    },
-    "firstDraftP50": 2083,
-    "firstDraftP90": 3861,
-    "turnP50": 5950,
-    "reasoningTokens": 245.75,
-    "outputTokens": 512.25,
-    "usdPerTurn": 0.000572204
-  },
-  {
-    "arm": "gpt-oss-120b-medium",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 12,
-    "repaired": 3,
-    "fallback": 5,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.025,
-      "voice": 3,
-      "craft": 2.4,
-      "agency": 3.5,
-      "economy": 3.65
-    },
-    "total": 16.575,
-    "byJudge": {
-      "astra": 18,
-      "fable": 15.15
-    },
-    "firstDraftP50": 6155,
-    "firstDraftP90": 8753,
-    "turnP50": 10438,
-    "reasoningTokens": 1109.75,
-    "outputTokens": 1372.55,
-    "usdPerTurn": 0.0008283942500000001
-  },
-  {
-    "arm": "tuned-lite-4b",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 17,
-    "repaired": 3,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.6,
-      "voice": 3.425,
-      "craft": 2.625,
-      "agency": 4.05,
-      "economy": 3.85
-    },
-    "total": 18.55,
-    "byJudge": {
-      "astra": 20.4,
-      "fable": 16.7
-    },
-    "firstDraftP50": 3139,
-    "firstDraftP90": 6113,
-    "turnP50": 5345,
-    "reasoningTokens": 0,
-    "outputTokens": 195.9,
-    "usdPerTurn": 0
-  },
-  {
-    "arm": "tuned-fast-2b",
     "set": "eval",
     "n": 20,
     "judged": 20,
@@ -737,22 +345,414 @@
     "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.55,
-      "voice": 3.3,
-      "craft": 2.65,
-      "agency": 4.025,
-      "economy": 4.075
+      "fidelity": 4.65,
+      "voice": 3.7,
+      "craft": 3.475,
+      "agency": 4.15,
+      "economy": 4.325
     },
-    "total": 18.6,
+    "total": 20.3,
     "byJudge": {
-      "astra": 20.15,
-      "fable": 17.05
+      "astra": 21.45,
+      "fable": 19.15
     },
-    "firstDraftP50": 1615,
-    "firstDraftP90": 2592,
-    "turnP50": 3568,
+    "firstDraftP50": 3138,
+    "firstDraftP90": 7102,
+    "turnP50": 5037,
+    "reasoningTokens": 64.25,
+    "outputTokens": 257.3,
+    "usdPerTurn": 0.0038669999999999998
+  },
+  {
+    "arm": "gemini-flash-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 16,
+    "repaired": 4,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.825,
+      "voice": 3.725,
+      "craft": 3.4,
+      "agency": 4.2,
+      "economy": 4.35
+    },
+    "total": 20.5,
+    "byJudge": {
+      "astra": 21.95,
+      "fable": 19.05
+    },
+    "firstDraftP50": 9408,
+    "firstDraftP90": 14385,
+    "turnP50": 12019,
+    "reasoningTokens": 1468.35,
+    "outputTokens": 1675.4,
+    "usdPerTurn": 0.010294087499999998
+  },
+  {
+    "arm": "qwen3.8-27b-none",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 4,
+    "repaired": 6,
+    "fallback": 10,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.325,
+      "voice": 2.975,
+      "craft": 2.35,
+      "agency": 3.65,
+      "economy": 3.675
+    },
+    "total": 16.975,
+    "byJudge": {
+      "astra": 18.25,
+      "fable": 15.7
+    },
+    "firstDraftP50": 1400,
+    "firstDraftP90": 3870,
+    "turnP50": 5841,
     "reasoningTokens": 0,
-    "outputTokens": 118.8,
+    "outputTokens": 376.65,
+    "usdPerTurn": 0.0021947669500000004
+  },
+  {
+    "arm": "qwen3.8-27b-low",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 7,
+    "repaired": 10,
+    "fallback": 3,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.125,
+      "voice": 3.175,
+      "craft": 3.025,
+      "agency": 3.8,
+      "economy": 3.775
+    },
+    "total": 17.9,
+    "byJudge": {
+      "astra": 18.55,
+      "fable": 17.25
+    },
+    "firstDraftP50": 8887,
+    "firstDraftP90": 19563,
+    "turnP50": 17455,
+    "reasoningTokens": 2902.75,
+    "outputTokens": 3235.5,
+    "usdPerTurn": 0.00685402595
+  },
+  {
+    "arm": "qwen3.8-27b-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 10,
+    "repaired": 5,
+    "fallback": 5,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.325,
+      "voice": 3.15,
+      "craft": 2.75,
+      "agency": 3.95,
+      "economy": 3.8
+    },
+    "total": 17.975,
+    "byJudge": {
+      "astra": 19,
+      "fable": 16.95
+    },
+    "firstDraftP50": 9500,
+    "firstDraftP90": 21373,
+    "turnP50": 18339,
+    "reasoningTokens": 3297.6,
+    "outputTokens": 3608,
+    "usdPerTurn": 0.006871260949999999
+  },
+  {
+    "arm": "gemma4-31b-none",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 14,
+    "repaired": 1,
+    "fallback": 5,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.65,
+      "voice": 3.375,
+      "craft": 2.7,
+      "agency": 3.925,
+      "economy": 4.125
+    },
+    "total": 18.775,
+    "byJudge": {
+      "astra": 19.9,
+      "fable": 17.65
+    },
+    "firstDraftP50": 1181,
+    "firstDraftP90": 1580,
+    "turnP50": 3043,
+    "reasoningTokens": 0,
+    "outputTokens": 245.35,
+    "usdPerTurn": 0.0007611542500000001
+  },
+  {
+    "arm": "gemma4-31b-low",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 15,
+    "repaired": 3,
+    "fallback": 2,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.35,
+      "voice": 3.525,
+      "craft": 2.95,
+      "agency": 4,
+      "economy": 4.2
+    },
+    "total": 19.025,
+    "byJudge": {
+      "astra": 20.45,
+      "fable": 17.6
+    },
+    "firstDraftP50": 7686,
+    "firstDraftP90": 11354,
+    "turnP50": 10775,
+    "reasoningTokens": 2374.25,
+    "outputTokens": 2623.75,
+    "usdPerTurn": 0.0016593254999999999
+  },
+  {
+    "arm": "gemma4-31b-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 14,
+    "repaired": 5,
+    "fallback": 1,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.35,
+      "voice": 3.475,
+      "craft": 2.875,
+      "agency": 3.95,
+      "economy": 3.975
+    },
+    "total": 18.625,
+    "byJudge": {
+      "astra": 20,
+      "fable": 17.25
+    },
+    "firstDraftP50": 7386,
+    "firstDraftP90": 18837,
+    "turnP50": 10833,
+    "reasoningTokens": 2456.65,
+    "outputTokens": 2746.35,
+    "usdPerTurn": 0.001610462
+  },
+  {
+    "arm": "deepseek-v4.1-flash-none",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 9,
+    "repaired": 6,
+    "fallback": 5,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.1,
+      "voice": 3.55,
+      "craft": 3.15,
+      "agency": 3.725,
+      "economy": 3.85
+    },
+    "total": 18.375,
+    "byJudge": {
+      "astra": 19.4,
+      "fable": 17.35
+    },
+    "firstDraftP50": 1621,
+    "firstDraftP90": 3008,
+    "turnP50": 4369,
+    "reasoningTokens": 0,
+    "outputTokens": 364.35,
+    "usdPerTurn": 0.000684329776
+  },
+  {
+    "arm": "deepseek-v4.1-flash-low",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 15,
+    "repaired": 3,
+    "fallback": 2,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.075,
+      "voice": 3.875,
+      "craft": 3.525,
+      "agency": 4.075,
+      "economy": 3.875
+    },
+    "total": 19.425,
+    "byJudge": {
+      "astra": 19.75,
+      "fable": 19.1
+    },
+    "firstDraftP50": 4135,
+    "firstDraftP90": 11183,
+    "turnP50": 7233,
+    "reasoningTokens": 1086.3,
+    "outputTokens": 1323.9,
+    "usdPerTurn": 0.00117302488
+  },
+  {
+    "arm": "deepseek-v4.1-flash-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 15,
+    "repaired": 4,
+    "fallback": 1,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.25,
+      "voice": 3.825,
+      "craft": 3.625,
+      "agency": 3.975,
+      "economy": 3.875
+    },
+    "total": 19.55,
+    "byJudge": {
+      "astra": 20.1,
+      "fable": 19
+    },
+    "firstDraftP50": 3874,
+    "firstDraftP90": 10500,
+    "turnP50": 7018,
+    "reasoningTokens": 896.2,
+    "outputTokens": 1151.65,
+    "usdPerTurn": 0.0010283623869999999
+  },
+  {
+    "arm": "gpt-oss-120b-low",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 11,
+    "repaired": 2,
+    "fallback": 7,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.2,
+      "voice": 3,
+      "craft": 2.45,
+      "agency": 3.625,
+      "economy": 3.825
+    },
+    "total": 17.1,
+    "byJudge": {
+      "astra": 18.35,
+      "fable": 15.85
+    },
+    "firstDraftP50": 2584,
+    "firstDraftP90": 4222,
+    "turnP50": 5190,
+    "reasoningTokens": 240.55,
+    "outputTokens": 499.25,
+    "usdPerTurn": 0.000636913
+  },
+  {
+    "arm": "gpt-oss-120b-medium",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 6,
+    "repaired": 10,
+    "fallback": 4,
+    "error": 0,
+    "axes": {
+      "fidelity": 3.925,
+      "voice": 2.875,
+      "craft": 2.3,
+      "agency": 3.375,
+      "economy": 3.475
+    },
+    "total": 15.95,
+    "byJudge": {
+      "astra": 17.45,
+      "fable": 14.45
+    },
+    "firstDraftP50": 6425,
+    "firstDraftP90": 11641,
+    "turnP50": 16172,
+    "reasoningTokens": 1484.45,
+    "outputTokens": 1854.6,
+    "usdPerTurn": 0.0010677709500000001
+  },
+  {
+    "arm": "tuned-lite-4b",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 18,
+    "repaired": 2,
+    "fallback": 0,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.625,
+      "voice": 3.525,
+      "craft": 2.7,
+      "agency": 4.025,
+      "economy": 3.875
+    },
+    "total": 18.75,
+    "byJudge": {
+      "astra": 20.5,
+      "fable": 17
+    },
+    "firstDraftP50": 3583,
+    "firstDraftP90": 6241,
+    "turnP50": 5878,
+    "reasoningTokens": 0,
+    "outputTokens": 173.05,
+    "usdPerTurn": 0
+  },
+  {
+    "arm": "tuned-fast-2b",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 14,
+    "repaired": 4,
+    "fallback": 2,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.675,
+      "voice": 3.5,
+      "craft": 2.675,
+      "agency": 3.975,
+      "economy": 4.175
+    },
+    "total": 19,
+    "byJudge": {
+      "astra": 20.7,
+      "fable": 17.3
+    },
+    "firstDraftP50": 1628,
+    "firstDraftP90": 2589,
+    "turnP50": 4206,
+    "reasoningTokens": 0,
+    "outputTokens": 130.95,
     "usdPerTurn": 0
   },
   {
@@ -760,31 +760,59 @@
     "set": "eval",
     "n": 20,
     "judged": 20,
-    "kept": 1,
+    "kept": 0,
     "repaired": 0,
-    "fallback": 19,
+    "fallback": 20,
     "error": 0,
     "axes": {
-      "fidelity": 4.6,
-      "voice": 2.85,
-      "craft": 1.925,
-      "agency": 3.425,
+      "fidelity": 4.625,
+      "voice": 2.8,
+      "craft": 1.875,
+      "agency": 3.475,
       "economy": 3.75
     },
-    "total": 16.55,
+    "total": 16.525,
     "byJudge": {
-      "astra": 18.25,
+      "astra": 18.2,
       "fable": 14.85
     },
-    "firstDraftP50": 3706,
-    "firstDraftP90": 11083,
-    "turnP50": 9458,
+    "firstDraftP50": 3589,
+    "firstDraftP90": 6541,
+    "turnP50": 9848,
     "reasoningTokens": 0,
-    "outputTokens": 280.7,
+    "outputTokens": 246.7,
     "usdPerTurn": 0
   },
   {
     "arm": "cue-off",
+    "set": "eval",
+    "n": 20,
+    "judged": 20,
+    "kept": 18,
+    "repaired": 1,
+    "fallback": 1,
+    "error": 0,
+    "axes": {
+      "fidelity": 4.775,
+      "voice": 3.475,
+      "craft": 2.575,
+      "agency": 3.975,
+      "economy": 4.35
+    },
+    "total": 19.15,
+    "byJudge": {
+      "astra": 21.2,
+      "fable": 17.1
+    },
+    "firstDraftP50": 2982,
+    "firstDraftP90": 5744,
+    "turnP50": 4480,
+    "reasoningTokens": 84.7,
+    "outputTokens": 199.65,
+    "usdPerTurn": 0.0012541574999999998
+  },
+  {
+    "arm": "prompt-craft",
     "set": "eval",
     "n": 20,
     "judged": 20,
@@ -793,51 +821,23 @@
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.775,
-      "voice": 3.525,
-      "craft": 2.65,
-      "agency": 4.075,
-      "economy": 4.45
+      "fidelity": 4.825,
+      "voice": 3.55,
+      "craft": 2.7,
+      "agency": 4.15,
+      "economy": 4.35
     },
-    "total": 19.475,
+    "total": 19.575,
     "byJudge": {
-      "astra": 21.35,
-      "fable": 17.6
+      "astra": 21.2,
+      "fable": 17.95
     },
-    "firstDraftP50": 3575,
-    "firstDraftP90": 6589,
-    "turnP50": 5343,
-    "reasoningTokens": 74.9,
-    "outputTokens": 169.55,
-    "usdPerTurn": 0.0010653775000000001
-  },
-  {
-    "arm": "prompt-craft",
-    "set": "eval",
-    "n": 20,
-    "judged": 20,
-    "kept": 19,
-    "repaired": 1,
-    "fallback": 0,
-    "error": 0,
-    "axes": {
-      "fidelity": 4.775,
-      "voice": 3.525,
-      "craft": 2.65,
-      "agency": 4.125,
-      "economy": 4.375
-    },
-    "total": 19.45,
-    "byJudge": {
-      "astra": 21.15,
-      "fable": 17.75
-    },
-    "firstDraftP50": 4235,
-    "firstDraftP90": 9032,
-    "turnP50": 6041,
-    "reasoningTokens": 113.55,
-    "outputTokens": 214.2,
-    "usdPerTurn": 0.0020105824999999996
+    "firstDraftP50": 4907,
+    "firstDraftP90": 8065,
+    "turnP50": 6527,
+    "reasoningTokens": 102,
+    "outputTokens": 198.9,
+    "usdPerTurn": 0.0017561774999999996
   },
   {
     "arm": "prompt-terse",
@@ -849,23 +849,23 @@
     "fallback": 0,
     "error": 0,
     "axes": {
-      "fidelity": 4.7,
-      "voice": 3.525,
-      "craft": 2.625,
-      "agency": 4.1,
+      "fidelity": 4.675,
+      "voice": 3.5,
+      "craft": 2.65,
+      "agency": 4.025,
       "economy": 4.475
     },
-    "total": 19.425,
+    "total": 19.325,
     "byJudge": {
-      "astra": 21.1,
-      "fable": 17.75
+      "astra": 21.05,
+      "fable": 17.6
     },
-    "firstDraftP50": 3431,
-    "firstDraftP90": 6230,
-    "turnP50": 5561,
-    "reasoningTokens": 70.95,
-    "outputTokens": 164.9,
-    "usdPerTurn": 0.00155405
+    "firstDraftP50": 2967,
+    "firstDraftP90": 5716,
+    "turnP50": 4420,
+    "reasoningTokens": 68.75,
+    "outputTokens": 162.2,
+    "usdPerTurn": 0.0017624250000000002
   },
   {
     "arm": "prompt-examples",
@@ -873,27 +873,27 @@
     "n": 20,
     "judged": 20,
     "kept": 19,
-    "repaired": 1,
-    "fallback": 0,
+    "repaired": 0,
+    "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.8,
-      "voice": 3.5,
-      "craft": 2.625,
+      "fidelity": 4.775,
+      "voice": 3.525,
+      "craft": 2.55,
       "agency": 4.1,
-      "economy": 4.45
+      "economy": 4.4
     },
-    "total": 19.475,
+    "total": 19.35,
     "byJudge": {
-      "astra": 21.3,
-      "fable": 17.65
+      "astra": 21.2,
+      "fable": 17.5
     },
-    "firstDraftP50": 6894,
-    "firstDraftP90": 11443,
-    "turnP50": 10383,
-    "reasoningTokens": 61.55,
-    "outputTokens": 163.4,
-    "usdPerTurn": 0.0013595274999999999
+    "firstDraftP50": 3425,
+    "firstDraftP90": 7672,
+    "turnP50": 5592,
+    "reasoningTokens": 70.65,
+    "outputTokens": 177.7,
+    "usdPerTurn": 0.0019114424999999997
   },
   {
     "arm": "history-scene",
@@ -956,28 +956,28 @@
     "set": "history",
     "n": 20,
     "judged": 20,
-    "kept": 15,
+    "kept": 16,
     "repaired": 3,
-    "fallback": 2,
+    "fallback": 1,
     "error": 0,
     "axes": {
-      "fidelity": 4.95,
-      "voice": 2.6,
-      "craft": 1.825,
-      "agency": 4.1,
-      "economy": 3.65
+      "fidelity": 4.85,
+      "voice": 2.65,
+      "craft": 1.85,
+      "agency": 4.05,
+      "economy": 3.575
     },
-    "total": 17.125,
+    "total": 16.975,
     "byJudge": {
       "astra": 18.85,
-      "fable": 15.4
+      "fable": 15.1
     },
-    "firstDraftP50": 3280,
-    "firstDraftP90": 5118,
-    "turnP50": 10960,
-    "reasoningTokens": 128.4,
-    "outputTokens": 273.55,
-    "usdPerTurn": 0.0021123125
+    "firstDraftP50": 4122,
+    "firstDraftP90": 6879,
+    "turnP50": 12844,
+    "reasoningTokens": 131.1,
+    "outputTokens": 266.2,
+    "usdPerTurn": 0.002161865
   },
   {
     "arm": "history-none",
@@ -985,27 +985,27 @@
     "n": 20,
     "judged": 20,
     "kept": 15,
-    "repaired": 4,
-    "fallback": 1,
+    "repaired": 3,
+    "fallback": 2,
     "error": 0,
     "axes": {
-      "fidelity": 4.825,
-      "voice": 2.65,
-      "craft": 1.8,
-      "agency": 4.125,
-      "economy": 3.5
+      "fidelity": 4.95,
+      "voice": 2.625,
+      "craft": 1.775,
+      "agency": 4.075,
+      "economy": 3.525
     },
-    "total": 16.9,
+    "total": 16.95,
     "byJudge": {
-      "astra": 18.75,
-      "fable": 15.05
+      "astra": 18.7,
+      "fable": 15.2
     },
-    "firstDraftP50": 3389,
-    "firstDraftP90": 6500,
-    "turnP50": 6967,
-    "reasoningTokens": 122,
-    "outputTokens": 262.1,
-    "usdPerTurn": 0.0019313299999999995
+    "firstDraftP50": 4555,
+    "firstDraftP90": 7063,
+    "turnP50": 7393,
+    "reasoningTokens": 140.7,
+    "outputTokens": 284.65,
+    "usdPerTurn": 0.001839795
   },
   {
     "arm": "brain-brief",
