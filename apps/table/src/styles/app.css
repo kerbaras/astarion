@@ -216,13 +216,22 @@ ol {
   margin-top: var(--space-3);
 }
 
+.map-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
 /* A map in the tray never pushes the controls off the screen. */
-.table-map .as-map__frame > img {
+.table-map .as-map__frame img {
   max-height: 26dvh;
   object-fit: cover;
 }
 
-.table-call.is-short .table-map .as-map__frame > img {
+.table-call.is-short .table-map .as-map__frame img {
   max-height: 18dvh;
 }
 
@@ -393,7 +402,7 @@ button.as-toast {
   gap: var(--space-6px);
 }
 
-.chat-handout .as-map__frame > img {
+.chat-handout .as-map__frame img {
   max-height: 200px;
   object-fit: cover;
 }

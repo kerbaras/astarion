@@ -10,7 +10,9 @@ export function MapFrame({ handout, onExpand, className }: { handout: Handout; o
   return (
     <SceneMap className={className} title={handout.title} label={handout.title} tag={`${kindLabel(handout)} de la escena`} onExpand={onExpand}
       expandLabel={handout.kind === "map" ? "Ampliar mapa" : "Ampliar imagen"}>
-      <img src={handout.src} alt={handout.caption || handout.title} loading="lazy" />
+      <button type="button" className="map-open" onClick={onExpand} aria-label={`Ampliar: ${handout.title}`}>
+        <img src={handout.src} alt={handout.caption || handout.title} loading="lazy" />
+      </button>
     </SceneMap>
   );
 }
