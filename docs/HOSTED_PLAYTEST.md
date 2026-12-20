@@ -14,6 +14,21 @@ The room is open: share the one printed short link (`/p/<code>`, the same 128 ra
 
 The spend cap uses estimated OpenAI token prices for the requested service tier (Fast mode for `host` unless `--service-tier default`) and reserves for each request before sending it, including concurrent requests. It accounts for both the director and narrator and keeps reservations for calls with unknown usage. Only official OpenAI models with known prices are supported with the cap. `.model-spend.sqlite` in `--data-dir` stores the cap and spend, so a process restart or restoring an earlier game does not reset the tally. Keep this file in place; an existing ledger does not accept a different cap. Review the table notice and audit if the cap is reached.
 
+## Share over a Cloudflare tunnel
+
+A Cloudflare quick tunnel needs no account and gives an HTTPS origin, so the seat and password cookies work. Start it first, then pass its origin to the host so it prints the full invitation:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8787 --no-autoupdate   # prints https://<name>.trycloudflare.com
+pnpm dm host --runtime 2 --seats 4 --dados auto --public-url https://<name>.trycloudflare.com \
+  --provider openrouter --model openai/gpt-6.2-sol --reasoning-effort medium \
+  --narrator-provider openrouter --narrator-model openai/gpt-6.2-sol --narrator-reasoning-effort medium \
+  --openrouter-provider openai/ultrafast \
+  --log "$RUN/audit.jsonl" --data-dir "$RUN/games" --checkpoints-dir "$RUN/checkpoints"
+```
+
+This routes the director and the narrator through OpenRouter's `openai/ultrafast` endpoint. `--cap-usd` does not apply to OpenRouter models, so watch spend on the OpenRouter dashboard. The quick-tunnel origin changes each time `cloudflared` restarts; restarting only the host keeps it.
+
 ## Resume from a checkpoint
 
 `--checkpoints-dir` writes `<game-id>/round-0.sqlite` when the table starts, before any Turn 1 actions, and `round-<n>.sqlite` after each finalized round. Check the private audit for `round_checkpoint` or `checkpoint_error`. A checkpoint contains the campaign, transcript, and seat credentials; never commit or publish it.

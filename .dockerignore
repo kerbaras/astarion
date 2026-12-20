@@ -11,6 +11,8 @@
 !apps/api/**
 !apps/cli/
 !apps/cli/**
+!apps/table/
+!apps/table/**
 !sim/
 !sim/**
 !campaigns/
