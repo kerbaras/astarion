@@ -2339,7 +2339,7 @@ test("the flooded latch is refused with a hint until it is pointed out, then rol
   const sixText = renderSceneOutcome(six.outcome);
   assert.doesNotMatch(sixText, stall);
   assert.match(sixText, /Bea no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
-  assert.match(sixText, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
+  assert.match(sixText, /Bea no puede hacerlo porque el paso anterior no se concretó/u);
   const seven = play(store, ctx, 7, [
     latch("brunela_traba_pasador", "Insisto: trabo el pasador"),
     { id: "brunela_fuerza_reja", kind: "interact", actor: "bea", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
@@ -2361,7 +2361,7 @@ test("the flooded latch is refused with a hint until it is pointed out, then rol
   assert.deepEqual(eight.execution.results.map(({ status, rejection }) => rejection?.code ?? status), ["applied", "dependency_not_met"]);
   assert.doesNotMatch(waiting, stall);
   assert.match(waiting, /Ana no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
-  assert.match(waiting, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
+  assert.match(waiting, /Bea no puede hacerlo porque el paso anterior no se concretó/u);
 });
 
 test("asking for help in the Vault offers no exits, features or NPCs to try", (t) => {
@@ -3386,7 +3386,7 @@ test("terminal arrival and ending account for downed heroes carried through the 
   }
   const allEvents = store.read();
   const postHealState = replay(allEvents, d20Ruleset);
-  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, true, allEvents) ?? [];
+  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, { events: allEvents }) ?? [];
   assert.ok(postHealEnding.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), postHealEnding.join("\n"));
 });
 
@@ -4523,6 +4523,18 @@ test("an independent crossing does not fulfill or inherit another traveler's per
   assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
   assert.equal(execution.results.find(({ intentId }) => intentId === "wait")?.rejection?.code, "dependency_not_met");
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("heroes holding back together are told in one plural line the narration must keep", (t) => {
+  const { store, ctx } = setup(t);
+  const lit = [{ kind: "feature_changed" as const, featureId: "lantern", state: "lit" }];
+  const { outcome } = play(store, ctx, 1, [
+    { id: "a", kind: "travel", actor: "ana", span: "Cruzo cuando esté encendido el farol.", routeId: "walk", departureCondition: lit },
+    { id: "b", kind: "travel", actor: "bea", span: "Yo también, con el farol encendido.", routeId: "walk", departureCondition: lit },
+  ]);
+  const waiting = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.equal(waiting?.fact, "Ana y Bea se quedan esperando antes de partir.");
+  assert.equal(waiting?.requiredText, "se quedan esperando antes de partir");
 });
 
 test("an applied scene question is committed departure evidence without a canonical event", (t) => {
