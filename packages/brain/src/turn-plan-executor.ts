@@ -29,7 +29,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, rende
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { claimJobReward, recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, npcLeads, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, npcLeads, openTravelRoute, openWayAround, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -1696,6 +1696,8 @@ function adjudicateIntent(
           const candidate = candidates[0];
           const need = candidate && routeNeed(state, sessionId, candidate);
           const feature = candidate?.method === "stealth" && scene.features.get(candidate.featureId);
+          const around = candidate && openWayAround(state, sessionId, candidate);
+          const open = around ? `; igual, el paso a ${state.sceneWorld?.scenes.get(around.to)?.definition.name ?? around.to} ya está abierto por otro camino` : "";
           return {
             result: reject(
               intent,
@@ -1703,7 +1705,8 @@ function adjudicateIntent(
               need ? `Ese camino todavía no se abre: falta ${need}.` : "Esa ruta no está disponible desde la escena actual.",
               state,
               sessionId,
-              feature && need ? `para pasar por ${feature.name} todavía falta ${need}` : undefined,
+              feature && need ? `para pasar por ${feature.name} todavía falta ${need}${open}`
+                : need && open ? `ese camino todavía no se abre: falta ${need}${open}` : undefined,
             ),
           };
         }

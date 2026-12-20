@@ -120,6 +120,22 @@ test("fresh help lets the hero who missed the search retry it while wedging the 
   assert.equal(featureState(state, "baldosa_umbral"), "desactivada");
 });
 
+test("after missing the search alone and again with help, the refusal no longer offers another Ayuda", (t) => {
+  const { store, ctx } = floodedGame(t, "boveda_de_raices");
+  pointOutLatch(store, ctx);
+  play(store, ctx, [wedge], [[2]]);
+  play(store, ctx, [
+    { id: "alumbrar", kind: "help", actor: "hero_2", checkId: "examinar_baldosa_inundada", helpedPlayerId: "hero_1",
+      participation: "Alumbra el agua con el bastón para que Tomasa vea las burbujas.",
+      span: "Alumbro el agua con el bastón para que Tomasa vea dónde burbujea." },
+    { ...wedge, id: "calzar_con_ayuda" },
+  ], [[3, 2]]);
+  const { rolls, text } = play(store, ctx, [{ ...wedge, id: "calzar_otra_vez" }], [[18]]);
+  assert.deepEqual(rolls, []);
+  assert.match(text, /como ya falló una vez, hace falta otro héroe\./u);
+  assert.doesNotMatch(text, /Ayuda/u);
+});
+
 test("a latch nobody has pointed out is still refused without naming the hidden trap", (t) => {
   const { store, ctx } = floodedGame(t, "boveda_de_raices");
   const { rolls, execution, text } = play(store, ctx, [wedge], [[18]]);

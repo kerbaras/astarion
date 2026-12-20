@@ -13,7 +13,7 @@ import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { attackCallout, openWayAround, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, MessageReply, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 import {
@@ -1135,10 +1135,32 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
     : `${matched.name} ya está ${stateLabel}; no falta nada más para usarla`;
 }
 
+const RETRY_BLOCKER = "Cannot retry the same unchanged check";
+
 function featureCheckGuidance(state: Projection, sessionId: string, check: { id: string; reason: string }, approach?: string) {
   const blockers = presentHeroes(state, sessionId).map((actor) => stakesCheckBlocker(state, { sessionId, actor }, actor, check.id));
-  if (blockers.includes(undefined)) return check.reason;
+  if (blockers.includes(undefined) || blockers.every((blocker) => blocker?.startsWith(RETRY_BLOCKER))) return check.reason;
   if (blockers.includes("Feature is out of range")) return `${check.reason} (primero hay que ${approach ?? "acercarse"})`;
+}
+
+/** What lets the table try a missed check again: a hero who has not tried it yet, or a new Ayuda. */
+function retryNeed(state: Projection, sessionId: string, actor: string, check: { id: string; help?: string }) {
+  const heroes = presentHeroes(state, sessionId);
+  const fresh = heroes.some((hero) => !stakesCheckBlocker(state, { sessionId, actor: hero }, hero, check.id));
+  const helped = stakesCheckBlocker(state, { sessionId, actor }, actor, check.id, { helpSeq: state.seq });
+  const help = heroes.length > 1 && !helped?.startsWith(RETRY_BLOCKER)
+    ? `una nueva Ayuda${check.help ? ` («${check.help}»)` : ""}` : undefined;
+  const ways = [...fresh ? ["otro héroe"] : [], ...help ? [help] : []];
+  return ways.length ? `, y como ya falló una vez, hace falta ${ways.join(" o ")}` : ", y ya no cede repitiendo el mismo intento";
+}
+
+/** A scene the party can already reach by another open way, when the route across this feature is still closed. */
+function openWayPast(state: Projection, sessionId: string, feature: { id: string; passageTo?: string }) {
+  const exits = projectScene(state, sessionId)?.reachableExits ?? [];
+  const to = exits.flatMap((exit) => exit.method === "stealth" && exit.featureId === feature.id
+    ? openWayAround(state, sessionId, exit) ?? [] : [])[0]?.to
+    ?? exits.find((exit) => exit.to === feature.passageTo && !routeNeed(state, sessionId, exit))?.to;
+  return to && (state.sceneWorld?.scenes.get(to)?.definition.name ?? to);
 }
 
 function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"],
@@ -1170,10 +1192,11 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
   });
   if (!next.length) return;
   const need = listed(next);
-  const retry = options.map((edge) => checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id)))
-    .map((check) => check && stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, check.id))
-    .find((blocker) => blocker?.startsWith("Cannot retry the same unchanged check"));
-  const after = retry ? `, y como ya falló una vez, hace falta otro héroe${retry.endsWith("without new Ayuda") ? " o una nueva Ayuda" : ""}` : "";
+  const retry = options.flatMap((edge) => checks.filter((entry) => isCheckSuccessTransition(entry, feature.id, edge.id)))
+    .map((check) => ({ check, blocker: stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, check.id) }))
+    .find(({ blocker }) => blocker?.startsWith(RETRY_BLOCKER));
+  const onward = openWayPast(state, sessionId, feature);
+  const after = `${retry ? retryNeed(state, sessionId, intent.actor, hidden ? { id: retry.check.id } : retry.check) : ""}${onward ? `; igual, el paso a ${onward} ya está abierto` : ""}`;
   if (hidden) {
     return { need, text: `${knowledge.isPublicFactText(feature.name) ? feature.name : "lo que busca"} sigue sin aparecer: antes hay que ${need}${after}` };
   }
@@ -1641,7 +1664,14 @@ export function buildSceneOutcome(params: {
         continue;
       }
       if (plannedQuestion?.status === "visible") {
-        const target = intent.targetId && projectScene(questionState, sessionId)?.npcs.get(intent.targetId);
+        const view = projectScene(questionState, sessionId);
+        const feature = intent.targetId && !intent.findingFromIntentId ? view?.features.get(intent.targetId) : undefined;
+        if (feature && !hiddenFeature(feature)) {
+          const said = plannedQuestion.description.split(/(?<=[.!?])\s+/u).flatMap((line) => grounded(line) ?? []);
+          sceneReply(said.join(" ") || `${feature.name} está ${feature.state.replace(/_/g, " ")}`);
+          continue;
+        }
+        const target = intent.targetId && view?.npcs.get(intent.targetId);
         if (!target) {
           sceneReply("Desde acá no se ve a quién te referís");
           continue;

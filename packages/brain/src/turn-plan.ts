@@ -910,6 +910,12 @@ export function routeNeed(state: Projection, sessionId: string, route: Route): s
   }
 }
 
+/** Another open way to where a still-closed route leads, so a refusal can point the table at it. */
+export function openWayAround(state: Projection, sessionId: string, route: Route) {
+  if (!routeNeed(state, sessionId, route)) return undefined;
+  return projectScene(state, sessionId)?.reachableExits.find((exit) => exit.to === route.to && !routeNeed(state, sessionId, exit));
+}
+
 /** Where a retreat left this hero, by scene name, while the table is elsewhere. */
 function leftIn(state: Projection, sessionId: string, heroId: string): string | null {
   const sceneId = state.sessions.get(sessionId)?.leftBehind?.get(heroId);
