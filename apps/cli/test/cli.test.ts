@@ -27,7 +27,7 @@ const mockFetch = `data:text/javascript,${encodeURIComponent(`
   };
 `)}`;
 
-test("play defaults to Sol 6.2 medium and tool-free Terra medium with just the OpenAI key", () => {
+test("play defaults to Sol 6.2 medium for the Brain and the tool-free Narrator with just the OpenAI key", () => {
   const play = spawnSync(process.execPath, ["--import", mockFetch, cli, "play", "--log", ":memory:"], {
     env: { OPENAI_API_KEY: "test" },
     encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
@@ -35,8 +35,8 @@ test("play defaults to Sol 6.2 medium and tool-free Terra medium with just the O
   assert.equal(play.status, 0, play.stderr);
   assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.2-sol medium true$/m);
   assert.match(play.stdout, /^\[endpoint\] gpt-6\.2-sol \/v1\/responses$/m);
-  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra medium false$/m);
-  assert.match(play.stdout, /^\[endpoint\] gpt-6\.1-terra \/v1\/chat\/completions$/m);
+  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.2-sol medium false$/m);
+  assert.doesNotMatch(play.stdout, /gpt-6\.1-terra/);
   assert.match(play.stdout, /^DM> /m);
 });
 
@@ -48,7 +48,7 @@ test("play ignores a saved OpenRouter route when both default models use OpenAI"
     });
     assert.equal(play.status, 0, play.stderr);
     assert.match(play.stdout, /^\[endpoint\] gpt-6\.2-sol \/v1\/responses$/m);
-    assert.match(play.stdout, /^\[endpoint\] gpt-6\.1-terra \/v1\/chat\/completions$/m);
+    assert.doesNotMatch(play.stdout, /openrouter\.ai/);
   }
 });
 
@@ -270,7 +270,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     const cleanHome = join(home, "compose");
     mkdirSync(cleanHome);
     const compose = await start([], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
-    assert.match(compose, /Director: openai\/gpt-6\.2-sol \(medium\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    assert.match(compose, /Director: openai\/gpt-6\.2-sol \(medium\); narrador: openai\/gpt-6\.2-sol \(medium\)/);
     assert.match(compose, /^OpenAI: modo Fast \(service_tier priority\) para responder antes\.$/m);
     const standard = await start(["--service-tier", "default"], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
     assert.doesNotMatch(standard, /modo Fast/);

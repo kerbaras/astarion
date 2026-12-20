@@ -1787,7 +1787,7 @@ export class MultiplayerGame {
       onAcceptedSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
       priorRejections: journal.narrationRejections,
     });
-    // On a live host, a round whose drafts were all rejected goes back to Terra once with the reasons; a second rejected round narrates the recap.
+    // On a live host, a round whose drafts were all rejected goes back to the Narrator once with the reasons; a second rejected round narrates the recap.
     let rejectedRounds = journal.narrationRejections?.length ? 1 : 0;
     let narration: Awaited<ReturnType<typeof narrateTurnOutcome>>;
     for (;;) {
