@@ -24,6 +24,11 @@ test("the recording Narrator files drafts, tool rounds and consults under the tu
     { turn: 3, kind: "storyteller", draft: false, facts: undefined, usd: 0.01 },
   ]);
   assert.equal(callKind("Revisá el texto final"), "other");
+  const failing = recordingNarrator({ generate: async () => { throw new Error("timeout"); } },
+    { provider: "openrouter", model: "x/y", reasoning: { effort: "low" } }, () => turn, calls);
+  await assert.rejects(failing.generate(narration, [{ role: "user", text: "{}" }], []));
+  assert.deepEqual(calls.at(-1), { ...calls.at(-1), turn: 3, kind: "narration", draft: true, usd: 0 },
+    "a draft that fails still counts, so its turn is judged on the fallback the table heard");
 });
 
 const game = (arm: string, number: number, heard: string): GameRecord => ({

@@ -81,10 +81,14 @@ export function recordingNarrator(model: Pick<DmModel, "generate">, spec: ModelS
       const draft = kind === "narration" && messages.at(-1)?.role !== "tool";
       const facts = draft ? messages.find((message) => message.role === "user") : undefined;
       const started = performance.now();
-      const reply = await model.generate(system, messages, tools);
-      calls.push({ turn: turn(), kind, draft, ...(facts?.role === "user" && { facts: facts.text }), ms: performance.now() - started,
-        usd: replyUsd(spec, reply) });
-      return reply;
+      let reply: Reply | undefined;
+      try {
+        reply = await model.generate(system, messages, tools);
+        return reply;
+      } finally {
+        calls.push({ turn: turn(), kind, draft, ...(facts?.role === "user" && { facts: facts.text }), ms: performance.now() - started,
+          usd: reply ? replyUsd(spec, reply) : 0 });
+      }
     },
   };
 }
