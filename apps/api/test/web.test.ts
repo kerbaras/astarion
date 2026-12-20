@@ -19,7 +19,7 @@ function element() {
   };
 }
 
-async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
+async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now(), stored?: string) {
   const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "turn-progress", "readiness", "countdown",
     "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready", "start",
     "panels", "scene-panel", "scene-name", "scene-frame", "scene-clues", "sheet-name", "sheet-vitals",
@@ -34,6 +34,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/game_example" },
     history: { replaceState() {} },
+    sessionStorage: { getItem: () => stored ?? null, removeItem() { stored = undefined; } },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
     Date: { now },
@@ -256,6 +257,12 @@ test("an open table sits a returning device down without a password and lets any
   await elements.get("#start")!.click();
   assert.deepEqual(posts.at(-1), { path: "/start", body: "{}", authorization: "Bearer test" });
   assert.equal(elements.get("#start")!.hidden, true);
+});
+
+test("a seat the page kept in tab storage before cookies is handed to the host once", async () => {
+  const stored = JSON.stringify({ playerId: "hero_1", name: "Tomás", token: "old-tab-token" });
+  const { requests } = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", idle]]), "hero_1", Date.now, stored);
+  assert.deepEqual(requests[0], { path: "/me", headers: { "ngrok-skip-browser-warning": "1", Authorization: "Bearer old-tab-token" } });
 });
 
 test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {

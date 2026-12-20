@@ -344,10 +344,14 @@ function webClient() {
         recoveryCode = null;
         remember(player);
       } else {
-        const mine = await request<Seat>("/me").catch((cause) => {
+        let stored: string | undefined;
+        try { stored = (JSON.parse(sessionStorage.getItem(api) ?? "null") as Seat | null)?.token; } catch { /* Storage is optional. */ }
+        // A seat the page kept in tab storage before the host remembered devices by cookie is handed over once.
+        const mine = await request<Seat>("/me", undefined, stored).catch((cause) => {
           if (cause instanceof RequestError && cause.code === "invalid_seat") return undefined;
           throw cause;
         });
+        try { sessionStorage.removeItem(api); } catch { /* Storage is optional. */ }
         if (mine) remember(mine);
         else if ((await request<Pick<State, "phase">>("/lobby")).phase !== "lobby") {
           throw new Error("La partida ya empezó. Usá un enlace para recuperar tu asiento.");
