@@ -28,3 +28,28 @@ process per directory. The tuned fast 2B points at `llama-server --jinja --chat-
 Each finalist at its best benchmark effort: Opus 5.5 low (pinned to Anthropic), Gemini 3.8 Flash medium, Sonnet 5.5 low
 (tied with none; low had more first drafts pass), Sol medium, Terra medium, and the tuned fast Qwen3.5-2B v3 (Q4_K_M)
 on this box's CPU, no GPU. Three games each, 40 turns, played from the kit's opening through its first three quests.
+
+## Results (`results/`)
+
+![Score vs Narrator time and cost](results/chart.png)
+
+| Narrator | turn score /25 | game score /25 | Narrator p50 / p90 | full turn p50 | Narrator $/turn | all $/turn | drafts/turn | fallbacks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gemini 3.8 Flash medium | **19.03 ± 0.07** | **8.50 ± 0.29** | 13.0 / 34.9 s | 34.9 s | 0.020 | 0.120 | 1.33 | 6 |
+| Sonnet 5.5 low | 18.54 ± 0.37 | 7.17 ± 0.73 | 4.7 / 10.2 s | 26.9 s | 0.057 | 0.171 | 1.77 | 21 |
+| Sol medium | 18.50 ± 0.09 | 8.33 ± 0.33 | **3.6 / 7.5 s** | 25.6 s | 0.024 | 0.135 | 1.24 | 2 |
+| Opus 5.5 low | 18.27 ± 1.37 | 8.00 ± 0.50 | 6.2 / 14.5 s | 28.9 s | 0.123 | 0.235 | 1.68 | 14 |
+| Terra medium | 18.01 ± 0.16 | 8.00 ± 0.29 | 4.2 / 11.4 s | 25.6 s | **0.007** | 0.115 | 1.18 | 1 |
+| Tuned fast 2B (CPU) | 15.73 ± 0.18 | 6.50 ± 0.29 | 66.6 / 130.1 s | 92.1 s | 0 (local) | 0.107 | 2.48 | 78 |
+
+Three games per Narrator, 40 turns each (693 turns): one Opus game ended on its own at turn 16 and one Sol game stopped
+on a hosted error at turn 37. ± is one standard error across an arm's three game means. 681 of 693 turns and all 18
+games were scored by both judges; the rest went unjudged when the $150 cap was reached ($149.11 in total, pilot
+included). Fallbacks count turns the table heard the engine's plain narration because every draft failed the gate.
+
+- Gemini Flash leads on quality and is the most consistent over long games, at a third of Sonnet's Narrator cost, but
+  its p90 of 35 s is the slowest of the API arms.
+- Sol is the fastest and nearly matches Sonnet's score at under half its cost with 2 fallbacks in 117 turns.
+- Opus swings the most from game to game (± 1.37); Terra is the cheapest Narrator but scores lowest of the API arms.
+- The tuned fast 2B on this box's CPU falls about 3 points behind, needs 2.5 drafts a turn and falls back on 65 of 120
+  turns, so it is not ready to narrate a long game.

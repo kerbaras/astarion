@@ -17,7 +17,7 @@ LABELS = {
     "tuned-fast-2b": "Tuned fast 2B (CPU)",
 }
 
-OFFSETS = {"sol-medium": (7, -12), "sonnet-low": (7, 6)}
+OFFSETS = {"sol-medium": (-22, -16), "sonnet-low": (7, 6)}
 COLORS = plt.rcParams["axes.prop_cycle"].by_key()["color"]
 
 
