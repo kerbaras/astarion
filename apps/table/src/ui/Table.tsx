@@ -27,7 +27,7 @@ import { Composer } from "./Composer";
 import { DiceTray } from "./DiceTray";
 import type { RollPreset } from "./DiceTray";
 import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
-import { HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, rollTitle, useHostedControls, useTurnClock } from "./HostedControls";
 import { Notice } from "./Notice";
 import type { NoticeItem } from "./Notice";
 import { Disc, NarratorMark } from "./people";
@@ -431,6 +431,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     } else openChat(false);
   };
 
+  // Sitting down at the live table joins the call once; after a hang-up, joining is the seat's choice.
+  const autoJoined = useRef(false);
+  useEffect(() => {
+    if (view !== "call" || !callAvailable || autoJoined.current) return;
+    autoJoined.current = true;
+    if (!call.enabled) call.toggle();
+  }, [view, callAvailable, call]);
+
   const hangUp = () => {
     if (call.enabled) call.toggle();
     if (narrationAudio.enabled) void narrationAudio.toggle();
@@ -438,6 +446,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     setView("chat");
   };
   const joinCall = () => {
+    autoJoined.current = true;
     setView("call");
     if (callAvailable && !call.enabled) call.toggle();
   };
@@ -497,7 +506,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const rollLine = rollPending && (
     <section className="roll-line" role="alert">
       <p className="m-label roll-line__label"><NarratorMark small />Ciro pide una tirada</p>
-      <p className="roll-line__title">Tirá {request?.label ?? hostedRoll?.label}{request?.dc !== undefined && <span> · necesitás {request.dc}</span>}</p>
+      <p className="roll-line__title">{rollTitle(request?.label ?? hostedRoll?.label ?? "")}{request?.dc !== undefined && <span> · necesitás {request.dc}</span>}</p>
       <div className="roll-line__actions">
         <button type="button" className="m-btn m-btn--primary" onClick={() => openDice({})}>Tirar</button>
         {hostedRoll && hosted?.manualRolls && (
@@ -668,7 +677,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           onFocus={setComposing}
           offroll={offroll}
           onOffroll={hosted && status === "live" ? setOffroll : undefined}
-          prompt={!offroll && hostedRoll ? "Respondé la tirada o escribí /tirar" : undefined}
+          prompt={!offroll && hostedRoll ? "Respondé con /tirar" : undefined}
           reportFailure={!hosted}
           focusKey={focusKey}
           onSend={async (text) => {

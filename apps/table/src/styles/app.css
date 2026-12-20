@@ -428,6 +428,11 @@ p {
   cursor: pointer;
 }
 
+.table-notice .m-notice__text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .notice-slot[role="alert"] .m-notice__text {
   white-space: normal;
 }

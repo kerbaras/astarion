@@ -166,8 +166,8 @@ export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]
   return `Total entre ${count + modifier} y ${count * sides + modifier}${modifier ? ", con el modificador" : ""}.`;
 }
 
-/** The command for a roll: "Tirá Sigilo". */
-export const rollTitle = (label: string) => `Tirá ${label}`;
+/** The command for a roll: "Tirá Percibir", also when the host labels it "prueba de Percibir". */
+export const rollTitle = (label: string) => `Tirá ${label.replace(/^prueba de\s+/i, "")}`;
 
 /** A roll the host asks for: shake to roll, or say what a real die showed. It has no close icon; the scrim puts it away. */
 export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswer, initialReal, sending, error, onSubmit, onClose }: {
