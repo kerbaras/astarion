@@ -238,6 +238,10 @@ ol {
   cursor: zoom-in;
 }
 
+.map-open > img {
+  width: 100%;
+}
+
 /* A map in the tray never pushes the controls off the screen. */
 .table-map .as-map__frame img {
   max-height: 26dvh;
