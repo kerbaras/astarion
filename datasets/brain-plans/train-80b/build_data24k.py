@@ -53,7 +53,7 @@ def main():
         if r["provenance"].get("file") in fb_unseen: dropped["unseen_fireball"] += 1; continue
         train_rows.append(r); kept[r["source"]] += 1
     with multiprocessing.Pool(int(os.environ.get("PROCS", os.cpu_count()))) as pool:
-        train = [to_tensor(*x) for x in pool.map(token_ids, train_rows, chunksize=64)]
+        train = [to_tensor(*x) for x in pool.imap(token_ids, train_rows, chunksize=64)]
     torch.manual_seed(0)
     train = [train[i] for i in torch.randperm(len(train)).tolist()]
     torch.save(train, "train24k.pt")
