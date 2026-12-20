@@ -639,6 +639,7 @@ export class MultiplayerGame {
   start(token: string | undefined) {
     const player = this.#seat(token, this.#view().party);
     if (this.#phase !== "lobby") throw new GameError(409, "La partida ya empezó.");
+    if (!this.#settings.openSeats) throw new GameError(409, "Esta mesa empieza sola cuando se ocupan todos los asientos.");
     this.audit({ event: "start", gameId: this.id, playerId: player.id });
     this.#begin();
     return { phase: this.#phase };
