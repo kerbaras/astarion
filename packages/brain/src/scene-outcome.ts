@@ -1661,7 +1661,13 @@ export function buildSceneOutcome(params: {
         continue;
       }
       if (plannedQuestion?.status === "visible") {
-        const target = intent.targetId && projectScene(questionState, sessionId)?.npcs.get(intent.targetId);
+        const view = projectScene(questionState, sessionId);
+        const feature = intent.targetId && !intent.findingFromIntentId ? view?.features.get(intent.targetId) : undefined;
+        if (feature && !hiddenFeature(feature)) {
+          sceneReply(grounded(plannedQuestion.description));
+          continue;
+        }
+        const target = intent.targetId && view?.npcs.get(intent.targetId);
         if (!target) {
           sceneReply("Desde acá no se ve a quién te referís");
           continue;

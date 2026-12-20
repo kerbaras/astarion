@@ -13,11 +13,12 @@ test("saved turn 10: the jump over the found tile is refused naming the way that
   assert.match(text, /para pasar por Baldosa del Umbral todavía falta calzar el pasador izquierdo para dejar muda la campana; igual, el paso a .+ ya está abierto por otro camino/u);
 });
 
-test("saved turn 13: the pommel wedge is refused with what would let it work, not «ese camino sigue cerrado»", (t) => {
+test("saved turn 13: asked whether the pommel held, the table hears it did not and what would let it work", (t) => {
   const { text, execution } = replaySavedTurn(t, SAVE, sessionId, 13);
   const pommel = execution.results.find(({ intentId }) => intentId === "calzar_con_pomo");
   assert.equal(pommel?.status, "rejected");
-  assert.doesNotMatch(text, /ese camino sigue cerrado/u);
+  assert.doesNotMatch(text, /ese camino sigue cerrado|no se ve a quién te referís/u);
+  assert.match(text, /Brunilda no llegó a trabar el pasador con el pomo/u);
   assert.match(text, /trabar el pasador de la baldosa sin disparar la campana/u);
   assert.match(text, /Sujeto la losa para que no baje de golpe/u);
   assert.match(text, /el paso a .+ ya está abierto/u);
