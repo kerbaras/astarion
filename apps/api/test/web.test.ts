@@ -21,26 +21,26 @@ function element() {
 
 async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
   const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "turn-progress", "readiness", "countdown",
-    "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready",
+    "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready", "start",
     "panels", "scene-panel", "scene-name", "scene-frame", "scene-clues", "sheet-name", "sheet-vitals",
     "sheet-stats", "sheet-skills", "sheet-inventory"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
-  const storage = new Map([["/games/example", JSON.stringify({ playerId, name: "Tomás", token: "test" })]]);
+  const seat = { playerId, name: "Tomás", token: "test" };
   const requests: { path: string; headers: Record<string, string> }[] = [];
   const submissions: Record<string, unknown>[] = [];
   const posts: { path: string; body: string; authorization: string }[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
-    location: { pathname: "/play/example" },
-    sessionStorage: { getItem: (key: string) => storage.get(key), removeItem: (key: string) => storage.delete(key) },
+    location: { pathname: "/play/game_example" },
+    history: { replaceState() {} },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
     Date: { now },
     URLSearchParams,
     crypto: { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) },
     async fetch(url: string, { headers, body }: { headers: Record<string, string>; body?: string }) {
-      const path = url.slice("/games/example".length);
+      const path = url.slice("/games/game_example".length);
       requests.push({ path, headers: { ...headers } });
       if (body) posts.push({ path, body, authorization: headers.Authorization });
       if (path === "/messages" && body) {
@@ -48,7 +48,8 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
         const reply = states.get(path) ?? { accepted: true };
         return { ok: !("error" in reply), json: async () => reply };
       }
-      const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
+      if (path === "/start") return { ok: true, json: async () => ({ phase: "waiting" }) };
+      const state = states.get(path) ?? (path === "/me" ? seat : undefined) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
       return { ok: !!state && !("error" in state), status: state && "error" in state ? 401 : 200,
         json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
@@ -62,12 +63,12 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
   }
 
-  await elements.get("#unlock")!.submit();
+  await setImmediate();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
   return {
     turnOrder, readiness: elements.get("#readiness")!, log, status, poll, elements,
-    storage, requests, submissions,
+    requests, submissions,
     posts, retry: elements.get("#retry")!, text: elements.get("#text")!,
   };
 }
@@ -220,18 +221,17 @@ test("the browser reuses an input ID on retry but not when identical text is sen
 test("the browser asks for a rotated password without discarding its saved seat", async () => {
   const next = "?after=0&afterRoll=4&afterAction=0";
   const states = new Map<string, object>([["?after=0", idle], ["?after=0&afterRoll=0", idle]]);
-  const { elements, poll, requests, status, storage } = await openGame(states);
-  const original = storage.get("/games/example");
+  const { elements, poll, requests, status } = await openGame(states);
   states.set(next, { code: "invalid_password", error: "Contraseña de la mesa incorrecta." });
   await poll();
   assert.equal(elements.get("#unlock")!.hidden, false);
   assert.equal(elements.get("#game")!.hidden, true);
   assert.match(elements.get("#error")!.textContent, /Contraseña de la mesa incorrecta/);
-  assert.equal(storage.get("/games/example"), original);
 
   states.set(next, idle);
   elements.get("#password")!.value = "new-password";
   await elements.get("#unlock")!.submit();
+  await setImmediate();
   await setImmediate();
   assert.equal(elements.get("#unlock")!.hidden, true);
   assert.equal(elements.get("#game")!.hidden, false);
@@ -242,8 +242,20 @@ test("the browser asks for a rotated password without discarding its saved seat"
 
   states.set(next, { code: "invalid_seat", error: "Supply your player token as a Bearer credential." });
   await poll();
-  assert.equal(storage.has("/games/example"), false);
   assert.match(status.textContent, /ya no tiene acceso al asiento/);
+});
+
+test("an open table sits a returning device down without a password and lets any seat start it", async () => {
+  const lobby = { ...idle, phase: "lobby", eligible: [], party: [...idle.party, { id: "hero_2", name: "Luz" }] };
+  const { elements, posts, requests, status } = await openGame(new Map([["?after=0", lobby], ["?after=0&afterRoll=0", lobby]]));
+  assert.deepEqual(requests[0], { path: "/me", headers: { "ngrok-skip-browser-warning": "1" } });
+  assert.equal(elements.get("#unlock")!.hidden, true);
+  assert.equal(elements.get("#game")!.hidden, false);
+  assert.match(status.textContent, /En la mesa: Tomás, Luz/);
+  assert.equal(elements.get("#start")!.hidden, false);
+  await elements.get("#start")!.click();
+  assert.deepEqual(posts.at(-1), { path: "/start", body: "{}", authorization: "Bearer test" });
+  assert.equal(elements.get("#start")!.hidden, true);
 });
 
 test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {

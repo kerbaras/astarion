@@ -188,15 +188,16 @@ campos existentes. No incluye chat web, voz ni simulación de jugadores.
 2. El juego abre una mesa nueva y escucha solo en `127.0.0.1:8787`. Para probar
    en esa máquina, abrí la invitación impresa. Para jugar desde otra máquina,
    ejecutá `ngrok http 8787` en otra terminal (requiere configurar ngrok).
-   Agregá la ruta `/play/game_…` impresa al origen **HTTPS** de ngrok y
+   Agregá la ruta corta `/p/…` impresa al origen **HTTPS** de ngrok y
    compartí ese enlace. Si ya conocés el origen, pasalo al host con
    `--public-url https://tu-tunel` para que imprima el enlace completo.
-3. Compartí la contraseña impresa **por separado**. También la podés fijar
-   con `ASTARION_GAME_PASSWORD` (12–128 caracteres ASCII visibles, sin
-   espacios). Usá la contraseña aleatoria del host o una propia igual de
-   fuerte. No compartas claves de modelo ni `ASTARION_HOST_TOKEN`.
-4. Cada jugador abre el enlace en su propio navegador, desbloquea la mesa y
-   elige un nombre y una clase. Cuando aparezca «Escribí tu acción», escribí
+3. La mesa no tiene contraseña salvo que la fijes con `ASTARION_GAME_PASSWORD`
+   (12–128 caracteres ASCII visibles, sin espacios); en ese caso compartila
+   **por separado** y cada dispositivo la escribe una sola vez. No compartas
+   claves de modelo ni `ASTARION_HOST_TOKEN`.
+4. Cada jugador abre el enlace en su propio navegador y elige un nombre y una
+   clase; el navegador recuerda ese personaje al recargar. Cuando estén todos,
+   cualquiera toca «Empezar la partida». Cuando aparezca «Escribí tu acción», escribí
    lo que hace tu personaje y enviá el mensaje. La narración se actualiza
    sola. Si hay una tirada pendiente, seguí el aviso: en `1d6 + 3`, si tu dado
    muestra 6, escribí `/tirar 9`. Si te pide quedarte con el dado más alto o más

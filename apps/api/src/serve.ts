@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -16,6 +16,7 @@ import { createNarrationAudio } from "@astarion/voices/narration-audio";
 import { actionText, tableMessage, tableTurn } from "@astarion/chatroom/table-protocol";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
+import { gameLink } from "./game-link.js";
 import { openSeatRevocations } from "@astarion/chatroom/seat-revocations";
 import { EvalStop } from "@astarion/brain/request-budget";
 import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
@@ -75,6 +76,7 @@ Games resume from SQLite after a restart; the host keeps a separate transcript l
 
 const createInput = z.strictObject({
   size: z.int().min(2).max(4).default(3),
+  open: z.boolean().optional(),
   runtime: z.union([z.literal(1), z.literal(2)]).optional(),
   topologyId: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional(),
 });
@@ -94,10 +96,31 @@ const activityInput = z.union([
 ]);
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|me|start|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/** The device's seat token, so a reload or another tab on the same browser sits back down as the same character. */
+const seatCookie = "astarion_seat";
+/** Proof that this device typed the table password, so it is asked only once. */
+const passwordCookie = "astarion_password";
+const cookieLifetimeSeconds = 30 * 24 * 60 * 60;
+
+function cookie(request: IncomingMessage, name: string) {
+  for (const pair of (request.headers.cookie ?? "").split(";")) {
+    const split = pair.indexOf("=");
+    if (split > 0 && pair.slice(0, split).trim() === name) return pair.slice(split + 1).trim();
+  }
+  return undefined;
+}
+
+/** HttpOnly, same-site only and scoped to one game's API, so neither page scripts nor other games ever see it. */
+function setCookie(request: IncomingMessage, response: ServerResponse, gameId: string, name: string, value: string | null) {
+  const secure = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+  response.appendHeader("set-cookie", `${name}=${value ?? ""}; Path=/games/${gameId}; Max-Age=${
+    value === null ? 0 : cookieLifetimeSeconds}; HttpOnly; SameSite=Strict${secure}`);
+}
 
 function sendWeb(response: ServerResponse, type: string, content: string) {
   response.writeHead(200, {
@@ -190,10 +213,19 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
   gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string; resumeGame?: string;
   narrationAudio?: ReturnType<typeof createNarrationAudio>;
+  /** Serve the player pages and remember devices with cookies; a password, when set, is asked once per device. */
+  web?: boolean;
 }) {
-  const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
+  const web = options.web ?? false;
+  const mesa = web && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
   const canShowAssets = Boolean(mesa);
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
+  const passwordProof = passwordDigest && createHmac("sha256", passwordDigest).update("astarion-table-password").digest();
+  const knowsPassword = (request: IncomingMessage) => {
+    const proof = cookie(request, passwordCookie);
+    return Boolean(passwordProof && proof && /^[A-Za-z0-9_-]{43}$/.test(proof)
+      && timingSafeEqual(passwordProof, Buffer.from(proof, "base64url")));
+  };
   const hostDigest = digest(options.hostToken);
   const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
   const games = new Map<string, MultiplayerGame>();
@@ -246,7 +278,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     try { seatRevocations?.close(); } finally { lock.close(); }
     throw error;
   }
-  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false) {
+  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false,
+    openSeats = false) {
     if (runtime === 1 && topologyId !== undefined) {
       throw new GameError(400, "topologyId is only supported for runtime 2.");
     }
@@ -255,7 +288,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const game = new MultiplayerGame(model, gameId, path, audit, {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
-      runtime, seatInvites, ...(topologyId !== undefined && { topologyId }),
+      runtime, seatInvites, openSeats, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
     }, { ...options, seatRevocations, canShowAssets });
     games.set(gameId, game);
@@ -266,16 +299,16 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     const method = request.method;
     let route = "unknown";
     let gameId: string | undefined;
-    let auditRequest = !passwordDigest;
+    let auditRequest = !web;
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
-      if (passwordDigest && method === "GET") {
+      if (web && method === "GET") {
         const play = playerPage.test(url.pathname);
         if (mesa?.(url.pathname, response)) return;
         if (play) return sendWeb(response, "text/html", gamePage);
         if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
       }
-      if (!passwordDigest && url.pathname === "/") {
+      if (!web && url.pathname === "/") {
         route = "help";
         if (method === "GET") return send(response, 200, help);
       }
@@ -285,11 +318,11 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           if (!isHost(bearer(request))) {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
-          const { size, runtime, topologyId } = await body(request, createInput);
+          const { size, runtime, topologyId, open } = await body(request, createInput);
           if ([...games.values()].filter((game) => !game.finished).length >= 8) {
             throw new GameError(503, "This playtest server has reached its game limit.");
           }
-          const lobby = createLobby(size, runtime, topologyId);
+          const lobby = createLobby(size, runtime, topologyId, false, open);
           gameId = lobby.gameId;
           return send(response, 201, lobby);
         }
@@ -297,7 +330,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       const match = gamePath.exec(url.pathname);
       if (match) {
         route = match[2] ?? "state";
-        const token = bearer(request);
+        const deviceSeat = web ? cookie(request, seatCookie) : undefined;
+        const token = bearer(request) ?? deviceSeat;
         const host = isHost(token);
         const hostOnlyCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
         const hostRetry = method === "POST" && route === "retry" && host;
@@ -306,12 +340,20 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         }
         if (passwordDigest && !hostOnlyCommand && !hostRetry) {
           const password = request.headers["x-astarion-password"];
-          if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
+          const typed = typeof password === "string" && password !== "";
+          if (typed ? !timingSafeEqual(passwordDigest, digest(password)) : !knowsPassword(request)) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
           }
+          if (typed && web) setCookie(request, response, match[1], passwordCookie, passwordProof!.toString("base64url"));
         }
         auditRequest = true;
         gameId = match[1];
+        const seatGameId = gameId;
+        /** Seats this device: the API answers the seat as before and the cookie keeps it across reloads. */
+        const seated = <T extends { token: string } | null>(seat: T) => {
+          if (web && seat) setCookie(request, response, seatGameId, seatCookie, seat.token);
+          return seat;
+        };
         const game = games.get(gameId);
         if (!game) throw new GameError(404, "Game not found.");
         if (route === "lobby" && method === "GET") return send(response, 200, game.lobby());
@@ -370,12 +412,23 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
-          return send(response, 201, game.join(name, job, gender));
+          return send(response, 201, seated(game.join(name, job, gender)));
         }
-        if (route === "seat" && method === "POST" && passwordDigest) {
+        if (route === "seat" && method === "POST" && web) {
           const { code, character } = await body(request, seatInput);
-          return send(response, 200, game.invitedSeat(code, character));
+          return send(response, 200, seated(game.invitedSeat(code, character)));
         }
+        if (route === "me" && method === "GET") {
+          try {
+            return send(response, 200, seated(game.me(token)));
+          } catch (error) {
+            if (deviceSeat && error instanceof GameError && error.code === "invalid_seat") {
+              setCookie(request, response, gameId, seatCookie, null);
+            }
+            throw error;
+          }
+        }
+        if (route === "start" && method === "POST") return send(response, 200, game.start(token));
         if (route === "actions" && method === "POST") {
           const { turn, text, commandId } = await body(request, actionInput);
           const pauseReason = options.pauseReason?.();
@@ -425,7 +478,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
         if (route === "recover" && method === "POST") {
           const { code } = await body(request, recoveryInput);
-          return send(response, 200, game.recover(code));
+          return send(response, 200, seated(game.recover(code)));
         }
         if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
         if ((route === "pause" || route === "resume") && method === "POST") {
@@ -465,6 +518,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
 
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
+  /** `seats` caps a new table; it starts when a seated player says so, not when the seats fill. */
   web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0"; seats?: number; resumeGame?: string },
   defaultRuntime: 1 | 2 = 2,
   kitCampaign?: CampaignPackageV2,
@@ -475,7 +529,7 @@ export async function serve(
     throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
   }
   const hostToken = configuredToken ?? randomBytes(32).toString("hex");
-  const password = web ? web.password ?? randomBytes(18).toString("base64url") : undefined;
+  const password = web?.password;
   if (password !== undefined && (!/^[!-~]{12,128}$/.test(password) || password === hostToken)) {
     throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
   }
@@ -483,9 +537,9 @@ export async function serve(
   const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const game = createGameServer(model, {
-    audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
+    audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
     mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
-    narrationAudio: password && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
+    narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
@@ -501,7 +555,7 @@ export async function serve(
       });
     });
     if (web && !gameId) {
-      gameId = game.createLobby(web.seats ?? 2, defaultRuntime).gameId;
+      gameId = game.createLobby(web.seats ?? 4, defaultRuntime, undefined, false, true).gameId;
     }
   } catch (error) {
     await game.close();
@@ -513,11 +567,13 @@ export async function serve(
   console.log(`Partidas nuevas: ${runtimeLabel}, ${
     seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
   if (gameId) {
-    const invitePath = `/play/${gameId}/`;
+    const invitePath = gameLink(gameId);
     const inviteUrl = `${web?.publicOrigin ?? localOrigin}${invitePath}`;
     console.log(`Invitación: ${inviteUrl}`);
     if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
-    if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
+    console.log(password === undefined
+      ? "Mesa abierta: entra cualquiera con el enlace, sin contraseña."
+      : "Mesa con contraseña: cada dispositivo la escribe una sola vez.");
   }
   if (!configuredToken) {
     console.log(`Host token (keep private): ${hostToken}`);

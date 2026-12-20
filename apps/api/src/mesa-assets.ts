@@ -16,7 +16,8 @@ const types: Record<string, string> = {
 };
 
 const publicFile = /^\/(?:assets\/[\w.-]+|(?:recordings|handouts)\/[\w.-]+|icon(?:-\d+)?\.(?:png|svg)|manifest\.webmanifest)$/;
-export const playerPage = /^\/play\/game_[a-f0-9]{32}\/?$/;
+/** A table invite: the short `/p/<code>` link, or the older `/play/game_<hex>` one. */
+export const playerPage = /^\/(?:p\/[A-Za-z0-9_-]{22}|play\/game_[a-f0-9]{32})\/?$/;
 const manifestPath = "/manifest.webmanifest";
 
 export function mesaAssets(directory: string) {

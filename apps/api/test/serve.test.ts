@@ -30,6 +30,7 @@ import { adventureEnding } from "@astarion/brain/scene-outcome";
 import { planTurn } from "@astarion/brain/turn-plan";
 import type { PlanContext } from "@astarion/brain/turn-plan";
 import { systemTable } from "@astarion/brain/system-table";
+import { gameLink, linkGameId } from "../src/game-link.js";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
@@ -45,10 +46,11 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "narratorVoiceId" | "kitCampaign" | "strictNarration" | "defaultRuntime">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "narratorVoiceId" | "kitCampaign" | "strictNarration" | "defaultRuntime" | "web">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1,
+    web: gamePassword !== undefined || mesaDir !== undefined, ...runOptions, audit: (event) => {
     audit.push(event);
     auditWrite?.(event);
   } });
@@ -1163,6 +1165,77 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
 });
 
+function deviceCookie(response: Response, name: string) {
+  return response.headers.getSetCookie().find((cookie) => cookie.startsWith(`${name}=`));
+}
+
+test("an open room seats each device by cookie without a password and starts when a seated player says so", async (t) => {
+  const { base, request, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
+    2_000, undefined, false, undefined, 42, undefined, undefined, { web: true });
+  const { gameId } = await request("/games", 201, { size: 2, open: true }, hostToken);
+  const link = gameLink(gameId);
+  assert.match(link, /^\/p\/[A-Za-z0-9_-]{22}\/$/);
+  assert.equal(linkGameId(link.slice(3, -1)), gameId);
+  assert.equal(linkGameId("A".repeat(21) + "B"), undefined, "only the canonical encoding names a game");
+  assert.equal((await fetch(base + link)).status, 200);
+  const path = `/games/${gameId}`;
+  const call = (suffix: string, cookie?: string, input?: object) => fetch(base + path + suffix, {
+    method: input ? "POST" : "GET", body: input && JSON.stringify(input),
+    headers: { ...(cookie && { cookie }), ...(input && { "content-type": "application/json" }) },
+  });
+
+  assert.deepEqual(await (await call("/lobby")).json(), { phase: "lobby" });
+  assert.equal((await call("/me")).status, 401);
+  const joined = await call("/join", undefined, { name: "Mira", job: "mago" });
+  assert.equal(joined.status, 201);
+  const mira = await joined.json();
+  const seatCookie = deviceCookie(joined, "astarion_seat")!;
+  assert.equal(seatCookie, `astarion_seat=${mira.token}; Path=${path}; Max-Age=2592000; HttpOnly; SameSite=Strict`);
+  const miraDevice = seatCookie.split(";")[0];
+  const reload = await call("/me", miraDevice);
+  assert.equal(reload.status, 200);
+  assert.deepEqual(await reload.json(), { playerId: mira.playerId, name: "Mira", token: mira.token });
+  assert.equal((await (await call("?after=0", miraDevice)).json()).party.length, 1);
+
+  const luzDevice = deviceCookie(await call("/join", undefined, { name: "Luz", job: "sanador" }), "astarion_seat")!.split(";")[0];
+  assert.equal((await (await call("?after=0", miraDevice)).json()).phase, "lobby", "a full open room still waits for the start");
+  assert.equal((await call("/join", undefined, { name: "Teo", job: "guerrero" })).status, 409);
+  assert.equal((await call("/start", undefined, {})).status, 401);
+  const started = await call("/start", luzDevice, {});
+  assert.equal(started.status, 200);
+  assert.deepEqual(await started.json(), { phase: "waiting" });
+  assert.equal((await call("/start", miraDevice, {})).status, 409);
+  const state = await (await call("?after=0", miraDevice)).json();
+  assert.equal(state.phase, "waiting");
+  assert.deepEqual(state.party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
+  assert.ok(audit.some((event) => event.event === "start" && event.playerId === "hero_2"));
+
+  const forged = await call("/me", `astarion_seat=${"x".repeat(43)}`);
+  assert.equal(forged.status, 401);
+  assert.match(deviceCookie(forged, "astarion_seat")!, /^astarion_seat=; Path=[^;]+; Max-Age=0;/);
+});
+
+test("a room created with a password asks each device for it once", async (t) => {
+  const password = "test-password-47";
+  const { base, create } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
+    2_000, undefined, false, undefined, 42, password);
+  const { gameId } = await create(2);
+  const call = (suffix: string, headers: Record<string, string> = {}, input?: object) => fetch(base + `/games/${gameId}${suffix}`, {
+    method: input ? "POST" : "GET", body: input && JSON.stringify(input),
+    headers: { ...headers, ...(input && { "content-type": "application/json" }) },
+  });
+  assert.equal((await (await call("/me")).json()).code, "invalid_password");
+  const joined = await call("/join", { "x-astarion-password": password, "x-forwarded-proto": "https" }, { name: "Mira", job: "mago" });
+  assert.equal(joined.status, 201);
+  const proof = deviceCookie(joined, "astarion_password")!;
+  assert.match(proof, /^astarion_password=[A-Za-z0-9_-]{43}; Path=\/games\/game_[a-f0-9]{32}; Max-Age=2592000; HttpOnly; SameSite=Strict; Secure$/);
+  assert.doesNotMatch(proof, new RegExp(password));
+  const device = [proof, deviceCookie(joined, "astarion_seat")!].map((cookie) => cookie.split(";")[0]).join("; ");
+  assert.equal((await call("/me", { cookie: device })).status, 200);
+  assert.equal((await call("/me", { cookie: device, "x-astarion-password": "wrong-password" })).status, 401);
+  assert.equal((await (await call("/me", { cookie: `astarion_password=${"x".repeat(43)}` })).json()).code, "invalid_password");
+});
+
 test("a seated player's held voice clip is transcribed in memory and only its text comes back", async (t) => {
   const password = "test-password-47";
   const heard: { type: string; bytes: number[]; names: readonly string[] }[] = [];
@@ -2160,8 +2233,8 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
     });
     process.kill(process.pid, "SIGTERM");
   `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
-  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})\/$/m);
-  assert.ok(invite, "Expected an invite on startup");
+  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/p\/([A-Za-z0-9_-]{22})\/$/m)?.map(linkGameId);
+  assert.ok(invite?.[1], "Expected a short invite on startup");
   assert.ok(/^Host token \(keep private\): [a-f0-9]{64}$/m.test(stdout), "Expected a generated host token on startup");
   assert.ok(!restoredIds.includes(invite[1]));
   assert.deepEqual(readdirSync(first.dataDir).filter((file) => /^game_[a-f0-9]{32}\.sqlite$/u.test(file)).sort(),
@@ -2174,7 +2247,7 @@ test("four dedicated seat invites bind seats and reopen the same characters afte
   const password = "test-password-47";
   const start = async () => {
     const host = createGameServer({ async generate() { assert.fail("Seating must not call a model"); } }, {
-      dataDir, timeoutMs: 2000, hostToken, gamePassword: password, defaultRuntime: 2, audit() {},
+      dataDir, timeoutMs: 2000, hostToken, gamePassword: password, defaultRuntime: 2, web: true, audit() {},
     });
     await new Promise<void>((resolve) => host.server.listen(0, "127.0.0.1", resolve));
     let closing: Promise<void> | undefined;

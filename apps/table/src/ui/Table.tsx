@@ -26,7 +26,8 @@ import { Composer } from "./Composer";
 import { DiceTray } from "./DiceTray";
 import type { RollPreset } from "./DiceTray";
 import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
-import { HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, rollTitle, useHostedControls, useTurnClock } from "./HostedControls";
+import { readDeviceSetting, writeDeviceSetting } from "../sources/device-settings";
+import { HostedLobbyNote, HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, rollTitle, useHostedControls, useTurnClock } from "./HostedControls";
 import { Notice } from "./Notice";
 import type { NoticeItem } from "./Notice";
 import { PersonajeSheet } from "./Personaje";
@@ -71,7 +72,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const narrationAudio = useNarrationAudio(source, state.feed);
   const motion = useMotion();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
-  const viewKey = draftScope ? `astarion.view:${draftScope}:${seat.id}` : undefined;
+  const viewKey = draftScope ? `view:${draftScope}:${seat.id}` : undefined;
   const [view, setView] = useState<TableView>(() => savedView(viewKey) ?? initialView ?? "call");
   const [panel, setPanel] = useState<Panel | null>(null);
   const [characterTab, setCharacterTab] = useState<CharacterTab>("ficha");
@@ -121,7 +122,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
 
   useEffect(() => {
     if (!viewKey) return;
-    try { sessionStorage.setItem(viewKey, view); } catch { /* Storage can be blocked by the browser. */ }
+    writeDeviceSetting(viewKey, view);
   }, [view, viewKey]);
 
   useEffect(() => {
@@ -492,6 +493,9 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
         <Button variant="outline" onClick={() => openChat(true)}>Consulta privada</Button>
       </HostedPauseNote>
     ));
+  const lobbyNote = hosted?.phase === "lobby" && status === "live" && (
+    <HostedLobbyNote names={state.seats.map(({ id }) => nameOf(id))} onStart={source.start && (() => source.start!())} />
+  );
   const rollLine = rollPending && (
     <section className="roll-line" role="alert">
       <Label mark>Ciro pide una tirada</Label>
@@ -503,7 +507,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     </section>
   );
 
-  const tray = answer || pauseNote || (mapHandout ? <MapFrame className="table-map" handout={mapHandout} onExpand={() => setViewing(mapHandout)} /> : null) || rollLine || null;
+  const tray = answer || pauseNote || lobbyNote || (mapHandout ? <MapFrame className="table-map" handout={mapHandout} onExpand={() => setViewing(mapHandout)} /> : null) || rollLine || null;
   const title = state.scene?.name ?? source.label;
   const topBar = (chat: boolean) => (
     <TopBar className="table-header" title={title} status={status === "live" ? "En vivo" : undefined}
@@ -620,7 +624,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           ? feedId(state.feed.findLast((entry) => entry.kind === "narration")!) : undefined}
         onOpen={setViewing}
         empty={playing || status === "connecting" ? <Waiting live={!recorded} /> : null}
-        footer={<>{pauseNote}{answer}{rollLine}</>}
+        footer={<>{pauseNote}{lobbyNote}{answer}{rollLine}</>}
       />
       <div className="chat-foot">
         {composingNote && <Label as="p" className="chat-composing" role="status">{composingNote}</Label>}
@@ -765,12 +769,8 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
 }
 
 function savedView(key: string | undefined): TableView | null {
-  try {
-    const value = key ? sessionStorage.getItem(key) : null;
-    return value === "call" || value === "chat" ? value : null;
-  } catch {
-    return null;
-  }
+  const value = key ? readDeviceSetting(key) : null;
+  return value === "call" || value === "chat" ? value : null;
 }
 
 const initial = (name: string) => name.charAt(0).toUpperCase();

@@ -120,6 +120,26 @@ export function TableNote({ label, title, children, actions }: { label: string; 
   );
 }
 
+/** The open lobby: who has sat down so far, and the button any of them presses to start the game for everyone. */
+export function HostedLobbyNote({ names, onStart }: { names: string[]; onStart?: () => Promise<void> }) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState("");
+  const start = async () => {
+    if (!onStart || starting) return;
+    setStarting(true);
+    setError("");
+    try { await onStart(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo empezar la partida."); }
+    finally { setStarting(false); }
+  };
+  return (
+    <TableNote label="Sala abierta" title={`En la mesa: ${names.join(", ")}`}
+      actions={onStart && <Button disabled={starting} onClick={() => void start()}>{starting ? "Empezando…" : "Empezar la partida"}</Button>}>
+      {error || "Compartí el enlace con quien falte. Cuando estén todos, cualquiera empieza la partida; después ya no se suman personajes."}
+    </TableNote>
+  );
+}
+
 /** A pause, told where the next narration would land. */
 export function HostedPauseNote({ state, children }: { state: HostedTurn; children?: ReactNode }) {
   if (!state.paused) return null;

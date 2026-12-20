@@ -22,6 +22,7 @@ import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses
 import type { ServiceTier } from "@astarion/brain/providers";
 import type { RequestInterceptor } from "@astarion/brain/providers";
 import { serve } from "@astarion/api/serve";
+import { linkGameId } from "@astarion/api/game-link";
 import { openaiTranscriber } from "@astarion/voices/speech";
 import { tableRollResults, tableTurnOrder } from "@astarion/brain/table-display";
 import { startTextSession, textSnapshot } from "@astarion/brain/text-session";
@@ -175,7 +176,7 @@ async function main() {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
-      + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2] [--seats 2|3|4 | --resume-game <id>]\n"
+      + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2] [--seats 2|3|4 | --resume-game <id|código del enlace>]\n"
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único, --context gm-storyteller suma solo el Storyteller y --context gm-long-qdrant agrega historial público largo y memoria Qdrant.\n"
@@ -272,8 +273,8 @@ async function main() {
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     const bind = values.bind ?? "127.0.0.1";
     const seats = values.seats === undefined ? undefined : Number(values.seats);
-    const resumeGame = values["resume-game"];
-    if (values.seats !== undefined && !/^[234]$/u.test(values.seats)) throw new Error("--seats debe ser 2, 3 o 4.");
+    const resumeGame = values["resume-game"] === undefined ? undefined : linkGameId(values["resume-game"]) ?? values["resume-game"];
+    if (values.seats !== undefined && !/^[234]$/u.test(values.seats)) throw new Error("--seats (máximo de personajes) debe ser 2, 3 o 4.");
     if (resumeGame !== undefined && (seats !== undefined || !/^game_[a-f0-9]{32}$/u.test(resumeGame))) {
       throw new Error("--resume-game requiere un ID válido y no se combina con --seats.");
     }

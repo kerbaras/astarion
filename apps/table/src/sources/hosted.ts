@@ -13,8 +13,21 @@ export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
 type Join = Parameters<MultiplayerGame["join"]>;
 type Cursor = { cursor: number; rollCursor: number; actionCursor: number };
 
+/** The game a table link names: the short `/p/<code>` link carries the same 128 random bits as `/play/game_<hex>`. */
 export function hostedGameId(path: string) {
-  return /^\/play\/(game_[a-f0-9]{32})\/?$/.exec(path)?.[1];
+  const legacy = /^\/play\/(game_[a-f0-9]{32})\/?$/.exec(path)?.[1];
+  if (legacy) return legacy;
+  const code = /^\/p\/([A-Za-z0-9_-]{22})\/?$/.exec(path)?.[1];
+  if (!code) return undefined;
+  const bytes = Array.from(atob(code.replaceAll("-", "+").replaceAll("_", "/") + "=="), (char) => char.charCodeAt(0));
+  const hex = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  // Only the canonical encoding names a game, so each table has exactly one short link.
+  return hostedLinkCode(hex) === code ? `game_${hex}` : undefined;
+}
+
+function hostedLinkCode(hex: string) {
+  const bytes = String.fromCharCode(...(hex.match(/../g) ?? []).map((pair) => parseInt(pair, 16)));
+  return btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 export class HostedError extends Error {
@@ -52,7 +65,8 @@ function rejection(cause: HostedError): Extract<Receipt, { kind: "rejected" }> {
 export class HostedApi {
   readonly path: string;
 
-  constructor(gameId: string, readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
+  /** An empty password sends none: open tables need none, and a device that typed one is remembered by its cookie. */
+  constructor(gameId: string, readonly password = "", private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
     this.path = `/games/${gameId}`;
   }
 
@@ -61,7 +75,7 @@ export class HostedApi {
     return this.fetcher(this.path + path, {
       method: body ? "POST" : "GET",
       headers: {
-        "X-Astarion-Password": this.password,
+        ...(this.password && { "X-Astarion-Password": this.password }),
         "ngrok-skip-browser-warning": "1",
         ...(token && { Authorization: `Bearer ${token}` }),
         ...(body && { "Content-Type": audio ? body.type : "application/json" }),
@@ -81,6 +95,9 @@ export class HostedApi {
   }
 
   lobby() { return this.request<Pick<HostedState, "phase">>("/lobby"); }
+  /** The seat this device already holds, from its cookie or from a token an older Mesa kept in storage. */
+  me(token?: string) { return this.request<HostedSeat>("/me", undefined, token); }
+  start(token: string) { return this.request<{ phase: HostedState["phase"] }>("/start", {}, token); }
   async join(name: Join[0], job: Join[1]): Promise<HostedSeat> {
     const seat = await this.request<Omit<HostedSeat, "name">>("/join", { name, job });
     return { ...seat, name };
@@ -304,6 +321,13 @@ export class HostedSource implements TableSource {
   async send(intent: PlayerIntent) {
     const receipt = await this.submit(intent);
     if (receipt.kind === "rejected") throw new Error(receipt.error);
+  }
+
+  async start() {
+    try { await this.api.start(this.seat.token); }
+    catch (cause) {
+      throw new Error(cause instanceof HostedError ? cause.message : "No se pudo empezar la partida.");
+    }
   }
 
   async retry(turn: number) {

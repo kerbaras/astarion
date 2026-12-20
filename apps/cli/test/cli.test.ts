@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { hostLangfuseEnv } from "../src/host-defaults.js";
 import { createGameServer } from "@astarion/api/serve";
+import { gameLink, linkGameId } from "@astarion/api/game-link";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const mockFetch = `data:text/javascript,${encodeURIComponent(`
@@ -170,7 +171,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     let errors = "";
     child.stdout.on("data", (chunk) => {
       startup += chunk;
-      if (/^Invitación: .*\/play\/game_[a-f0-9]{32}\/\n/m.test(startup)) resolve(startup);
+      if (/^Invitación: .*\/p\/[A-Za-z0-9_-]{22}\/\n/m.test(startup)) resolve(startup);
     });
     child.stderr.on("data", (chunk) => { errors += chunk; });
     const exited = once(child, "exit");
@@ -226,14 +227,14 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     writeFileSync(join(mesaDir, "index.html"), "<title>Mesa</title>");
     const seatDataDir = join(home, "seat-game");
     const seated = await start(["--data-dir", join(home, "shared-game"), "--seats", "4"], { ASTARION_MESA_DIR: mesaDir });
-    assert.equal(seated.match(/^Invitación: .*\/play\/game_[a-f0-9]{32}\/$/gm)?.length, 1);
+    assert.equal(seated.match(/^Invitación: .*\/p\/[A-Za-z0-9_-]{22}\/$/gm)?.length, 1);
     assert.doesNotMatch(seated, /#seat=/);
     const oldHost = createGameServer({ async generate() { assert.fail("No generation expected"); } }, {
       dataDir: seatDataDir, timeoutMs: 2_000, hostToken: "test", audit() {},
     });
     const { gameId } = oldHost.createLobby(4, 2, undefined, true);
     await oldHost.close();
-    const resume = ["--data-dir", seatDataDir, "--resume-game", gameId];
+    const resume = ["--data-dir", seatDataDir, "--resume-game", gameLink(gameId).slice(3, -1)];
     const db = new DatabaseSync(join(seatDataDir, `${gameId}.sqlite`));
     const readCheckpoint = () => db.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get()!.checkpoint as string;
     db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'waiting', '$.turn', 2) WHERE id = 1").run();
@@ -242,12 +243,13 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     try { assert.equal(readCheckpoint() === beforeRejectedResume, true, "reject before resume writes a recap"); }
     finally { db.close(); }
     const resumed = await start(resume, { ASTARION_MESA_DIR: mesaDir });
-    assert.ok(resumed.includes(`Invitación: http://127.0.0.1:${port}/play/${gameId}/\n`));
+    assert.ok(resumed.includes(`Invitación: http://127.0.0.1:${port}${gameLink(gameId)}\n`));
     assert.doesNotMatch(resumed, /#seat=/);
 
     const legacyDataDir = join(home, "legacy-game");
     const legacyStartup = await start(["--data-dir", legacyDataDir]);
-    const legacyGameId = /\/play\/(game_[a-f0-9]{32})/.exec(legacyStartup)?.[1];
+    const legacyCode = /\/p\/([A-Za-z0-9_-]{22})\//.exec(legacyStartup)?.[1];
+    const legacyGameId = legacyCode && linkGameId(legacyCode);
     assert.ok(legacyGameId);
     const legacyCanon = join(legacyDataDir, `${legacyGameId}.sqlite`);
     const crash = spawnSync(process.execPath, ["--input-type=module", "-e", `

@@ -5,7 +5,7 @@ export const gamePage = `<!doctype html>
 <html lang="es">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Astarion · Mesa de dos</title>
+<title>Astarion · Mesa</title>
 <style>
   :root { color-scheme: dark; font: 16px/1.55 ui-monospace, monospace; }
   body { margin: 0; background: #13161c; color: #edf0f5; }
@@ -41,9 +41,9 @@ export const gamePage = `<!doctype html>
 <script src="/app.js" defer></script>
 <main>
   <h1>Astarion</h1>
-  <p>Mesa de dos · aventura por texto</p>
+  <p>Mesa abierta · aventura por texto</p>
   <p id="error" role="alert"></p>
-  <form id="unlock">
+  <form id="unlock" hidden>
     <label for="password">Contraseña de la mesa</label>
     <input id="password" type="password" required autocomplete="off" maxlength="128">
     <button>Desbloquear</button>
@@ -69,6 +69,7 @@ export const gamePage = `<!doctype html>
       <span id="countdown" role="timer"></span>
     </div>
     <p id="status" role="status"></p>
+    <button id="start" type="button" hidden>Empezar la partida</button>
     <button id="retry" type="button" hidden>Reintentar turno</button>
     <form id="action">
       <label for="text">Tu acción</label>
@@ -103,13 +104,17 @@ export const gamePage = `<!doctype html>
 function webClient() {
   type State = ReturnType<MultiplayerGame["playerState"]> & { pauseReason?: string };
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
-  const api = "/games/" + location.pathname.replace(/\/$/, "").split("/").at(-1);
+  const link = location.pathname.replace(/\/$/, "").split("/").at(-1)!;
+  // A short link carries the game's 16 random bytes in base64url instead of `game_` and hex.
+  const api = "/games/" + (link.startsWith("game_") ? link : "game_" + Array.from(atob(link.replace(/-/g, "+").replace(/_/g, "/")),
+    (char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join(""));
   let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
   if (recoveryCode) history.replaceState(null, "", location.pathname);
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
   const retry = document.querySelector<HTMLButtonElement>("#retry")!;
+  const start = document.querySelector<HTMLButtonElement>("#start")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
@@ -150,7 +155,8 @@ function webClient() {
   }
 
   async function request<T>(path: string, body?: object, token?: string): Promise<T> {
-    const headers: Record<string, string> = { "X-Astarion-Password": password, "ngrok-skip-browser-warning": "1" };
+    const headers: Record<string, string> = { "ngrok-skip-browser-warning": "1" };
+    if (password) headers["X-Astarion-Password"] = password;
     if (body) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = "Bearer " + token;
     const response = await fetch(api + path, {
@@ -279,7 +285,9 @@ function webClient() {
           ? "Pausa del narrador: tu asiento sigue conectado y tus acciones están a salvo. El anfitrión puede reintentar la narración sin repetir acciones."
           : "Mesa en pausa: tu asiento sigue conectado y tus acciones están a salvo."
         : undefined;
-      status.textContent = state.pauseReason ?? pauseStatus ?? (state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
+      start.hidden = state.phase !== "lobby";
+      status.textContent = state.pauseReason ?? pauseStatus ?? (state.phase === "lobby"
+        ? "Sala abierta · En la mesa: " + state.party.map(({ name }) => name).join(", ") + ". Cuando estén todos, empiecen la partida."
         : state.phase === "resolving" ? (canKeepSending ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
           : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
             : turn !== undefined ? "Turno " + turn + " · " + (roll
@@ -303,7 +311,6 @@ function webClient() {
         }
         if (cause.code === "invalid_seat") {
           seat = undefined;
-          try { sessionStorage.removeItem(api); } catch { /* Session storage may be unavailable. */ }
           status.textContent = "Esta pestaña ya no tiene acceso al asiento. Usá un enlace de recuperación o recargá la página.";
           recovery.disabled = true;
           recoveryLink.hidden = true;
@@ -325,42 +332,62 @@ function webClient() {
 
   function remember(player: Seat) {
     seat = player;
-    try { sessionStorage.setItem(api, JSON.stringify(player)); } catch { /* Session storage may be unavailable. */ }
     showGame(player);
   }
 
-  unlock.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = unlock.querySelector("button")!;
-    button.disabled = true;
+  // The host remembers this browser's seat and typed password in cookies, so a reload sits straight back down.
+  async function enter() {
     error.textContent = "";
-    password = passwordInput.value;
     try {
       if (recoveryCode) {
         const player = await request<Seat>("/recover", { code: recoveryCode });
         recoveryCode = null;
         remember(player);
       } else {
-        const state = await request<Pick<State, "phase">>("/lobby");
-        try {
-          const saved = sessionStorage.getItem(api);
-          if (saved) seat = JSON.parse(saved) as Seat;
-        } catch { /* Session storage may be unavailable. */ }
-        if (seat) showGame(seat);
-        else if (state.phase !== "lobby") {
-          throw new Error("Esta mesa ya está completa. Usá un enlace para recuperar tu asiento.");
+        const mine = await request<Seat>("/me").catch((cause) => {
+          if (cause instanceof RequestError && cause.code === "invalid_seat") return undefined;
+          throw cause;
+        });
+        if (mine) remember(mine);
+        else if ((await request<Pick<State, "phase">>("/lobby")).phase !== "lobby") {
+          throw new Error("La partida ya empezó. Usá un enlace para recuperar tu asiento.");
         } else {
           unlock.hidden = true;
           join.hidden = false;
           nameInput.focus();
         }
       }
+      unlock.hidden = true;
       passwordInput.value = "";
     } catch (cause) {
-      password = "";
+      if (cause instanceof RequestError && cause.code === "invalid_password") {
+        unlock.hidden = false;
+        if (password) showError(cause);
+        password = "";
+        return;
+      }
+      showError(cause);
+    }
+  }
+
+  unlock.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = unlock.querySelector("button")!;
+    button.disabled = true;
+    password = passwordInput.value;
+    try { await enter(); } finally { button.disabled = false; }
+  });
+
+  start.addEventListener("click", async () => {
+    if (!seat) return;
+    start.disabled = true;
+    try {
+      await request("/start", {}, seat.token);
+      start.hidden = true;
+    } catch (cause) {
       showError(cause);
     } finally {
-      button.disabled = false;
+      start.disabled = false;
     }
   });
 
@@ -424,6 +451,8 @@ function webClient() {
   ready.addEventListener("click", async () => {
     if (turn !== undefined && canPass) await sendInput({ kind: "ready", turn, inputId: nextInputId() });
   });
+
+  void enter();
 
   recovery.addEventListener("click", async () => {
     if (!seat) return;
