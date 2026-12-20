@@ -2339,7 +2339,7 @@ test("the flooded latch is refused with a hint until it is pointed out, then rol
   const sixText = renderSceneOutcome(six.outcome);
   assert.doesNotMatch(sixText, stall);
   assert.match(sixText, /Bea no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
-  assert.match(sixText, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
+  assert.match(sixText, /Bea no puede hacerlo porque el paso anterior no se concretó/u);
   const seven = play(store, ctx, 7, [
     latch("brunela_traba_pasador", "Insisto: trabo el pasador"),
     { id: "brunela_fuerza_reja", kind: "interact", actor: "bea", dependsOn: ["brunela_traba_pasador"], featureId: "reja_boveda",
@@ -2361,7 +2361,7 @@ test("the flooded latch is refused with a hint until it is pointed out, then rol
   assert.deepEqual(eight.execution.results.map(({ status, rejection }) => rejection?.code ?? status), ["applied", "dependency_not_met"]);
   assert.doesNotMatch(waiting, stall);
   assert.match(waiting, /Ana no consigue ubicar la baldosa trampa bajo el agua del umbral/u);
-  assert.match(waiting, /Bea: no puede hacerlo porque el paso anterior no se concretó/u);
+  assert.match(waiting, /Bea no puede hacerlo porque el paso anterior no se concretó/u);
 });
 
 test("asking for help in the Vault offers no exits, features or NPCs to try", (t) => {
@@ -3386,7 +3386,7 @@ test("terminal arrival and ending account for downed heroes carried through the 
   }
   const allEvents = store.read();
   const postHealState = replay(allEvents, d20Ruleset);
-  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, true, allEvents) ?? [];
+  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, { events: allEvents }) ?? [];
   assert.ok(postHealEnding.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), postHealEnding.join("\n"));
 });
 

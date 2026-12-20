@@ -723,7 +723,7 @@ export class MultiplayerGame {
       const reward = events.flatMap((event) => event.sessionId === this.id && event.type === "quest_set"
         && event.payload.questId.startsWith("terminal_reward_") ? [rewardText(event)] : []).at(-1);
       const { visibleText } = tableKnowledge(state, this.id, undefined, this.#entries);
-      const recap = [journey, ...adventureEnding(state, this.id, false, events) ?? [], reward];
+      const recap = [journey, ...adventureEnding(state, this.id, { carry: false, events }) ?? [], reward];
       return { outcome: "completed", recap: recap.flatMap((line) => line ? [visibleText(line)] : []) };
     }
     const beatId = state.sessions.get(this.id)?.sceneId;
@@ -1603,7 +1603,7 @@ export class MultiplayerGame {
       const scene = projectScene(state, this.id);
       if (scene?.terminal) {
         const closing = scene.sensoryFrame || "El grupo llegó al final de la aventura.";
-        return { kind: "dm", text: [closing, ...adventureEnding(state, this.id, true, events) ?? []].join("\n\n") };
+        return { kind: "dm", text: [closing, ...adventureEnding(state, this.id, { events, verdict: false }) ?? []].join("\n\n") };
       }
       if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
       return undefined;

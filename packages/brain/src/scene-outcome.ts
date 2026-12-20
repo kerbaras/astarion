@@ -361,7 +361,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const rewardSettled = events?.some((entry) => entry.sessionId === sessionId && entry.type === "quest_set"
           && entry.seq > event.seq && rewardText(entry));
         const confirmedResult = [sentence(arrival), target.sensoryFrame && authoredText(target.sensoryFrame),
-          ...(rewardSettled ? [] : adventureEnding(state, sessionId, false) ?? [])]
+          ...(rewardSettled ? [] : adventureEnding(state, sessionId, { carry: false, verdict: false }) ?? [])]
           .filter(Boolean).join(" ");
         return beat(confirmedResult, { ...extra, confirmedResult });
       }
@@ -658,9 +658,13 @@ function partyCarry(state: Projection, sessionId: string, travelers?: readonly s
 }
 
 /** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
-export function adventureEnding(
-  state: Projection, sessionId: string, includeCarry = true, events?: readonly CanonEvent[],
-): string[] | undefined {
+export function adventureEnding(state: Projection, sessionId: string, { carry: includeCarry = true, events, verdict: withVerdict = true }: {
+  /** Say how the party carried its wounded across, for the closing the table hears. */
+  carry?: boolean;
+  events?: readonly CanonEvent[];
+  /** The objective's verdict belongs to the recap card, never to the narration. */
+  verdict?: boolean;
+} = {}): string[] | undefined {
   const outcome = objectiveOutcome(state, sessionId);
   const world = state.sceneWorld;
   if (!outcome || !world) return undefined;
@@ -675,7 +679,7 @@ export function adventureEnding(
   const visitEvent = visitSeq !== undefined ? events?.find(({ seq }) => seq === visitSeq) : undefined;
   const travelers = visitEvent?.type === "scene_traveled" ? visitEvent.payload.actorIds : undefined;
   const carry = includeCarry ? partyCarry(stateAt(state, events, visitSeq), sessionId, travelers)?.crossing : undefined;
-  const verdict = outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
+  const verdict = withVerdict && outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
   return [how, carry, verdict].flatMap((line) => line ? [sentence(line)] : []);
 }
 
@@ -1477,7 +1481,8 @@ export function buildSceneOutcome(params: {
   const farewells = new Map<string, string[]>();
   const talkSummaries = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
-  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
+  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string;
+    spent?: boolean; predicate?: boolean }>();
   const refusalCauses = new Map<string, string>();
   // Owed replies answer lines from earlier turns, so they come before this turn's actions.
   for (const { id, seat, span, answer, npcId } of execution.plan.replyAnswers ?? []) {
@@ -1502,13 +1507,12 @@ export function buildSceneOutcome(params: {
     const ref = `r:${result.intentId}`;
     const intent = intents.get(result.intentId);
     if (result.status === "not_chosen") {
-      if (execution.plan.dispositions && intent
+      // An unused alternative («si no, …») was conditional on the main action failing; that action's outcome already tells why.
+      if (execution.plan.dispositions && intent && !intent.fallbackFor
         && execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))
         && !execution.results.some((other) => other.actor === result.actor && other.status !== "not_chosen"
           && intents.get(other.intentId)?.span === intent.span)) {
-        const reason = result.summary ?? (intent.fallbackFor
-          ? "No se cumplió la condición para hacer esa alternativa."
-          : "Quedó sin hacerse porque se le dio prioridad a la otra acción.");
+        const reason = result.summary ?? "Quedó sin hacerse porque se le dio prioridad a la otra acción.";
         beats.push(clauseBeat(ref, result.actor, reason));
       }
       continue;
@@ -1663,19 +1667,16 @@ export function buildSceneOutcome(params: {
           ...(questionSource && { questions: [questionSource] }) }) }, "answered"));
         continue;
       }
-      if (plannedQuestion?.status === "visible") {
-        const view = projectScene(questionState, sessionId);
-        const feature = intent.targetId && !intent.findingFromIntentId ? view?.features.get(intent.targetId) : undefined;
-        if (feature && !hiddenFeature(feature)) {
-          const said = plannedQuestion.description.split(/(?<=[.!?])\s+/u).flatMap((line) => grounded(line) ?? []);
-          sceneReply(said.join(" ") || `${feature.name} está ${feature.state.replace(/_/g, " ")}`);
-          continue;
-        }
-        const target = intent.targetId && view?.npcs.get(intent.targetId);
-        if (!target) {
-          sceneReply("Desde acá no se ve a quién te referís");
-          continue;
-        }
+      const questionScene = plannedQuestion?.status === "visible" && targetId ? projectScene(questionState, sessionId) : undefined;
+      const feature = targetId ? questionScene?.features.get(targetId) : undefined;
+      const shownFeature = feature && !hiddenFeature(feature) ? feature : undefined;
+      if (plannedQuestion?.status === "visible" && shownFeature && !intent.findingFromIntentId) {
+        const said = plannedQuestion.description.split(/(?<=[.!?])\s+/u).flatMap((line) => grounded(line) ?? []);
+        sceneReply(said.join(" ") || `${shownFeature.name} está ${shownFeature.state.replace(/_/g, " ")}`);
+        continue;
+      }
+      const visibleTarget = targetId && (questionScene?.npcs.get(targetId) ?? shownFeature);
+      if (plannedQuestion?.status === "visible" && visibleTarget) {
         if (intent.findingFromIntentId) {
           const source = execution.results.find(({ intentId }) => intentId === intent.findingFromIntentId);
           const observation = intents.get(intent.findingFromIntentId);
@@ -1687,12 +1688,18 @@ export function buildSceneOutcome(params: {
                 && (event.payload.outcome as unknown as ActedOutcome).check?.success;
             });
           if (!succeeded) {
-            sceneReply(`${nameOf(result.actor)} no alcanza a distinguir hacia dónde mira ${nameOf(target.id)}`);
+            sceneReply(questionScene?.npcs.has(visibleTarget.id)
+              ? `${nameOf(result.actor)} no alcanza a distinguir hacia dónde mira ${nameOf(visibleTarget.id)}`
+              : `${nameOf(result.actor)} no alcanza a distinguirlo en ${visibleTarget.name}`);
             continue;
           }
         }
-        sceneReply(grounded(plannedQuestion.description));
-        continue;
+        const seen = grounded(plannedQuestion.description) || plannedQuestion.description.split(/(?<=[.!?;])\s+/u)
+          .flatMap((part) => grounded(part) ?? []).join(" ");
+        if (seen) {
+          sceneReply(seen);
+          continue;
+        }
       }
       if (!result.summary && asksForHelp(question)) {
         const fact = combatHelp(state, sessionId, result.actor);
@@ -1774,6 +1781,12 @@ export function buildSceneOutcome(params: {
       continue;
     }
     if (result.status === "rejected" && result.rejection) {
+      // The party's crossing this turn took this hero along, so telling a held-back departure would contradict the arrival.
+      if (result.kind === "travel" && result.rejection.code === "dependency_not_met" && intent?.routeId
+        && execution.committedSeqs.some((seq) => {
+          const event = bySeq.get(seq);
+          return event?.type === "scene_traveled" && event.payload.routeId === intent.routeId && event.payload.actorIds.includes(result.actor);
+        })) continue;
       if (result.visibleInspection) {
         const feature = scene?.features.get(result.visibleInspection);
         if (feature) {
@@ -1862,7 +1875,8 @@ export function buildSceneOutcome(params: {
       if (obstacle) obstacle = knowledge.routeText(obstacle);
       const cause = obstacle ?? knowledge.routeText(refusalLine(result.kind, result.rejection));
       const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: blocker?.need && knowledge.routeText(blocker.need),
-        spent: result.rejection.code === "action_budget_exhausted" };
+        spent: result.rejection.code === "action_budget_exhausted",
+        predicate: result.rejection.code === "dependency_not_met" && Boolean(result.rejection.obstacle) };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
       refusals.set(cause, group);
@@ -2033,10 +2047,11 @@ export function buildSceneOutcome(params: {
     told.add(seq);
   }
   const blockedChoices = new Set([...blocked].map((id) => `Viajar a ${state.sceneWorld?.scenes.get(id)?.definition.name ?? id}`));
-  for (const [cause, { ref, actors, alternatives, obstacle, need, spent }] of refusals) {
+  for (const [cause, { ref, actors, alternatives, obstacle, need, spent, predicate }] of refusals) {
     const actorNames = actors.map(nameOf);
-    const refusal = spent && actorNames.length > 1 ? cause.replace(/^no llega\b/u, "no llegan") : cause;
-    const fact = sentence(`${listed(actorNames)}${spent ? " " : ": "}${refusal}`);
+    const refusal = (spent || predicate) && actorNames.length > 1
+      ? cause.replace(/^(no llega|no puede|se queda|espera)\b/u, (verb) => `${verb}n`) : cause;
+    const fact = sentence(`${listed(actorNames)}${spent || predicate ? " " : ": "}${refusal}`);
     const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice) && !mootChecks.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
@@ -2085,7 +2100,7 @@ export function buildSceneOutcome(params: {
   const planWorld = planState.sceneWorld;
   if (openedEnding && openedEnding.here && planWorld && routeBlocker(planWorld, sessionId, openedEnding.route)) {
     const to = knowledge.sceneName(openedEnding.route.to);
-    const fact = to ? `Queda abierto el paso hacia ${to}.` : "Queda abierto el paso que cierra la aventura.";
+    const fact = `Queda abierto el paso hacia ${to ?? "adelante"}.`;
     beats.push({ ref: `ending-open:${openedEnding.route.id}`, ...eventBeat(fact, { requiredText: fact }) });
   }
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
