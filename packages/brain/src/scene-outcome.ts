@@ -111,11 +111,27 @@ const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
   kind: "event" as const, fact: sentence(fact), numbers: numbersIn(fact), ...extra,
 });
 
+const lowerFirst = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+
+/** The scene feature an action works on, by whichever field its kind names it. */
+function intentFeatureId(intent: TurnPlanIntent) {
+  return intent.kind === "stunt" ? intent.stuntSource?.kind === "feature" ? intent.stuntSource.id : undefined
+    : intent.kind === "improvise" ? intent.targetId : intent.featureId;
+}
+
 /** What a hero who already used their action does not get to do, as the table hears it: "no llega a darle una mano a Tomasa". */
-function unreachedAction(intent: TurnPlanIntent, nameOf: (id: string) => string, publicText: (text: string) => string | undefined) {
+function unreachedAction(intent: TurnPlanIntent, nameOf: (id: string) => string, publicText: (text: string) => string | undefined,
+  scene?: ReturnType<typeof projectScene>) {
   if (intent.kind === "improvise") {
     const maneuver = intent.improvisation?.name && publicText(intent.improvisation.name.replace(/[.!?]+$/u, ""));
-    return maneuver ? `no llega a ${maneuver.charAt(0).toLowerCase()}${maneuver.slice(1)}` : undefined;
+    return maneuver ? `no llega a ${lowerFirst(maneuver)}` : undefined;
+  }
+  const transitionId = intent.kind === "stunt" ? intent.stuntSource?.transitionId : intent.kind === "interact" ? intent.transitionId : undefined;
+  if (transitionId) {
+    const feature = scene?.features.get(intentFeatureId(intent) ?? "");
+    const action = feature && !hiddenFeature(feature) && feature.transitions?.find(({ id }) => id === transitionId)?.action;
+    const said = action && publicText(action.replace(/[.!?]+$/u, ""));
+    return said ? `no llega a ${lowerFirst(said)}` : undefined;
   }
   if (intent.kind === "skill") {
     const skill = intent.abilityId && JOB_SKILLS[intent.abilityId]?.name;
@@ -1284,6 +1300,7 @@ export function buildSceneOutcome(params: {
     return result.rejection?.code === "action_budget_exhausted" && !result.eventSeqs.length
       && intent && stationaryPosition(intent);
   };
+  let openWayTold = false;
   const spentBeforeRefusal = new Set<string>();
   const spending = new Map<string, string>();
   for (const result of execution.results) {
@@ -1325,6 +1342,15 @@ export function buildSceneOutcome(params: {
     }
   }
   const nameOf = names(state, sessionId);
+  /** What a hero spent the action on, as the reason a later action of theirs does not happen: "ayuda a Lucia". */
+  const busyWith = (spent?: TurnPlanIntent) => {
+    const helped = spent?.kind === "help" || (spent?.kind === "support" && spent.supportAction === "assist") ? spent.helpedPlayerId : undefined;
+    if (helped) return `ayuda a ${nameOf(helped)}`;
+    if (spent?.kind !== "check" || !scene) return undefined;
+    const reason = state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === spent.checkId)?.reason;
+    const said = reason && publicQuestionText(reason.replace(/[.!?]+$/u, ""));
+    return said ? `se ocupa de ${lowerFirst(said)}` : undefined;
+  };
   const beats: OutcomeBeat[] = [];
   const questionsByUtterance = new Map<number, NonNullable<OutcomeBeat["questions"]>>();
   const sourceQuestion = (result: IntentResult) => {
@@ -1822,10 +1848,16 @@ export function buildSceneOutcome(params: {
       if (result.rejection.code === "action_budget_exhausted" && intent) {
         const actor = nameOf(result.actor);
         const declaration = publicQuestionText(intent.span);
-        const unreached = obstacle ? undefined : unreachedAction(intent, nameOf, publicQuestionText);
+        const unreached = obstacle ? undefined : unreachedAction(intent, nameOf, publicQuestionText, scene);
+        const busy = unreached && busyWith(intents.get(spending.get(result.actor) ?? ""));
+        const feature = unreached && !openWayTold ? scene?.features.get(intentFeatureId(intent) ?? "") : undefined;
+        const onward = feature && openWayPast(state, sessionId, feature);
+        if (onward) openWayTold = true;
+        const clause = unreached && knowledge.routeText(`${unreached}${busy ? ` mientras ${busy}` : ""}${
+          onward ? `; igual, el paso a ${onward} ya está abierto por otro camino` : ""}`);
         const fact = sentence(obstacle ? `${actor} ${obstacle}`
-          : unreached ? `Entre una cosa y otra, ${actor} ${unreached}` : `${actor} se concentra en lo primero y deja lo demás pendiente`);
-        beats.push({ ref, ...eventBeat(fact, { kind: "rejected", occupiedActors: [actor],
+          : clause ? `${busy ? "" : "Entre una cosa y otra, "}${actor} ${clause}` : `${actor} se concentra en lo primero y deja lo demás pendiente`);
+        beats.push({ ref, ...eventBeat(fact, { kind: "rejected", occupiedActors: [actor], ...(busy && clause && { requiredText: clause }),
           rejectedAction: { actor, reason: "action_used", ...(declaration && { declaration }) },
         }) });
         continue;
