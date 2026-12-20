@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 cases = {c["id"]: c for f in sorted((Path(__file__).parent / "cases").glob("*.jsonl")) for c in map(json.loads, open(f))}
 ref = {json.loads(l)["id"]: json.loads(l) for l in open("export/plans.jsonl")}
 
+# applied: intent id -> engine status for a plan the validator ran; None scores a reference plan as written.
 def settles(plan, item, applied=None):
     sw = item["settleWith"]
     if sw["kind"] == "replyAnswers":
@@ -48,7 +49,8 @@ for arm in sys.argv[1:]:
     for cid in cases:
         p = plans.get(cid)
         req = required(cid)
-        ok_items = sum(settles(p, it, status.get(cid, {})) for it in req) if isinstance(p, dict) else 0
+        # Only a plan the validator ran settles anything: a rejected plan's answers never reach the table.
+        ok_items = sum(settles(p, it, status[cid]) for it in req) if cid in status else 0
         valid = verdict.get(cid) == "accepted"
         family = cid.split("-")[-2]
         for c in (tot, fam[family]):
