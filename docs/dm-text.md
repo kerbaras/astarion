@@ -187,9 +187,11 @@ campos existentes. No incluye chat web, voz ni simulación de jugadores.
 
 2. El juego abre una mesa nueva y escucha solo en `127.0.0.1:8787`. Para probar
    en esa máquina, abrí la invitación impresa. Para jugar desde otra máquina,
-   ejecutá `ngrok http 8787` en otra terminal (requiere configurar ngrok).
-   Agregá la ruta corta `/p/…` impresa al origen **HTTPS** de ngrok y
-   compartí ese enlace. Si ya conocés el origen, pasalo al host con
+   ejecutá `ngrok http 8787` en otra terminal (requiere configurar ngrok), o
+   un túnel rápido de Cloudflare sin cuenta:
+   `cloudflared tunnel --url http://127.0.0.1:8787 --no-autoupdate`.
+   Agregá la ruta corta `/p/…` impresa al origen **HTTPS** del túnel
+   (`https://….trycloudflare.com` en Cloudflare) y compartí ese enlace. Si ya conocés el origen, pasalo al host con
    `--public-url https://tu-tunel` para que imprima el enlace completo.
 3. La mesa no tiene contraseña salvo que la fijes con `ASTARION_GAME_PASSWORD`
    (12–128 caracteres ASCII visibles, sin espacios); en ese caso compartila
