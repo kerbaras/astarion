@@ -1349,12 +1349,18 @@ export function buildSceneOutcome(params: {
     const said = checkReason(spent);
     return said && `se ocupa de ${said}`;
   };
+  const sceneAtPlan = projectScene(planState, sessionId);
+  const plannedCheck = (intent?: TurnPlanIntent) => intent?.kind === "check" && sceneAtPlan
+    ? planState.sceneWorld?.scenes.get(sceneAtPlan.id)?.definition.checks?.find(({ id }) => id === intent.checkId) : undefined;
   /** A planned check as the table hears it, from the scene's own wording: "revisar el umbral de piedra". */
   const checkReason = (intent?: TurnPlanIntent) => {
-    if (intent?.kind !== "check" || !scene) return undefined;
-    const reason = state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)?.reason;
+    const reason = plannedCheck(intent)?.reason;
     const said = reason && publicQuestionText(reason.replace(/[.!?]+$/u, ""));
     return said ? lowerFirst(said) : undefined;
+  };
+  const featureOf = (intent: TurnPlanIntent) => {
+    const target = plannedCheck(intent)?.target;
+    return intentFeatureId(intent) ?? (target?.type === "feature" ? target.featureId : undefined);
   };
   const beats: OutcomeBeat[] = [];
   const questionsByUtterance = new Map<number, NonNullable<OutcomeBeat["questions"]>>();
@@ -1855,10 +1861,10 @@ export function buildSceneOutcome(params: {
         const declaration = publicQuestionText(intent.span);
         const checked = checkReason(intent);
         const unreached = obstacle ? undefined
-          : unreachedAction(intent, nameOf, publicQuestionText, scene) ?? (checked && `no llega a ${checked}`);
+          : unreachedAction(intent, nameOf, publicQuestionText, scene?.id === sceneAtPlan?.id ? scene : sceneAtPlan) ?? (checked && `no llega a ${checked}`);
         const busy = unreached && busyWith(intents.get(spending.get(result.actor) ?? ""));
-        const feature = unreached && !openWayTold ? scene?.features.get(intentFeatureId(intent) ?? "") : undefined;
-        const onward = feature && openWayPast(state, sessionId, feature);
+        const feature = unreached && !openWayTold ? scene?.features.get(featureOf(intent) ?? "") : undefined;
+        const onward = feature && openWayPast(planState, sessionId, feature) ? openWayPast(state, sessionId, feature) : undefined;
         if (onward) openWayTold = true;
         const clause = unreached && knowledge.routeText(`${unreached}${busy ? ` mientras ${busy}` : ""}${
           onward ? `; igual, el paso a ${onward} ya está abierto por otro camino` : ""}`);
