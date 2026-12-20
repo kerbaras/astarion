@@ -2,7 +2,7 @@
 // and players. Two blind judges then score each turn the table heard and each whole game, shuffled across arms and
 // never told which arm or model wrote it. Games, transcripts and judge reasons stay in the private output directory;
 // `report` writes only per-arm numbers.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { DmModel, Message, Reply } from "@astarion/brain";
@@ -189,6 +189,10 @@ class Games {
         turn = current;
       },
     });
+    if (table.issues.some(({ kind }) => kind === "spend_cap")) {
+      rmSync(dir, { recursive: true, force: true });
+      throw new EvalStop("spend_cap", `${arm.id} game ${game} stopped at the spend cap; a rerun with a higher cap replays it`);
+    }
     const usd: Record<string, number> = {};
     for (const call of budget.report().calls) usd[call.role] = (usd[call.role] ?? 0) + (call.estimatedUsd ?? call.reservedUsd);
     const record: GameRecord = {
