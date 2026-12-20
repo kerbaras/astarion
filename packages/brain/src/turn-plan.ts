@@ -1255,7 +1255,8 @@ function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanConte
     return transition?.requiresCheck ? scene?.checks.find(({ id }) => id === transition.requiresCheck) : undefined;
   };
   const groups = new Map<string, { check: NonNullable<PlanContext["scene"]>["checks"][number]; claims: TurnPlanIntent[] }>();
-  const primaryActors = intents.filter(({ kind }) => PRIMARY_ACTION_KINDS.has(kind)).map(({ actor }) => actor);
+  const primaryActors = intents.filter(({ kind, fallbackFor }) => PRIMARY_ACTION_KINDS.has(kind) && !fallbackFor)
+    .map(({ actor }) => actor);
   for (const intent of intents) {
     if (intent.dependsOn?.length || intent.fallbackFor) continue;
     if (primaryActors.filter((actor) => actor === intent.actor).length > 1) continue;
