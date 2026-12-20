@@ -46,6 +46,8 @@ Three games per Narrator, 40 turns each (693 turns): one Opus game ended on its 
 on a hosted error at turn 37. ± is one standard error across an arm's three game means. 681 of 693 turns and all 18
 games were scored by both judges; the rest went unjudged when the $150 cap was reached ($149.11 in total, pilot
 included). Fallbacks count narrations where every draft failed and the table heard the engine's plain text instead.
+These scores predate two fixes to which lines a judge reads: 29 combat turns were judged with the engine's turn prompt
+in place of the player's action, and 3 turns where every Narrator call failed were left out.
 
 - Gemini Flash leads on quality and is the most consistent over long games, at a third of Sonnet's Narrator cost, but
   its p90 of 35 s is the slowest of the API arms.

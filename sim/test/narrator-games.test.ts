@@ -61,6 +61,14 @@ test("a turn record holds its sealed facts once, the public lines before it and 
   assert.equal(record.narratorMs, 2000);
 });
 
+test("on a combat turn the engine's prompt and the player's action are context, not what the Narrator is judged on", () => {
+  const combat = game("a", 1, "El golpe resuena.");
+  combat.transcript.splice(1, 0, { ref: "L0", turn: 1, seq: 0, kind: "dm", speaker: "DM", text: "¿Qué hacés, Kael?" });
+  const [record] = turnRecords(combat);
+  assert.deepEqual(record.before, ["DM: Llueve en la plaza.", "DM: ¿Qué hacés, Kael?", "Kael: Miro el tablón."]);
+  assert.equal(record.heard, "DM: El golpe resuena.\nDM (solo Kael): Solo vos ves la nota.");
+});
+
 test("the report ranks only turns and games every judge scored, with spend and time per turn", () => {
   const config = { judges: [{ id: "j1" }, { id: "j2" }], arms: [{ id: "a", narrator: { model: "m" } }] } as unknown as GamesConfig;
   const games = [game("a", 1, "Uno."), game("a", 2, "Dos.")];

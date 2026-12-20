@@ -99,9 +99,13 @@ const speak = ({ speaker, text, audience }: Line) => `${speaker}${audience ? ` (
 export function turnRecords(game: Pick<GameRecord, "arm" | "game" | "timings" | "transcript" | "calls">): TurnRecord[] {
   return game.timings.flatMap(({ turn, fullTurnMs }) => {
     const narration = game.calls.filter((call) => call.turn === turn && call.kind === "narration");
-    const told = game.transcript.findIndex((line) => line.kind === "dm" && line.turn === turn);
-    if (!narration.length || told < 0) return [];
-    const heard = game.transcript.filter((line) => line.kind === "dm" && line.turn === turn).map(speak).join("\n");
+    // The Narrator answers the turn's last action or roll; engine lines before it (a combat prompt) are context.
+    const lines = game.transcript.flatMap((line, index) => line.turn === turn ? [index] : []);
+    const acted = Math.max(-1, ...lines.filter((index) => game.transcript[index].kind !== "dm"));
+    const told = lines.find((index) => index > acted && game.transcript[index].kind === "dm");
+    if (!narration.length || told === undefined) return [];
+    const heard = lines.filter((index) => index >= told && game.transcript[index].kind === "dm")
+      .map((index) => speak(game.transcript[index])).join("\n");
     const before = game.transcript.slice(0, told).filter(({ audience }) => !audience).slice(-beforeLines).map(speak);
     const facts = [...new Set(narration.flatMap(({ facts }) => facts === undefined ? [] : [facts]))].map(parseFacts);
     return [{
