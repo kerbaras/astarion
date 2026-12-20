@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PointerEvent, ReactNode } from "react";
+import type { PointerEvent, ReactNode, TouchEvent } from "react";
 import { Aura } from "../design/Aura";
 import type { AuraState } from "../design/Aura";
 import { Icon } from "../design/Icon";
@@ -533,20 +533,38 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     </button>
   );
 
-  // Swipe up for Personaje, left for the map, right to put the map away.
-  const swipe = useRef<{ x: number; y: number } | null>(null);
-  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    swipe.current = target.closest("button, a, input, textarea") ? null : { x: event.clientX, y: event.clientY };
+  // Swipe up for Personaje, left for the map, right to put the map away. Touch drags are read from
+  // touch events: the browser cancels their pointers as soon as it starts panning.
+  const swipe = useRef<{ x: number; y: number; scroll: number } | null>(null);
+  const swipeStart = (target: EventTarget, x: number, y: number, scroll: number) => {
+    swipe.current = (target as HTMLElement).closest("button, a, input, textarea") ? null : { x, y, scroll };
   };
-  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+  const swipeEnd = (x: number, y: number, scroll: number) => {
     const start = swipe.current;
     swipe.current = null;
-    if (!start) return;
-    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    // A drag that scrolled a short table was a scroll, not a swipe.
+    if (!start || scroll !== start.scroll) return;
+    const dx = x - start.x, dy = y - start.y;
     if (dy < -SWIPE_PX && Math.abs(dy) > Math.abs(dx)) setPanel("personaje");
     else if (dx < -SWIPE_PX && Math.abs(dx) > Math.abs(dy) && latestMap) showMap(latestMap);
     else if (dx > SWIPE_PX && Math.abs(dx) > Math.abs(dy) && mapHandout) setMapId(null);
+  };
+  const swipeHandlers = {
+    onTouchStart: (event: TouchEvent<HTMLElement>) => {
+      const touch = event.touches[0];
+      swipeStart(event.target, touch.clientX, touch.clientY, event.currentTarget.scrollTop);
+    },
+    onTouchEnd: (event: TouchEvent<HTMLElement>) => {
+      const touch = event.changedTouches[0];
+      swipeEnd(touch.clientX, touch.clientY, event.currentTarget.scrollTop);
+    },
+    onTouchCancel: () => { swipe.current = null; },
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType !== "touch") swipeStart(event.target, event.clientX, event.clientY, event.currentTarget.scrollTop);
+    },
+    onPointerUp: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType !== "touch") swipeEnd(event.clientX, event.clientY, event.currentTarget.scrollTop);
+    },
   };
 
   const turnWord = !playing || hosted?.paused ? null : myTurn ? "Te toca" : hostedClosed && hosted && !hosted.freeFlow ? "Esperá tu turno" : null;
@@ -554,7 +572,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
 
   const callView = (
     <main className={`m-root table-call${tray ? " has-tray" : ""}${short ? " is-short" : ""}`} inert={overlay}
-      onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { swipe.current = null; }}>
+      {...swipeHandlers}>
       <header className="m-header table-header">
         <div className="m-header__side">
           <button type="button" className="m-iconbtn" onClick={() => setView("chat")} aria-label="Ver el chat de la mesa"><Icon name="text" /></button>
