@@ -175,6 +175,7 @@ p {
 
 /* ---------- Live table: Aura, Ciro, caption, tray, controls ---------- */
 .table-call {
+  overflow-y: auto;
   touch-action: pan-x pan-y;
   user-select: none;
 }
