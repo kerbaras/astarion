@@ -101,7 +101,7 @@ export function turnRecords(game: Pick<GameRecord, "arm" | "game" | "timings" | 
     const narration = game.calls.filter((call) => call.turn === turn && call.kind === "narration");
     // The Narrator answers the turn's last action or roll; engine lines before it (a combat prompt) are context.
     const lines = game.transcript.flatMap((line, index) => line.turn === turn ? [index] : []);
-    const acted = Math.max(-1, ...lines.filter((index) => game.transcript[index].kind !== "dm"));
+    const acted = Math.max(-1, ...lines.filter((index) => ["player", "roll"].includes(game.transcript[index].kind)));
     const told = lines.find((index) => index > acted && game.transcript[index].kind === "dm");
     if (!narration.length || told === undefined) return [];
     const heard = lines.filter((index) => index >= told && game.transcript[index].kind === "dm")

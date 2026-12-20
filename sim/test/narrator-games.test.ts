@@ -69,6 +69,12 @@ test("on a combat turn the engine's prompt and the player's action are context, 
   assert.equal(record.heard, "DM: El golpe resuena.\nDM (solo Kael): Solo vos ves la nota.");
 });
 
+test("a table notice after the recap does not hide the recap from the judges", () => {
+  const noticed = game("a", 1, "El tablón cruje.");
+  noticed.transcript.splice(3, 0, { ref: "T1", turn: 1, seq: 0, kind: "table", speaker: "Mesa", text: "Kael pide una aclaración." });
+  assert.equal(turnRecords(noticed)[0].heard, "DM: El tablón cruje.\nDM (solo Kael): Solo vos ves la nota.");
+});
+
 test("the report ranks only turns and games every judge scored, with spend and time per turn", () => {
   const config = { judges: [{ id: "j1" }, { id: "j2" }], arms: [{ id: "a", narrator: { model: "m" } }] } as unknown as GamesConfig;
   const games = [game("a", 1, "Uno."), game("a", 2, "Dos.")];
