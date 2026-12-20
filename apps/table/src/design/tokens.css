@@ -1,113 +1,158 @@
-/* «La Cinta» tokens, from Kerb's design pass (tokens.css). Colour is named by its job, never by its hue. */
+/* Astarion Mesa — generated from tokens.json */
 :root, [data-theme="dark"] {
-  --ground: #121614; /* Feed and page background, the lowest of three flat levels. Green-black, so ember stays the only warm signal. */
-  --surface: #1b211e; /* Level 1. The dock, cards, sheets, and the roll ledger. */
-  --surface-2: #242c28; /* Level 2. Things that sit on a sheet or card, such as stat tiles, chips, and meter tracks. Never put a chip on it. */
-  --rule: #3a4741; /* 1px dividers. Decorative only. It is 1.9:1 on ground, so it never draws the edge of a control. */
-  --rule-strong: #6b7871; /* Control outlines, the idle talk ring, the sheet grab handle. At least 3:1 on ground, surface, and surface-2. */
-  --ink: #ede6d6; /* Primary text and icons on ground, surface, and surface-2 (11.5:1 or better). As a fill, it is the inverse surface for Toast and CatchUp. */
-  --ink-2: #b8b1a2; /* Secondary text such as names, hints, and second lines, on ground, surface, and surface-2 (6.7:1 or better). */
-  --ink-3: #979285; /* Disabled labels, placeholders and meta on ground, surface, and surface-2 (4.6:1 or better). Never for anything the player must read to act. */
-  --on-ink: var(--ground); /* Text and icons on an ink fill (Toast, CatchUp). */
-  --now: #e8613a; /* Ember. Where the story is and what it is waiting on. That is the Ribbon, the talk control, your turn and its clock, and the one primary Button on a screen. As text, use it on ground and surface only, where it is 4.8:1 or better. Never use it as text on surface-2. */
-  --now-pressed: #f28563; /* A now fill while it is pressed. */
-  --on-now: var(--ground); /* Text and icons on a now fill (5.4:1), and on now-pressed (7.2:1). */
-  --narrator: #5db89f; /* Verdigris. Ciro only. That is his name, the bar and underline on the paragraph he is speaking, his disc, and the dashed talk ring while he has the floor. Never success. As text on ground, surface, and surface-2 (6:1 or better). */
-  --on-narrator: var(--ground); /* The voice glyph on Ciro's narrator-filled disc (7.7:1). */
-  --dice: #e0ae4c; /* Ochre. Dice only. That is the d20 glyph, a roll total, and the outline of an open RollRequest. As text on ground, surface, and surface-2 (7:1 or better). */
-  --magic: #7ea6e0; /* Tide. Magic only. That is the PM meter fill, the PM glyph, and spell costs. As text on ground, surface, and surface-2 (5.7:1 or better). */
-  --focus: var(--ink); /* Keyboard focus ring on every control, 3px solid with a 3px offset. It is ink, so focus never borrows a signal hue. */
-  --scrim: #1216149e; /* Behind a Sheet. Ground at 62%, the only translucent value in the system. */
-  --seat-1: #e07a9b; /* Player identity, seat 1 (rose). Seat hues appear only as a Disc fill with an initial and as the bar beside a named PlayerLine. Never for status. */
-  --seat-2: #9dc26b; /* Player identity, seat 2 (green). */
-  --seat-3: #c79bf2; /* Player identity, seat 3 (violet). */
-  --seat-4: #74dcef; /* Player identity, seat 4 (ice). */
-  --seat-5: #dae156; /* Player identity, seat 5 (lime). */
-  --on-seat: var(--ground); /* The initial on a seat-filled Disc (6.4:1 or better on every seat). */
-  --paper: #f2ecdf; /* Light ground for printed pieces inside the dark app (maps, handouts) and for the wordmark on a light background. */
-  --paper-ink: #1c1f1d; /* Line work and text on paper (14.1:1). */
-  --paper-ink-2: #5a5850; /* Labels and secondary text on paper (6:1). */
-  --paper-now: #b8452a; /* Deep ember. The Ribbon and the wordmark's ribbon on paper (4.5:1). */
+  --ground: #0d1117; /* The table. Every screen's background, and what permanent content sits on directly. */
+  --surface: #161b22; /* A temporary layer over the table: sheets, notices, the private answer, the composer, your own chat bubble. Never for something that stays on screen. */
+  --surface-2: #21262d; /* What sits on a surface or marks a person: discs, stat tiles, chips, meter tracks, the mode chip in the composer. */
+  --rule: #21262d; /* 1px dividers between rows. Never the edge of a control. */
+  --rule-strong: #30363d; /* 1px edges: sheets, notices, tiles, discs, the map frame, outlined buttons, the tab baseline. 1.6:1 on ground, kept as the canvas has it, so an edge is never the only sign of a control: its label or glyph is. */
+  --handle: #484f58; /* The sheet grabber and the outline of a muted microphone. 2.3:1 on ground, kept as the canvas has it: it never carries meaning alone. The muted state is read from the alert glyph. */
+  --hint: #6e7681; /* Quiet marks, never words: edge handles, the dashed outline of the private answer and of an empty seat, an unselected radio. 4.1:1 on ground and 3.8:1 on surface, over the 3:1 a mark needs. */
+  --ink: #e6edf3; /* Text and icons. Also the fill of the one primary action, the open microphone, a selected number and the natural 20 notice. 16:1 on ground, 14.6:1 on surface, 12.9:1 on surface-2. */
+  --ink-2: #9198a1; /* Secondary text, mono labels, trailing icons. 6.5:1 on ground, 5.9:1 on surface, 5.2:1 on surface-2. */
+  --ink-3: #7d8590; /* Words in the live caption that are not spoken or confirmed yet. 5.1:1 on ground, the only level the caption sits on. */
+  --ink-soft: #c9d1d9; /* Other players' lines in the chat, one step under the narration so Ciro stays the loudest text. 12.3:1 on ground. */
+  --on-ink: #0d1117; /* Text and icons on an ink fill. 16:1. */
+  --on-ink-2: #424a53; /* Secondary text on an ink fill, as in the natural 20 notice. 7.6:1 on ink. */
+  --narrator: #f0883e; /* Ciro, and only Ciro: the Aura, his still ring, his state dot, and what he points at on a map. Never a button, a selection or a player. 7.5:1 on ground, 6.8:1 on surface. */
+  --live: #3fb950; /* The 6px dot that says the table is live. Always next to the words EN VIVO. 7.5:1 on ground. */
+  --alert: #ff7b72; /* A closed channel: the muted microphone glyph and the hang-up glyph. Always with a slashed or rotated icon, never colour alone. 7.5:1 on ground, 6.9:1 on surface. */
+  --magic: #4493f8; /* Magic points: the PM meter fill and its glyph. Nothing else. 5.6:1 on surface, 4.9:1 on its surface-2 track. */
+  --scrim: rgba(1, 4, 9, 0.62); /* Over the table, under a sheet. The only translucent fill. */
+  --grid-dot: rgba(230, 237, 243, 0.16); /* The 1px dots of the grid behind the Aura, on a 14px pitch, faded out by a radial mask. */
+  --shadow-notice: 0 12px 28px -12px rgba(1, 4, 9, 0.9); /* Lifts a notice off the header it covers. The only drop shadow. */
+  --shadow-halo: 0 0 0 8px rgba(230, 237, 243, 0.08); /* The ring around the microphone while it is open. */
 }
 :root {
-  --space-1: 4px; /* Icon to label. Also the thickness of the turn clock and the grab handle. */
-  --space-2: 8px; /* Between two targets. Chip padding. Meter track height. */
-  --space-3: 12px; /* Grid gutter, row gaps, padding inside small cards. */
-  --space-4: 16px; /* Between paragraphs and feed items. Card padding. */
-  --space-5: 20px; /* Screen margin, left and right. */
-  --space-6: 24px; /* Between sections on a sheet. */
-  --space-8: 32px; /* Around a scene break. */
-  --space-10: 40px; /* Sheet header block. */
-  --space-12: 48px; /* Large gaps on the entry screen. */
-  --space-16: 64px; /* The long ribbon on the entry plate. */
-  --radius-none: 0px; /* Rules, bars, meter tracks, underlines, and the ribbon. */
-  --radius-sm: 6px; /* Chips, ledger lines, stat tiles, and plates. */
-  --radius-md: 12px; /* Buttons, fields, cards, and the toast. */
-  --radius-lg: 24px; /* The top corners of a sheet, and nothing else. */
-  --radius-full: 999px; /* The talk control and discs. */
-  --size-target: 48px; /* Minimum hit area, and the height of buttons, fields, tabs, and icon buttons. */
-  --size-control-sm: 40px; /* Compact button inside a row or the narrator strip. Hit area stays 48px. */
-  --size-chip: 28px; /* Chip height. Chips are never tappable. */
-  --size-talk: 72px; /* The talk control at rest. */
-  --size-talk-live: 80px; /* The talk control while you hold it. */
-  --size-bar: 56px; /* Top bar height. */
-  --size-strip: 40px; /* Narrator strip height. */
-  --size-row: 64px; /* Row minimum height. */
-  --size-row-compact: 52px; /* Compact row, lists inside a sheet only. */
-  --size-disc: 40px; /* Disc in lists and the initiative strip. */
-  --size-disc-lg: 56px; /* Disc in a sheet header or as the current speaker. */
-  --size-die: 144px; /* The die on the dice sheet. */
-  --size-icon-sm: 20px; /* Icons in rows, in chips, and beside labels. The smallest icon. */
-  --size-icon: 24px; /* Icons in controls. */
-  --size-icon-lg: 32px; /* The icon inside the talk control. */
-  --size-measure: 34em; /* Maximum width of narration. */
-  --stroke: 1px; /* Rules and control outlines. */
-  --stroke-strong: 2px; /* The talk ring, the spent Disc ring, and the underline on the sentence Ciro is speaking. */
-  --stroke-bar: 3px; /* Seat bar, narrator bar, selected underline, and focus ring. */
-  --duration-press: 120ms; /* Press, toggle, chip change, and the sentence underline crossfade. */
-  --duration-move: 200ms; /* Ribbon move, new paragraph fade-in. */
-  --duration-sheet: 280ms; /* Sheet open and close. */
-  --duration-reveal: 600ms; /* Roll number reveal. */
-  --duration-hold: 1200ms; /* How long the sent tick stays on the talk control. */
-  --ease-enter: cubic-bezier(0.2, 0, 0, 1); /* Things that arrive, such as a sheet, a paragraph, or the ribbon. */
-  --ease-exit: cubic-bezier(0.3, 0, 1, 1); /* Things that leave. */
-  --font-display: Fraunces, "Iowan Old Style", Georgia, serif;
-  --font-story: Literata, "Iowan Old Style", Georgia, serif;
-  --font-ui: "Atkinson Hyperlegible Next", system-ui, -apple-system, sans-serif;
+  --space-1: 4px; /* Between a label and its text. */
+  --space-2: 8px; /* Between an icon and its word, between tiles. */
+  --space-3: 12px; /* Between a disc and its text in a row. */
+  --space-4: 16px; /* Inner padding of a tray or notice. */
+  --space-5: 20px; /* The side margin of every screen and sheet. */
+  --space-6: 24px; /* Between seats, between blocks of a screen. */
+  --safe-top: 58px; /* Top padding of a screen. Leave it empty: the phone draws its own status bar there. */
+  --safe-bottom: 34px; /* Bottom padding of a screen or sheet, for the home indicator. */
+  --radius-sm: 14px; /* Stat tiles. */
+  --radius-md: 20px; /* Trays: the private answer and the map frame. */
+  --radius-lg: 28px; /* The top corners of a sheet, and a notice. */
+  --radius-pill: 999px; /* Buttons, chips and the composer. Discs and the microphone are circles. */
+  --hit: 44px; /* The smallest touch area of any control. */
+  --disc: 40px; /* A character's disc in a row. */
+  --disc-lg: 48px; /* A character's disc on the table. */
+  --mic: 64px; /* The microphone, the only large control. */
+  --aura: 330px; /* The Aura on the table. */
+  --aura-compact: 200px; /* The Aura while a tray is open under the caption. */
+  --font-sans: "Mona Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --text-display: 600 32px/1.15 var(--font-sans); /* The one headline of an entry screen. */
+  --text-title: 600 26px/1.2 var(--font-sans); /* Ciro's name under the Aura and the command at the top of a roll. */
+  --text-heading: 600 20px/24px var(--font-sans); /* Sheet titles, the adventure name, the shake prompt. */
+  --text-narration: 500 20px/28px var(--font-sans); /* The live caption under the Aura. */
+  --text-story: 400 16px/24px var(--font-sans); /* Ciro's narration in the chat. */
+  --text-body: 400 15px/22px var(--font-sans); /* Players' lines, answers, anything read in a sheet. */
+  --text-body-strong: 600 15px/20px var(--font-sans); /* Row titles and names. */
+  --text-small: 400 13px/18px var(--font-sans); /* The second line of a row, helper text. */
+  --text-micro: 400 12px/16px var(--font-sans); /* Names under discs, the second line of a notice, stat names. */
+  --text-action: 600 16px/20px var(--font-sans); /* The label of the primary action. */
+  --text-label: 400 11px/14px var(--font-mono); /* State words, speaker names over a caption, section labels. Always capitals, always ink-2. */
+  --text-number-lg: 500 20px/24px var(--font-mono); /* Stat modifiers. */
+  --text-number: 500 16px/22px var(--font-mono); /* A roll total, the faces in the number picker. */
+  --text-readout: 400 14px/20px var(--font-mono); /* The sum under the number picker, PV and PM values. */
 }
-
-/* Type styles. Line heights are unitless so enlarged text keeps its leading (the pass gives them in px). */
-:root {
-  --text-display: 600 34px/1.118 var(--font-display);
-  --text-title: 600 24px/1.25 var(--font-display);
-  --text-story: 400 19px/1.579 var(--font-story);
-  --text-story-spoken: italic 400 19px/1.579 var(--font-story);
-  --text-body: 400 16px/1.5 var(--font-ui);
-  --text-body-strong: 700 16px/1.5 var(--font-ui);
-  --text-label: 700 14px/1.429 var(--font-ui);
-  --text-caption: 400 13px/1.385 var(--font-ui);
-  --text-num: 700 24px/1.167 var(--font-ui);
-
-  --column: 480px;
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  color-scheme: dark;
+.display {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
-
-@media (max-width: 360px) {
-  :root {
-    --text-display: 600 30px/1.133 var(--font-display);
-    --text-title: 600 22px/1.273 var(--font-display);
-    --text-story: 400 18px/1.556 var(--font-story);
-    --text-story-spoken: italic 400 18px/1.556 var(--font-story);
-  }
+.title {
+  font-family: var(--font-sans);
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
-
-@media (min-width: 768px) {
-  :root {
-    --text-display: 600 44px/1.091 var(--font-display);
-    --text-title: 600 28px/1.214 var(--font-display);
-    --text-story: 400 21px/1.619 var(--font-story);
-    --text-story-spoken: italic 400 21px/1.619 var(--font-story);
-  }
+.heading {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.narration {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.story {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.small {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.micro {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.action {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+}
+.number-lg {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.number {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.readout {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
 }
