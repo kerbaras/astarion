@@ -4525,6 +4525,18 @@ test("an independent crossing does not fulfill or inherit another traveler's per
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
+test("heroes holding back together are told in one plural line the narration must keep", (t) => {
+  const { store, ctx } = setup(t);
+  const lit = [{ kind: "feature_changed" as const, featureId: "lantern", state: "lit" }];
+  const { outcome } = play(store, ctx, 1, [
+    { id: "a", kind: "travel", actor: "ana", span: "Cruzo cuando esté encendido el farol.", routeId: "walk", departureCondition: lit },
+    { id: "b", kind: "travel", actor: "bea", span: "Yo también, con el farol encendido.", routeId: "walk", departureCondition: lit },
+  ]);
+  const waiting = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.equal(waiting?.fact, "Ana y Bea se quedan esperando antes de partir.");
+  assert.equal(waiting?.requiredText, "se quedan esperando antes de partir");
+});
+
 test("an applied scene question is committed departure evidence without a canonical event", (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, [

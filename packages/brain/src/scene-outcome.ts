@@ -2055,7 +2055,7 @@ export function buildSceneOutcome(params: {
     const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice) && !mootChecks.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
-      ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: need ?? obstacle }) });
+      ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: need ?? refusal }) });
   }
   for (const seat of refusedSeats(execution.plan)) {
     beats.push(clauseBeat(`refused:${execution.plan.turn}:${seat}`, seat, "Eso no llega a pasar así. ¿Qué hacés en cambio?"));
