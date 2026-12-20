@@ -567,10 +567,12 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       </div>
       <div className="table-tray">
         {tray ?? (
-          <SeatTray seats={state.seats.map((other) => {
-            const seatNow = seatState(other.id);
-            return { initial: initial(other.name), name: other.id === seat.id ? "Vos" : other.name, speaking: seatNow.talking, muted: seatNow.muted };
-          })} />
+          <button type="button" className="seats-button" onClick={() => setPanel("mesa")} aria-label="Ver quién está en la mesa">
+            <SeatTray seats={state.seats.map((other) => {
+              const seatNow = seatState(other.id);
+              return { initial: initial(other.name), name: other.id === seat.id ? "Vos" : other.name, speaking: seatNow.talking, muted: seatNow.muted };
+            })} />
+          </button>
         )}
       </div>
       <CallControls

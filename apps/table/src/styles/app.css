@@ -190,6 +190,19 @@ ol {
   width: 100%;
 }
 
+.seats-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.seats-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .table-tray .as-seattray {
   flex-wrap: wrap;
   row-gap: var(--space-3);
