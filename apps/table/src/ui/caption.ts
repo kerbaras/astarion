@@ -28,10 +28,12 @@ export function captionPages(text: string, max = PAGE_CHARS): string[] {
 }
 
 function splitLong(sentence: string, max: number) {
+  // Even pieces, so a sentence just over a page never leaves one word alone on the next.
+  const limit = Math.ceil(sentence.length / Math.ceil(sentence.length / max));
   const pieces: string[] = [];
   let piece = "";
   for (const word of sentence.split(" ")) {
-    if (piece && `${piece} ${word}`.length > max) {
+    if (piece && `${piece} ${word}`.length > limit) {
       pieces.push(piece);
       piece = word;
     } else piece = piece ? `${piece} ${word}` : word;
