@@ -109,3 +109,54 @@ test("saved turn 14: the hero who helps may have declared the latch check outrig
     ["help", "hero_2", "hero_1"], ["stunt", "hero_1", undefined],
   ]);
 });
+
+test("saved turn 14: two heroes who both declare the latch check roll it once, with Ayuda", async (t) => {
+  const { store } = savedTurn14(t);
+  const span = "Calzo el pasador izquierdo para dejar muda la campana.";
+  const inputs = [{ id: "a", seat: "hero_1", text: span }, { id: "b", seat: "hero_2", text: span }];
+  const events = store.read();
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: inputs.map(({ seat }) => ({
+        id: `calzar_${seat}`, kind: "check", actor: seat, span, checkId: "desactivar_pasador",
+      })) } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: sessionId, turn: 14, sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(planned.intents.map(({ kind, actor, helpedPlayerId }) => [kind, actor, helpedPlayerId]), [
+    ["help", "hero_2", "hero_1"], ["check", "hero_1", undefined],
+  ]);
+  const ctx = { sessionId, actor: "dm" };
+  let execution = executeTurnPlan(planned, store, ctx, { manualRolls: true });
+  execution = executeTurnPlan(planned, store, ctx, { manualRolls: true, existingResults: execution.results,
+    resumedRoll: { rollId: execution.pendingRoll!.rollId, answer: { faces: [4, 12] } } });
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  assert.equal(projectScene(store.project(), sessionId)?.features.get("baldosa_umbral")?.state, "desactivada");
+});
+
+test("saved turn 14: a helper's crossing waits for the joint maneuver, not for her own claim", async (t) => {
+  const { store, inputs: [lucia] } = savedTurn14(t);
+  const wedge = "Saco la hebilla de hierro de mi armadura y la meto en la junta para calzar el pasador izquierdo.";
+  const cross = "Cuando quede calzado, cruzamos.";
+  const inputs = [lucia, { id: "b", seat: "hero_2", text: `${wedge} ${cross}` }];
+  const events = store.read();
+  const [question, dagger, buckle] = draft.intents;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [question, dagger, buckle,
+        { id: "cruzar", kind: "travel", actor: "hero_2", span: cross, routeId: "irrupcion_forzada", departureCondition: [
+          { kind: "feature_changed", featureId: "baldosa_umbral", state: "desactivada", intentId: "calzar_con_hebilla" }] },
+      ] } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: sessionId, turn: 14, sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(planned.intents.find(({ id }) => id === "cruzar")?.departureCondition,
+    [{ kind: "feature_changed", featureId: "baldosa_umbral", state: "desactivada", intentId: "calzar_con_punal" }]);
+  const ctx = { sessionId, actor: "dm" };
+  let execution = executeTurnPlan(planned, store, ctx, { manualRolls: true });
+  execution = executeTurnPlan(planned, store, ctx, { manualRolls: true, existingResults: execution.results,
+    resumedRoll: { rollId: execution.pendingRoll!.rollId, answer: { faces: [4, 12] } } });
+  const status = Object.fromEntries(execution.results.map(({ intentId, status }) => [intentId, status]));
+  assert.equal(status.calzar_con_punal, "applied");
+  assert.equal(status.cruzar, "applied", JSON.stringify(execution.results));
+});

@@ -1238,56 +1238,58 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
 type LiteralIntentSource = (intent: TurnPlanIntent, span?: string) => boolean;
 
 /**
- * Heroes who each declare the same check-gated maneuver make one attempt at it: the first hero who can lead the check
- * takes it and the others give its authorized Ayuda, so the turn needs no clarification and the miss is not rerolled alone.
+ * Heroes who each declare the same check, or the same maneuver gated by it, make one attempt: the first hero who can lead
+ * the check takes it and the others give its authorized Ayuda, so the turn needs no clarification and a miss is not
+ * rerolled alone.
  */
 function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]): TurnPlanIntent[] {
-  const groups = new Map<string, { check: NonNullable<PlanContext["scene"]>["checks"][number]; claims: TurnPlanIntent[] }>();
-  for (const intent of intents) {
-    if (intent.dependsOn?.length || intent.fallbackFor) continue;
+  const checkFor = (intent: TurnPlanIntent) => {
+    if (intent.kind === "check") return scene?.checks.find(({ id }) => id === intent.checkId);
     const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
     const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
     const feature = scene?.features.find(({ id }) => id === featureId);
-    if (!feature) continue;
+    if (!feature) return undefined;
     const available = feature.transitions.filter(({ from }) => from === feature.state);
     const transitionId = source?.transitionId ?? intent.transitionId;
     const transition = transitionId ? available.find(({ id }) => id === transitionId) : available.length === 1 ? available[0] : undefined;
-    const check = transition?.requiresCheck ? scene?.checks.find(({ id }) => id === transition.requiresCheck) : undefined;
+    return transition?.requiresCheck ? scene?.checks.find(({ id }) => id === transition.requiresCheck) : undefined;
+  };
+  const groups = new Map<string, { check: NonNullable<PlanContext["scene"]>["checks"][number]; claims: TurnPlanIntent[] }>();
+  for (const intent of intents) {
+    if (intent.dependsOn?.length || intent.fallbackFor) continue;
+    const check = checkFor(intent);
     if (!check?.help) continue;
-    const key = JSON.stringify([feature.id, transition!.id]);
-    const group = groups.get(key) ?? { check, claims: [] };
+    const group = groups.get(check.id) ?? { check, claims: [] };
     group.claims.push(intent);
-    groups.set(key, group);
+    groups.set(check.id, group);
   }
   const joined = new Map<string, TurnPlanIntent[]>();
   const leadFor = new Map<string, string>();
   for (const { check, claims } of groups.values()) {
-    const actors = new Set(claims.map(({ actor }) => actor));
-    if (actors.size < 2) continue;
+    if (new Set(claims.map(({ actor }) => actor)).size < 2) continue;
     const blocked = (actor: string) => check.outOfReachFor?.includes(actor)
       || check.unavailableFor.some(({ heroId, reason }) => heroId === actor && !reason.endsWith("without new Ayuda"));
     const lead = claims.find(({ actor }) => !blocked(actor)) ?? claims[0];
-    const helpers = claims.filter(({ actor }) => actor !== lead.actor);
+    for (const claim of claims) {
+      joined.set(claim.id, []);
+      if (claim !== lead) leadFor.set(claim.id, lead.id);
+    }
     joined.set(claims[0].id, [
-      ...helpers.map(({ id, actor, span }): TurnPlanIntent => ({
+      ...claims.filter(({ actor }) => actor !== lead.actor).map(({ id, actor, span }): TurnPlanIntent => ({
         id, kind: "help", actor, span, checkId: check.id, helpedPlayerId: lead.actor, participation: check.help!,
       })),
       lead,
     ]);
-    for (const claim of claims) if (claim !== lead && claim !== claims[0]) joined.set(claim.id, []);
-    if (lead !== claims[0]) joined.set(lead.id, []);
-    for (const { id } of helpers) leadFor.set(id, lead.id);
   }
   if (!joined.size) return [...intents];
-  return intents.flatMap((intent) => joined.get(intent.id) ?? [intent]).map((intent) => {
-    const dependsOn = intent.dependsOn?.map((id) => leadFor.get(id) ?? id);
-    const fallbackTarget = intent.fallbackFor && leadFor.get(intent.fallbackFor.intentId);
-    return {
-      ...intent,
-      ...(dependsOn && { dependsOn: [...new Set(dependsOn)] }),
-      ...(fallbackTarget && { fallbackFor: { ...intent.fallbackFor!, intentId: fallbackTarget } }),
-    };
-  });
+  const toLead = (id: string) => leadFor.get(id) ?? id;
+  return intents.flatMap((intent) => joined.get(intent.id) ?? [intent]).map((intent) => ({
+    ...intent,
+    ...(intent.dependsOn && { dependsOn: [...new Set(intent.dependsOn.map(toLead))] }),
+    ...(intent.fallbackFor && { fallbackFor: { ...intent.fallbackFor, intentId: toLead(intent.fallbackFor.intentId) } }),
+    ...(intent.departureCondition && { departureCondition: intent.departureCondition.map((requirement) =>
+      "intentId" in requirement && requirement.intentId ? { ...requirement, intentId: toLead(requirement.intentId) } : requirement) }),
+  }));
 }
 
 function competingFeatureAction(
