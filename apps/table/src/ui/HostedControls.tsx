@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Icon } from "../design/Icon";
+import { Button, D20Grid, Label } from "../design/astarion";
 import { cryptoRandom } from "../dice/dice";
 import type { Random } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import type { HostedIntent, HostedRoll, HostedTurn, PlayerIntent, Receipt } from "../protocol/table";
 import type { TableSource } from "../sources/source";
-import { NumberPicker, RollHead, ShakeDie, addsSentence, pickerReadout } from "./RollPrompt";
+import { RollHead, ShakeDie, addsSentence, pickerReadout } from "./RollPrompt";
 import { Sheet } from "./Sheet";
 
 type Intent = PlayerIntent | HostedIntent;
@@ -97,11 +97,11 @@ export function HostedStatus({ state, playerId, seconds, offline = false, narrat
   const collecting = !offline && !state.paused && state.phase === "waiting";
   return (
     <div className="table-status">
-      <p className="m-label table-status__line" role="status">
+      <Label as="p" className="table-status__line" role="status">
         <span>{hostedStatus(state, playerId, { offline, narrating })}{collecting && !state.freeFlow && state.ready && " · Confirmaste"}</span>
         {collecting && seconds !== null && !narrating && <span className="table-status__clock">{clockText(seconds)}</span>}
-      </p>
-      {combat?.initiative && !mine && !offline && <p className="m-label table-status__line">Iniciativa: {combat.initiative}</p>}
+      </Label>
+      {combat?.initiative && !mine && !offline && <Label as="p" className="table-status__line">Iniciativa: {combat.initiative}</Label>}
     </div>
   );
 }
@@ -112,7 +112,7 @@ export const clockText = (seconds: number) => `${Math.floor(seconds / 60)}:${Str
 export function TableNote({ label, title, children, actions }: { label: string; title: string; children: ReactNode; actions?: ReactNode }) {
   return (
     <section className="table-note" role="status" aria-live="polite" tabIndex={0}>
-      <p className="m-label table-note__head"><Icon name="alert" size="sm" />{label}</p>
+      <Label icon="alert">{label}</Label>
       <h2 className="table-note__title">{title}</h2>
       <p className="table-note__text">{children}</p>
       {actions && <div className="table-note__actions">{actions}</div>}
@@ -206,36 +206,29 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
   };
   const ready = single ? face !== null : Boolean(answer.trim());
   return (
-    <Sheet label={rollTitle(request.label)} kicker={<><Icon name="d20" size="sm" />Ciro pide una tirada</>} title={rollTitle(request.label)}
-      closable={false} className="roll-sheet" onClose={onClose}>
-      <RollHead asked reason={request.roll} adds={addsSentence(dice.terms)} />
-      {error && <p className="composer-note" role="alert"><Icon name="alert" size="sm" />{error}</p>}
+    <Sheet label={rollTitle(request.label)} closable={false} className="roll-sheet" onClose={onClose}
+      header={<RollHead asked title={rollTitle(request.label)} reason={request.roll} adds={addsSentence(dice.terms)} />}>
+      {error && <p className="composer-note" role="alert">{error}</p>}
       {!real ? (
         <>
           <ShakeDie motion={motion} onRoll={fromPhone} disabled={sending} rolling={sending} />
-          {manual && (
-            <button type="button" className="m-btn m-btn--text roll-real" onClick={() => setReal(true)}>
-              Ya tiré con un dado<Icon name="chevron-right" />
-            </button>
-          )}
+          {manual && <Button variant="link" chevron className="roll-real" onClick={() => setReal(true)}>Ya tiré con un dado</Button>}
         </>
       ) : (
         <form className="roll-real-form" onSubmit={submit}>
           {single ? (
-            <>
-              <NumberPicker sides={dice.sides} value={face} onPick={setFace} />
-              <p className="m-readout" aria-live="polite">{face === null ? rollAnswerHint(dice) : pickerReadout(face, dice.sides, dice.terms)}</p>
-            </>
+            <D20Grid sides={dice.sides} value={face} onPick={setFace} label={`Lo que salió en el d${dice.sides}`}
+              readout={face === null ? rollAnswerHint(dice) : pickerReadout(face, dice.sides, dice.terms)} />
           ) : (
             <>
-              <label className="m-label" htmlFor="roll-answer">Lo que salió</label>
+              <Label as="label" htmlFor="roll-answer">Lo que salió</Label>
               <input id="roll-answer" className="field" inputMode={dice.keep ? "text" : "numeric"} autoComplete="off" value={answer} maxLength={1000}
                 onChange={(event) => setAnswer(event.target.value)} />
               <p className="roll-hint">{rollAnswerHint(dice)}</p>
             </>
           )}
-          <button type="submit" className="m-btn m-btn--primary m-btn--block" disabled={sending || !ready}>Enviar tirada</button>
-          <button type="button" className="m-btn m-btn--text roll-real" onClick={() => setReal(false)}>Tirar con el teléfono<Icon name="chevron-right" /></button>
+          <Button size="lg" type="submit" disabled={sending || !ready}>Enviar tirada</Button>
+          <Button variant="link" chevron className="roll-real" onClick={() => setReal(false)}>Tirar con el teléfono</Button>
         </form>
       )}
     </Sheet>

@@ -1,37 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "../design/Icon";
+import { IconButton, Label, ListRow, SceneMap } from "../design/astarion";
+import { Icon } from "../design/astarion";
 import type { Handout } from "../protocol/table";
-import { ActionDisc } from "./people";
 
 const kindLabel = (handout: Handout) => (handout.kind === "map" ? "Mapa" : "Imagen");
 
-/** A map or an image Ciro shows, in the tray under the caption. */
-export function MapFrame({ handout, onExpand }: { handout: Handout; onExpand: () => void }) {
+/** A map or an image Ciro shows: in the tray under the caption, and in the chat. */
+export function MapFrame({ handout, onExpand, className }: { handout: Handout; onExpand: () => void; className?: string }) {
   return (
-    <section className="m-map table-map" aria-label={handout.title}>
-      <button type="button" className="map-image" onClick={onExpand} aria-label={`Ampliar: ${handout.title}`}>
-        <img className="m-map__frame" src={handout.src} alt={handout.caption || handout.title} />
-      </button>
-      <div className="m-map__foot">
-        <div className="m-row__text">
-          <span className="m-label">{kindLabel(handout)} de la escena</span>
-          <span className="m-map__title">{handout.title}</span>
-        </div>
-        <button type="button" className="m-iconbtn" onClick={onExpand} aria-label="Ampliar mapa">
-          <Icon name="expand" />
-        </button>
-      </div>
-    </section>
+    <SceneMap className={className} title={handout.title} label={handout.title} tag={`${kindLabel(handout)} de la escena`} onExpand={onExpand}
+      expandLabel={handout.kind === "map" ? "Ampliar mapa" : "Ampliar imagen"}>
+      <img src={handout.src} alt={handout.caption || handout.title} loading="lazy" />
+    </SceneMap>
   );
 }
 
-/** The map or image on the whole screen; a tap shows or hides its caption. */
+/** The map or image on the whole screen; a tap shows or hides its caption. The canvas has no design for it. */
 export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose: () => void }) {
   const [caption, setCaption] = useState(true);
-  const close = useRef<HTMLButtonElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
-    close.current?.focus();
+    frame.current?.querySelector<HTMLElement>(".viewer-close")?.focus();
     return () => { if (previous instanceof HTMLElement) previous.focus(); };
   }, []);
   useEffect(() => {
@@ -41,16 +31,14 @@ export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose:
   }, [onClose]);
 
   return (
-    <div className="m-root viewer" role="dialog" aria-modal="true" aria-label={handout.title}>
+    <div ref={frame} className="as-root viewer" role="dialog" aria-modal="true" aria-label={handout.title}>
       <div className="viewer-image" onClick={() => setCaption((shown) => !shown)}>
         <img src={handout.src} alt={handout.caption || handout.title} />
       </div>
-      <button ref={close} type="button" className="m-iconbtn viewer-close" onClick={onClose} aria-label="Cerrar">
-        <Icon name="close" />
-      </button>
+      <IconButton className="viewer-close" icon="x" align="end" label="Cerrar" onClick={onClose} />
       {caption && (
         <footer className="viewer-caption">
-          <p className="m-label">{kindLabel(handout)} de Ciro</p>
+          <Label>{kindLabel(handout)} de Ciro</Label>
           <h2 className="viewer-title">{handout.title}</h2>
           {handout.caption && <p className="viewer-text">{handout.caption}</p>}
         </footer>
@@ -62,20 +50,14 @@ export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose:
 /** Mapas e imágenes: everything Ciro has shown, newest first. */
 export function MapsList({ handouts, onOpen }: { handouts: Handout[]; onOpen: (handout: Handout) => void }) {
   if (handouts.length === 0) return <p className="sheet-text sheet-muted">Ciro todavía no mostró mapas ni imágenes.</p>;
+  const newest = [...handouts].reverse();
   return (
-    <ul className="rows">
-      {[...handouts].reverse().map((handout) => (
-        <li key={handout.id}>
-          <button type="button" className="m-row row-button" onClick={() => onOpen(handout)}>
-            <ActionDisc icon="map" />
-            <span className="m-row__text">
-              <span className="m-row__title">{handout.title}</span>
-              <span className="m-row__note">{kindLabel(handout)}{handout.caption ? ` · ${handout.caption}` : ""}</span>
-            </span>
-            <span className="m-row__end"><Icon name="chevron-right" size="sm" /></span>
-          </button>
-        </li>
+    <div className="rows">
+      {newest.map((handout, index) => (
+        <ListRow key={handout.id} className="row-button" title={handout.title} divider={index < newest.length - 1}
+          meta={`${kindLabel(handout)}${handout.caption ? ` · ${handout.caption}` : ""}`} onClick={() => onOpen(handout)}
+          trailing={<Icon name="chevron-right" size={16} />} />
       ))}
-    </ul>
+    </div>
   );
 }

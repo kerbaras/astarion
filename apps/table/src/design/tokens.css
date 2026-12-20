@@ -1,158 +1,109 @@
-/* Astarion Mesa — generated from tokens.json */
+/* Astarion tokens, from the design system's tokens.css (generated from tokens.json). Variables only: the type styles are applied by the components. */
 :root, [data-theme="dark"] {
-  --ground: #0d1117; /* The table. Every screen's background, and what permanent content sits on directly. */
-  --surface: #161b22; /* A temporary layer over the table: sheets, notices, the private answer, the composer, your own chat bubble. Never for something that stays on screen. */
-  --surface-2: #21262d; /* What sits on a surface or marks a person: discs, stat tiles, chips, meter tracks, the mode chip in the composer. */
-  --rule: #21262d; /* 1px dividers between rows. Never the edge of a control. */
-  --rule-strong: #30363d; /* 1px edges: sheets, notices, tiles, discs, the map frame, outlined buttons, the tab baseline. 1.6:1 on ground, kept as the canvas has it, so an edge is never the only sign of a control: its label or glyph is. */
-  --handle: #484f58; /* The sheet grabber and the outline of a muted microphone. 2.3:1 on ground, kept as the canvas has it: it never carries meaning alone. The muted state is read from the alert glyph. */
-  --hint: #6e7681; /* Quiet marks, never words: edge handles, the dashed outline of the private answer and of an empty seat, an unselected radio. 4.1:1 on ground and 3.8:1 on surface, over the 3:1 a mark needs. */
-  --ink: #e6edf3; /* Text and icons. Also the fill of the one primary action, the open microphone, a selected number and the natural 20 notice. 16:1 on ground, 14.6:1 on surface, 12.9:1 on surface-2. */
-  --ink-2: #9198a1; /* Secondary text, mono labels, trailing icons. 6.5:1 on ground, 5.9:1 on surface, 5.2:1 on surface-2. */
-  --ink-3: #7d8590; /* Words in the live caption that are not spoken or confirmed yet. 5.1:1 on ground, the only level the caption sits on. */
-  --ink-soft: #c9d1d9; /* Other players' lines in the chat, one step under the narration so Ciro stays the loudest text. 12.3:1 on ground. */
-  --on-ink: #0d1117; /* Text and icons on an ink fill. 16:1. */
-  --on-ink-2: #424a53; /* Secondary text on an ink fill, as in the natural 20 notice. 7.6:1 on ink. */
-  --narrator: #f0883e; /* Ciro, and only Ciro: the Aura, his still ring, his state dot, and what he points at on a map. Never a button, a selection or a player. 7.5:1 on ground, 6.8:1 on surface. */
-  --live: #3fb950; /* The 6px dot that says the table is live. Always next to the words EN VIVO. 7.5:1 on ground. */
-  --alert: #ff7b72; /* A closed channel: the muted microphone glyph and the hang-up glyph. Always with a slashed or rotated icon, never colour alone. 7.5:1 on ground, 6.9:1 on surface. */
-  --magic: #4493f8; /* Magic points: the PM meter fill and its glyph. Nothing else. 5.6:1 on surface, 4.9:1 on its surface-2 track. */
-  --scrim: rgba(1, 4, 9, 0.62); /* Over the table, under a sheet. The only translucent fill. */
-  --grid-dot: rgba(230, 237, 243, 0.16); /* The 1px dots of the grid behind the Aura, on a 14px pitch, faded out by a radial mask. */
-  --shadow-notice: 0 12px 28px -12px rgba(1, 4, 9, 0.9); /* Lifts a notice off the header it covers. The only drop shadow. */
-  --shadow-halo: 0 0 0 8px rgba(230, 237, 243, 0.08); /* The ring around the microphone while it is open. */
+  --ground: #0d1117; /* The table. Page background on every screen. Also the fill of the mic-off badge and of the knob inside the slide action. */
+  --surface: #161b22; /* Panels that sit above the table: bottom sheets, the private answer, toasts, the composer, your own chat bubble. */
+  --surface-2: #21262d; /* Solid shapes on `ground` or `surface`: seat discs, stat cells, chips, meter tracks, the in-character toggle. */
+  --scrim: rgba(1, 4, 9, 0.62); /* Covers the table behind a bottom sheet. A tap on it closes the sheet. */
+  --ink: #e6edf3; /* Primary text and icons on `ground`, `surface` and `surface-2` (12.9:1 or more). As a fill, it is the one primary action on a screen, a selected d20 face, and the open mic. */
+  --ink-soft: #c9d1d9; /* What other players typed, in the text chat, on `ground` (12.3:1). One step under Ciro's lines, which use `ink`. */
+  --ink-2: #9198a1; /* Secondary text, mono labels and quiet icons on `ground` (6.5:1), `surface` (5.9:1) and `surface-2` (5.2:1). Also the caption while Ciro waits or connects. */
+  --ink-3: #7d8590; /* The part of a caption that Ciro has not spoken yet, on `ground` only (5.1:1). The spoken part is `ink`. */
+  --ink-wash-8: rgba(230, 237, 243, 0.08); /* `ink` at 8%. The 8px halo around the open mic. */
+  --ink-wash-16: rgba(230, 237, 243, 0.16); /* `ink` at 16%. The 1px dots of the grid behind the aura, 14px apart. */
+  --ink-wash-35: rgba(230, 237, 243, 0.35); /* `ink` at 35%. The ring around the party's position on a scene map. */
+  --on-ink: #0d1117; /* Text and icons on an `ink` fill (16:1): primary pills, the slide action, the natural-20 toast, a selected d20 face. */
+  --on-ink-2: #424a53; /* Secondary text on an `ink` fill (7.6:1). The natural-20 toast uses it. */
+  --rule: #21262d; /* 1px dividers between rows and the contour lines of a scene map. Decorative. Same value as `surface-2`. */
+  --edge: #30363d; /* 1px edge of discs, stat cells, chips, sheets, toasts, the composer and outline pills. It is 1.5:1 on `ground` and 1.4:1 on `surface`, under the 3:1 floor for a control edge. The canvas ships it this way, and the label inside the control carries it. */
+  --edge-strong: #484f58; /* The grabber of a bottom sheet and the edge of the muted mic. It is 2.3:1 on `ground`, under the 3:1 floor. The `danger` mic-off icon inside carries the muted state. */
+  --mark: #6e7681; /* Marks that say you can do something here: dashed outlines, the empty radio ring, swipe handles, shake marks. 4.1:1 on `ground`, 3.8:1 on `surface`. */
+  --focus: #e6edf3; /* Keyboard focus ring on every control: 2px solid, 2px away from the control. Same value as `ink`, so focus never borrows a signal color. 16:1 on `ground`. */
+  --narrator: #f0883e; /* Orange. Ciro only: the aura, the narrator mark, the dot beside his state, and the hazard he draws on a map. Nothing a player owns uses it. 7.5:1 on `ground`, 6.8:1 on `surface`. */
+  --narrator-cyan: #1fd5f9; /* Alternate narrator color that the canvas offers. It replaces `narrator` for a whole table and never sits beside it. 10.8:1 on `ground`. */
+  --narrator-blue: #4493f8; /* Alternate narrator color that the canvas offers. Same value as `magic`, so a table that uses it loses that distinction. 6.1:1 on `ground`. */
+  --narrator-green: #3fb950; /* Alternate narrator color that the canvas offers. Same value as `live`, so a table that uses it loses that distinction. 7.5:1 on `ground`. */
+  --live: #3fb950; /* Green. The 6px dot before EN VIVO. The words carry the meaning and the dot repeats it. */
+  --danger: #ff7b72; /* Red. Leaving and silence: the hang-up icon and every mic-off icon, on `ground` (7.5:1) and `surface` (6.9:1). Always an icon, never a fill. */
+  --magic: #4493f8; /* Blue. The PM meter and its diamond icon, on `surface` (5.6:1) and over a `surface-2` track (4.9:1). The PV meter uses `ink`. */
+  --shadow-toast: 0 12px 28px -12px rgba(1, 4, 9, 0.9); /* The only drop shadow. Lifts a toast off the table. */
+  --ring-speaking: 0 0 0 2px #0d1117, 0 0 0 4px #e6edf3; /* Marks the seat that is talking, on `ground`: a 2px gap in `ground`, then 2px of `ink`. */
+  --ring-speaking-raised: 0 0 0 2px #161b22, 0 0 0 4px #e6edf3; /* The same ring inside a sheet: the gap is `surface`. */
+  --ring-mic: 0 0 0 8px rgba(230, 237, 243, 0.08); /* The halo of the open mic, 8px of `ink-wash-8`. A muted mic has none. */
+  --underline-tab: inset 0 -2px 0 #e6edf3; /* The 2px `ink` underline of the selected tab. */
 }
 :root {
-  --space-1: 4px; /* Between a label and its text. */
-  --space-2: 8px; /* Between an icon and its word, between tiles. */
-  --space-3: 12px; /* Between a disc and its text in a row. */
-  --space-4: 16px; /* Inner padding of a tray or notice. */
-  --space-5: 20px; /* The side margin of every screen and sheet. */
-  --space-6: 24px; /* Between seats, between blocks of a screen. */
-  --safe-top: 58px; /* Top padding of a screen. Leave it empty: the phone draws its own status bar there. */
-  --safe-bottom: 34px; /* Bottom padding of a screen or sheet, for the home indicator. */
-  --radius-sm: 14px; /* Stat tiles. */
-  --radius-md: 20px; /* Trays: the private answer and the map frame. */
-  --radius-lg: 28px; /* The top corners of a sheet, and a notice. */
-  --radius-pill: 999px; /* Buttons, chips and the composer. Discs and the microphone are circles. */
-  --hit: 44px; /* The smallest touch area of any control. */
-  --disc: 40px; /* A character's disc in a row. */
-  --disc-lg: 48px; /* A character's disc on the table. */
-  --mic: 64px; /* The microphone, the only large control. */
-  --aura: 330px; /* The Aura on the table. */
-  --aura-compact: 200px; /* The Aura while a tray is open under the caption. */
+  --space-2px: 2px; /* Between the two lines of a row title, and between faces of the d20 grid. */
+  --space-1: 4px; /* Between a link and its chevron. Between a mono label and the line it names. */
+  --space-6px: 6px; /* Between a status dot and its words. Between a seat disc and the name under it. Inside a chip. */
+  --space-2: 8px; /* Between an icon and a mono label. Between stat cells, chips and the parts of the composer. */
+  --space-10px: 10px; /* Between the parts of a toast and of a meter. From the top edge of a sheet to its grabber. */
+  --space-3: 12px; /* Between a disc and the text of its row. The side padding of a text link. */
+  --space-14px: 14px; /* Between the header parts of a sheet. The side padding of a chat bubble. */
+  --space-4: 16px; /* The side padding of the private answer. Between the die and its shake marks. */
+  --space-18px: 18px; /* Between messages in the chat. From the narrator's state to the caption. The side padding of an outline pill. */
+  --space-5: 20px; /* Between sections inside a sheet. */
+  --space-22px: 22px; /* The side padding of a 44px primary pill. From the tray to the call controls. */
+  --space-6: 24px; /* Between seat discs in the seat tray. Under the top bar on the join screen. */
+  --space-7: 28px; /* The side padding of the call controls row. */
+  --space-12: 48px; /* Above the die in a roll sheet. */
+  --inset-x: 20px; /* The left and right padding of every screen and sheet. */
+  --inset-top: 58px; /* The top padding of a screen. Clears the phone's status bar. */
+  --inset-bottom: 34px; /* The bottom padding of a screen and of a sheet. Clears the home indicator. */
+  --radius-bar: 2px; /* Small bars: the sheet grabber, swipe handles, voice bars. */
+  --radius-xs: 4px; /* The 8px track of a PV or PM meter. */
+  --radius-tail: 6px; /* The one tight corner of your own chat bubble, bottom right. */
+  --radius-sm: 14px; /* Stat cells on the character sheet. */
+  --radius-bubble: 18px; /* The other three corners of your own chat bubble. */
+  --radius-md: 20px; /* Cards in the tray: the private answer and the scene map. */
+  --radius-lg: 28px; /* The top corners of a bottom sheet. */
+  --radius-full: 999px; /* Every pill and every disc: buttons, chips, toasts, the composer, the slide action, seats, the mic, d20 faces, status dots. The canvas writes pills as half the height: 16, 22, 26, 28, 30. */
+  --size-screen-w: 390px; /* The width every screen is drawn at. */
+  --size-screen-h: 844px; /* The height every screen is drawn at. */
+  --size-target: 44px; /* The smallest touch target, in both directions. A smaller mark pads out to it. */
+  --size-aura: 330px; /* The aura when the tray shows the seats. */
+  --size-aura-compact: 200px; /* The aura when the tray shows a private answer or a map. */
+  --size-mic: 64px; /* The mic button, the largest control on the table. */
+  --size-disc-xs: 32px; /* The lead disc of a toast. */
+  --size-disc-sm: 36px; /* Seat discs in the list on the join screen. */
+  --size-disc-md: 40px; /* Seat discs and the narrator mark in a sheet. The send button. */
+  --size-disc-lg: 48px; /* Seat discs in the seat tray. The knob of the slide action. The side controls. */
+  --size-disc-xl: 52px; /* The character's disc at the top of the character sheet. */
+  --size-chip: 32px; /* The height of a chip. */
+  --size-action: 56px; /* The height of the action that closes a sheet. */
+  --size-slide: 60px; /* The height of the slide action on the join screen. */
+  --size-row: 60px; /* The height of a row in a sheet. Rows on the join screen are 58px, rows with a second control 64px. */
   --font-sans: "Mona Sans", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
-  --text-display: 600 32px/1.15 var(--font-sans); /* The one headline of an entry screen. */
-  --text-title: 600 26px/1.2 var(--font-sans); /* Ciro's name under the Aura and the command at the top of a roll. */
-  --text-heading: 600 20px/24px var(--font-sans); /* Sheet titles, the adventure name, the shake prompt. */
-  --text-narration: 500 20px/28px var(--font-sans); /* The live caption under the Aura. */
-  --text-story: 400 16px/24px var(--font-sans); /* Ciro's narration in the chat. */
-  --text-body: 400 15px/22px var(--font-sans); /* Players' lines, answers, anything read in a sheet. */
-  --text-body-strong: 600 15px/20px var(--font-sans); /* Row titles and names. */
-  --text-small: 400 13px/18px var(--font-sans); /* The second line of a row, helper text. */
-  --text-micro: 400 12px/16px var(--font-sans); /* Names under discs, the second line of a notice, stat names. */
-  --text-action: 600 16px/20px var(--font-sans); /* The label of the primary action. */
-  --text-label: 400 11px/14px var(--font-mono); /* State words, speaker names over a caption, section labels. Always capitals, always ink-2. */
-  --text-number-lg: 500 20px/24px var(--font-mono); /* Stat modifiers. */
-  --text-number: 500 16px/22px var(--font-mono); /* A roll total, the faces in the number picker. */
-  --text-readout: 400 14px/20px var(--font-mono); /* The sum under the number picker, PV and PM values. */
-}
-.display {
-  font-family: var(--font-sans);
-  font-size: 32px;
-  line-height: 1.15;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.title {
-  font-family: var(--font-sans);
-  font-size: 26px;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.heading {
-  font-family: var(--font-sans);
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.narration {
-  font-family: var(--font-sans);
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-.story {
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-.body {
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-.body-strong {
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-.small {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-.micro {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-.action {
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-.label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 14px;
-  font-weight: 400;
-  letter-spacing: 0.08em;
-}
-.number-lg {
-  font-family: var(--font-mono);
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-.number {
-  font-family: var(--font-mono);
-  font-size: 16px;
-  line-height: 22px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-.readout {
-  font-family: var(--font-mono);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 400;
-  letter-spacing: 0;
+  --text-display: 600 32px/1.15 var(--font-sans); /* The title of the join screen. The largest text in the product. */
+  --text-title: 600 26px/1.2 var(--font-sans); /* The narrator's name under the aura and the title of a roll sheet. */
+  --text-heading-lg: 600 22px/26px var(--font-sans); /* The character's name at the top of the character sheet. */
+  --text-heading: 600 20px/24px var(--font-sans); /* Sheet titles and the scene title on the join screen. */
+  --text-wordmark: 600 19px/1.4 var(--font-sans); /* The product name, set in plain type. Astarion has no logo. */
+  --text-caption: 500 20px/1.4 var(--font-sans); /* The line being spoken, centred under the narrator's name, balanced over two lines. Spoken words in `ink`, the rest in `ink-3`, waiting states in `ink-2`. */
+  --text-prompt: 600 20px/26px var(--font-sans); /* The one instruction inside a sheet, under its illustration. */
+  --text-narration: 400 16px/24px var(--font-sans); /* Ciro's lines in the text chat, in `ink`. */
+  --text-narration-strong: 600 16px/24px var(--font-sans); /* A roll request in the text chat. */
+  --text-body: 400 15px/22px var(--font-sans); /* Body copy: private answers, player lines in chat, the line under a title. */
+  --text-body-sm: 400 14px/20px var(--font-sans); /* Supporting lines under a heading and the main line of a toast. */
+  --text-meta: 400 13px/18px var(--font-sans); /* The second line of a row and the trailing text of a row, in `ink-2`. */
+  --text-micro: 400 12px/16px var(--font-sans); /* Names under seat discs, stat labels, and the second line and outcome word of a toast. The smallest sans size. */
+  --text-bar-title: 600 16px/1.25 var(--font-sans); /* The adventure title in the top bar. One line, never wraps. */
+  --text-action-lg: 600 16px/1.4 var(--font-sans); /* The label of the slide action and of the 56px action that closes a sheet. */
+  --text-action: 600 14px/1.4 var(--font-sans); /* The label of a 44px primary pill. */
+  --text-action-sm: 600 13px/1.4 var(--font-sans); /* The label of an outline pill inside a row. */
+  --text-link: 500 14px/1.4 var(--font-sans); /* Text links in `ink-2`, and the people count in the top bar. */
+  --text-row-title: 500 15px/20px var(--font-sans); /* The first line of a row. */
+  --text-row-title-strong: 600 15px/20px var(--font-sans); /* The first line of a row on the join screen and of the narrator's row. Also the title under a scene map. */
+  --text-tab: 500 15px/1.4 var(--font-sans); /* An unselected tab, in `ink-2`. */
+  --text-tab-selected: 600 15px/1.4 var(--font-sans); /* The selected tab, in `ink`, over a 2px `ink` underline. */
+  --text-chip: 500 13px/1.4 var(--font-sans); /* Chips and links inside a row or a tray. */
+  --text-label: 400 11px/14px var(--font-mono); /* Uppercase label in `ink-2`: who speaks, what a section holds, which state something is in. */
+  --text-status: 400 11px/1.3 var(--font-mono); /* Live status with its timer, and the PV and PM tags of a meter. */
+  --text-count: 400 13px/16px var(--font-mono); /* A count beside a title or a meter. The current value is `ink` at 500, the total `ink-2`. */
+  --text-readout: 400 14px/20px var(--font-mono); /* The arithmetic of a roll, shown before the player sends it. */
+  --text-figure-sm: 500 15px/1.4 var(--font-mono); /* A skill modifier at the end of a row. */
+  --text-figure: 500 16px/1.4 var(--font-mono); /* A face of the d20 grid. */
+  --text-figure-lg: 500 18px/22px var(--font-mono); /* The total of a roll inside a toast. */
+  --text-figure-xl: 500 20px/24px var(--font-mono); /* An attribute modifier in a stat cell. */
+  --text-map-label: 400 10px/1.4 var(--font-mono); /* Uppercase place names on a scene map. The smallest text in the product. Use it only inside a map. */
 }

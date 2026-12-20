@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Icon } from "../design/Icon";
+import { Button, ChatLine as Line, Label, RollResult } from "../design/astarion";
 import type { Handout, Seat } from "../protocol/table";
 import type { FeedEntry } from "../state/table";
 import { feedId } from "../state/table";
-import { NarratorMark } from "./people";
+import { MapFrame } from "./Handouts";
 import { outcomeWord } from "./rolls";
 
 type Props = {
@@ -68,8 +68,8 @@ export function Feed({ feed, seats, isMine, speaking, onOpen, empty, footer }: P
             if (entryTurn > turn) turn = entryTurn;
             return (
               <Fragment key={feedId(entry)}>
-                {index === away && <p className="m-label chat-divider">Mientras no estabas</p>}
-                {divider > 0 && <p className="m-label chat-divider">Turno {divider}</p>}
+                {index === away && <Label as="p" className="chat-divider">Mientras no estabas</Label>}
+                {divider > 0 && <Label as="p" className="chat-divider">Turno {divider}</Label>}
                 <ChatLine entry={entry} previous={divider ? undefined : previous} mine={isMine(entry)} name={name} onOpen={onOpen}
                   speaking={feedId(entry) === speaking} />
               </Fragment>
@@ -79,9 +79,9 @@ export function Feed({ feed, seats, isMine, speaking, onOpen, empty, footer }: P
         </div>
       </div>
       {missed > 0 && (
-        <button type="button" className="m-btn m-btn--outline chat-catchup" onClick={catchUp}>
+        <Button variant="outline" className="chat-catchup" onClick={catchUp}>
           Volver al presente · {missed} {missed === 1 ? "nueva" : "nuevas"}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -120,64 +120,47 @@ type LineProps = {
 
 /** A roll is written as a line under whoever caused it: "Persuasión 19 · Logra". */
 export function Ledger({ entry }: { entry: Extract<FeedEntry, { kind: "roll" | "roll_result" }> }) {
-  if (entry.kind === "roll_result") {
-    return <span className="m-label m-ledger"><Icon name="d20" /><span>{entry.text}</span></span>;
-  }
-  const word = outcomeWord(entry);
-  return (
-    <span className="m-label m-ledger">
-      <Icon name="d20" />
-      <span>{entry.label} <b>{entry.total}</b>{word && ` · ${word}`}</span>
-    </span>
-  );
+  if (entry.kind === "roll") return <RollResult skill={entry.label} total={entry.total} outcome={outcomeWord(entry)} />;
+  // The host's line keeps its dice, as in "Luz · ataque: 1d20 + 3 = 15 (20 natural)".
+  return <Label icon="d20-outline" iconSize={14}>{entry.text}</Label>;
 }
 
 function ChatLine({ entry, previous, mine, name, onOpen, speaking }: LineProps) {
-  const ciroLabel = (
-    <span className="m-label m-line__label"><NarratorMark small />Ciro</span>
-  );
   switch (entry.kind) {
     case "table_note":
       return <p className="chat-note" data-entry>{entry.text}</p>;
     case "scene":
-      return <p className="m-label chat-scene" data-entry aria-label={`Escena: ${entry.name}`}>Escena · {entry.name}</p>;
+      return <Label as="p" className="chat-scene" data-entry aria-label={`Escena: ${entry.name}`}>Escena · {entry.name}</Label>;
     case "narration":
       return (
-        <article className={`m-line m-line--story${speaking ? " is-speaking" : ""}`} aria-label="Ciro" data-entry>
-          {previous?.kind !== "narration" && ciroLabel}
-          {entry.text.split(/\n{2,}/u).map((paragraph, index) => <p key={index} className="m-line__text">{paragraph}</p>)}
+        <article className={`chat-story${speaking ? " is-speaking" : ""}`} aria-label="Ciro" data-entry>
+          {entry.text.split(/\n{2,}/u).map((paragraph, index) => (
+            <Line key={index} kind="narrator" who={index === 0 && previous?.kind !== "narration" ? "Ciro" : undefined}>{paragraph}</Line>
+          ))}
         </article>
       );
     case "action":
       return (
-        <div className={`m-line${mine ? " m-line--own" : ""}`} data-entry>
-          <span className="m-label">{mine ? `Vos · ${name(entry.playerId)}` : name(entry.playerId)}</span>
-          <p className="m-line__text">{entry.text}</p>
+        <div className="chat-entry" data-entry>
+          <Line kind={mine ? "own" : "player"} who={mine ? `Vos · ${name(entry.playerId)}` : name(entry.playerId)}>{entry.text}</Line>
         </div>
       );
     case "roll": {
       const attached = previous && "playerId" in previous && previous.playerId === entry.playerId;
       return (
-        <div className={`m-line chat-roll${mine ? " is-own" : ""}${attached ? " is-attached" : ""}`} data-entry>
-          {!attached && <span className="m-label">{mine ? `Vos · ${name(entry.playerId)}` : name(entry.playerId)}</span>}
+        <div className={`chat-roll${mine ? " is-own" : ""}${attached ? " is-attached" : ""}`} data-entry>
+          {!attached && <Label>{mine ? `Vos · ${name(entry.playerId)}` : name(entry.playerId)}</Label>}
           <Ledger entry={entry} />
         </div>
       );
     }
     case "roll_result":
-      return <div className="m-line chat-roll" role="group" aria-label="Tirada de la mesa" data-entry><Ledger entry={entry} /></div>;
+      return <div className="chat-roll" role="group" aria-label="Tirada de la mesa" data-entry><Ledger entry={entry} /></div>;
     case "handout":
       return (
-        <div className="m-line m-line--story" data-entry>
-          <span className="m-label m-line__label"><NarratorMark small />Ciro muestra {entry.handout.kind === "map" ? "un mapa" : "una imagen"}</span>
-          <button type="button" className="chat-handout" onClick={() => onOpen(entry.handout)}>
-            <img src={entry.handout.src} alt="" loading="lazy" />
-            <span className="m-row__text">
-              <span className="m-map__title">{entry.handout.title}</span>
-              {entry.handout.caption && <span className="m-row__note">{entry.handout.caption}</span>}
-            </span>
-            <Icon name="expand" />
-          </button>
+        <div className="chat-handout" data-entry>
+          <Label mark>Ciro muestra {entry.handout.kind === "map" ? "un mapa" : "una imagen"}</Label>
+          <MapFrame handout={entry.handout} onExpand={() => onOpen(entry.handout)} />
         </div>
       );
   }

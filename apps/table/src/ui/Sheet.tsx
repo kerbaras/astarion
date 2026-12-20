@@ -1,18 +1,21 @@
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { Icon } from "../design/Icon";
+import { Button, Label, Sheet as Panel } from "../design/astarion";
 
 type Props = {
   label: string;
   /** The heading; defaults to the label. */
-  title?: ReactNode;
+  title?: string;
   /** A mono count beside the title, as in "La mesa 5". */
   count?: number;
-  /** A small mono line above the title that says what kind of thing this is. */
+  /** A mono line above the title that says what kind of thing this is. */
   kicker?: ReactNode;
-  lead?: ReactNode;
-  /** A sheet that asks for something, like a roll, has no close icon; the scrim and Escape still put it away. */
+  /** A header of the sheet's own, such as the character's disc and name. */
+  header?: ReactNode;
+  /** A sheet that asks for something, like a roll, has no close button and its scrim takes no tap. */
   closable?: boolean;
+  /** Distance from the top of the screen, for a tall sheet. */
+  top?: number;
   className?: string;
   /** Opens over another sheet: its scrim stays clear so the table does not darken twice. */
   nested?: boolean;
@@ -21,8 +24,8 @@ type Props = {
   footer?: ReactNode;
 };
 
-/** A temporary layer from the bottom over a scrim, sized to its content and never past 88% of the screen. */
-export function Sheet({ label, title, count, kicker, lead, closable = true, className, nested, onClose, children, footer }: Props) {
+/** A temporary layer from the bottom over a scrim. Escape and the back gesture close the one on top. */
+export function Sheet({ label, title, count, kicker, header, closable = true, top, className, nested, onClose, children, footer }: Props) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -30,7 +33,6 @@ export function Sheet({ label, title, count, kicker, lead, closable = true, clas
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
   useEffect(() => {
-    // Escape closes only the layer on top.
     const onKey = (event: KeyboardEvent) => {
       const layer = ref.current?.parentElement;
       if (event.key === "Escape" && layer && [...document.querySelectorAll(".sheet-layer, .viewer")].at(-1) === layer) onClose();
@@ -39,26 +41,20 @@ export function Sheet({ label, title, count, kicker, lead, closable = true, clas
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const standard = closable && !kicker && !header;
   return (
     <div className={`sheet-layer${nested ? " is-nested" : ""}`}>
-      <div className="m-scrim" onClick={onClose} aria-hidden="true" />
-      <section ref={ref} className={`m-sheet sheet${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
-        <div className="m-sheet__grab" aria-hidden="true" />
-        <header className={`m-sheet__head${lead ? " has-lead" : ""}${kicker ? " has-kicker" : ""}`}>
-          {lead}
-          <div className="sheet-name">
-            {kicker && <p className="m-label sheet-kicker">{kicker}</p>}
-            <h2 className="m-sheet__title">{title ?? label}{count !== undefined && <small>{count}</small>}</h2>
+      <Panel sheetRef={ref} label={label} title={standard ? title ?? label : undefined} count={standard ? count : undefined} top={top}
+        onClose={closable ? onClose : undefined} className={`sheet${className ? ` ${className}` : ""}`}>
+        {!standard && (header ?? (
+          <div className="sheet-head">
+            {kicker && <Label>{kicker}</Label>}
+            <h1 className="sheet-title">{title ?? label}</h1>
           </div>
-          {closable && (
-            <button type="button" className="m-iconbtn" onClick={onClose} aria-label="Cerrar">
-              <Icon name="close" />
-            </button>
-          )}
-        </header>
+        ))}
         <div className="sheet-body">{children}</div>
-        {footer ? <footer className="sheet-foot">{footer}</footer> : null}
-      </section>
+        {footer && <div className="sheet-foot">{footer}</div>}
+      </Panel>
     </div>
   );
 }
@@ -67,12 +63,8 @@ export type Info = { eyebrow?: string; title: string; body: string; action?: { l
 
 export function InfoSheet({ info, nested, onClose }: { info: Info; nested?: boolean; onClose: () => void }) {
   return (
-    <Sheet label={info.title} kicker={info.eyebrow} nested={nested} onClose={onClose}
-      footer={info.action && (
-        <button type="button" className="m-btn m-btn--primary m-btn--block" onClick={() => { info.action!.run(); onClose(); }}>
-          {info.action.label}
-        </button>
-      )}>
+    <Sheet label={info.title} nested={nested} onClose={onClose}
+      footer={info.action && <Button size="lg" onClick={() => { info.action!.run(); onClose(); }}>{info.action.label}</Button>}>
       <p className="sheet-text">{info.body}</p>
     </Sheet>
   );
@@ -81,11 +73,9 @@ export function InfoSheet({ info, nested, onClose }: { info: Info; nested?: bool
 /** A section label inside a sheet, with an optional "Qué es" link beside it. */
 export function SheetSection({ children, info, onInfo }: { children: ReactNode; info?: { title: string; body: string }; onInfo?: (info: Info) => void }) {
   return (
-    <h3 className="m-label sheet-section">
-      <span>{children}</span>
-      {info && onInfo && (
-        <button type="button" className="section-link" onClick={() => onInfo(info)} aria-label={`Qué es: ${info.title}`}>Qué es</button>
-      )}
-    </h3>
+    <div className="sheet-section">
+      <Label as="h2">{children}</Label>
+      {info && onInfo && <button type="button" className="section-link" onClick={() => onInfo(info)} aria-label={`Qué es: ${info.title}`}>Qué es</button>}
+    </div>
   );
 }
