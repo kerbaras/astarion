@@ -1,8 +1,7 @@
-import type { ReactNode } from "react";
-import { Icon } from "../design/Icon";
-import { NarratorMark } from "./people";
+import type { KeyboardEvent, ReactNode } from "react";
+import { Avatar, Label, ListRow, NarratorMark, Radio } from "../design/astarion";
 
-/** The entry screen: wordmark and table code, the big question, then what to choose, and the way in at the bottom. */
+/** Entrada: the wordmark and the table code, the big line, Ciro, what to choose, and the way in at the bottom. */
 export function Entrada({ code, title, lead, children, foot, busy, onSubmit }: {
   code: string; title: string; lead?: string; children?: ReactNode; foot?: ReactNode; busy?: boolean;
   onSubmit?: () => void;
@@ -12,7 +11,7 @@ export function Entrada({ code, title, lead, children, foot, busy, onSubmit }: {
       <div className="entrada-body">
         <header className="entrada-top">
           <span className="entrada-wordmark">Astarion</span>
-          <span className="m-label">{code}</span>
+          <Label>{code}</Label>
         </header>
         <h1 className="entrada-display">{title}</h1>
         {lead && <p className="entrada-lead">{lead}</p>}
@@ -22,7 +21,7 @@ export function Entrada({ code, title, lead, children, foot, busy, onSubmit }: {
     </>
   );
   return (
-    <main className="m-root entrada">
+    <main className="as-root entrada">
       {onSubmit
         ? <form className="entrada-form" aria-busy={busy} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>{body}</form>
         : <div className="entrada-form" aria-busy={busy}>{body}</div>}
@@ -30,53 +29,55 @@ export function Entrada({ code, title, lead, children, foot, busy, onSubmit }: {
   );
 }
 
-/** Ciro's line on the entry: who narrates, and what the table is. */
+/** Ciro on the entry: the narrator mark, his name and state, and the table's status at the end. */
 export function EntradaCiro({ state, aside }: { state: string; aside?: ReactNode }) {
   return (
     <div className="entrada-ciro">
-      <NarratorMark speaking />
-      <span className="m-row__text"><span className="entrada-ciro__name">Ciro</span><span className="m-label">{state}</span></span>
-      {aside && <span className="m-label entrada-ciro__aside">{aside}</span>}
+      <NarratorMark />
+      <div className="entrada-ciro__text">
+        <span className="entrada-ciro__name">Ciro</span>
+        <Label>{state}</Label>
+      </div>
+      {aside && <div className="entrada-ciro__aside">{aside}</div>}
     </div>
   );
 }
 
-/** The primary way in: an ink pill with a knob, the action in words and three chevrons. */
-export function KnobButton({ children, disabled, onClick, submit }: { children: ReactNode; disabled?: boolean; onClick?: () => void; submit?: boolean }) {
+/** A choice on the entry: a seat disc, a name and a note, and the radio at the end. */
+export function ChoiceRow({ checked, onSelect, letter, title, note, last }: {
+  checked: boolean; onSelect: () => void; letter?: string; title: string; note?: string; last?: boolean;
+}) {
   return (
-    <button type={submit ? "submit" : "button"} className="m-btn m-btn--knob" disabled={disabled} onClick={onClick}>
-      <span className="m-btn__knob"><Icon name="arrow-right" /></span>
-      <span>{children}</span>
-      <span className="m-btn__chev" aria-hidden="true"><Icon name="chevron-right" /><Icon name="chevron-right" /><Icon name="chevron-right" /></span>
-    </button>
+    <ListRow className="choice-row" strong divider={!last} pressed={checked} onClick={onSelect}
+      leading={letter && <Avatar initial={letter} size={36} />} title={title} meta={note} trailing={<Radio checked={checked} />} />
   );
 }
 
-/** "Entrar sin llamada, solo texto": the quiet way in, straight to the chat. */
-export function TextOnlyButton({ disabled, onClick, submit, children = "Entrar sin llamada, solo texto" }: {
-  disabled?: boolean; onClick: () => void; submit?: boolean; children?: ReactNode;
-}) {
-  return (
-    <button type={submit ? "submit" : "button"} className="m-btn m-btn--text entrada-text" disabled={disabled} onClick={onClick}>
-      {children}<Icon name="chevron-right" />
-    </button>
-  );
+const ARROW_STEP: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+
+/** The choice an arrow key moves to, wrapping as in a radio group; null for any other key. */
+export function arrowChoice(key: string, index: number, count: number) {
+  const step = ARROW_STEP[key];
+  return step === undefined || count === 0 ? null : (index + step + count) % count;
 }
 
-/** A choice on the entry as a row: a disc, a name and a note, and the radio at the end. */
-export function ChoiceRow({ name, value, checked, onChange, letter, title, note, aside }: {
-  name: string; value: string; checked: boolean; onChange: () => void; letter?: string; title: string; note?: string; aside?: ReactNode;
-}) {
+/** Arrow keys move to the next choice in the group and pick it, as the radios they replace did. */
+function pickWithArrows(event: KeyboardEvent<HTMLElement>) {
+  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".choice-row:not(:disabled)")];
+  const index = rows.indexOf(event.target as HTMLButtonElement);
+  const next = index < 0 ? null : arrowChoice(event.key, index, rows.length);
+  if (next === null) return;
+  event.preventDefault();
+  rows[next].focus();
+  rows[next].click();
+}
+
+/** A group of choices under its mono label. */
+export function ChoiceGroup({ label, busy, children }: { label: string; busy?: boolean; children: ReactNode }) {
   return (
-    <label className="m-row choice-row">
-      <input type="radio" className="visually-hidden" name={name} value={value} checked={checked} onChange={onChange} />
-      {letter && <span className="m-disc" aria-hidden="true">{letter}</span>}
-      <span className="m-row__text">
-        <span className="m-row__title is-strong">{title}</span>
-        {note && <span className="m-row__note">{note}</span>}
-      </span>
-      {aside}
-      <span className={`m-radio${checked ? " m-radio--on" : ""}`} aria-hidden="true">{checked && <Icon name="check" />}</span>
-    </label>
+    <section className="entrada-group" aria-label={label} aria-busy={busy} onKeyDown={pickWithArrows}>
+      <Label as="h2">{label}</Label>
+      <div className="entrada-rows">{children}</div>
+    </section>
   );
 }

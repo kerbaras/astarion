@@ -43,12 +43,12 @@ describe("Hosted Mesa", () => {
     const onInfo = vi.fn();
     const html = renderToStaticMarkup(createElement(SheetPanel, { sheet, onInfo, onRoll: vi.fn(), onUse: vi.fn(), party: [], seats: [] }));
     expect(html).toContain("Blades in the Dark");
-    expect(html).toMatch(/Prowl<\/span><span class="m-row__note">prowess<\/span><\/span><span class="row-value">2</);
+    expect(html).toMatch(/Prowl<\/span><span class="as-row__meta">prowess<\/span><\/span><span class="as-row__trail"><span class="as-row__figure">2</);
     expect(html).toContain("Magullado");
     expect(html).toMatch(/Estrés<\/span>.*2\/9/);
     expect(html).toMatch(/Trauma<\/span>.*0\/4/);
     expect(html).not.toContain("Puntos de vida");
-    const vitals = renderToStaticMarkup(createElement(Vitals, { sheet, onInfo }));
+    const vitals = renderToStaticMarkup(createElement(Vitals, { sheet }));
     expect(sheetCaption(sheet)).toBe("Lurk");
     expect(vitals).not.toMatch(/Defensa|Puntos de vida|nivel/);
   });
@@ -284,7 +284,7 @@ describe("Hosted Mesa", () => {
       onSubmit: async () => false, onClose: () => {},
     }));
     // A typed total lands on the real-die picker as its face, with the sum spelled out.
-    expect(markup(roll)).toContain('aria-pressed="true" aria-label="11"');
+    expect(markup(roll)).toContain('aria-pressed="true"><span class="as-d20__num">11</span>');
     expect(markup(roll)).toContain("11 + 3 de Percepción = 14");
     expect(markup(roll)).not.toContain("/tirar");
     expect(markup(roll, "")).toContain("Total entre 4 y 23, con el modificador.");
@@ -460,7 +460,7 @@ describe("Hosted Mesa", () => {
       const enabled = render(true);
       expect(enabled).toMatch(/<input[^>]*placeholder="¿Qué hace Ana\?"/);
       expect(enabled).not.toMatch(/<input[^>]*placeholder="¿Qué hace Ana\?"[^>]*disabled/);
-      expect(enabled).toMatch(/<button[^>]*disabled[^>]*>Pasar turno<\/button>/);
+      expect(enabled).toMatch(/<button[^>]*disabled[^>]*><span>Pasar turno<\/span><\/button>/);
       expect(render()).toMatch(/<input[^>]*placeholder="Esperá tu turno para actuar\."[^>]*disabled/);
     } finally {
       table.mockRestore();
@@ -485,10 +485,10 @@ describe("Hosted Mesa", () => {
       const html = renderToStaticMarkup(createElement(Feed, {
         feed: state.feed, seats: state.seats, isMine: () => false, onOpen: () => {}, empty: null,
       }));
-      expect(html).toContain(`<p class="m-label chat-divider">Turno 5</p><p class="chat-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
+      expect(html).toContain(`<p class="as-label chat-divider"><span>Turno 5</span></p><p class="chat-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
       expect(html.match(/>Turno 5</g)).toHaveLength(1);
-      expect(html).toContain('<p class="m-label chat-divider">Turno 6</p><p class="chat-note" data-entry="true">El jugador pasó su turno.</p>');
-      expect(html).toContain('<p class="m-line__text">Una figura llega.</p>');
+      expect(html).toContain('<p class="as-label chat-divider"><span>Turno 6</span></p><p class="chat-note" data-entry="true">El jugador pasó su turno.</p>');
+      expect(html).toContain('<p class="as-chat__text">Una figura llega.</p>');
       expect(html).not.toContain("/tirar");
       expect(state.hosted?.roll).toEqual(pendingRolls[0] ?? null);
     }

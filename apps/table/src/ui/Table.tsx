@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent, ReactNode, TouchEvent } from "react";
-import { Aura } from "../design/Aura";
-import type { AuraState } from "../design/Aura";
-import { Icon } from "../design/Icon";
+import { Aura, Button, Caption, Icon, Label, ListRow, NarratorMark, PrivateAnswer, SeatTray, Status, SwipeHandle, TopBar } from "../design/astarion";
+import type { NarratorState } from "../design/astarion";
 import type { Handout, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
-import type { ConnectionStatus, TableSource } from "../sources/source";
+import type { TableSource } from "../sources/source";
 import { feedId } from "../state/table";
 import type { FeedEntry } from "../state/table";
 import { useCallVoice } from "../hooks/useCallVoice";
@@ -30,26 +29,16 @@ import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
 import { HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, rollTitle, useHostedControls, useTurnClock } from "./HostedControls";
 import { Notice } from "./Notice";
 import type { NoticeItem } from "./Notice";
-import { Disc, NarratorMark } from "./people";
 import { PersonajeSheet } from "./Personaje";
 import type { CharacterTab } from "./Personaje";
 import { ActionRow, Roster, SwitchMark } from "./Roster";
 import type { SeatState } from "./Roster";
 import { outcomeWord, readRollResult } from "./rolls";
-import { InfoSheet, Sheet } from "./Sheet";
+import { InfoSheet, Sheet, SheetSection } from "./Sheet";
 import type { Info } from "./Sheet";
 
 export type TableView = "call" | "chat";
 type Panel = "personaje" | "mesa" | "mapas";
-
-const STATUS_LABEL: Record<ConnectionStatus, string> = {
-  connecting: "Conectando",
-  live: "En vivo",
-  reconnecting: "Reconectando",
-  replay: "Grabada",
-  ended: "Terminada",
-  error: "Sin conexión",
-};
 
 /** Below this visible height (landscape, or the keyboard is up) the Aura shrinks. */
 const SHORT_VIEWPORT_PX = 640;
@@ -199,7 +188,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     if (seated.current) {
       for (const other of state.seats) {
         if (!seated.current.has(other.id) && other.id !== seat.id && viewRef.current === "call") {
-          pushNotice({ id: `seat-${other.id}`, lead: { letter: initial(other.name) }, title: other.name, dim: "se sentó a la mesa" });
+          pushNotice({ id: `seat-${other.id}`, initial: initial(other.name), strong: other.name, rest: "se sentó a la mesa" });
         }
       }
     }
@@ -398,7 +387,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const revealing = Boolean(caption && caption.pending && lastLine?.kind === "narration");
   const narrating = narrationAudio.speaking || dmSpeaking || revealing;
 
-  const ciro: { word: string; aura: AuraState } = status === "connecting" || status === "reconnecting" ? { word: "Conectando", aura: "connecting" }
+  const ciro: { word: string; aura: NarratorState } = status === "connecting" || status === "reconnecting" ? { word: "Conectando", aura: "connecting" }
     : ended ? { word: status === "ended" ? "Fin" : "Sin conexión", aura: "connecting" }
     : hosted?.paused ? { word: "En pausa", aura: "connecting" }
     : resolving ? { word: "Resolviendo", aura: "thinking" }
@@ -462,13 +451,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       muted: mine && micMode === "call" && call.enabled && call.mic === "muted",
       open: mine && micOpen,
       turn: hosted?.combat?.actorId === id,
+      offroll: mine && offroll,
     };
   };
 
   // What covers the header for a few seconds; trouble stays until it clears.
   const errorText = voice.error ?? call.error ?? (hostedInput.receipt?.kind === "rejected" && !(dice && hostedRoll) ? receiptText : null);
   const sticky: NoticeItem | null = errorText && dismissed !== errorText ? {
-    id: `error-${errorText}`, lead: { icon: "alert" }, title: errorText, alert: true, sticky: true,
+    id: `error-${errorText}`, lead: "alert", strong: errorText, alert: true, sticky: true,
     sub: hostedInput.receipt?.kind === "rejected" && hostedInput.receipt.pendingRoll && hostedRoll ? "Tocá para abrir la tirada" : "Tocá para cerrar",
     onClick: () => {
       if (hostedInput.receipt?.kind === "rejected" && hostedInput.receipt.pendingRoll && hostedRoll) { hostedInput.clearReceipt(); openDice({}); }
@@ -476,11 +466,11 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       else if (hostedInput.receipt) hostedInput.clearReceipt();
       else setDismissed(errorText);
     },
-  } : status === "reconnecting" ? { id: "reconnecting", lead: { icon: "alert" }, title: "Se cortó la conexión", sub: "Reintentamos solos", sticky: true }
+  } : status === "reconnecting" ? { id: "reconnecting", lead: "alert", strong: "Se cortó la conexión", sub: "Reintentamos solos", sticky: true }
     : voice.available && !voice.dictating && playing && !voice.playback
-      ? { id: "playback", lead: { icon: "volume" }, title: "Sonido apagado", sub: "Tocá para escuchar a Ciro", sticky: true, onClick: voice.unlockAudio }
+      ? { id: "playback", lead: "alert", strong: "Sonido apagado", sub: "Tocá para escuchar a Ciro", sticky: true, onClick: voice.unlockAudio }
     : narrationAudio.unavailable && dismissed !== "narration"
-      ? { id: "narration", lead: { icon: "alert" }, title: "No se pudo leer todo en voz alta", sub: "La historia sigue en el chat", sticky: true, onClick: () => setDismissed("narration") }
+      ? { id: "narration", lead: "alert", strong: "No se pudo leer todo en voz alta", sub: "La historia sigue en el chat", sticky: true, onClick: () => setDismissed("narration") }
     : null;
   // A roll or a map passes in front of a standing warning for a moment, then the warning comes back.
   const notice = (view === "call" ? notices[0] : null) ?? sticky ?? null;
@@ -488,50 +478,37 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const mapHandout = mapId ? state.handouts.find(({ id }) => id === mapId) ?? null : null;
   const latestMap = state.handouts.at(-1);
   const answer = hostedInput.answer && (
-    <section className="m-private" aria-label="Respuesta privada">
-      <div className="m-private__head">
-        <Icon name="eye-off" />
-        <span className="m-label">Solo vos lo ves</span>
-        <button type="button" className="m-iconbtn" onClick={hostedInput.closeAnswer} aria-label="Cerrar respuesta"><Icon name="close" /></button>
-      </div>
-      {hostedInput.answer.asked && <p className="m-private__asked">Preguntaste: {hostedInput.answer.asked}</p>}
-      <p className="m-private__answer">{hostedInput.answer.text}</p>
-    </section>
+    <PrivateAnswer question={hostedInput.answer.asked ? `Preguntaste: ${hostedInput.answer.asked}` : undefined} onClose={hostedInput.closeAnswer}>
+      {hostedInput.answer.text}
+    </PrivateAnswer>
   );
   const pauseNote = hosted && (status === "reconnecting"
     ? <HostedOfflineNote state={hosted} />
     : hosted.paused && status === "live" && (
       <HostedPauseNote state={hosted}>
-        <button type="button" className="m-btn m-btn--outline" onClick={() => openChat(true)}>Consulta privada</button>
+        <Button variant="outline" onClick={() => openChat(true)}>Consulta privada</Button>
       </HostedPauseNote>
     ));
   const rollLine = rollPending && (
     <section className="roll-line" role="alert">
-      <p className="m-label roll-line__label"><NarratorMark small />Ciro pide una tirada</p>
-      <p className="roll-line__title">{rollTitle(request?.label ?? hostedRoll?.label ?? "")}{request?.dc !== undefined && <span> · necesitás {request.dc}</span>}</p>
+      <Label mark>Ciro pide una tirada</Label>
+      <p className="roll-line__title">{rollTitle(request?.label ?? hostedRoll?.label ?? "")}{request?.dc !== undefined && ` · necesitás ${request.dc}`}</p>
       <div className="roll-line__actions">
-        <button type="button" className="m-btn m-btn--primary" onClick={() => openDice({})}>Tirar</button>
-        {hostedRoll && hosted?.manualRolls && (
-          <button type="button" className="m-btn m-btn--text" onClick={() => openDice({ real: true })}>Ya tiré con un dado<Icon name="chevron-right" /></button>
-        )}
+        <Button onClick={() => openDice({})}>Tirar</Button>
+        {hostedRoll && hosted?.manualRolls && <Button variant="link" chevron onClick={() => openDice({ real: true })}>Ya tiré con un dado</Button>}
       </div>
     </section>
   );
 
-  const tray = answer || pauseNote || (mapHandout ? <MapFrame handout={mapHandout} onExpand={() => setViewing(mapHandout)} /> : null) || rollLine || null;
-  const headerMeta = (
-    <span className="m-header__meta">
-      {status === "live" && <span className="m-live" aria-hidden="true" />}
-      <span>{STATUS_LABEL[status]}</span>
-      {playing && <span>{myTurn && seconds !== null ? clockText(seconds) : clock(sessionClock)}</span>}
-    </span>
-  );
+  const tray = answer || pauseNote || (mapHandout ? <MapFrame className="table-map" handout={mapHandout} onExpand={() => setViewing(mapHandout)} /> : null) || rollLine || null;
   const title = state.scene?.name ?? source.label;
-  const count = (
-    <button type="button" className="m-count" onClick={() => setPanel("mesa")} aria-label={`La mesa: ${state.seats.length} ${state.seats.length === 1 ? "lugar" : "lugares"}${unseenMaps > 0 ? ", hay mapas nuevos" : ""}`}>
-      <Icon name="users" /><span>{state.seats.length}</span>
-      {unseenMaps > 0 && <span className="pip" aria-hidden="true" />}
-    </button>
+  const topBar = (chat: boolean) => (
+    <TopBar className="table-header" title={title} status={status === "live" ? "En vivo" : undefined}
+      time={status === "live" ? (myTurn && seconds !== null ? clockText(seconds) : clock(sessionClock)) : undefined}
+      leading={chat ? "user" : "menu"} leadingLabel={chat ? `Personaje: ${myName}` : "Ver el chat de la mesa"}
+      onLeading={chat ? () => setPanel("personaje") : () => setView("chat")}
+      people={state.seats.length} onPeople={() => setPanel("mesa")}
+      peopleLabel={`La mesa: ${state.seats.length} ${state.seats.length === 1 ? "lugar" : "lugares"}${unseenMaps > 0 ? ", hay mapas nuevos" : ""}`} />
   );
 
   // Swipe up for Personaje, left for the map, right to put the map away. Touch drags are read from
@@ -569,56 +546,32 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   };
 
   const turnWord = !playing || hosted?.paused ? null : myTurn ? "Te toca" : hostedClosed && hosted && !hosted.freeFlow ? "Esperá tu turno" : null;
-  const shown = waiting ?? caption;
 
   const callView = (
-    <main className={`m-root table-call${tray ? " has-tray" : ""}${short ? " is-short" : ""}`} inert={overlay}
+    <main className={`as-root table-call${tray ? " has-tray" : ""}${short ? " is-short" : ""}`} inert={overlay}
       {...swipeHandlers}>
-      <header className="m-header table-header">
-        <div className="m-header__side">
-          <button type="button" className="m-iconbtn" onClick={() => setView("chat")} aria-label="Ver el chat de la mesa"><Icon name="text" /></button>
-        </div>
-        <div className="m-header__mid"><h1 className="m-header__title">{title}</h1>{headerMeta}</div>
-        <div className="m-header__side m-header__side--end">{count}</div>
-      </header>
-      <Aura state={ciro.aura} compact={Boolean(tray) || short} />
+      {topBar(false)}
+      <Aura className="table-aura" state={ciro.aura} size={tray || short ? 200 : 330} />
       {latestMap && (
-        <button type="button" className={`edge-hint${mapHandout ? " is-left" : ""}`} onClick={() => (mapHandout ? setMapId(null) : showMap(latestMap))}
-          aria-label={mapHandout ? "Volver a la mesa" : "Ver el mapa"}>
-          <span className="m-edge" />
-        </button>
+        <SwipeHandle className={`table-edge${mapHandout ? " is-left" : ""}`} side={mapHandout ? "left" : "right"}
+          label={mapHandout ? "Volver a la mesa, deslizá a la derecha" : "Mapa, deslizá a la izquierda"}
+          onClick={() => (mapHandout ? setMapId(null) : showMap(latestMap))} />
       )}
       <div className="ciro">
         <h2 className="ciro-name">Ciro</h2>
-        <p className="ciro-state">
-          <span className="m-label m-state" role="status">{ciro.word}</span>
-          {turnWord && <span className="m-label">· {turnWord}</span>}
-        </p>
+        <Status role="status">{turnWord ? `${ciro.word} · ${turnWord}` : ciro.word}</Status>
       </div>
-      <div className={`m-caption table-caption${waiting ? " m-caption--waiting" : ""}`} onClick={() => setView("chat")}>
-        {(waiting ? waitingLabel : caption?.label) && <span className="m-label">{waiting ? waitingLabel : caption?.label}</span>}
-        {shown && (waiting
-          ? <p className="m-caption__text" role="status">{waiting}</p>
-          : <p className="m-caption__text">
-              <span aria-hidden="true">{caption!.spoken}{caption!.spoken && caption!.pending ? " " : ""}<span className="m-caption__pending">{caption!.pending}</span></span>
-              <span className="visually-hidden">{[caption!.spoken, caption!.pending].filter(Boolean).join(" ")}</span>
-            </p>)}
+      <div className="table-caption" role={waiting ? "status" : undefined} onClick={() => setView("chat")}>
+        {waiting ? <Caption tone="waiting" speaker={waitingLabel} said={waiting} />
+          : caption && <Caption speaker={caption.label} said={caption.spoken} rest={caption.pending} />}
       </div>
       <div className="table-tray">
         {tray ?? (
           <button type="button" className="seats-button" onClick={() => setPanel("mesa")} aria-label="Ver quién está en la mesa">
-            <ul className="m-seats">
-              {state.seats.map((other) => {
-                const mine = other.id === seat.id;
-                const seatNow = seatState(other.id);
-                return (
-                  <li key={other.id} className={`m-seat${seatNow.talking ? " m-seat--speaking" : ""}`}>
-                    <Disc name={other.name} large speaking={seatNow.talking} muted={seatNow.muted} down={state.sheets[other.id]?.down} />
-                    <span className="m-seat__name">{mine ? "Vos" : other.name}</span>
-                  </li>
-                );
-              })}
-            </ul>
+            <SeatTray seats={state.seats.map((other) => {
+              const seatNow = seatState(other.id);
+              return { initial: initial(other.name), name: other.id === seat.id ? "Vos" : other.name, speaking: seatNow.talking, muted: seatNow.muted };
+            })} />
           </button>
         )}
       </div>
@@ -636,32 +589,22 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           onCancelling: setCancelling,
         }}
       />
-      <button type="button" className="m-swipe table-swipe" onClick={() => setPanel("personaje")} aria-label="Ver tu personaje">
-        <Icon name="chevron-up" /><span className="m-label">Personaje</span>
-      </button>
+      <SwipeHandle className="table-swipe" side="up" label="Ver tu personaje" onClick={() => setPanel("personaje")}>Personaje</SwipeHandle>
     </main>
   );
 
   const composingNote = hosted?.freeFlow ? composingText(hosted.composing ?? []) : null;
   const chatView = (
-    <main className="m-root table-chat" inert={overlay}>
-      <header className="m-header table-header">
-        <div className="m-header__side">
-          <button type="button" className="m-iconbtn" onClick={() => setPanel("personaje")} aria-label={`Personaje: ${myName}`}><Icon name="user" /></button>
-        </div>
-        <div className="m-header__mid"><h1 className="m-header__title">{title}</h1>{headerMeta}</div>
-        <div className="m-header__side m-header__side--end">{count}</div>
-      </header>
+    <main className="as-root table-chat" inert={overlay}>
+      {topBar(true)}
       <div className="chat-ciro">
-        <NarratorMark speaking={narrating} />
-        <span className="m-row__text">
+        <NarratorMark size={30} />
+        <div className="chat-ciro__text">
           <span className="chat-ciro__name">Ciro</span>
-          <span className="m-label m-state" role="status">{ciro.word}</span>
-        </span>
+          <Label role="status">{ciro.word}</Label>
+        </div>
         {playing && (
-          <button type="button" className="m-btn m-btn--text chat-join" onClick={joinCall}>
-            <Icon name="phone" size="sm" />Entrar a la llamada
-          </button>
+          <Button variant="link" className="chat-join" onClick={joinCall}><Icon name="phone" size={16} />Entrar a la llamada</Button>
         )}
       </div>
       <Feed
@@ -677,14 +620,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
         footer={<>{pauseNote}{answer}{rollLine}</>}
       />
       <div className="chat-foot">
-        {composingNote && <p className="m-label chat-composing" role="status">{composingNote}</p>}
+        {composingNote && <Label as="p" className="chat-composing" role="status">{composingNote}</Label>}
         {hosted && (playing || status === "reconnecting") && (
           <div className="chat-status">
             <HostedStatus state={hosted} playerId={seat.id} seconds={seconds} offline={status === "reconnecting"} narrating={narrationAudio.speaking} />
             {status === "live" && !narrationAudio.speaking && !hosted.paused && (hosted.phase === "retryable"
-              ? <button type="button" className="m-btn m-btn--text" disabled={hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</button>
-              : <button type="button" className="m-btn m-btn--text" disabled={!passable(hosted, canAct, hostedRoll, hostedInput.sending, hostedInput.confirmed, seconds)}
-                  onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>)}
+              ? <Button variant="link" disabled={hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</Button>
+              : <Button variant="link" disabled={!passable(hosted, canAct, hostedRoll, hostedInput.sending, hostedInput.confirmed, seconds)}
+                  onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</Button>)}
           </div>
         )}
         {hosted?.pauseReason && <p className="chat-note" role="status">{hosted.pauseReason}</p>}
@@ -715,7 +658,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
 
   const ciroState = ciro.word;
   return (
-    <div className={`m-root table table--${view}`}>
+    <div className={`as-root table table--${view}`}>
       {view === "call" ? callView : chatView}
       {notice && <Notice key={notice.id} notice={notice} />}
 
@@ -725,32 +668,31 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       )}
 
       {panel === "mesa" && (
-        <Roster seats={state.seats} sheets={state.sheets} me={seat.id} ciroState={ciroState} ciroSpeaking={narrating} seatState={seatState} onClose={closePanel}>
-          <h3 className="m-label sheet-section"><span>En la mesa</span></h3>
-          <ul className="rows">
+        <Roster seats={state.seats} sheets={state.sheets} me={seat.id} ciroState={ciroState} seatState={seatState} onClose={closePanel}>
+          <SheetSection>En la mesa</SheetSection>
+          <div className="rows">
             {narrationAudio.available && (
-              <ActionRow icon="volume" title="Narración en voz alta" note={narrationAudio.enabled ? "Ciro lee cada pasaje" : "Solo texto"}
-                role="switch" aria-checked={narrationAudio.enabled} end={<SwitchMark on={narrationAudio.enabled} />} onClick={toggleNarration} />
+              <ActionRow title="Narración en voz alta" note={narrationAudio.enabled ? "Ciro lee cada pasaje" : "Solo texto"}
+                pressed={narrationAudio.enabled} end={<SwitchMark on={narrationAudio.enabled} />} onClick={toggleNarration} />
             )}
             {voice.available && !voice.dictating && voice.playback && (
-              <ActionRow icon="volume" title="Voz de Ciro" note="En la sala en vivo" role="switch" aria-checked={!voice.dmMuted}
-                end={<SwitchMark on={!voice.dmMuted} />} onClick={voice.toggleDm} />
+              <ActionRow title="Voz de Ciro" note="En la sala en vivo" pressed={!voice.dmMuted} end={<SwitchMark on={!voice.dmMuted} />} onClick={voice.toggleDm} />
             )}
-            <ActionRow icon="map" title="Mapas e imágenes"
+            <ActionRow title="Mapas e imágenes"
               note={unseenMaps > 0 ? `${unseenMaps === 1 ? "Uno nuevo" : `${unseenMaps} nuevos`}` : state.handouts.length === 0 ? "Todavía ninguno" : `${state.handouts.length} ${state.handouts.length === 1 ? "compartido" : "compartidos"}`}
-              end={unseenMaps > 0 ? <span className="m-label">Nuevo</span> : undefined} onClick={() => setPanel("mapas")} />
+              end={unseenMaps > 0 ? <Label as="span">Nuevo</Label> : undefined} onClick={() => setPanel("mapas")} />
             {hosted && status === "live" && (
-              <ActionRow icon="eye-off" title="Consulta privada" note="Preguntá por tu ficha o las reglas" onClick={() => openChat(true)} />
+              <ActionRow title="Consulta privada" note="Preguntá por tu ficha o las reglas" onClick={() => openChat(true)} />
             )}
-            <ActionRow icon="d20" title="Tirar dados" note="Una tirada libre" disabled={!playing} onClick={() => openDice({})} />
-            <ActionRow icon="hang-up" title="Dejar la mesa" onClick={() => { setPanel(null); leave(); }} />
-          </ul>
+            <ActionRow title="Tirar dados" note="Una tirada libre" disabled={!playing} onClick={() => openDice({})} />
+            <ActionRow title="Dejar la mesa" last onClick={() => { setPanel(null); leave(); }} />
+          </div>
           {hosted && status === "live" && Boolean(state.scene?.clues?.length) && (
             <>
-              <h3 className="m-label sheet-section"><span>Pistas de la escena</span></h3>
-              <ul className="rows">
-                {state.scene?.clues?.map((clue, index) => <li key={index} className="m-row"><span className="m-row__text"><span className="m-row__note sheet-clue">{clue}</span></span></li>)}
-              </ul>
+              <SheetSection>Pistas de la escena</SheetSection>
+              <div className="rows">
+                {state.scene?.clues?.map((clue, index, clues) => <ListRow key={index} className="sheet-clue" title={clue} divider={index < clues.length - 1} />)}
+              </div>
             </>
           )}
         </Roster>
@@ -793,18 +735,18 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       )}
       {info && <InfoSheet info={playing ? info : { ...info, action: undefined }} nested={Boolean(panel)} onClose={closeInfo} />}
       {confirmLeave && (
-        <Sheet label="Dejar la mesa" title="¿Dejar la mesa?" kicker={recorded ? "Partida grabada" : "Mesa en vivo"} onClose={closeConfirm}
+        <Sheet label="Dejar la mesa" title="Dejar la mesa" onClose={closeConfirm}
           footer={
             <div className="button-row">
-              <button type="button" className="m-btn m-btn--outline" onClick={closeConfirm}>Quedarme</button>
-              <button type="button" className="m-btn m-btn--primary" onClick={onLeave}>Salir</button>
+              <Button variant="outline" size="lg" onClick={closeConfirm}>Quedarme</Button>
+              <Button size="lg" onClick={onLeave}>Salir</Button>
             </div>
           }>
           <p className="sheet-text">{recorded ? "Si volvés, la partida grabada empieza de nuevo." : "Tu grupo sigue jugando. Podés volver a entrar con el mismo personaje."}</p>
           {unsaved && <p className="sheet-text sheet-muted">Lo que escribiste no se pudo guardar. Si salís, vas a perder ese borrador.</p>}
           {recoveryLink && status === "live" && (
             <div className="recovery">
-              <button type="button" className="m-btn m-btn--text" disabled={linkBusy} onClick={() => void createLink()}>Crear enlace de recuperación<Icon name="chevron-right" /></button>
+              <Button variant="link" chevron disabled={linkBusy} onClick={() => void createLink()}>Crear enlace de recuperación</Button>
               {linkError && <p className="sheet-text sheet-muted" role="alert">{linkError}</p>}
               {link && <p className="sheet-text sheet-muted"><a href={link} target="_blank" rel="noreferrer">Recuperar este asiento</a> · Privado, válido por 5 min y de un solo uso.</p>}
             </div>
@@ -836,17 +778,16 @@ function feedNotice(entry: FeedEntry, nameOf: (id: string) => string, onMap: (ha
     case "roll": {
       const who = nameOf(entry.playerId);
       const word = outcomeWord(entry);
-      return { id: entry.id, lead: { letter: initial(who) }, title: who, dim: `· ${entry.label}`,
-        num: { value: String(entry.total), word }, inverse: word === "Natural" };
+      return { id: entry.id, initial: initial(who), strong: who, rest: `· ${entry.label}`, num: entry.total, word, inverse: word === "Natural" };
     }
     case "roll_result": {
       const roll = readRollResult(entry);
-      return { id: entry.id, lead: { letter: initial(roll.who) }, title: roll.who, dim: roll.what && `· ${roll.what}`,
-        num: roll.value ? { value: roll.value, word: roll.word } : undefined, inverse: roll.natural === 20 };
+      return { id: entry.id, initial: initial(roll.who), strong: roll.who, rest: roll.what && `· ${roll.what}`,
+        num: roll.value, word: roll.value ? roll.word : undefined, inverse: roll.natural === 20 };
     }
     case "handout":
-      return { id: `handout-${entry.handout.id}`, lead: { icon: "map" }, title: `Ciro muestra ${entry.handout.kind === "map" ? "un mapa" : "una imagen"}`,
-        aside: { icon: "arrow-left", text: "Deslizá" }, onClick: () => onMap(entry.handout) };
+      return { id: `handout-${entry.handout.id}`, lead: "map", strong: `Ciro muestra ${entry.handout.kind === "map" ? "un mapa" : "una imagen"}`,
+        swipe: "Deslizá", onClick: () => onMap(entry.handout) };
     default:
       return null;
   }
@@ -859,7 +800,7 @@ function passable(hosted: NonNullable<ReturnType<typeof useTable>["state"]["host
 function Waiting({ live }: { live: boolean }) {
   return (
     <div className="chat-waiting" aria-busy="true">
-      <p className="m-label"><NarratorMark small /> {live ? "Esperando a Ciro" : "Preparando la mesa"}</p>
+      <Label mark>{live ? "Esperando a Ciro" : "Preparando la mesa"}</Label>
       <span className="line" /><span className="line" /><span className="line short" />
     </div>
   );
@@ -895,11 +836,11 @@ function Ending({ recorded, ending, status, detail, turns, onRestart, onLeave }:
     const { title, body } = ENDINGS[ending.outcome];
     return (
       <EndingSheet label="Fin de la partida" title={title} onLeave={onLeave}
-        footer={<button type="button" className="m-btn m-btn--primary m-btn--block" onClick={onLeave}>Salir de la mesa</button>}>
+        footer={<Button size="lg" onClick={onLeave}>Salir de la mesa</Button>}>
         <p className="sheet-text sheet-muted">{body(turns)}</p>
         {ending.recap.length > 0 && (
           <ol className="rows ending-list" aria-label="Lo que logró el grupo">
-            {ending.recap.map((line) => <li key={line} className="m-row"><span className="m-row__text"><span className="m-row__title">{line}</span></span></li>)}
+            {ending.recap.map((line, index) => <li key={line}><ListRow title={line} divider={index < ending.recap.length - 1} /></li>)}
           </ol>
         )}
       </EndingSheet>
@@ -912,8 +853,8 @@ function Ending({ recorded, ending, status, detail, turns, onRestart, onLeave }:
       title={finished ? "Hasta acá llegó el grupo" : status === "error" ? "La sala no responde" : "Saliste de la sala"}
       footer={
         <div className="button-row">
-          <button type="button" className="m-btn m-btn--outline" onClick={onLeave}>Elegir personaje</button>
-          <button type="button" className="m-btn m-btn--primary" onClick={onRestart}>{finished ? "Verla de nuevo" : "Volver a entrar"}</button>
+          <Button variant="outline" size="lg" onClick={onLeave}>Elegir personaje</Button>
+          <Button size="lg" onClick={onRestart}>{finished ? "Verla de nuevo" : "Volver a entrar"}</Button>
         </div>
       }>
       <p className="sheet-text sheet-muted">{finished ? `La grabada termina en el turno ${turns}. La historia sigue en la próxima sesión.` : detail}</p>

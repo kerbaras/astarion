@@ -1,13 +1,12 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Icon } from "../design/Icon";
-import type { IconName } from "../design/Icon";
+import { Avatar, Button, Chip, IconButton, ListRow, Meter, StatCell, Tabs } from "../design/astarion";
+import type { IconName } from "../design/astarion";
 import type { Item, Seat, Sheet, StatId } from "../protocol/table";
 import { STAT_IDS } from "../protocol/table";
 import { signed } from "../dice/dice";
 import type { RollPreset } from "./DiceTray";
 import { STAT_INFO, TERMS, conditionInfo } from "./glossary";
-import { Disc } from "./people";
 import { Sheet as Layer, SheetSection } from "./Sheet";
 import type { Info } from "./Sheet";
 import { STAT_NAMES, jobLabel } from "./seats";
@@ -25,35 +24,18 @@ export function sheetCaption(sheet: Sheet) {
   return `${jobLabel(sheet.job, sheet.gender)}${!sheet.system || sheet.level > 0 ? ` · nivel ${sheet.level}` : ""}${sheet.down ? " · caído" : ""}`;
 }
 
-/** PV or PM as a flat bar: glyph, mono name, mono value. It never changes colour when low; «grave» says it. */
-export function Meter({ kind, value, max, onInfo }: { kind: "hp" | "mp"; value: number; max: number; onInfo?: (info: Info) => void }) {
-  const magic = kind === "mp";
-  const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  const low = !magic && ratio <= 0.25;
-  const body = (
-    <>
-      <Icon name={magic ? "magic" : "heart"} />
-      <span className="m-meter__name" aria-hidden="true">{magic ? "PM" : "PV"}</span>
-      <span className="m-meter__track" role="meter" aria-label={magic ? "Puntos de maná" : "Puntos de vida"}
-        aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} aria-valuetext={`${value} de ${max}${low ? ", grave" : ""}`}>
-        <span className="m-meter__fill" style={{ width: `${ratio * 100}%` }} />
-      </span>
-      <span className="m-meter__value" aria-hidden="true"><b>{value}</b>/{max}</span>
-    </>
-  );
-  const className = `m-meter${magic ? " m-meter--magic" : ""}`;
-  return onInfo
-    ? <button type="button" className={`${className} meter-button`} onClick={() => onInfo(magic ? TERMS.PM : TERMS.PV)}>{body}</button>
-    : <div className={className}>{body}</div>;
-}
+const initial = (name: string) => name.charAt(0).toUpperCase();
 
 /** The top of Personaje: PV and PM. Systems without vitals show neither. */
-export function Vitals({ sheet, onInfo }: { sheet: Sheet; onInfo: (info: Info) => void }) {
+export function Vitals({ sheet, onInfo }: { sheet: Sheet; onInfo?: (info: Info) => void }) {
   if (sheet.system?.showVitals === false) return null;
+  const vital = (meter: ReactNode, info: Info) => (onInfo
+    ? <button type="button" className="meter-button" onClick={() => onInfo(info)}>{meter}</button>
+    : meter);
   return (
     <div className="vitals">
-      <Meter kind="hp" value={sheet.hp} max={sheet.maxHp} onInfo={onInfo} />
-      {!sheet.system && <Meter kind="mp" value={sheet.mp} max={sheet.maxMp} onInfo={onInfo} />}
+      {vital(<Meter icon="heart" tag="PV" label="Puntos de vida" value={sheet.hp} max={sheet.maxHp} />, TERMS.PV)}
+      {!sheet.system && vital(<Meter icon="diamond" tag="PM" label="Puntos de magia" value={sheet.mp} max={sheet.maxMp} tone="magic" />, TERMS.PM)}
     </div>
   );
 }
@@ -69,41 +51,27 @@ function Estado({ sheet, onInfo }: { sheet: Sheet; onInfo: (info: Info) => void 
     <>
       <SheetSection>Estado</SheetSection>
       <ul className="chips" aria-label="Estado">
-        {sheet.down && <li><span className="m-chip"><Icon name="alert" />Caído</span></li>}
+        {sheet.down && <li><Chip icon="alert">Caído</Chip></li>}
         {defense && (
-          <li><button type="button" className="m-chip chip-button" disabled={Boolean(sheet.system)} onClick={() => onInfo(TERMS.DEF)}>{defense}</button></li>
+          <li><button type="button" className="chip-button" disabled={Boolean(sheet.system)} onClick={() => onInfo(TERMS.DEF)}><Chip>{defense}</Chip></button></li>
         )}
         {sheet.conditions.map((condition) => {
           const info = conditionInfo(condition);
-          const icon = CONDITION_ICON[condition];
           return (
             <li key={condition}>
-              <button type="button" className="m-chip chip-button" onClick={() => onInfo({ eyebrow: "Estado", ...info })}>
-                {icon && <Icon name={icon} />}{info.title}
+              <button type="button" className="chip-button" onClick={() => onInfo({ eyebrow: "Estado", ...info })}>
+                <Chip icon={CONDITION_ICON[condition]}>{info.title}</Chip>
               </button>
             </li>
           );
         })}
-        {sheet.inspiration ? <li><span className="m-chip"><Icon name="flame" />Inspiración {sheet.inspiration}</span></li> : null}
+        {sheet.inspiration ? <li><Chip icon="flame">Inspiración {sheet.inspiration}</Chip></li> : null}
       </ul>
     </>
   );
 }
 
-function Row({ title, note, end, className }: { title: string; note?: string; end?: ReactNode; className?: string }) {
-  return (
-    <li className={`m-row${className ? ` ${className}` : ""}`}>
-      <span className="m-row__text">
-        <span className="m-row__title">{title}</span>
-        {note && <span className="m-row__note">{note}</span>}
-      </span>
-      {end}
-    </li>
-  );
-}
-
-const value = (text: string | number) => <span className="row-value">{text}</span>;
-const use = (label: string, onClick: () => void) => <button type="button" className="m-btn m-btn--outline" onClick={onClick}>{label}</button>;
+const use = (label: string, onClick: () => void) => <Button variant="outline" onClick={onClick}>{label}</Button>;
 
 export function SheetPanel({ sheet, party, onInfo, onRoll }: { sheet: Sheet; party: Sheet[]; seats: Seat[] } & Actions) {
   const [stat, setStat] = useState<StatId>(STAT_IDS[0]);
@@ -113,16 +81,16 @@ export function SheetPanel({ sheet, party, onInfo, onRoll }: { sheet: Sheet; par
     return (
       <>
         <SheetSection>Atributos · {label}</SheetSection>
-        <ul className="rows">
+        <div className="rows">
           {attributes.map(({ label, value: score, detail }) => (
-            <Row key={label} title={label.charAt(0).toUpperCase() + label.slice(1)} note={detail} end={value(score)} />
+            <ListRow key={label} title={label.charAt(0).toUpperCase() + label.slice(1)} meta={detail} figure={score} />
           ))}
-          {facts.map(({ label, value: fact }) => <Row key={label} title={label} end={<span className="m-row__note">{fact}</span>} />)}
-        </ul>
+          {facts.map(({ label, value: fact }) => <ListRow key={label} title={label} trailing={fact} />)}
+        </div>
         {resources.length > 0 && (
           <>
             <SheetSection>Recursos</SheetSection>
-            <ul className="rows">{resources.map(({ label, remaining, max }) => <Row key={label} title={label} end={value(`${remaining}/${max}`)} />)}</ul>
+            <div className="rows">{resources.map(({ label, remaining, max }) => <ListRow key={label} title={label} figure={`${remaining}/${max}`} />)}</div>
           </>
         )}
         <Estado sheet={sheet} onInfo={onInfo} />
@@ -133,27 +101,26 @@ export function SheetPanel({ sheet, party, onInfo, onRoll }: { sheet: Sheet; par
   const name = STAT_NAMES[stat];
   return (
     <>
-      <div className="m-stats" role="group" aria-label="Atributos">
-        {STAT_IDS.map((id) => (
-          <button key={id} type="button" className="m-stat" aria-pressed={stat === id} onClick={() => setStat(id)}>
-            <span className="m-stat__value">{signed(sheet.stats[id])}</span>
-            <span className="m-stat__name">{STAT_NAMES[id]}</span>
-          </button>
+      <div className="as-statgrid" role="group" aria-label="Atributos">
+        {STAT_IDS.map((id, index) => (
+          <StatCell key={id} value={signed(sheet.stats[id])} label={STAT_NAMES[id]} span={index < 3 ? 2 : 3} selected={stat === id} onClick={() => setStat(id)} />
         ))}
       </div>
       <SheetSection info={STAT_INFO[stat]} onInfo={onInfo}>{name}</SheetSection>
-      <ul className="rows">
-        <Row title={`Tirar ${name}`} note={`d20 ${signed(sheet.stats[stat])}`} end={use("Tirar", () => onRoll({ label: `Prueba de ${name}`, stat }))} />
-      </ul>
+      <div className="rows">
+        <ListRow title={`Tirar ${name}`} meta="d20" figure={signed(sheet.stats[stat])} divider={false}
+          trailing={use("Tirar", () => onRoll({ label: `Prueba de ${name}`, stat }))} />
+      </div>
       <SheetSection info={TERMS.Competencias} onInfo={onInfo}>
         Competencias{sheet.rank !== undefined && ` · Rango ${signed(sheet.rank)}`}
       </SheetSection>
       {sheet.skills.length === 0 ? <p className="sheet-text sheet-muted">Todavía no tenés competencias.</p> : (
-        <ul className="rows">
-          {sheet.skills.map((skill) => (
-            <Row key={skill.id} title={skill.label} note="Entrenada" end={sheet.rank !== undefined && value(signed(sheet.rank))} />
+        <div className="rows">
+          {sheet.skills.map((skill, index) => (
+            <ListRow key={skill.id} title={skill.label} meta="Entrenada" figure={sheet.rank !== undefined ? signed(sheet.rank) : undefined}
+              divider={index < sheet.skills.length - 1} />
           ))}
-        </ul>
+        </div>
       )}
       <Estado sheet={sheet} onInfo={onInfo} />
       <Party allies={allies} />
@@ -166,18 +133,12 @@ function Party({ allies }: { allies: Sheet[] }) {
   return (
     <>
       <SheetSection>Grupo</SheetSection>
-      <ul className="rows">
-        {allies.map((member) => (
-          <li key={member.id} className="m-row">
-            <Disc name={member.name} down={member.down} />
-            <span className="m-row__text">
-              <span className="m-row__title">{member.name}</span>
-              <span className="m-row__note">{sheetCaption(member)}</span>
-            </span>
-            {member.system?.showVitals !== false && value(`${member.hp}/${member.maxHp} PV`)}
-          </li>
+      <div className="rows">
+        {allies.map((member, index) => (
+          <ListRow key={member.id} leading={<Avatar initial={initial(member.name)} />} title={member.name} meta={sheetCaption(member)}
+            trailing={member.system?.showVitals !== false ? `${member.hp}/${member.maxHp} PV` : undefined} divider={index < allies.length - 1} />
         ))}
-      </ul>
+      </div>
     </>
   );
 }
@@ -189,24 +150,24 @@ export function GrimoirePanel({ sheet, onInfo, onUse }: { sheet: Sheet } & Actio
     <>
       <SheetSection info={TERMS.PM} onInfo={onInfo}>Tus dones · {sheet.mp} PM</SheetSection>
       {learned.length === 0 && <p className="sheet-text sheet-muted">Todavía no aprendiste dones.</p>}
-      <ul className="rows">
+      <div className="rows">
         {learned.map((ability) => {
           const missing = ability.cost - sheet.mp;
           return (
-            <Row key={ability.id} title={ability.name}
-              note={`${ability.cost} PM · ${ability.summary}${missing > 0 ? ` · Te ${missing === 1 ? "falta 1 PM" : `faltan ${missing} PM`}` : ""}`}
-              end={missing <= 0 && use("Usar", () => onUse(`Uso ${ability.name} `))} />
+            <ListRow key={ability.id} title={ability.name}
+              meta={`${ability.cost} PM · ${ability.summary}${missing > 0 ? ` · Te ${missing === 1 ? "falta 1 PM" : `faltan ${missing} PM`}` : ""}`}
+              trailing={missing <= 0 && use("Usar", () => onUse(`Uso ${ability.name} `))} />
           );
         })}
-      </ul>
+      </div>
       {upcoming.length > 0 && (
         <>
           <SheetSection>Próximos dones</SheetSection>
-          <ul className="rows">
+          <div className="rows">
             {upcoming.map((ability) => (
-              <Row key={ability.id} className="is-spent" title={ability.name} note={`Desde nivel ${ability.tier} · ${ability.summary}`} end={value(`${ability.cost} PM`)} />
+              <ListRow key={ability.id} className="is-spent" title={ability.name} meta={`Desde nivel ${ability.tier} · ${ability.summary}`} figure={`${ability.cost} PM`} />
             ))}
-          </ul>
+          </div>
         </>
       )}
     </>
@@ -232,30 +193,30 @@ export function PackPanel({ sheet, onInfo, onUse }: { sheet: Sheet } & Actions) 
   return (
     <>
       <SheetSection info={TERMS.Dados} onInfo={onInfo}>Equipo</SheetSection>
-      <ul className="rows">
+      <div className="rows">
         {grouped.map((copies) => {
           const item = copies[0];
           const attack = weaponAttack(item, sheet);
           return (
-            <Row key={item.id} title={`${item.name}${copies.length > 1 ? ` × ${copies.length}` : ""}`}
-              note={attack ? `Ataque ${signed(attack.hit)} · daño ${attack.damage}` : item.detail}
-              end={attack && use("Atacar", () => onUse(`Ataco con ${item.name} `))} />
+            <ListRow key={item.id} title={`${item.name}${copies.length > 1 ? ` × ${copies.length}` : ""}`}
+              meta={attack ? `Ataque ${signed(attack.hit)} · daño ${attack.damage}` : item.detail}
+              trailing={attack && use("Atacar", () => onUse(`Ataco con ${item.name} `))} />
           );
         })}
-        {armor.map((item) => <Row key={item.id} title={item.name} note={`${item.detail}${item.equipped ? " · puesta" : ""}`} />)}
-      </ul>
+        {armor.map((item) => <ListRow key={item.id} title={item.name} meta={`${item.detail}${item.equipped ? " · puesta" : ""}`} />)}
+      </div>
       {consumables.length > 0 && (
         <>
           <SheetSection>Consumibles</SheetSection>
-          <ul className="rows">
+          <div className="rows">
             {consumables.map((item) => (
-              <Row key={item.id} className={item.count === 0 ? "is-spent" : undefined} title={`${item.name} × ${item.count}`} note={item.detail}
-                end={item.count > 0 && use("Usar", () => onUse(`Tomo una ${item.name.toLowerCase()} `))} />
+              <ListRow key={item.id} className={item.count === 0 ? "is-spent" : undefined} title={`${item.name} × ${item.count}`} meta={item.detail}
+                trailing={item.count > 0 && use("Usar", () => onUse(`Tomo una ${item.name.toLowerCase()} `))} />
             ))}
-          </ul>
+          </div>
         </>
       )}
-      <ul className="rows"><Row title="Monedas" end={value(coins)} /></ul>
+      <div className="rows"><ListRow title="Monedas" figure={coins} divider={false} /></div>
     </>
   );
 }
@@ -273,23 +234,24 @@ type PersonajeProps = Actions & {
 /** Personaje: who you are, PV and PM, then Ficha, Grimorio and Bolso. */
 export function PersonajeSheet({ sheet, name, party, seats, tab, onTab, onClose, ...actions }: PersonajeProps) {
   const tabs = sheet?.system ? TABS.filter(({ id }) => id === "ficha") : TABS;
+  const shown = sheet?.name ?? name;
   return (
-    <Layer label="Personaje" className="personaje" onClose={onClose}
-      lead={<Disc name={sheet?.name ?? name} large down={sheet?.down} />}
-      title={<span className="sheet-name__stack"><span>{sheet?.name ?? name}</span>{sheet && <span className="sheet-sub">{sheetCaption(sheet)}</span>}</span>}>
+    <Layer label="Personaje" className="personaje" top={101} onClose={onClose}
+      header={
+        <header className="personaje-head">
+          <Avatar initial={initial(shown)} size={52} />
+          <div className="personaje-head__text">
+            <h1 className="personaje-head__name">{shown}</h1>
+            {sheet && <span className="personaje-head__meta">{sheetCaption(sheet)}</span>}
+          </div>
+          <IconButton icon="x" align="end" label="Cerrar" onClick={onClose} />
+        </header>
+      }>
       {sheet ? (
         <>
           <Vitals sheet={sheet} onInfo={actions.onInfo} />
-          {tabs.length > 1 && (
-            <div className="m-tabs" role="group" aria-label="Secciones del personaje">
-              {tabs.map((option) => (
-                <button key={option.id} type="button" className="m-tab" aria-pressed={tab === option.id} onClick={() => onTab(option.id)}>
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="tab-panel">
+          {tabs.length > 1 && <Tabs className="personaje-tabs" label="Secciones del personaje" items={tabs} value={tab} onChange={onTab} />}
+          <div className="tab-panel" role={tabs.length > 1 ? "tabpanel" : undefined}>
             {(tab === "ficha" || tabs.length === 1) && <SheetPanel sheet={sheet} party={party} seats={seats} {...actions} />}
             {tab === "grimorio" && tabs.length > 1 && <GrimoirePanel sheet={sheet} {...actions} />}
             {tab === "bolso" && tabs.length > 1 && <PackPanel sheet={sheet} {...actions} />}
@@ -301,4 +263,3 @@ export function PersonajeSheet({ sheet, name, party, seats, tab, onTab, onClose,
     </Layer>
   );
 }
-

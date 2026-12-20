@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { HostedApi, HostedError, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
 import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
-import { ChoiceRow, Entrada, EntradaCiro, KnobButton, TextOnlyButton } from "./Entrada";
+import { Button, Label, SlideAction, Status } from "../design/astarion";
+import { ChoiceGroup, ChoiceRow, Entrada, EntradaCiro } from "./Entrada";
 import { Table } from "./Table";
 import type { TableView } from "./Table";
 import { jobBlurb } from "./seats";
@@ -156,31 +157,30 @@ export function HostedTable({ gameId }: { gameId: string }) {
       onSubmit={() => void enter()}
       foot={!restoring && (
         <>
-          {api && <TextOnlyButton submit disabled={busy} onClick={() => { view.current = "chat"; }} />}
+          {api && <Button variant="link" chevron type="submit" disabled={busy} onClick={() => { view.current = "chat"; }}>Entrar sin llamada, solo texto</Button>}
           {!api && recovery && (
-            <TextOnlyButton disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</TextOnlyButton>
+            <Button variant="link" chevron disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</Button>
           )}
-          <KnobButton submit disabled={busy} onClick={() => { view.current = "call"; }}>{api ? `Sentarme como ${name.trim() || "tu personaje"}` : "Entrar"}</KnobButton>
+          <SlideAction type="submit" disabled={busy} onClick={() => { view.current = "call"; }}>{api ? `Sentarme como ${name.trim() || "tu personaje"}` : "Entrar"}</SlideAction>
         </>
       )}>
-      <EntradaCiro state={restoring ? "Conectando" : "Narrador"} aside={<><span className="m-live" aria-hidden="true" />En vivo</>} />
+      <EntradaCiro state={restoring ? "Conectando" : "Narrador"} aside={<Status tone="live">En vivo</Status>} />
       {!restoring && (api ? (
         <>
           <div className="entrada-fields">
-            <label className="m-label" htmlFor="hero-name">Nombre del personaje</label>
+            <Label as="label" htmlFor="hero-name">Nombre del personaje</Label>
             <input id="hero-name" className="field" required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} />
           </div>
-          <fieldset className="entrada-group">
-            <legend className="m-label">Clase</legend>
-            {JOBS.map(({ id, label }) => (
-              <ChoiceRow key={id} name="job" value={id} checked={job === id} onChange={() => setJob(id)}
+          <ChoiceGroup label="Clase">
+            {JOBS.map(({ id, label }, index) => (
+              <ChoiceRow key={id} checked={job === id} onSelect={() => setJob(id)} last={index === JOBS.length - 1}
                 letter={label.charAt(0)} title={label} note={jobBlurb(label)} />
             ))}
-          </fieldset>
+          </ChoiceGroup>
         </>
       ) : (
         <div className="entrada-fields">
-          <label className="m-label" htmlFor="table-password">Contraseña de la mesa</label>
+          <Label as="label" htmlFor="table-password">Contraseña de la mesa</Label>
           <input id="table-password" className="field" required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
         </div>
       ))}
