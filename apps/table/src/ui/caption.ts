@@ -55,9 +55,12 @@ export type Caption = { label?: string; spoken: string; pending: string };
 /**
  * The line being said now, a page at a time. A new passage lights up word by word
  * at speaking pace and settles on its last page; an old one shows its last page whole.
+ * A player's line is never paged.
  */
 export function useCaption(source: CaptionSource | null): Caption | null {
-  const pages = useMemo(() => (source ? captionPages(source.text) : []), [source?.text]);
+  // A player's line shows whole under their name; only Ciro's passages are paged.
+  const pages = useMemo(() => (!source ? [] : source.label ? [source.text] : captionPages(source.text)),
+    [source?.text, source?.label]);
   const [position, setPosition] = useState<{ id: string; page: number; words: number } | null>(null);
   const id = source?.id;
   const animate = Boolean(source?.animate);
