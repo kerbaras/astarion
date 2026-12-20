@@ -45,11 +45,11 @@ on this box's CPU, no GPU. Three games each, 40 turns, played from the kit's ope
 Three games per Narrator, 40 turns each (693 turns): one Opus game ended on its own at turn 16 and one Sol game stopped
 on a hosted error at turn 37. ± is one standard error across an arm's three game means. 681 of 693 turns and all 18
 games were scored by both judges; the rest went unjudged when the $150 cap was reached ($149.11 in total, pilot
-included). Fallbacks count turns the table heard the engine's plain narration because every draft failed the gate.
+included). Fallbacks count narrations where every draft failed and the table heard the engine's plain text instead.
 
 - Gemini Flash leads on quality and is the most consistent over long games, at a third of Sonnet's Narrator cost, but
   its p90 of 35 s is the slowest of the API arms.
 - Sol is the fastest and nearly matches Sonnet's score at under half its cost with 2 fallbacks in 117 turns.
 - Opus swings the most from game to game (± 1.37); Terra is the cheapest Narrator but scores lowest of the API arms.
-- The tuned fast 2B on this box's CPU falls about 3 points behind, needs 2.5 drafts a turn and falls back on 65 of 120
+- The tuned fast 2B on this box's CPU falls about 3 points behind, needs 2.5 drafts a turn and falls back 78 times in 120
   turns, so it is not ready to narrate a long game.
