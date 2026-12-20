@@ -39,9 +39,9 @@ The follow-through test is in `../followthrough-eval/`: 76 held-out cases on the
 |---|---|---|
 | plans returned | 75/76 | 76/76 |
 | plans the engine accepts | 58 | 69 |
-| due items settled | 51/80 | 66/80 |
+| due items settled | 45/80 | 62/80 |
 | promises settled | 37/44 | 37/44 |
-| owed answers paid | 14/36 | 29/36 |
+| owed answers paid | 8/36 | 25/36 |
 | accepted and settles everything | 42 | **59** |
 
 **Turn time on one H200:** sequential requests on the 40 held-out Brain prompts (about 26k input tokens each, with vLLM prefix caching) took a mean of 2.6 s, a median of 2.4 s, a p90 of 3.6 s and a max of 6.8 s.

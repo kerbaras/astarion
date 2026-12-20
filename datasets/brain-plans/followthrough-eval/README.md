@@ -14,4 +14,4 @@ TOOLS=work/export/tools-<hash>.json node datasets/brain-plans/followthrough-eval
 cd work && python3 ../datasets/brain-plans/followthrough-eval/ft_score.py gold <arm>
 ```
 
-`ft_score.py` runs each generated plan back through the plan-dataset validator with `SHOW_OUTCOME=1`. It counts a plan as accepted only if the engine applies every one of its intents, because the case-level verdict can pass a plan that has a rejected intent. It then counts the due items each plan settles. See `../train-80b/README.md` for scores.
+`ft_score.py` runs each generated plan back through the plan-dataset validator with `SHOW_OUTCOME=1`. It counts a plan as accepted only if the engine applies every one of its intents, because the case-level verdict can pass a plan that has a rejected intent. It then counts the due items each such plan settles; a plan the validator rejects settles nothing. See `../train-80b/README.md` for scores.
