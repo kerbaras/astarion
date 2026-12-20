@@ -19,6 +19,7 @@ test("saved turn 13: asked whether the pommel held, the table hears it did not a
   assert.equal(pommel?.status, "rejected");
   assert.doesNotMatch(text, /ese camino sigue cerrado|no se ve a quién te referís/u);
   assert.match(text, /Brunilda no llegó a trabar el pasador con el pomo/u);
+  assert.match(text, /no hace falta para bajar por la reja/u);
   assert.match(text, /trabar el pasador de la baldosa sin disparar la campana/u);
   assert.match(text, /Sujeto la losa para que no baje de golpe/u);
   assert.match(text, /el paso a .+ ya está abierto/u);

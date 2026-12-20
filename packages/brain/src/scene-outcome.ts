@@ -1144,19 +1144,22 @@ function featureCheckGuidance(state: Projection, sessionId: string, check: { id:
 }
 
 /** What lets the table try a missed check again: a hero who has not tried it yet, or a new Ayuda. */
-function retryNeed(state: Projection, sessionId: string, check: { id: string; help?: string }, blocker: string) {
+function retryNeed(state: Projection, sessionId: string, actor: string, check: { id: string; help?: string }) {
   const heroes = presentHeroes(state, sessionId);
-  const fresh = heroes.some((actor) => !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id));
-  const help = heroes.length > 1 && blocker.endsWith("without new Ayuda")
+  const fresh = heroes.some((hero) => !stakesCheckBlocker(state, { sessionId, actor: hero }, hero, check.id));
+  const helped = stakesCheckBlocker(state, { sessionId, actor }, actor, check.id, { helpSeq: state.seq });
+  const help = heroes.length > 1 && !helped?.startsWith(RETRY_BLOCKER)
     ? `una nueva Ayuda${check.help ? ` («${check.help}»)` : ""}` : undefined;
   const ways = [...fresh ? ["otro héroe"] : [], ...help ? [help] : []];
   return ways.length ? `, y como ya falló una vez, hace falta ${ways.join(" o ")}` : ", y ya no cede repitiendo el mismo intento";
 }
 
 /** A scene the party can already reach by another open way, when the route across this feature is still closed. */
-function openWayPast(state: Projection, sessionId: string, featureId: string) {
-  const to = projectScene(state, sessionId)?.reachableExits.flatMap((exit) => exit.method === "stealth" && exit.featureId === featureId
-    ? openWayAround(state, sessionId, exit) ?? [] : [])[0]?.to;
+function openWayPast(state: Projection, sessionId: string, feature: { id: string; passageTo?: string }) {
+  const exits = projectScene(state, sessionId)?.reachableExits ?? [];
+  const to = exits.flatMap((exit) => exit.method === "stealth" && exit.featureId === feature.id
+    ? openWayAround(state, sessionId, exit) ?? [] : [])[0]?.to
+    ?? exits.find((exit) => exit.to === feature.passageTo && !routeNeed(state, sessionId, exit))?.to;
   return to && (state.sceneWorld?.scenes.get(to)?.definition.name ?? to);
 }
 
@@ -1192,8 +1195,8 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
   const retry = options.flatMap((edge) => checks.filter((entry) => isCheckSuccessTransition(entry, feature.id, edge.id)))
     .map((check) => ({ check, blocker: stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, check.id) }))
     .find(({ blocker }) => blocker?.startsWith(RETRY_BLOCKER));
-  const onward = openWayPast(state, sessionId, feature.id);
-  const after = `${retry ? retryNeed(state, sessionId, hidden ? { id: retry.check.id } : retry.check, retry.blocker!) : ""}${onward ? `; igual, el paso a ${onward} ya está abierto` : ""}`;
+  const onward = openWayPast(state, sessionId, feature);
+  const after = `${retry ? retryNeed(state, sessionId, intent.actor, hidden ? { id: retry.check.id } : retry.check) : ""}${onward ? `; igual, el paso a ${onward} ya está abierto` : ""}`;
   if (hidden) {
     return { need, text: `${knowledge.isPublicFactText(feature.name) ? feature.name : "lo que busca"} sigue sin aparecer: antes hay que ${need}${after}` };
   }
@@ -1664,7 +1667,8 @@ export function buildSceneOutcome(params: {
         const view = projectScene(questionState, sessionId);
         const feature = intent.targetId && !intent.findingFromIntentId ? view?.features.get(intent.targetId) : undefined;
         if (feature && !hiddenFeature(feature)) {
-          sceneReply(grounded(plannedQuestion.description));
+          const said = plannedQuestion.description.split(/(?<=[.!?])\s+/u).flatMap((line) => grounded(line) ?? []);
+          sceneReply(said.join(" ") || `${feature.name} está ${feature.state.replace(/_/g, " ")}`);
           continue;
         }
         const target = intent.targetId && view?.npcs.get(intent.targetId);
