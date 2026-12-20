@@ -43,6 +43,9 @@ function splitLong(sentence: string, max: number) {
     }
   }
   if (piece) pieces.push(piece);
+  // A short tail that fits on the page before it joins that page instead of standing alone.
+  const [previous, last] = pieces.slice(-2);
+  if (last && previous && `${previous} ${last}`.length <= max) pieces.splice(-2, 2, `${previous} ${last}`);
   return pieces;
 }
 
