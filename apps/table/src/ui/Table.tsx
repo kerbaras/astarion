@@ -482,7 +482,8 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     : narrationAudio.unavailable && dismissed !== "narration"
       ? { id: "narration", lead: { icon: "alert" }, title: "No se pudo leer todo en voz alta", sub: "La historia sigue en el chat", sticky: true, onClick: () => setDismissed("narration") }
     : null;
-  const notice = sticky ?? (view === "call" ? notices[0] : null) ?? null;
+  // A roll or a map passes in front of a standing warning for a moment, then the warning comes back.
+  const notice = (view === "call" ? notices[0] : null) ?? sticky ?? null;
 
   const mapHandout = mapId ? state.handouts.find(({ id }) => id === mapId) ?? null : null;
   const latestMap = state.handouts.at(-1);
