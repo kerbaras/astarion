@@ -276,6 +276,16 @@ ol {
   text-align: left;
 }
 
+/* A long name gives way to the roll and the swipe hint instead of running under them. */
+.notice-slot :is(.as-toast__main, .as-toast__sub) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice-slot :is(.as-toast__roll, .as-toast__swipe) {
+  flex-shrink: 0;
+}
+
 button.as-toast {
   cursor: pointer;
 }
