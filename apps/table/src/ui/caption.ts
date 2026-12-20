@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
-/** Two lines is normal and three the most: a page is at most this many characters at caption size. */
-const PAGE_CHARS = 84;
+/** Two lines is normal and three the most, also on a 360px phone: a page is at most this many characters. */
+const PAGE_CHARS = 72;
 /** About the pace Ciro speaks at, so the words light up roughly as they are said. */
 const WORDS_PER_SECOND = 2.6;
 const PAGE_HOLD_MS = 1100;

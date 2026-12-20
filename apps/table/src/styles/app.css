@@ -254,13 +254,6 @@ p {
   cursor: pointer;
 }
 
-.table-caption .m-caption__text {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .table-tray {
   flex-shrink: 0;
   margin-top: auto;
