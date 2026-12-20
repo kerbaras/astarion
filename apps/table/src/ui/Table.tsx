@@ -375,9 +375,12 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const myTurn = Boolean(hosted && canAct && !hosted.freeFlow);
   const resolving = hosted ? hosted.phase === "resolving" && !hosted.paused : state.phase === "resolving";
 
-  // The caption: whatever is being said now.
-  const lastLine = state.feed.findLast((entry): entry is Extract<FeedEntry, { kind: "narration" | "action" }> =>
-    entry.kind === "narration" || entry.kind === "action");
+  // The caption: whatever is being said now, which is the passage the voice reads when it lags the feed.
+  const reading = narrationAudio.reading;
+  const lastLine = (reading && state.feed.find((entry): entry is Extract<FeedEntry, { kind: "narration" }> =>
+    entry.kind === "narration" && entry.audio?.cursor === reading.cursor))
+    || state.feed.findLast((entry): entry is Extract<FeedEntry, { kind: "narration" | "action" }> =>
+      entry.kind === "narration" || entry.kind === "action");
   const captionSource: CaptionSource | null = lastLine
     ? lastLine.kind === "narration"
       ? { id: lastLine.id, text: lastLine.text, animate: atStart.current !== null && !atStart.current.has(lastLine.id), audio: lastLine.audio }
