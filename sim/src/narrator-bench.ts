@@ -17,7 +17,7 @@ import type { Generation, JudgeScores } from "./narrator-dataset.js";
 import { readCases } from "./plan-dataset.js";
 import type { PlanCase } from "./plan-dataset.js";
 
-type Role = "brain" | "narrator" | "judge" | "prose-gate";
+export type Role = "brain" | "narrator" | "player" | "judge" | "prose-gate";
 export type ModelSpec =
   | { provider: "openai"; model: string; effort?: "none" | "low" | "medium" | "high" }
   | { provider: "openrouter"; model: string; reasoning: OpenRouterReasoning; route?: string }
@@ -64,13 +64,13 @@ const briefSystem = `Sos el Game Master de una mesa de rol en español rioplaten
 Devolvé solo un JSON {"storyBeat": string, "pacingNote": string, "callbacks": string[], "avoidRepeating": string[]}: storyBeat, el pulso dramático y el tono de este momento (hasta 220 caracteres); pacingNote, el ritmo (hasta 200); callbacks, hasta 3 cosas que la mesa ya escuchó y conviene retomar; avoidRepeating, hasta 4 imágenes o fórmulas ya usadas.
 Nada de secretos, resultados, pistas, opciones ni hechos nuevos: solo lo que la mesa ya escuchó.`;
 
-const benchJudgeSystem = `${judgeSystem}
+export const benchJudgeSystem = `${judgeSystem}
 Si viene mesaAntes, es lo que la mesa escuchó antes de este turno: tomalo como contexto de continuidad, no como hechos de este turno.
 Formato exacto: {"scores": {"fidelity": n, "voice": n, "craft": n, "agency": n, "economy": n}, "reason": "..."}.`;
 
-const readJsonl = <T>(path: string): T[] => existsSync(path)
+export const readJsonl = <T>(path: string): T[] => existsSync(path)
   ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as T) : [];
-const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** `take` cases spread evenly across the set's files, the same ones on every run. */
 export function pickCases(files: readonly string[], take: number): PlanCase[] {
@@ -114,10 +114,30 @@ function parseJson(text: string | undefined) {
   return JSON.parse(body || "null") as unknown;
 }
 
-function percentile(values: number[], p: number) {
+export function percentile(values: number[], p: number) {
   if (!values.length) return undefined;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+/** A model for `spec`, metered against `budget`: OpenAI token rates, OpenRouter's reported cost, or free when local. */
+export function specModel(budget: EvalBudget, spec: ModelSpec, role: Role): DmModel {
+  if (spec.provider === "openai") {
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) throw new Error("OPENAI_API_KEY is required");
+    const intercept = budget.intercept(role, spec.model);
+    return role === "prose-gate"
+      ? openaiResponses(key, spec.model, spec.effort, "default", intercept, 1024)
+      : openai(key, spec.model, spec.effort, intercept);
+  }
+  if (spec.provider === "local") return openaiCompatible(spec.url, spec.model, undefined, budget.local(role, spec.model), 600_000);
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw new Error("OPENROUTER_API_KEY is required");
+  const routed = openrouter(key, spec.model, undefined, spec.route, spec.reasoning);
+  return { generate: (system, messages, tools) => budget.meter(role, spec.model, reserveUsd, async () => {
+    const value = await routed.generate(system, messages, tools);
+    return { value, usd: value.usage?.costUsd ?? reserveUsd };
+  }) };
 }
 
 class Bench {
@@ -140,22 +160,7 @@ class Bench {
   }
 
   model(spec: ModelSpec, role: Role): DmModel {
-    if (spec.provider === "openai") {
-      const key = process.env.OPENAI_API_KEY;
-      if (!key) throw new Error("OPENAI_API_KEY is required");
-      const intercept = this.budget.intercept(role, spec.model);
-      return role === "prose-gate"
-        ? openaiResponses(key, spec.model, spec.effort, "default", intercept, 1024)
-        : openai(key, spec.model, spec.effort, intercept);
-    }
-    if (spec.provider === "local") return openaiCompatible(spec.url, spec.model, undefined, this.budget.local(role, spec.model), 600_000);
-    const key = process.env.OPENROUTER_API_KEY;
-    if (!key) throw new Error("OPENROUTER_API_KEY is required");
-    const routed = openrouter(key, spec.model, undefined, spec.route, spec.reasoning);
-    return { generate: (system, messages, tools) => this.budget.meter(role, spec.model, reserveUsd, async () => {
-      const value = await routed.generate(system, messages, tools);
-      return { value, usd: value.usage?.costUsd ?? reserveUsd };
-    }) };
+    return specModel(this.budget, spec, role);
   }
 
   cases(set: string) {
