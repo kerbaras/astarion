@@ -27,28 +27,28 @@ const compactor: DmModel = { generate: async (_system, messages) => {
 } };
 
 test("full history hands the narrator every public line, scene breaks included", async () => {
-  const { narrationContext } = await historyContext("full", built, request, compactor);
+  const { narrationContext } = await historyContext("full", built, request, compactor, 1);
   assert.deepEqual(narrationContext?.currentSceneMessages.map(({ text }) => text), [
     "La caravana entra al salar.", "Le prometo agua a la aguatera.", "La aguatera te mira.", "Le doy la cantimplora.",
   ]);
 });
 
 test("compaction summarizes what came before this turn and keeps the turn verbatim", async () => {
-  const { narrationContext } = await historyContext("compact", built, request, compactor);
+  const { narrationContext } = await historyContext("compact", built, request, compactor, 1);
   assert.equal(narrationContext?.previousScenesSummary, "Lu le prometió agua a la aguatera.");
   assert.deepEqual(narrationContext?.currentSceneMessages, [{ speaker: "Lu", text: "Le doy la cantimplora." }]);
   assert.doesNotMatch(summaries.at(-1)!, /cantimplora/u);
 });
 
 test("no history leaves only what the players just said", async () => {
-  const { narrationContext } = await historyContext("none", built, request, compactor);
+  const { narrationContext } = await historyContext("none", built, request, compactor, 1);
   assert.deepEqual(narrationContext, {
     previousScenesSummary: [], currentSceneMessages: [{ speaker: "Lu", text: "Le doy la cantimplora." }], currentSceneRolls: [],
   });
 });
 
 test("the scene strategy is production's context, untouched", async () => {
-  assert.equal(await historyContext("scene", built, request, compactor), built);
+  assert.equal(await historyContext("scene", built, request, compactor, 1), built);
 });
 
 test("judgments are read with or without the scores wrapper and rejected off the 1-5 scale", () => {
@@ -63,4 +63,10 @@ test("case sets take the same evenly spread cases on every run", () => {
   const picked = pickCases(["datasets/narrator/eval/cases.jsonl"], 5).map(({ id }) => id);
   assert.equal(new Set(picked).size, 5);
   assert.deepEqual(pickCases(["datasets/narrator/eval/cases.jsonl"], 5).map(({ id }) => id), picked);
+});
+
+test("an earlier beat without narration stays history, not part of this turn", async () => {
+  const unnarrated = { ...request, transcript: { ...transcript, narration: transcript.narration.slice(0, 1) } } as NarratorContextRequest;
+  const { narrationContext } = await historyContext("none", built, unnarrated, compactor, 1);
+  assert.deepEqual(narrationContext?.currentSceneMessages, [{ speaker: "Lu", text: "Le doy la cantimplora." }]);
 });

@@ -88,17 +88,19 @@ function tableBefore(planCase: PlanCase) {
   ]);
 }
 
-/** Replaces production's scene window with another history strategy. */
+/** Replaces production's scene window with another history strategy; the turn is the last `turnInputs` player lines. */
 export async function historyContext(
   strategy: NonNullable<Arm["history"]>, built: NarratorContextResult, request: NarratorContextRequest, compactor: DmModel,
+  turnInputs: number,
 ): Promise<NarratorContextResult> {
   if (strategy === "scene" || !request.transcript) return built;
   const visible = request.knowledge.isPublicTranscriptText;
   const all = buildNarrationContext({ ...request.transcript, enteredAt: 0, publishedSummary: undefined }, visible);
   if (strategy === "full") return { ...built, narrationContext: all };
   const lines = all.currentSceneMessages;
+  // Earlier beats without narration leave their player lines unseparated from this turn's.
   let told = lines.length;
-  while (told > 0 && lines[told - 1].speaker !== "DM") told--;
+  while (told > 0 && lines[told - 1].speaker !== "DM" && told > lines.length - turnInputs) told--;
   const turn = lines.slice(told);
   const before: NarrationContext = { ...all, currentSceneMessages: lines.slice(0, told) };
   const summary = strategy === "compact" && told ? await compactScene(compactor, undefined, before, visible) : undefined;
@@ -164,11 +166,11 @@ class Bench {
 
   async voice(arm: Arm, planCase: PlanCase, narrator: DmModel, brain: DmModel, gate: DmModel, examples: string): Promise<Result> {
     const { history = "scene", direction = "cue", prompt = "default" } = arm;
-    const voicedCase = direction === "none" ? { ...planCase, plan: { ...planCase.plan, narratorCue: undefined } } : planCase;
     const addendum = prompt === "examples" ? examples : promptAddenda[prompt];
-    const voiced = await voiceCase(voicedCase, { brain, narrator, proseGate: gate }, {
+    const voiced = await voiceCase(planCase, { brain, narrator, proseGate: gate }, {
+      ...(direction !== "none" && { cue: planCase.plan.narratorCue }),
       context: async (built, request) => {
-        const context = await historyContext(history, built, request, { generate: narrator.generate });
+        const context = await historyContext(history, built, request, { generate: narrator.generate }, planCase.inputs.length);
         const messages = [...context.messages ?? []];
         if (direction === "brief") {
           const lines = buildNarrationContext({ ...request.transcript!, enteredAt: 0, publishedSummary: undefined },
@@ -257,12 +259,12 @@ ${picked.map(({ heard }) => `- «${heard}»`).join("\n")}`;
   }
 
   /** Each distinct narration is judged once per judge, in an order that mixes arms, with no arm or model named. */
-  async judge(concurrency: number) {
+  async judge(arms: readonly Arm[], concurrency: number) {
     const path = join(this.out, "judgments.jsonl");
     const seen = new Set(readJsonl<Judgment>(path).map(({ key, judge }) => `${judge} ${key}`));
     const byId = new Map(Object.keys(this.config.sets).flatMap((set) => this.cases(set)).map((planCase) => [planCase.id, planCase]));
     const items = new Map<string, { planCase: PlanCase; facts: unknown; heard: string }>();
-    for (const arm of this.config.arms) {
+    for (const arm of arms) {
       for (const result of readJsonl<Result>(join(this.out, `${arm.id}.jsonl`))) {
         const planCase = byId.get(result.case);
         if (result.heard === undefined || !planCase) continue;
@@ -333,7 +335,9 @@ export function summarize(config: BenchConfig, out: string) {
   return config.arms.map((arm) => {
     const results = readJsonl<Result>(join(out, `${arm.id}.jsonl`));
     const heard = results.filter(({ heard }) => heard !== undefined);
-    const scored = heard.map((result) => byKey.get(judgmentKey(result)) ?? []).filter((list) => list.length);
+    // Only narrations every judge scored, so a run the cap cut short never mixes one-judge and two-judge totals.
+    const scored = heard.map((result) => byKey.get(judgmentKey(result)) ?? [])
+      .filter((list) => config.judges.every(({ id }) => list.some(({ judge }) => judge === id)));
     const axis = (name: keyof JudgeScores) => mean(scored.map((list) => mean(list.map(({ scores }) => scores[name]))!));
     const byJudge = Object.fromEntries(config.judges.map(({ id }) =>
       [id, mean(scored.flatMap((list) => list.filter(({ judge }) => judge === id).map(({ scores }) => total(scores))))]));
@@ -357,12 +361,12 @@ export function summarize(config: BenchConfig, out: string) {
 function markdown(rows: ReturnType<typeof summarize>, judges: readonly string[]) {
   const f = (value: number | undefined, digits = 2) => value === undefined ? "–" : value.toFixed(digits);
   const s = (ms: number | undefined) => ms === undefined ? "–" : `${(ms / 1000).toFixed(1)} s`;
-  const head = ["arm", "n", "kept", "repaired", "fallback", ...judgeAxes, "total /25", ...judges, "first draft p50", "p90", "turn p50",
+  const head = ["arm", "n", "judged", "kept", "repaired", "fallback", ...judgeAxes, "total /25", ...judges, "first draft p50", "p90", "turn p50",
     "reasoning tok", "$/turn"];
   const sets = [...new Set(rows.map(({ set }) => set))];
   return sets.map((set) => [`### ${set}`, "", `| ${head.join(" | ")} |`, `|${head.map(() => " --- ").join("|")}|`,
     ...rows.filter((row) => row.set === set).sort((a, b) => (b.total ?? 0) - (a.total ?? 0)).map((row) => `| ${[
-      row.arm, row.n, row.kept, row.repaired, row.fallback, ...judgeAxes.map((axis) => f(row.axes[axis])), f(row.total),
+      row.arm, row.n, row.judged, row.kept, row.repaired, row.fallback, ...judgeAxes.map((axis) => f(row.axes[axis])), f(row.total),
       ...judges.map((id) => f(row.byJudge[id])), s(row.firstDraftP50), s(row.firstDraftP90), s(row.turnP50),
       f(row.reasoningTokens, 0), f(row.usdPerTurn, 4),
     ].join(" | ")} |`), ""].join("\n")).join("\n");
@@ -393,8 +397,13 @@ async function main() {
     return;
   }
   const bench = new Bench(config, out, cap);
+  // In-flight calls are already billed; keep their reservations in the spend a rerun starts from.
+  process.once("SIGINT", () => {
+    bench.saveSpend();
+    process.exit(130);
+  });
   if (command === "narrate") await bench.narrate(arms, Number(values.concurrency));
-  else await bench.judge(Number(values.concurrency));
+  else await bench.judge(arms, Number(values.concurrency));
   bench.saveSpend();
   console.log(`spent $${(JSON.parse(readFileSync(bench.spendPath, "utf8")) as { usd: number }).usd.toFixed(2)} in ${basename(out)}`);
 }

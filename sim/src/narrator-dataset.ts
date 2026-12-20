@@ -88,6 +88,8 @@ export type NarratorRecord = {
 export type VoiceOptions = {
   /** A style reference the narrator sees after its request. */
   reference?: string;
+  /** The Game Master's cue for this turn; the case planner drops it, as it runs without the Game Master context. */
+  cue?: PlanCase["plan"]["narratorCue"];
   /** Rewrites the context the Game Master built for the narrator. */
   context?: (built: NarratorContextResult, request: NarratorContextRequest) => Promise<NarratorContextResult>;
 };
@@ -116,7 +118,7 @@ export async function voiceCase(planCase: PlanCase, models: {
     ...gameMaster,
     buildNarratorContext: async (request) => context(await gameMaster.buildNarratorContext(request), request),
   } : gameMaster;
-  contextSystem.onPlan?.(run.execution.plan);
+  contextSystem.onPlan?.(options.cue ? { ...run.execution.plan, narratorCue: options.cue } : run.execution.plan);
   const model: DmModel = {
     generate: (system, messages, tools) => stopping(() => models.brain.generate(system, messages, tools)),
     narrator: {
