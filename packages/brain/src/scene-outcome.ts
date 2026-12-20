@@ -1346,10 +1346,15 @@ export function buildSceneOutcome(params: {
   const busyWith = (spent?: TurnPlanIntent) => {
     const helped = spent?.kind === "help" || (spent?.kind === "support" && spent.supportAction === "assist") ? spent.helpedPlayerId : undefined;
     if (helped) return `ayuda a ${nameOf(helped)}`;
-    if (spent?.kind !== "check" || !scene) return undefined;
-    const reason = state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === spent.checkId)?.reason;
+    const said = checkReason(spent);
+    return said && `se ocupa de ${said}`;
+  };
+  /** A planned check as the table hears it, from the scene's own wording: "revisar el umbral de piedra". */
+  const checkReason = (intent?: TurnPlanIntent) => {
+    if (intent?.kind !== "check" || !scene) return undefined;
+    const reason = state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)?.reason;
     const said = reason && publicQuestionText(reason.replace(/[.!?]+$/u, ""));
-    return said ? `se ocupa de ${lowerFirst(said)}` : undefined;
+    return said ? lowerFirst(said) : undefined;
   };
   const beats: OutcomeBeat[] = [];
   const questionsByUtterance = new Map<number, NonNullable<OutcomeBeat["questions"]>>();
@@ -1848,7 +1853,9 @@ export function buildSceneOutcome(params: {
       if (result.rejection.code === "action_budget_exhausted" && intent) {
         const actor = nameOf(result.actor);
         const declaration = publicQuestionText(intent.span);
-        const unreached = obstacle ? undefined : unreachedAction(intent, nameOf, publicQuestionText, scene);
+        const checked = checkReason(intent);
+        const unreached = obstacle ? undefined
+          : unreachedAction(intent, nameOf, publicQuestionText, scene) ?? (checked && `no llega a ${checked}`);
         const busy = unreached && busyWith(intents.get(spending.get(result.actor) ?? ""));
         const feature = unreached && !openWayTold ? scene?.features.get(intentFeatureId(intent) ?? "") : undefined;
         const onward = feature && openWayPast(state, sessionId, feature);

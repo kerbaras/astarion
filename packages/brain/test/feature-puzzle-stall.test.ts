@@ -52,3 +52,12 @@ test("saved turn 10 planned as a second action: the refused jump says what the h
   assert.equal(text.match(/igual, el paso a .+? ya está abierto por otro camino/gu)?.length, 1);
   assert.doesNotMatch(text, /Entre una cosa y otra/u);
 });
+
+test("saved turn 10 with the wedge planned as a second check: the refused check says what the hero was busy with", (t) => {
+  const asCheck = spentTurn10.map((intent): TurnPlanIntent => intent.id !== "calzar_pasador" ? intent
+    : { id: intent.id, kind: "check", actor: intent.actor, span: intent.span, dependsOn: intent.dependsOn,
+      featureId: "baldosa_umbral", checkId: "desactivar_pasador" });
+  const { text } = replaySavedTurn(t, SAVE, sessionId, 10, () => asCheck);
+  assert.match(text, /Lucia no llega a trabar el pasador de la baldosa sin disparar la campana mientras se ocupa de revisar el umbral de piedra/u);
+  assert.doesNotMatch(text, /se concentra en lo primero/u);
+});
