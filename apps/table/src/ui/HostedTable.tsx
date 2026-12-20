@@ -14,47 +14,62 @@ const JOBS: { id: Job; label: string }[] = [
   { id: "mago", label: "Mago" }, { id: "sanador", label: "Sanador" },
 ];
 
+/** A `#recovery=` or `#seat=` link the player opened; the fragment never reaches the host's logs. */
+function linkFragment() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const recovery = fragment.get("recovery");
+  return { recovery, invite: recovery ? null : fragment.get("seat"), opened: recovery !== null || fragment.has("seat") };
+}
+
 export function HostedTable({ gameId }: { gameId: string }) {
-  const [recovery, setRecovery] = useState<string | null>(null);
-  const [invite, setInvite] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState(() => linkFragment().recovery);
+  const [invite, setInvite] = useState(() => linkFragment().invite);
   const [password, setPassword] = useState("");
+  /** The host asked for the table password: this device has not typed it yet. */
+  const [locked, setLocked] = useState(false);
   const [api, setApi] = useState<HostedApi | null>(null);
   const [session, setSession] = useState<{ seat: HostedSeat; source: HostedSource; attempt: number } | null>(null);
   const [name, setName] = useState("");
   const [job, setJob] = useState<Job>("guerrero");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [restoring, setRestoring] = useState(() => !location.hash && hostedSeatStore(gameId).password() !== null);
+  /** Every visit and every opened link first asks the host which seat this device already holds. */
+  const [visit, setVisit] = useState(0);
+  const [entering, setEntering] = useState(true);
+  const entered = useRef(-1);
   const navigation = useRef(0);
+  /** The seat the host recognised for this device, kept when an opened seat link turns out to be taken. */
+  const deviceSeat = useRef<HostedSeat | null>(null);
   /** Where a newly seated player starts: the live table, or the chat when they chose text only. */
   const view = useRef<TableView>("call");
-  const restored = useRef(false);
 
   useEffect(() => {
-    const readInvite = () => {
-      const fragment = new URLSearchParams(location.hash.slice(1));
-      const code = fragment.get("recovery");
-      const seat = fragment.get("seat");
-      setInvite(code ? null : seat);
-      if (code || seat !== null) history.replaceState(history.state, "", location.pathname + location.search);
+    const clearFragment = () => history.replaceState(history.state, "", location.pathname + location.search);
+    if (linkFragment().opened) clearFragment();
+    const readLink = () => {
+      const link = linkFragment();
+      if (link.opened) clearFragment();
       navigation.current += 1;
-      setRecovery(code);
+      setRecovery(link.recovery);
+      setInvite(link.invite);
       setSession(null);
       setApi(null);
       setBusy(false);
-      setRestoring(false);
       setError("");
+      setEntering(true);
+      setVisit((count) => count + 1);
     };
-    window.addEventListener("hashchange", readInvite);
-    if (location.hash) readInvite();
-    return () => window.removeEventListener("hashchange", readInvite);
+    window.addEventListener("hashchange", readLink);
+    return () => window.removeEventListener("hashchange", readLink);
   }, [gameId]);
 
   const store = hostedSeatStore(gameId);
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
-    if (attempt === 0) store.write(seat, client.password);
+    // The host's cookie now holds this seat; an invite or older token kept here would only shadow it.
+    const saved = store.read();
+    if (saved) store.clear(saved);
     setApi(client);
-    setSession({ seat, source: new HostedSource(client, seat, () => store.clear(seat)), attempt });
+    setSession({ seat, source: new HostedSource(client, seat), attempt });
     setInvite(null);
   };
 
@@ -67,62 +82,76 @@ export function HostedTable({ gameId }: { gameId: string }) {
     setError("");
     try {
       if (api) {
-        const seat = await (invite !== null
-          ? resolveHostedInvite(api, invite, saved, { name: name.trim(), job })
+        const seat = await (code !== null
+          ? resolveHostedInvite(api, code, deviceSeat.current, { name: name.trim(), job })
           : api.join(name.trim(), job));
         if (!seat) throw new Error("No se pudo abrir este asiento.");
         if (revision === navigation.current) sit(api, seat);
+        return;
+      }
+      const client = new HostedApi(gameId, secret);
+      if (recovery) {
+        const seat = await client.recover(recovery);
+        if (revision !== navigation.current) return;
+        sit(client, seat);
+        setRecovery(null);
       } else {
-        const client = new HostedApi(gameId, secret);
-        if (recovery) {
-          const seat = await client.recover(recovery);
-          if (revision !== navigation.current) return;
-          sit(client, seat);
-          setRecovery(null);
-        } else if (code !== null) {
-          const seat = await resolveHostedInvite(client, code, saved);
+        const stored = saved && "token" in saved ? saved : null;
+        const mine = await client.me(stored?.token).catch((cause) => {
+          if (cause instanceof HostedError && cause.code === "invalid_seat") return null;
+          throw cause;
+        });
+        // The host now remembers this device by cookie; a seat an older Mesa kept in storage was handed over once.
+        if (stored) store.clear(stored);
+        if (revision !== navigation.current) return;
+        deviceSeat.current = mine;
+        if (code !== null) {
+          const seat = await resolveHostedInvite(client, code, mine);
           if (revision !== navigation.current) return;
           if (seat) sit(client, seat);
           else {
-            if (!saved || "invite" in saved) store.write({ invite: code }, secret);
+            store.remember(code);
             setInvite(code);
             setApi(client);
           }
-        } else {
+        } else if (mine) sit(client, mine);
+        else {
           const lobby = await client.lobby();
           if (revision !== navigation.current) return;
-          if (saved && "token" in saved) sit(client, saved);
-          else if (lobby.phase === "lobby") setApi(client);
+          if (lobby.phase === "lobby") setApi(client);
           else throw new Error(lobby.phase === "finished"
-            ? "La mesa está cerrada. Abrí un enlace para recuperar tu asiento."
-            : "La mesa está completa. Abrí un enlace para recuperar tu asiento.");
+            ? "La mesa está cerrada."
+            : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
         }
-        setPassword("");
       }
+      setLocked(false);
+      setPassword("");
     } catch (cause) {
-      if (revision === navigation.current) {
-        if (cause instanceof HostedError && cause.code === "invalid_password" && secret === store.password()) store.forgetPassword();
-        if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
-          store.clear({ invite: code });
-          setInvite(null);
-          setApi(null);
-        }
-        setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
+      if (revision !== navigation.current) return;
+      if (cause instanceof HostedError && cause.code === "invalid_password") {
+        setLocked(true);
+        if (secret) setError(cause.message);
+        return;
       }
+      if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
+        store.clear({ invite: code });
+        setInvite(null);
+        setApi(null);
+      }
+      setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
     } finally {
       if (revision === navigation.current) {
         setBusy(false);
-        setRestoring(false);
+        setEntering(false);
       }
     }
   };
 
   useEffect(() => {
-    const secret = store.password();
-    if (!restoring || restored.current || secret === null) return;
-    restored.current = true;
-    void enter(secret);
-  }, []);
+    if (entered.current === visit) return;
+    entered.current = visit;
+    void enter("");
+  }, [visit]);
 
   if (session && api) {
     const { seat, source, attempt } = session;
@@ -149,23 +178,25 @@ export function HostedTable({ gameId }: { gameId: string }) {
     );
   }
 
-  const heading = restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Sumate a la mesa";
-  const lead = restoring ? undefined : recovery ? "Con la contraseña recuperás tu personaje donde lo dejaste."
-    : api ? "Elegí un nombre y una clase, y sentate." : "Te pasa la contraseña quien abrió la mesa.";
+  const heading = entering ? "Entrando a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Sumate a la mesa";
+  const lead = entering ? undefined
+    : locked ? "La mesa tiene contraseña: te la pasa quien la abrió. Este dispositivo la recuerda después."
+      : recovery ? "Recuperá tu personaje donde lo dejaste."
+        : api ? "Elegí un nombre y una clase, y sentate. La partida empieza cuando alguien de la mesa lo diga." : undefined;
   return (
-    <Entrada code={`Mesa ${gameId.replace(/^game_/, "").slice(0, 4).toUpperCase()}`} title={heading} lead={lead} busy={restoring || busy}
+    <Entrada code={`Mesa ${gameId.replace(/^game_/, "").slice(0, 4).toUpperCase()}`} title={heading} lead={lead} busy={entering || busy}
       onSubmit={() => void enter()}
-      foot={!restoring && (
+      foot={!entering && (
         <>
           {api && <Button variant="link" chevron type="submit" disabled={busy} onClick={() => { view.current = "chat"; }}>Entrar sin llamada, solo texto</Button>}
           {!api && recovery && (
             <Button variant="link" chevron disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</Button>
           )}
-          <SlideAction type="submit" disabled={busy} onClick={() => { view.current = "call"; }}>{api ? `Sentarme como ${name.trim() || "tu personaje"}` : "Entrar"}</SlideAction>
+          <SlideAction type="submit" disabled={busy} onClick={() => { view.current = "call"; }}>{api ? `Sentarme como ${name.trim() || "tu personaje"}` : locked ? "Entrar" : "Reintentar"}</SlideAction>
         </>
       )}>
-      <EntradaCiro state={restoring ? "Conectando" : "Narrador"} aside={<Status tone="live">En vivo</Status>} />
-      {!restoring && (api ? (
+      <EntradaCiro state={entering ? "Conectando" : "Narrador"} aside={<Status tone="live">En vivo</Status>} />
+      {!entering && (api ? (
         <>
           <div className="entrada-fields">
             <Label as="label" htmlFor="hero-name">Nombre del personaje</Label>
@@ -178,7 +209,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
             ))}
           </ChoiceGroup>
         </>
-      ) : (
+      ) : locked && (
         <div className="entrada-fields">
           <Label as="label" htmlFor="table-password">Contraseña de la mesa</Label>
           <input id="table-password" className="field" required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />

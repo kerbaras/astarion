@@ -103,6 +103,19 @@ describe("Hosted Mesa", () => {
     expect((await api.narrationAudio(seat.token, 1, 1, new AbortController().signal))?.delivery).toBeUndefined();
   });
 
+  it("reads the short invite link and sends no password header to an open table", async () => {
+    expect(hostedGameId(`/p/${"q".repeat(21)}g/`)).toBe(game);
+    expect(hostedGameId(`/p/${"q".repeat(21)}h/`)).toBeUndefined();
+    expect(hostedGameId(`/p/${"q".repeat(21)}`)).toBeUndefined();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ phase: "waiting" }));
+    await new HostedApi(game, "", fetcher).start(seat.token);
+    expect(fetcher).toHaveBeenCalledWith(path + "/start", expect.objectContaining({
+      method: "POST",
+      headers: { "ngrok-skip-browser-warning": "1", Authorization: `Bearer ${seat.token}`, "Content-Type": "application/json" },
+      body: "{}",
+    }));
+  });
+
   it("uses the host's invite path and recovers with the separate table password", async () => {
     expect(hostedGameId(`/play/${game}`)).toBe(game);
     expect(hostedGameId(`/play/${game}/`)).toBe(game);

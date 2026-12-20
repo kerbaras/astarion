@@ -89,7 +89,10 @@ type TableView = {
 type Recovery = { digest: string; expires: number; revision?: number };
 type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
-type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean };
+/** `size` caps the party; an `openSeats` table waits for a seated player to start it instead of starting when full. */
+type Settings = {
+  size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean; openSeats?: boolean;
+};
 type PauseCause = "host" | "narration";
 export type TablePause = {
   cause: PauseCause;
@@ -256,6 +259,7 @@ export class MultiplayerGame {
         ...(create.runtime !== undefined && { runtime: create.runtime }),
         ...(create.topologyId !== undefined && { topologyId: create.topologyId }),
         ...(create.seatInvites && { seatInvites: true }),
+        ...(create.openSeats && { openSeats: true }),
       });
       if (!settings) throw new Error("Missing hosted game checkpoint");
       this.#settings = settings;
@@ -628,24 +632,36 @@ export class MultiplayerGame {
   }
 
   #openLobby(seats: number) {
-    if (seats === this.#settings.size) {
-      this.#phase = "waiting";
-      if (this.#runtimeVersion === 2) {
-        const state = replay(this.#store.read());
-        const scene = projectScene(state, this.id);
-        const opening = scene
-          ? tableKnowledge(state, this.id).authoredText(`${scene.name}. ${scene.sensoryFrame ?? ""} ¿Qué hacen ahora?`)
-          : "La aventura comienza. ¿Qué hacen?";
-        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
-      } else {
-        const opening = this.#dm!.formatNarration(
-          "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?",
-        );
-        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
-      }
-      this.#save();
-      this.#backupRound(0);
+    if (!this.#settings.openSeats && seats === this.#settings.size) this.#begin();
+  }
+
+  /** Any seated player starts the table with whoever has joined; nobody waits for empty seats. */
+  start(token: string | undefined) {
+    const player = this.#seat(token, this.#view().party);
+    if (this.#phase !== "lobby") throw new GameError(409, "La partida ya empezó.");
+    if (!this.#settings.openSeats) throw new GameError(409, "Esta mesa empieza sola cuando se ocupan todos los asientos.");
+    this.audit({ event: "start", gameId: this.id, playerId: player.id });
+    this.#begin();
+    return { phase: this.#phase };
+  }
+
+  #begin() {
+    this.#phase = "waiting";
+    if (this.#runtimeVersion === 2) {
+      const state = replay(this.#store.read());
+      const scene = projectScene(state, this.id);
+      const opening = scene
+        ? tableKnowledge(state, this.id).authoredText(`${scene.name}. ${scene.sensoryFrame ?? ""} ¿Qué hacen ahora?`)
+        : "La aventura comienza. ¿Qué hacen?";
+      this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
+    } else {
+      const opening = this.#dm!.formatNarration(
+        "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?",
+      );
+      this.#say("dm", opening, undefined, undefined, [], undefined, undefined, splitSpokenSegments([{ text: opening }]));
     }
+    this.#save();
+    this.#backupRound(0);
   }
 
   lobby() {
@@ -729,7 +745,7 @@ export class MultiplayerGame {
     }
     const beatId = state.sessions.get(this.id)?.sceneId;
     if (this.#runtimeVersion !== 2 && beatId && findBeat(this.#dm!.campaign, beatId)?.terminal) return { outcome: "completed", recap: [] };
-    return { outcome: this.#idleCombatTurns >= this.#settings.size ? "stalled" : "closed", recap: [] };
+    return { outcome: view.party.length && this.#idleCombatTurns >= view.party.length ? "stalled" : "closed", recap: [] };
   }
 
   state(cursor: number, afterRoll: number, afterAction: number, _host: null) {
@@ -1100,6 +1116,12 @@ export class MultiplayerGame {
     this.audit({ event: text === undefined ? "ready" : "action", gameId: this.id, turn, playerId, text });
     if (allReady && journal.readyAt === undefined) this.#resolve();
     else this.#arm(this.#deadline, journal.readyAt);
+  }
+
+  /** The seat a token belongs to, so a returning device sits back down without choosing a character again. */
+  me(token: string | undefined) {
+    const player = this.#seat(token, this.#view(this.#events()).party);
+    return { playerId: player.id, name: player.name, token: this.#playerToken(player.id) };
   }
 
   recoveryLink(token: string | undefined) {
@@ -1608,7 +1630,7 @@ export class MultiplayerGame {
         const closing = scene.sensoryFrame || "El grupo llegó al final de la aventura.";
         return { kind: "dm", text: [closing, ...adventureEnding(state, this.id, { events, verdict: false }) ?? []].join("\n\n") };
       }
-      if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
+      if (this.#idleCombatTurns >= party.length) return { kind: "table", text: "La partida terminó por inactividad en combate." };
       return undefined;
     }
     const beat = findBeat(this.#dm!.campaign, sceneId);
@@ -1628,7 +1650,7 @@ export class MultiplayerGame {
         text: [closing, outcomes.join(" ")].filter(Boolean).join("\n\n"),
       };
     }
-    if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
+    if (this.#idleCombatTurns >= party.length) return { kind: "table", text: "La partida terminó por inactividad en combate." };
   }
 
   async #narrate(turn: DmTurn, id: string, actions: readonly OutstandingAction[] = []) {
@@ -1906,7 +1928,7 @@ export class MultiplayerGame {
       this.#idleCombatTurns = text || passed ? 0 : this.#idleCombatTurns + 1;
       if (!text) {
         this.#say("table", passed ? "El jugador pasó su turno." : "Se agotó el tiempo de este turno.", id);
-        if (this.#idleCombatTurns >= this.#settings.size) return "done";
+        if (this.#idleCombatTurns >= view.party.length) return "done";
         const open = openRoll(state, id);
         if (open) this.#store.record({ type: "cancel_roll", rollId: open[0] }, this.#context);
         const table = systemTable(state.run.ruleset);
@@ -2210,7 +2232,7 @@ export class MultiplayerGame {
   }
 
   async #play(journal: Journal): Promise<"done" | "awaiting_roll"> {
-    const { combat } = this.#view();
+    const { combat, party } = this.#view();
     if (combat.active && combat.currentActor) {
       const id = combat.currentActor;
       const text = journal.inputs.find(([playerId]) => playerId === id)?.[1];
@@ -2219,7 +2241,7 @@ export class MultiplayerGame {
       if (text) await this.#resolveActions(journal);
       else {
         this.#say("table", passed ? "El jugador pasó su turno." : "Se agotó el tiempo de este turno.", id);
-        if (this.#idleCombatTurns >= this.#settings.size) return "done";
+        if (this.#idleCombatTurns >= party.length) return "done";
         const open = openRoll(replay(this.#store.read()), id);
         this.#store.transaction((record) => {
           let index = 0;

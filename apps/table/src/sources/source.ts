@@ -42,6 +42,8 @@ export interface TableSource {
   send(intent: PlayerIntent): Promise<void>;
   submit?(intent: PlayerIntent | HostedIntent): Promise<Receipt>;
   retry?(turn: number): Promise<void>;
+  /** Starts a hosted table that waits in its lobby for whoever has joined. */
+  start?(): Promise<void>;
   /** Turns one held voice clip into text the player sends like a typed message. */
   transcribe?(audio: Blob): Promise<string>;
   activity?(activity: SeatActivity): void;

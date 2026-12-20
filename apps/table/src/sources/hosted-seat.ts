@@ -22,55 +22,44 @@ export async function resolveHostedInvite(
   }
 }
 
+/**
+ * What this browser keeps for one game besides its cookies: an unclaimed seat invite, and the seat an older Mesa
+ * stored here before the host remembered devices by cookie, which the next visit hands to the host once and forgets.
+ */
 export function hostedSeatStore(gameId: string) {
   const key = `/games/${gameId}`;
-  const stored = (): (Credential & { password?: string }) | null => {
+  const read = (): Credential | null => {
     let local: string | null = null;
     try { local = localStorage.getItem(key); } catch { /* Browser storage is optional. */ }
     try {
       const value = JSON.parse(local ?? sessionStorage.getItem(key) ?? "null");
-      const password = typeof value?.password === "string" ? { password: value.password as string } : {};
-      if (typeof value?.invite === "string") return { invite: value.invite, ...password };
+      if (typeof value?.invite === "string") return { invite: value.invite };
       if (typeof value?.playerId === "string" && typeof value?.token === "string" && typeof value?.name === "string") {
-        return { playerId: value.playerId, token: value.token, name: value.name, ...password };
+        return { playerId: value.playerId, token: value.token, name: value.name };
       }
     } catch { /* Browser storage is optional. */ }
     return null;
   };
-  const read = (): Credential | null => {
-    const value = stored();
-    if (!value) return null;
-    const { password: _, ...credential } = value;
-    return credential;
-  };
-  const discardTabSeat = () => {
+  const forget = () => {
     try { sessionStorage.removeItem(key); } catch { /* Browser storage is optional. */ }
-  };
-  // The table password is kept beside the seat it unlocked so a reload can rejoin without asking for it again.
-  const write = (credential: Credential, password?: string) => {
-    const value = JSON.stringify(password === undefined ? credential : { ...credential, password });
-    try {
-      localStorage.setItem(key, value);
-      discardTabSeat();
-    } catch {
-      try { sessionStorage.setItem(key, value); } catch { /* Keep playing without storage. */ }
-    }
+    try { localStorage.removeItem(key); } catch { /* Browser storage is optional. */ }
   };
   return {
     read,
-    write,
-    password: () => stored()?.password ?? null,
-    forgetPassword() {
-      const credential = read();
-      if (credential) write(credential);
+    remember(invite: string) {
+      try {
+        localStorage.setItem(key, JSON.stringify({ invite }));
+        sessionStorage.removeItem(key);
+      } catch {
+        try { sessionStorage.setItem(key, JSON.stringify({ invite })); } catch { /* Keep playing without storage. */ }
+      }
     },
     clear(rejected: Credential) {
       const current = read();
       if (!current || ("invite" in rejected
         ? !("invite" in current) || current.invite !== rejected.invite
         : !("token" in current) || current.token !== rejected.token)) return;
-      discardTabSeat();
-      try { localStorage.removeItem(key); } catch { /* Browser storage is optional. */ }
+      forget();
     },
   };
 }

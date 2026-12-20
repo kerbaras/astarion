@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./serve": "./dist/src/serve.js"
+    "./serve": "./dist/src/serve.js",
+    "./game-link": "./dist/src/game-link.js"
   },
   "dependencies": {
     "@astarion/brain": "workspace:*",

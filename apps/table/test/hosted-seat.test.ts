@@ -23,47 +23,27 @@ describe("hosted seat storage", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("remembers a validated unclaimed invite and then the authenticated seat, scoped to one game", () => {
-    hostedSeatStore("first").write({ invite: "seat-link" });
+  it("remembers an unclaimed invite for one game, and reads a seat an older Mesa stored", () => {
+    hostedSeatStore("first").remember("seat-link");
     expect(hostedSeatStore("first").read()).toEqual({ invite: "seat-link" });
-    hostedSeatStore("first").write(seat);
-    vi.stubGlobal("sessionStorage", storage());
-    expect(hostedSeatStore("first").read()).toEqual(seat);
     expect(hostedSeatStore("second").read()).toBeNull();
+    localStorage.setItem("/games/second", JSON.stringify({ ...seat, password: "private-table" }));
+    expect(hostedSeatStore("second").read()).toEqual(seat);
   });
 
-  it("remembers the table password with the credential it unlocked, and forgets only the password", () => {
-    hostedSeatStore("first").write(seat, "private-table");
-    expect(hostedSeatStore("first").read()).toEqual(seat);
-    expect(hostedSeatStore("first").password()).toBe("private-table");
-    hostedSeatStore("first").forgetPassword();
-    expect(hostedSeatStore("first").read()).toEqual(seat);
-    expect(hostedSeatStore("first").password()).toBeNull();
-    hostedSeatStore("first").write({ invite: "seat-link" }, "private-table");
-    expect(hostedSeatStore("first").password()).toBe("private-table");
-    hostedSeatStore("first").clear({ invite: "seat-link" });
-    expect(hostedSeatStore("first").password()).toBeNull();
-  });
-
-  it("returns a reloaded seat to the table instead of asking for the password again", () => {
+  it("opens by asking the host which seat this device holds, without a password form", () => {
     const game = "game_" + "a".repeat(32);
-    vi.stubGlobal("location", { hash: "", pathname: `/play/${game}`, search: "" });
-    const page = () => renderToStaticMarkup(createElement(HostedTable, { gameId: game }));
-    hostedSeatStore(game).write(seat);
-    expect(page()).toContain("Contraseña de la mesa");
-    hostedSeatStore(game).write(seat, "private-table");
-    expect(page()).not.toContain("Contraseña de la mesa");
-    expect(page()).toContain("Volviendo a la mesa");
+    vi.stubGlobal("location", { hash: "", pathname: `/p/${"q".repeat(22)}`, search: "" });
+    const page = renderToStaticMarkup(createElement(HostedTable, { gameId: game }));
+    expect(page).toContain("Entrando a la mesa");
+    expect(page).not.toContain("Contraseña de la mesa");
   });
 
   it.each([new HostedError(401, "Invalid link"), new HostedError(409, "Seat taken", "seat_taken")])(
     "keeps and returns the saved seat when the server rejects the URL invite (%s)", async (error) => {
-      const store = hostedSeatStore("first");
-      store.write(seat);
       const invitedSeat = vi.fn().mockRejectedValue(error);
-      await expect(resolveHostedInvite({ invitedSeat }, "rejected-link", store.read())).resolves.toEqual(seat);
+      await expect(resolveHostedInvite({ invitedSeat }, "rejected-link", seat)).resolves.toEqual(seat);
       expect(invitedSeat).toHaveBeenCalledWith("rejected-link", undefined);
-      expect(store.read()).toEqual(seat);
     },
   );
 
@@ -73,39 +53,37 @@ describe("hosted seat storage", () => {
     await expect(resolveHostedInvite({ invitedSeat }, "seat-link", seat)).rejects.toBe(error);
   });
 
-  it("replaces the saved seat on a new invite and clears only a matching rejected credential", () => {
+  it("clears only a matching rejected credential", () => {
     const store = hostedSeatStore("first");
-    store.write(seat);
-    const replacement = { invite: "new-link" };
-    store.write(replacement);
+    localStorage.setItem("/games/first", JSON.stringify(seat));
+    store.clear({ invite: "other-link" });
+    store.clear({ ...seat, token: "other-token" });
+    expect(store.read()).toEqual(seat);
     store.clear(seat);
-    expect(store.read()).toEqual(replacement);
-    store.clear(replacement);
     expect(store.read()).toBeNull();
-    store.write(seat);
-    store.clear(seat);
+    store.remember("new-link");
+    store.clear({ invite: "new-link" });
     expect(store.read()).toBeNull();
   });
 
-  it("migrates an existing tab seat and does not restore it after rejection", () => {
+  it("forgets a seat an older Mesa kept in tab storage", () => {
     const store = hostedSeatStore("first");
     sessionStorage.setItem("/games/first", JSON.stringify(seat));
     expect(store.read()).toEqual(seat);
-    store.write(seat);
-    expect(sessionStorage.getItem("/games/first")).toBeNull();
     store.clear(seat);
-    expect(store.read()).toBeNull();
+    expect(sessionStorage.getItem("/games/first")).toBeNull();
   });
 
   it("uses tab storage when local storage access is blocked", () => {
     vi.stubGlobal("localStorage", {
       getItem() { throw new Error("Blocked"); },
       setItem() { throw new Error("Blocked"); },
+      removeItem() { throw new Error("Blocked"); },
     });
     const store = hostedSeatStore("first");
-    store.write(seat);
-    expect(store.read()).toEqual(seat);
-    store.clear(seat);
+    store.remember("seat-link");
+    expect(store.read()).toEqual({ invite: "seat-link" });
+    store.clear({ invite: "seat-link" });
     expect(store.read()).toBeNull();
   });
 });
