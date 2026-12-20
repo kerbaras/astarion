@@ -160,3 +160,21 @@ test("saved turn 14: a helper's crossing waits for the joint maneuver, not for h
   assert.equal(status.calzar_con_punal, "applied");
   assert.equal(status.cruzar, "applied", JSON.stringify(execution.results));
 });
+
+test("saved turn 14: the hero spending Inspiration on the shared maneuver is the one who rolls", async (t) => {
+  const { store, inputs } = savedTurn14(t);
+  const events = store.read();
+  const [question, dagger, buckle] = draft.intents;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { ...draft,
+        intents: [question, dagger, { ...buckle, inspiration: true }, ...draft.intents.slice(3)] } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: sessionId, turn: 14, sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(planned.intents.slice(1, 3).map(({ id, kind, actor, helpedPlayerId, inspiration }) =>
+    [id, kind, actor, helpedPlayerId, inspiration]), [
+    ["calzar_con_punal", "help", "hero_1", "hero_2", undefined],
+    ["calzar_con_hebilla", "stunt", "hero_2", undefined, true],
+  ]);
+});

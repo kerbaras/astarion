@@ -1238,9 +1238,9 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
 type LiteralIntentSource = (intent: TurnPlanIntent, span?: string) => boolean;
 
 /**
- * Heroes who each declare the same check, or the same maneuver gated by it, make one attempt: the first hero who can lead
- * the check takes it and the others give its authorized Ayuda, so the turn needs no clarification and a miss is not
- * rerolled alone.
+ * Heroes who each declare the same check, or the same maneuver gated by it, as their one action make one attempt: a hero
+ * who can lead the check takes it (one spending Inspiration, else one doing the maneuver itself) and the others give its
+ * authorized Ayuda, so the turn needs no clarification and a miss is not rerolled alone.
  */
 function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]): TurnPlanIntent[] {
   const checkFor = (intent: TurnPlanIntent) => {
@@ -1255,8 +1255,10 @@ function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanConte
     return transition?.requiresCheck ? scene?.checks.find(({ id }) => id === transition.requiresCheck) : undefined;
   };
   const groups = new Map<string, { check: NonNullable<PlanContext["scene"]>["checks"][number]; claims: TurnPlanIntent[] }>();
+  const primaryActors = intents.filter(({ kind }) => PRIMARY_ACTION_KINDS.has(kind)).map(({ actor }) => actor);
   for (const intent of intents) {
     if (intent.dependsOn?.length || intent.fallbackFor) continue;
+    if (primaryActors.filter((actor) => actor === intent.actor).length > 1) continue;
     const check = checkFor(intent);
     if (!check?.help) continue;
     const group = groups.get(check.id) ?? { check, claims: [] };
@@ -1269,7 +1271,10 @@ function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanConte
     if (new Set(claims.map(({ actor }) => actor)).size < 2) continue;
     const blocked = (actor: string) => check.outOfReachFor?.includes(actor)
       || check.unavailableFor.some(({ heroId, reason }) => heroId === actor && !reason.endsWith("without new Ayuda"));
-    const lead = claims.find(({ actor }) => !blocked(actor)) ?? claims[0];
+    const eligible = claims.filter(({ actor }) => !blocked(actor));
+    const rank = ({ inspiration, kind }: TurnPlanIntent) => (inspiration ? 2 : 0) + (kind === "check" ? 0 : 1);
+    const lead = (eligible.length ? eligible : claims).reduce((best, claim) => rank(claim) > rank(best) ? claim : best);
+    if (claims.some(({ actor, inspiration }) => inspiration && actor !== lead.actor)) continue;
     for (const claim of claims) {
       joined.set(claim.id, []);
       if (claim !== lead) leadFor.set(claim.id, lead.id);
