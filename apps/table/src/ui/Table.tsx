@@ -447,6 +447,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   };
   const joinCall = () => {
     autoJoined.current = true;
+    setOffroll(false);
     setView("call");
     if (callAvailable && !call.enabled) call.toggle();
   };
