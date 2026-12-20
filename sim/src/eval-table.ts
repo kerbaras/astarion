@@ -79,6 +79,8 @@ export async function playTable(
     captureReplyLedger?: boolean;
     /** Beats after which the hosted server restarts from SQLite, splitting the play into sessions. */
     sessionBreaks?: readonly number[];
+    /** Called as each turn opens, before the players act. */
+    onTurn?: (turn: number) => void;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -166,6 +168,7 @@ export async function playTable(
       const before = await poll(narrationCursor, previousRollCursor, state?.actionCursor ?? 0);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
+      options.onTurn?.(turn);
       if (before.phase !== "waiting" || !before.eligible.length) {
         throw new EvalStop("dead_end", "The table has no eligible player or is not accepting actions");
       }
@@ -297,7 +300,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     }
   }
   return {
-    transcript, timings, issues, outcome, events, canon, runtime, ledger, sessions,
+    transcript, timings, issues, outcome, events, canon, runtime, ledger, sessions, narrationFallbacks,
     seats: seats.map(({ name, persona }) => ({ name, persona })),
   };
 }

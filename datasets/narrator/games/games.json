@@ -1,0 +1,103 @@
+{
+ "brain": {
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "medium"
+ },
+ "gate": {
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "low"
+ },
+ "player": {
+  "provider": "openai",
+  "model": "gpt-6.1-terra",
+  "effort": "medium"
+ },
+ "judges": [
+  {
+   "id": "astra",
+   "provider": "openrouter",
+   "model": "openai/gpt-6.3-astra",
+   "reasoning": {
+    "effort": "low"
+   }
+  },
+  {
+   "id": "fable",
+   "provider": "openrouter",
+   "model": "anthropic/claude-fable-5.2",
+   "reasoning": {
+    "effort": "low"
+   },
+   "route": "anthropic"
+  }
+ ],
+ "topologyId": "primeros_encargos",
+ "personas": [
+  "cautious",
+  "social",
+  "beginner"
+ ],
+ "seed": 7301,
+ "games": 3,
+ "turns": 40,
+ "arms": [
+  {
+   "id": "opus-low",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-opus-5.5",
+    "reasoning": {
+     "effort": "low"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "gemini-flash-medium",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "google/gemini-3.8-flash",
+    "reasoning": {
+     "effort": "medium"
+    }
+   }
+  },
+  {
+   "id": "sonnet-low",
+   "narrator": {
+    "provider": "openrouter",
+    "model": "anthropic/claude-sonnet-5.5",
+    "reasoning": {
+     "effort": "low"
+    },
+    "route": "anthropic"
+   }
+  },
+  {
+   "id": "sol-medium",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "effort": "medium"
+   }
+  },
+  {
+   "id": "terra-medium",
+   "narrator": {
+    "provider": "openai",
+    "model": "gpt-6.1-terra",
+    "effort": "medium"
+   }
+  },
+  {
+   "id": "tuned-fast-2b",
+   "narrator": {
+    "provider": "local",
+    "model": "narrator-fast-2b-v3",
+    "url": "http://127.0.0.1:18092/v1"
+   }
+  }
+ ]
+}
