@@ -301,7 +301,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const writingClosed = closed ?? (hosted ? hostedInput.sending ? "Enviando…" : hostedClosed : null);
   const callAvailable = status === "live" && voice.dictating && Boolean(hosted && hosted.phase !== "lobby" && hosted.phase !== "finished");
-  const callAllowed = callAvailable && !hostedClosed && !hostedRoll && !offroll && !overlay;
+  const callAllowed = callAvailable && view === "call" && !hostedClosed && !hostedRoll && !offroll && !overlay;
   const call = useCallVoice({
     transcribe: callAvailable ? transcribe : undefined,
     allowed: callAllowed,
