@@ -1246,8 +1246,8 @@ function partyDeparture(
   const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq)) : state;
   const evidence = partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events);
   if ("waitsFor" in evidence) {
-    const obstacle = evidence.waitsFor === "agreement" ? "el grupo espera a que se cumpla lo acordado antes de partir"
-      : "el grupo espera a que se complete el paso previo antes de partir";
+    const obstacle = evidence.waitsFor === "agreement" ? "se queda esperando antes de partir"
+      : "espera a terminar lo anterior antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }
   if (joined) {

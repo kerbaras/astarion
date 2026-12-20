@@ -65,6 +65,9 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
   return { scenes, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text), close };
 }
 
+/** The objective's verdict, which the finished game's recap card closes with. */
+const verdict = (state: Record<string, unknown>) => (state.ending as { recap: string[] }).recap.at(-1)!;
+
 test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a stealth Feature and two NPC deals", async (t) => {
   const events: string[] = [];
   const { scenes, state, narration, close } = await playToEnding(t, 2, [
@@ -91,14 +94,15 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
     async onTurnEnd({ saveState, transcript }) {
       await Promise.resolve();
       saveState?.({});
-      if (transcript.narration.some(({ text }) => text.includes("Objetivo cumplido:"))) events.push("final sync");
+      if (transcript.narration.some(({ text }) => text.includes("El grupo llega a El Portal del Sur"))) events.push("final sync");
     },
     close() { events.push("closed"); },
   }));
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
   assert.equal(state.phase, "finished");
-  assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\s+Objetivo cumplido: /);
-  assert.equal(narration.join(" ").match(/Objetivo cumplido:/gu)?.length, 1, "the crossing and finale share one verdict");
+  assert.match(narration.at(-1)!, /Sellaron el trato con .+\./);
+  assert.equal(narration.join(" ").match(/Sellaron el trato con/gu)?.length, 1, "the crossing and finale share one account");
+  assert.doesNotMatch(narration.join(" "), /Objetivo (?:cumplido|sin cumplir)/u, "the verdict is the recap's, not the narration's");
   assert.match(narration.at(-1)!, /El grupo llega a El Portal del Sur/);
   assert.match(narration.join(" "), /soberana del calabozo del sur recibe el tributo/i);
   assert.equal(narration[2]!.match(/El grupo llega a Bóveda de Raíces\./gu)?.length, 1, "both heroes going is one journey, told once");
@@ -140,7 +144,8 @@ test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which 
   ]);
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
   assert.equal(state.phase, "finished");
-  assert.match(narration.at(-1)!, /Objetivo cumplido: Verificar la contención de la soberana del calabozo del sur/);
+  assert.match(verdict(state), /^Objetivo cumplido: Verificar la contención de la soberana del calabozo del sur/);
+  assert.doesNotMatch(narration.at(-1)!, /Objetivo cumplido/);
 });
 
 test("hosted runtime 2 withholds the messenger objective until the promised handoff is committed and told", async (t) => {
@@ -166,8 +171,8 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
   ]);
   assert.equal(withoutHandoff.state.phase, "finished");
   assert.ok(withoutHandoff.narration.slice(0, -1).some((line) => /entregarle el tubo sellado a Mireya/i.test(line)));
-  assert.match(withoutHandoff.narration.at(-1)!, /Objetivo sin cumplir: Llevar la prueba del mensajero/);
-  assert.doesNotMatch(withoutHandoff.narration.at(-1)!, /Objetivo cumplido:/);
+  assert.match(verdict(withoutHandoff.state), /^Objetivo sin cumplir: Llevar la prueba del mensajero/);
+  assert.doesNotMatch(withoutHandoff.narration.at(-1)!, /Objetivo (?:cumplido|sin cumplir)/u);
 
   const withHandoff = await playToEnding(t, 1, [
     { say: "escoltamos a Lucho hasta la Bóveda", intents: [
@@ -194,7 +199,7 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
   assert.equal(withHandoff.state.phase, "finished");
   assert.ok(withHandoff.narration.some((line) => /el mensajero:.*aguantando la brecha/i.test(line)));
   assert.ok(withHandoff.narration.some((line) => /si rompemos el sello, Mireya no va a reconocer la prueba/i.test(line)));
-  assert.match(withHandoff.narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
+  assert.match(verdict(withHandoff.state), /^Objetivo cumplido: Llevar la prueba del mensajero/);
 });
 
 test("hosted runtime 2 credits Lucho's sealed handoff to Mireya without a separate reading", async (t) => {
@@ -221,5 +226,6 @@ test("hosted runtime 2 credits Lucho's sealed handoff to Mireya without a separa
   assert.equal(state.phase, "finished");
   assert.ok(narration.some((line) => /el mensajero le entrega el tubo de corteza con la carta a Mireya/iu.test(line)), narration.join("\n"));
   assert.doesNotMatch(narration.join("\n"), /aguantando la brecha/i);
-  assert.match(narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
+  assert.match(verdict(state), /^Objetivo cumplido: Llevar la prueba del mensajero/);
+  assert.doesNotMatch(narration.join("\n"), /Objetivo cumplido/);
 });

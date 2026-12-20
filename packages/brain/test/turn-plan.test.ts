@@ -2267,8 +2267,7 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   assert.ok(input.text.includes(plan.intents[1].span));
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId,
     execution: { ...exec2, plan }, delivered: [] });
-  assert.match(renderSceneOutcome(outcome), /Ana, alternativa no usada: la acción principal ya se ejecutó/);
-  assert.doesNotMatch(renderSceneOutcome(outcome), /si no responde, entro/);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /alternativa no usada|si no responde, entro/iu);
 });
 
 test("a trip that never leaves passes no game time; a trip taken passes the time the plan gives it", (t) => {

@@ -98,7 +98,7 @@ test("the sealed rune seal's turn offers the crossing to the Portal del Sur", ()
   assert.ok(outcome.beats.some(({ ref }) => ref === "e111"), "the seal closes in this outcome");
   const offer = outcome.beats.find(({ ref }) => ref === "ending-open:umbral_estabilizado");
   assert.ok(offer, JSON.stringify(outcome.beats.map(({ ref, fact }) => ({ ref, fact }))));
-  assert.equal(offer.requiredText, "Queda abierto el paso que cierra la aventura.");
+  assert.equal(offer.requiredText, "Queda abierto el paso hacia adelante.");
 });
 
 test("the Brain sees the open ending route from the Encrucijada at turn 25 of the no-ending save", async (t) => {
