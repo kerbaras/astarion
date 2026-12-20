@@ -3,8 +3,8 @@
   "short_name": "Astarion",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#121614",
-  "theme_color": "#121614",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
   "icons": [
     {
       "src": "/icon-192.png",

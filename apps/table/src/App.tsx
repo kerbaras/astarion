@@ -8,9 +8,10 @@ import { ReplaySource } from "./sources/replay";
 import { Gate } from "./ui/Gate";
 import type { SourceKind } from "./ui/Gate";
 import { Table } from "./ui/Table";
+import type { TableView } from "./ui/Table";
 import { HostedTable } from "./ui/HostedTable";
 
-type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number; grant?: LiveKitGrant };
+type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number; grant?: LiveKitGrant; view?: TableView };
 export type SavedSeat = { seatId: string; kind: SourceKind };
 
 // A reload or a trip to another app should land back at the same seat.
@@ -40,15 +41,15 @@ export function App() {
 function PracticeTable() {
   const [session, setSession] = useState<Session | null>(null);
 
-  const sit = async (seat: Seat, kind: SourceKind, recording: Recording, grant?: LiveKitGrant, attempt = 0) => {
+  const sit = async (seat: Seat, kind: SourceKind, recording: Recording, grant?: LiveKitGrant, view?: TableView, attempt = 0) => {
     const source = await createSource(recording, grant);
     if (kind === "replay") sessionStorage.setItem(SEAT_KEY, JSON.stringify({ seatId: seat.id, kind } satisfies SavedSeat));
-    setSession({ seat, kind, recording, source, attempt, grant });
+    setSession({ seat, kind, recording, source, attempt, grant, view });
   };
 
   if (!session) return <Gate saved={savedSeat()} onSit={sit} />;
 
-  const { seat, kind, recording, source, attempt, grant } = session;
+  const { seat, kind, recording, source, attempt, grant, view } = session;
   return (
     <Table
       key={`${seat.id}-${attempt}`}
@@ -56,9 +57,10 @@ function PracticeTable() {
       source={source}
       recorded={kind === "replay"}
       draftScope={kind === "replay" ? `replay:${recording.source.file}` : undefined}
+      initialView={view}
       onRestart={() => {
         source.disconnect();
-        void sit(seat, kind, recording, grant, attempt + 1);
+        void sit(seat, kind, recording, grant, view, attempt + 1);
       }}
       onLeave={() => {
         source.disconnect();

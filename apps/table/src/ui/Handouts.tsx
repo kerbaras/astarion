@@ -1,9 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../design/Icon";
 import type { Handout } from "../protocol/table";
+import { ActionDisc } from "./people";
 
 const kindLabel = (handout: Handout) => (handout.kind === "map" ? "Mapa" : "Imagen");
 
+/** A map or an image Ciro shows, in the tray under the caption. */
+export function MapFrame({ handout, onExpand }: { handout: Handout; onExpand: () => void }) {
+  return (
+    <section className="m-map table-map" aria-label={handout.title}>
+      <button type="button" className="map-image" onClick={onExpand} aria-label={`Ampliar: ${handout.title}`}>
+        <img className="m-map__frame" src={handout.src} alt={handout.caption || handout.title} />
+      </button>
+      <div className="m-map__foot">
+        <div className="m-row__text">
+          <span className="m-label">{kindLabel(handout)} de la escena</span>
+          <span className="m-map__title">{handout.title}</span>
+        </div>
+        <button type="button" className="m-iconbtn" onClick={onExpand} aria-label="Ampliar mapa">
+          <Icon name="expand" />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The map or image on the whole screen; a tap shows or hides its caption. */
 export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose: () => void }) {
   const [caption, setCaption] = useState(true);
   const close = useRef<HTMLButtonElement>(null);
@@ -19,59 +41,38 @@ export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose:
   }, [onClose]);
 
   return (
-    <div className="a-root viewer" role="dialog" aria-modal="true" aria-label={handout.title}>
+    <div className="m-root viewer" role="dialog" aria-modal="true" aria-label={handout.title}>
       <div className="viewer-image" onClick={() => setCaption((shown) => !shown)}>
-        <img src={handout.src} alt={handout.title} />
+        <img src={handout.src} alt={handout.caption || handout.title} />
       </div>
-      <button ref={close} type="button" className="a-iconbtn viewer-close" onClick={onClose} aria-label="Cerrar">
+      <button ref={close} type="button" className="m-iconbtn viewer-close" onClick={onClose} aria-label="Cerrar">
         <Icon name="close" />
       </button>
       {caption && (
         <footer className="viewer-caption">
-          <p className="a-label">{kindLabel(handout)} del narrador</p>
-          <h2 className="a-title">{handout.title}</h2>
-          {handout.caption && <p className="t-body t-muted">{handout.caption}</p>}
+          <p className="m-label">{kindLabel(handout)} de Ciro</p>
+          <h2 className="viewer-title">{handout.title}</h2>
+          {handout.caption && <p className="viewer-text">{handout.caption}</p>}
         </footer>
       )}
     </div>
   );
 }
 
-const TOAST_MS = 7000;
-
-export function HandoutToast({ handout, onOpen, onDismiss }: { handout: Handout; onOpen: () => void; onDismiss: () => void }) {
-  useEffect(() => {
-    const timer = setTimeout(onDismiss, TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [handout, onDismiss]);
-
-  return (
-    <button type="button" className="a-toast handout-toast" onClick={onOpen}>
-      <Icon name="map" size="sm" />
-      <span className="toast-text">El narrador compartió {handout.kind === "map" ? "un mapa" : "una imagen"}: {handout.title}</span>
-      <span className="toast-action">Ver</span>
-    </button>
-  );
-}
-
-/** Mapas e imágenes: everything the narrator has shown, newest first. */
+/** Mapas e imágenes: everything Ciro has shown, newest first. */
 export function MapsList({ handouts, onOpen }: { handouts: Handout[]; onOpen: (handout: Handout) => void }) {
-  if (handouts.length === 0) {
-    return (
-      <div className="empty">
-        <Icon name="map" size="lg" />
-        <p className="t-body t-muted">El narrador todavía no compartió mapas ni imágenes.</p>
-      </div>
-    );
-  }
+  if (handouts.length === 0) return <p className="sheet-text sheet-muted">Ciro todavía no mostró mapas ni imágenes.</p>;
   return (
-    <ul className="handouts">
+    <ul className="rows">
       {[...handouts].reverse().map((handout) => (
         <li key={handout.id}>
-          <button type="button" className="handout" onClick={() => onOpen(handout)}>
-            <img src={handout.src} alt="" loading="lazy" />
-            <span className="a-caption">{kindLabel(handout)}</span>
-            <span className="a-row__title">{handout.title}</span>
+          <button type="button" className="m-row row-button" onClick={() => onOpen(handout)}>
+            <ActionDisc icon="map" />
+            <span className="m-row__text">
+              <span className="m-row__title">{handout.title}</span>
+              <span className="m-row__note">{kindLabel(handout)}{handout.caption ? ` · ${handout.caption}` : ""}</span>
+            </span>
+            <span className="m-row__end"><Icon name="chevron-right" size="sm" /></span>
           </button>
         </li>
       ))}

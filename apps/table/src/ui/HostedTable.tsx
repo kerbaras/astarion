@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { HostedApi, HostedError, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
 import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
-import { Wordmark } from "../design/Wordmark";
+import { ChoiceRow, Entrada, EntradaCiro, KnobButton, TextOnlyButton } from "./Entrada";
 import { Table } from "./Table";
+import type { TableView } from "./Table";
 import { jobBlurb } from "./seats";
 
 type Job = Parameters<HostedApi["join"]>[1];
@@ -25,6 +25,8 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState(() => !location.hash && hostedSeatStore(gameId).password() !== null);
   const navigation = useRef(0);
+  /** Where a newly seated player starts: the live table, or the chat when they chose text only. */
+  const view = useRef<TableView>("call");
   const restored = useRef(false);
 
   useEffect(() => {
@@ -114,11 +116,6 @@ export function HostedTable({ gameId }: { gameId: string }) {
     }
   };
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void enter();
-  };
-
   useEffect(() => {
     const secret = store.password();
     if (!restoring || restored.current || secret === null) return;
@@ -135,6 +132,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
         source={source}
         recorded={false}
         draftScope={`hosted:${gameId}`}
+        initialView={view.current}
         onRestart={() => sit(api, seat, attempt + 1)}
         onLeave={() => {
           source.disconnect();
@@ -150,53 +148,43 @@ export function HostedTable({ gameId }: { gameId: string }) {
     );
   }
 
-  const heading = restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa";
+  const heading = restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Sumate a la mesa";
+  const lead = restoring ? undefined : recovery ? "Con la contraseña recuperás tu personaje donde lo dejaste."
+    : api ? "Elegí un nombre y una clase, y sentate." : "Te pasa la contraseña quien abrió la mesa.";
   return (
-    <main className="a-root entrada hosted-entrada">
-      <form className="entrada-form" onSubmit={submit} aria-busy={restoring || busy}>
-        <div className="entrada-body">
-          <Wordmark height={48} />
-          <p className="a-label entrada-chapter">Mesa en vivo</p>
-          <h1 className="a-display">{heading}</h1>
-          {!restoring && (api ? (
-            <>
-              <div className="a-field-group">
-                <label className="a-label" htmlFor="hero-name">Nombre del personaje</label>
-                <input id="hero-name" className="a-field" required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} />
-              </div>
-              <fieldset className="seat-picker">
-                <legend className="a-section">Elegí tu clase</legend>
-                {JOBS.map(({ id, label }) => (
-                  <label key={id} className="a-row seat-row">
-                    <input type="radio" name="job" value={id} checked={job === id} onChange={() => setJob(id)} />
-                    <span className="a-row__text">
-                      <span className="a-row__title">{label}</span>
-                      <span className="a-row__note">{jobBlurb(label)}</span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-            </>
-          ) : (
-            <div className="a-field-group">
-              <label className="a-label" htmlFor="table-password">Contraseña de la mesa</label>
-              <input id="table-password" className="a-field" required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
-              <p className="a-caption">{recovery ? "Con la contraseña recuperás tu personaje donde lo dejaste." : "Te la pasa quien abrió la mesa."}</p>
-            </div>
-          ))}
-          {error && <p className="a-note" role="alert">{error}</p>}
-        </div>
-        {!restoring && (
-          <div className="entrada-foot">
-            <button type="submit" className="a-btn a-btn--primary a-btn--block" disabled={busy}>{api ? "Sentarme a la mesa" : "Entrar"}</button>
-            {!api && recovery && (
-              <button type="button" className="a-btn a-btn--tertiary a-btn--block" disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>
-                Usar la invitación sin recuperar asiento
-              </button>
-            )}
+    <Entrada code={`Mesa ${gameId.replace(/^game_/, "").slice(0, 4).toUpperCase()}`} title={heading} lead={lead} busy={restoring || busy}
+      onSubmit={() => void enter()}
+      foot={!restoring && (
+        <>
+          {api && <TextOnlyButton submit disabled={busy} onClick={() => { view.current = "chat"; }} />}
+          {!api && recovery && (
+            <TextOnlyButton disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</TextOnlyButton>
+          )}
+          <KnobButton submit disabled={busy} onClick={() => { view.current = "call"; }}>{api ? `Sentarme como ${name.trim() || "tu personaje"}` : "Entrar"}</KnobButton>
+        </>
+      )}>
+      <EntradaCiro state={restoring ? "Conectando" : "Narrador"} aside={<><span className="m-live" aria-hidden="true" />En vivo</>} />
+      {!restoring && (api ? (
+        <>
+          <div className="entrada-fields">
+            <label className="m-label" htmlFor="hero-name">Nombre del personaje</label>
+            <input id="hero-name" className="field" required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} />
           </div>
-        )}
-      </form>
-    </main>
+          <fieldset className="entrada-group">
+            <legend className="m-label">Clase</legend>
+            {JOBS.map(({ id, label }) => (
+              <ChoiceRow key={id} name="job" value={id} checked={job === id} onChange={() => setJob(id)}
+                letter={label.charAt(0)} title={label} note={jobBlurb(label)} />
+            ))}
+          </fieldset>
+        </>
+      ) : (
+        <div className="entrada-fields">
+          <label className="m-label" htmlFor="table-password">Contraseña de la mesa</label>
+          <input id="table-password" className="field" required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
+        </div>
+      ))}
+      {error && <p className="entrada-note" role="alert">{error}</p>}
+    </Entrada>
   );
 }

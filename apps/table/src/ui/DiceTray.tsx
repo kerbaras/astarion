@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../design/Icon";
 import { STAT_IDS, keptDie } from "../protocol/table";
-import type { RollMode, RollRequest, RollTerm, Sheet, StatId } from "../protocol/table";
+import type { RollMode, RollRequest, RollTerm, Sheet as CharacterSheet, StatId } from "../protocol/table";
 import { DIE_SIDES, rollCheck, rollDice, signed } from "../dice/dice";
 import type { DieRoll } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
-import { BottomSheet, SheetHead } from "./BottomSheet";
-import { DieGlyph } from "./Die";
 import { MODE_INFO } from "./glossary";
-import { modeNote, rollFormula, rollMath } from "./rolls";
+import { RollHead, ShakeDie, addsSentence } from "./RollPrompt";
+import { rollMath } from "./rolls";
+import { Sheet } from "./Sheet";
+import { STAT_NAMES } from "./seats";
 
 const TUMBLE_MS = 900;
 const FLICKER_MS = 70;
@@ -24,7 +26,7 @@ export type RollPreset = { label: string; sides?: number; stat?: StatId; rank?: 
 type Props = {
   request?: RollRequest;
   preset?: RollPreset;
-  sheet?: Sheet;
+  sheet?: CharacterSheet;
   motion: Motion;
   /** Roll as soon as the tray opens: the player shook the phone to open it. */
   autoRoll?: boolean;
@@ -32,6 +34,7 @@ type Props = {
   onClose: () => void;
 };
 
+/** A roll on the phone: one Ciro asked for, or a free one. The outcome is a number and a word. */
 export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, onRoll, onClose }: Props) {
   // Keep showing the request after the DM resolves it, so the verdict stays on screen.
   const [request, setRequest] = useState(pending);
@@ -39,8 +42,7 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
   const [mode, setMode] = useState<RollMode>(pending?.mode ?? "normal");
   const [stat, setStat] = useState<StatId | null>(preset?.stat ?? null);
   const [rank, setRank] = useState(preset?.rank ?? false);
-  const [extra, setExtra] = useState(0);
-  const [faces, setFaces] = useState<number[] | null>(null);
+  const [face, setFace] = useState<number | null>(null);
   const [result, setResult] = useState<DieRoll | null>(null);
   const [rolling, setRolling] = useState(false);
   const landing = useRef<number | undefined>(undefined);
@@ -53,7 +55,7 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
     setSides(pending.sides);
     setMode(pending.mode ?? "normal");
     setResult(null);
-    setFaces(null);
+    setFace(null);
   }, [pending, request, rolling]);
 
   useEffect(() => () => {
@@ -66,10 +68,8 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
     : [
         ...(stat && sheet ? [{ label: stat, value: sheet.stats[stat] }] : []),
         ...(rank && sheet?.rank ? [{ label: "Rango", value: sheet.rank }] : []),
-        ...(extra ? [{ label: "Otro", value: extra }] : []),
       ];
   const modifier = request ? request.modifier : terms.reduce((sum, term) => sum + term.value, 0);
-  const twoDice = sides === 20 && mode !== "normal";
 
   // A requested roll is answered once; the DM keeps the first result.
   const locked = rolling || Boolean(request && result);
@@ -82,13 +82,13 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
     setRolling(true);
     setResult(null);
     navigator.vibrate?.([25, 40, 25]);
-    flicker.current = window.setInterval(() => setFaces(final.rolls.map(() => rollDice(sides).total)), FLICKER_MS);
+    flicker.current = window.setInterval(() => setFace(rollDice(sides).total), FLICKER_MS);
     landing.current = window.setTimeout(() => {
       clearInterval(flicker.current);
-      setFaces(final.rolls);
+      const kept = keptDie(final.rolls, final.mode);
+      setFace(kept);
       setResult(final);
       setRolling(false);
-      const kept = keptDie(final.rolls, final.mode);
       navigator.vibrate?.(sides === 20 && (kept === 20 || kept === 1) ? [60, 50, 120] : 45);
     }, TUMBLE_MS);
   };
@@ -105,50 +105,38 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
   const natural = result ? keptDie(result.rolls, result.mode) : null;
   const crit = sides === 20 && natural === 20;
   const fumble = sides === 20 && natural === 1;
-  const outcome = result && request?.dc !== undefined
-    ? (crit || (!fumble && result.total >= request.dc) ? "success" : "fail")
-    : null;
-  const verdict = outcome === "success" ? (crit ? "¡Crítico!" : "Éxito") : outcome === "fail" ? (fumble ? "Pifia" : "Falla") : null;
-  const dropped = result?.mode && result.mode !== "normal" && !rolling
-    ? (result.rolls[0] === natural ? 1 : 0)
-    : null;
-  const math = result ? rollMath({ ...result, terms }) : null;
-  const reset = () => { setResult(null); setFaces(null); };
+  const word = result && request?.dc !== undefined
+    ? (crit ? "Natural" : !fumble && result.total >= request.dc ? "Logra" : "Falla")
+    : crit ? "Natural" : fumble ? "Pifia" : null;
+  const reset = () => { setResult(null); setFace(null); };
+  const title = request ? `Tirá ${request.label}` : (preset?.label ?? "Tirada libre");
+  const reason = request ? [request.dc !== undefined && `necesitás ${request.dc}`, request.mode && request.mode !== "normal" && `con ${request.mode === "ventaja" ? "Ventaja" : "Desventaja"}`]
+    .filter(Boolean).join(" · ") : null;
 
-  const title = request ? request.label : (preset?.label ?? "Dados");
   return (
-    <BottomSheet label={title} head={<SheetHead kicker={request ? "El narrador te pide una tirada" : "Tirada libre"} title={title} />}
-      className="dice-tray" onClose={onClose}
-      footer={request ? (
-        result && !rolling ? <button type="button" className="a-btn a-btn--primary a-btn--block" onClick={onClose}>Volver a la mesa</button> : null
-      ) : (
-        <div className="stepper" role="group" aria-label="Otro modificador">
-          <button type="button" className="a-iconbtn a-iconbtn--outlined" disabled={rolling} onClick={() => { setExtra((value) => value - 1); reset(); }} aria-label="Restar uno">−</button>
-          <span className="a-label">{extra === 0 ? "Otro modificador" : `Otro ${signed(extra)}`}</span>
-          <button type="button" className="a-iconbtn a-iconbtn--outlined" disabled={rolling} onClick={() => { setExtra((value) => value + 1); reset(); }} aria-label="Sumar uno">+</button>
-        </div>
-      )}>
-      <p className="tray-formula">
-        <span className="a-chip a-chip--dice">{rollFormula(sides, terms, modifier)}</span>
-        {request?.dc !== undefined && <span className="a-chip">Necesitás {request.dc}</span>}
-        {request?.mode && request.mode !== "normal" && <span className="a-chip">Con {request.mode === "ventaja" ? "Ventaja" : "Desventaja"}</span>}
-      </p>
+    <Sheet label={title} title={title} closable={!request} className="roll-sheet" onClose={onClose}
+      kicker={request ? <><Icon name="d20" size="sm" />Ciro pide una tirada</> : "Tirada libre"}
+      footer={result && !rolling ? (
+        <button type="button" className="m-btn m-btn--primary m-btn--block" onClick={request ? onClose : reset}>
+          {request ? "Volver a la mesa" : "Tirar de nuevo"}
+        </button>
+      ) : null}>
+      <RollHead asked={Boolean(request)} reason={reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : null} adds={addsSentence(terms.map(({ label, value }) => ({ label: STAT_NAMES[label as StatId] ?? label, value })))} />
 
-      {!request && (
-        <fieldset className="tray-options" disabled={rolling}>
-          <div className="die-picker" role="radiogroup" aria-label="Tipo de dado">
+      {!request && !result && (
+        <fieldset className="roll-options" disabled={rolling}>
+          <legend className="visually-hidden">Qué tirás</legend>
+          <div className="m-picker die-sides" role="group" aria-label="Tipo de dado">
             {DIE_SIDES.map((option) => (
-              <button key={option} type="button" role="radio" aria-checked={option === sides} onClick={() => { setSides(option); reset(); }}>
-                <DieGlyph sides={option} />
+              <button key={option} type="button" aria-pressed={option === sides} onClick={() => { setSides(option); reset(); }}>
                 <span>d{option}</span>
               </button>
             ))}
           </div>
           {sides === 20 && (
-            <div className="a-tabs" role="radiogroup" aria-label="Ventaja o Desventaja">
+            <div className="m-tabs" role="group" aria-label="Ventaja o Desventaja">
               {MODES.map((option) => (
-                <button key={option.id} type="button" className="a-tab" role="radio" aria-checked={mode === option.id} aria-selected={mode === option.id}
-                  onClick={() => { setMode(option.id); reset(); }}>
+                <button key={option.id} type="button" className="m-tab" aria-pressed={mode === option.id} onClick={() => { setMode(option.id); reset(); }}>
                   {option.label}
                 </button>
               ))}
@@ -157,12 +145,12 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
           {sheet && (
             <div className="bonus-row" role="group" aria-label="Qué sumás">
               {STAT_IDS.map((id) => (
-                <button key={id} type="button" className="a-btn a-btn--secondary a-btn--sm" aria-pressed={stat === id} onClick={() => { setStat(stat === id ? null : id); reset(); }}>
-                  {id} {signed(sheet.stats[id])}
+                <button key={id} type="button" className="m-btn m-btn--outline" aria-pressed={stat === id} onClick={() => { setStat(stat === id ? null : id); reset(); }}>
+                  {STAT_NAMES[id]} {signed(sheet.stats[id])}
                 </button>
               ))}
               {sheet.rank !== undefined && (
-                <button type="button" className="a-btn a-btn--secondary a-btn--sm" aria-pressed={rank} onClick={() => { setRank(!rank); reset(); }}>
+                <button type="button" className="m-btn m-btn--outline" aria-pressed={rank} onClick={() => { setRank(!rank); reset(); }}>
                   Rango {signed(sheet.rank)}
                 </button>
               )}
@@ -171,51 +159,17 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
         </fieldset>
       )}
 
-      <button
-        type="button"
-        className={`die-stage${twoDice ? " pair" : ""}${rolling ? " rolling" : ""}${crit ? " crit" : ""}${fumble ? " fumble" : ""}${outcome ? ` ${outcome}` : ""}`}
-        onClick={roll}
-        disabled={locked}
-        aria-label={`Tirar ${twoDice ? "dos d20" : `d${sides}`}`}
-      >
-        {(twoDice ? [0, 1] : [0]).map((slot) => (
-          <DieGlyph key={slot} sides={sides} value={faces?.[slot]} className={`big${slot === dropped ? " dropped" : ""}`} />
-        ))}
-      </button>
-
-      <div className="tray-result" aria-live="assertive">
-        {result && (verdict || math?.includes("=")) ? (
-          <>
-            {verdict ? <strong className={`verdict-word ${outcome}`}>{verdict}</strong> : <strong className="t-num total">{result.total}</strong>}
-            <span className="a-caption">
-              {math}
-              {request?.dc !== undefined && ` · necesitás ${request.dc}`}
-            </span>
-          </>
-        ) : result ? (
-          <>
-            <span className="visually-hidden">Sacaste {natural}.</span>
-            <span className="a-caption">{modeNote(result) ?? "Tocá el dado para tirar de nuevo"}</span>
-          </>
-        ) : twoDice ? (
-          <span className="a-caption">{MODE_INFO[mode as "ventaja" | "desventaja"]}</span>
-        ) : (
-          <MotionHint motion={motion} />
-        )}
-      </div>
-    </BottomSheet>
+      {result && !rolling ? (
+        <div className="roll-result" aria-live="assertive">
+          <p className="roll-total"><span className="roll-total__value">{result.total}</span>{word && <span className="roll-total__word">{word}</span>}</p>
+          <p className="m-readout">{rollMath({ ...result, terms })}{result.mode && result.mode !== "normal" && ` · ${result.rolls.join(" y ")}`}</p>
+        </div>
+      ) : (
+        <>
+          <ShakeDie motion={motion} onRoll={roll} disabled={locked} rolling={rolling} face={rolling ? face ?? undefined : undefined} />
+          {sides === 20 && mode !== "normal" && <p className="roll-hint">{MODE_INFO[mode]}</p>}
+        </>
+      )}
+    </Sheet>
   );
-}
-
-function MotionHint({ motion }: { motion: Motion }) {
-  switch (motion.state) {
-    case "on":
-      return <span className="a-caption">Agitá el teléfono o tocá el dado</span>;
-    case "ask":
-      return <button type="button" className="a-btn a-btn--tertiary a-btn--sm" onClick={motion.enable}>Activar agitar para tirar</button>;
-    case "insecure":
-      return <span className="a-caption">Tocá el dado para tirar. Para agitar, abrí la mesa con https://</span>;
-    default:
-      return <span className="a-caption">Tocá el dado para tirar</span>;
-  }
 }
