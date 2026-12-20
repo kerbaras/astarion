@@ -47,6 +47,8 @@ python datasets/narrator/train/compare.py datasets/narrator/eval/eval-terra out/
 
 ## Results
 
+For every hosted model, reasoning effort and context strategy side by side, see the [Narrator benchmark](bench/README.md).
+
 Same 100 held-out cases, Narrator served by llama.cpp on one A100 (OpenAI over its API). Kept means it passed the
 runtime checks, the prose gate and the blind judge; scores are judge means over all judged cases.
 

@@ -178,11 +178,16 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
   });
 }
 
+/** OpenRouter's unified reasoning setting; see https://openrouter.ai/docs/use-cases/reasoning-tokens. */
+export type OpenRouterReasoning = { effort?: ReasoningEffort; max_tokens?: number; enabled?: boolean };
+
+/** With `reasoning`, the request carries OpenRouter's own `reasoning` object instead of `reasoning_effort`. */
 export function openrouter(
   key: string,
   model: string,
   reasoningEffort?: ReasoningEffort,
   routeProvider?: string,
+  reasoning?: OpenRouterReasoning,
 ): DmModel {
   return chatCompletions(
     "OpenRouter",
@@ -191,6 +196,11 @@ export function openrouter(
     model,
     reasoningEffort,
     routeProvider,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    reasoning,
   );
 }
 
@@ -292,19 +302,22 @@ function chatCompletions(
   serviceTier?: ServiceTier,
   timeoutMs?: number,
   local = false,
+  reasoning?: OpenRouterReasoning,
 ): DmModel {
   const parameters = {
     // Ollama and llama.cpp ignore `max_completion_tokens`.
-    [local ? "max_tokens" : "max_completion_tokens"]: reasoningEffort ? 4096 : 800,
-    ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    [local ? "max_tokens" : "max_completion_tokens"]: reasoningEffort || reasoning ? 4096 : 800,
+    ...(!reasoning && reasoningEffort && { reasoning_effort: reasoningEffort }),
     ...(serviceTier && { service_tier: serviceTier }),
   };
   const route = routeProvider ? { only: [routeProvider], allow_fallbacks: false } : undefined;
-  const traceParameters = { ...parameters, ...(route && { provider: JSON.stringify(route) }) };
+  const traceParameters = {
+    ...parameters, ...(reasoning && { reasoning: JSON.stringify(reasoning) }), ...(route && { provider: JSON.stringify(route) }),
+  };
   return withActionIntentCheck({
     generate: observeGeneration(provider, model, traceParameters, async (system, messages, tools) => {
       const data = await request(url, { Authorization: `Bearer ${key}` }, {
-        model, ...parameters, ...(route && { provider: route }),
+        model, ...parameters, ...(reasoning && { reasoning }), ...(route && { provider: route }),
         messages: [{ role: "system", content: system }, ...messages.map((message) => {
           if (message.role === "user") return { role: "user", content: message.text };
           if (message.role === "assistant") return { ...message.reply.providerData as OpenAiMessage, role: "assistant" };

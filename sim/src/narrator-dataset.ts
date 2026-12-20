@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { DmModel, Message, Reply, Tool } from "@astarion/brain";
 import { createGameMasterContextSystem } from "@astarion/brain/context";
+import type { DmContextSystem, NarratorContextRequest, NarratorContextResult } from "@astarion/brain/context";
 import { openai, openaiCompatible, openaiResponses } from "@astarion/brain/providers";
 import { EvalBudget, EvalStop } from "@astarion/brain/request-budget";
 import { narrateTurnOutcome } from "@astarion/brain/turn-plan-executor";
@@ -67,7 +68,7 @@ async function withRetry<T>(label: string, call: () => Promise<T>, attempts = 5)
   }
 }
 
-type Generation = { system: string; messages: Message[]; tools: readonly Tool[]; reply: Reply };
+export type Generation = { system: string; messages: Message[]; tools: readonly Tool[]; reply: Reply; ms: number };
 export type NarratorRecord = {
   id: string;
   source: Record<string, unknown>;
@@ -84,10 +85,17 @@ export type NarratorRecord = {
   judge?: { scores: JudgeScores; reason: string };
 };
 
-/** Narrates one case with the teacher; returns a candidate record or why there is none. */
-export async function narrateCase(planCase: PlanCase, models: {
+export type VoiceOptions = {
+  /** A style reference the narrator sees after its request. */
+  reference?: string;
+  /** Rewrites the context the Game Master built for the narrator. */
+  context?: (built: NarratorContextResult, request: NarratorContextRequest) => Promise<NarratorContextResult>;
+};
+
+/** Runs one case through the engine and the hosted Narrator path (Game Master context, validator, prose gate). */
+export async function voiceCase(planCase: PlanCase, models: {
   brain: DmModel; narrator: Pick<DmModel, "generate">; proseGate: NonNullable<DmModel["proseGate"]>;
-}, reference?: string): Promise<NarratorRecord | string> {
+}, options: VoiceOptions = {}) {
   const { result, run } = await runCase(planCase);
   if (!run) return `plan: ${result.problem}`;
   const generations: Generation[] = [];
@@ -102,26 +110,44 @@ export async function narrateCase(planCase: PlanCase, models: {
       throw error;
     }
   };
-  const contextSystem = createGameMasterContextSystem({ sessionId: run.sessionId, model: models.brain });
+  const gameMaster = createGameMasterContextSystem({ sessionId: run.sessionId, model: models.brain });
+  const { context } = options;
+  const contextSystem: DmContextSystem = context ? {
+    ...gameMaster,
+    buildNarratorContext: async (request) => context(await gameMaster.buildNarratorContext(request), request),
+  } : gameMaster;
   contextSystem.onPlan?.(run.execution.plan);
   const model: DmModel = {
     generate: (system, messages, tools) => stopping(() => models.brain.generate(system, messages, tools)),
     narrator: {
       async generate(system, messages, tools) {
-        const asked = reference ? [...messages, { role: "user" as const, text: styleReference(reference) }] : messages;
+        const asked = options.reference ? [...messages, { role: "user" as const, text: styleReference(options.reference) }] : messages;
         const started = performance.now();
-        const reply = await stopping(() => withRetry(planCase.id, () => models.narrator.generate(system, asked, tools)));
-        narratorMs += performance.now() - started;
-        generations.push({ system, messages: [...messages], tools, reply });
+        const reply = await stopping(() => withRetry(planCase.id, () =>
+          models.narrator.generate(system, asked, tools)));
+        const ms = performance.now() - started;
+        narratorMs += ms;
+        generations.push({ system, messages: [...messages], tools, reply, ms });
         return reply;
       },
     },
     proseGate: { generate: (system, messages, tools) => stopping(() => models.proseGate.generate(system, messages, tools)) },
   };
+  const started = performance.now();
   const narration = await narrateTurnOutcome(model, {
     state: run.state, events: run.events, sessionId: run.sessionId, execution: run.execution, transcript: run.transcript, contextSystem,
   });
   if (stop) throw stop;
+  return { narration, generations, narratorMs, turnMs: performance.now() - started };
+}
+
+/** Narrates one case with the teacher; returns a candidate record or why there is none. */
+export async function narrateCase(planCase: PlanCase, models: {
+  brain: DmModel; narrator: Pick<DmModel, "generate">; proseGate: NonNullable<DmModel["proseGate"]>;
+}, reference?: string): Promise<NarratorRecord | string> {
+  const voiced = await voiceCase(planCase, models, { reference });
+  if (typeof voiced === "string") return voiced;
+  const { narration, generations, narratorMs } = voiced;
   const reviews = narration.proseReviews ?? [];
   if (narration.fallback) return `fallback: ${JSON.stringify(narration.fallbackReasons ?? [])}`;
   const final = generations.at(-1);
