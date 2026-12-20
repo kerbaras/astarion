@@ -783,6 +783,7 @@ test("hosted feed stays plain while cued clips are synthesized with their delive
     assert.equal(entry.text, `${text} ${followup} ${invitation}`);
     assert.equal(entry.speech, undefined);
     assert.equal(entry.audioSegments, 2);
+    assert.deepEqual(entry.audioChars, [text.length, `${followup} ${invitation}`.length]);
     for (let segment = 0; segment < entry.audioSegments; segment++) {
       const response = await clip(entry.cursor, segment);
       assert.equal(response.status, 200);

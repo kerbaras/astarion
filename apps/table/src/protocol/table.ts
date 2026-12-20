@@ -141,7 +141,7 @@ export type TableEvent =
   | { kind: "scene"; name: string; frame?: string; clues?: string[]; snapshot?: true }
   | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null; hosted?: HostedTurn }
   | { kind: "table_note"; id: string; text: string; turn?: number }
-  | { kind: "narration"; id: string; turn: number; text: string; audio?: { cursor: number; segments: number } }
+  | { kind: "narration"; id: string; turn: number; text: string; audio?: { cursor: number; segments: number; chars?: number[] } }
   | { kind: "action"; id: string; turn: number; playerId: string; text: string; inputId?: string }
   | {
       kind: "roll";

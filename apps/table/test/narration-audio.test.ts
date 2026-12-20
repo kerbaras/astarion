@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { NarrationQueue } from "../src/hooks/useNarrationAudio";
+import { NarrationQueue, voiceLevel } from "../src/hooks/useNarrationAudio";
 
 it("resumes the interrupted segment and plays the pending scenes in order", () => {
   const history = { cursor: 1, segments: 1 };
@@ -24,4 +24,27 @@ it("resumes the interrupted segment and plays the pending scenes in order", () =
   queue.complete(queued, 0);
   queue.complete(queued, 1);
   expect(queue.next(feed)).toBe(newer);
+});
+
+it("reports a passage played, pending or partly read", () => {
+  const queue = new NarrationQueue();
+  const earlier = { cursor: 2, segments: 1 };
+  const current = { cursor: 3, segments: 2, chars: [60, 20] };
+  const later = { cursor: 4, segments: 1 };
+  expect(queue.played(current)).toBeUndefined();
+  queue.start(current.cursor);
+  expect(queue.played(earlier)).toEqual({ segment: 1, clip: 0 });
+  expect(queue.played(current)).toEqual({ segment: 0, clip: 0 });
+  queue.complete(current, 0);
+  expect(queue.played(current)).toEqual({ segment: 1, clip: 0 });
+  expect(queue.played(later)).toEqual({ segment: 0, clip: 0 });
+  queue.complete(current, 1);
+  expect(queue.played(current)).toEqual({ segment: 2, clip: 0 });
+});
+
+it("maps silence to 0, normal speech to the middle and a stressed word near the top", () => {
+  const tone = (rms: number) => Float32Array.from({ length: 1024 }, (_, index) => rms * Math.SQRT2 * Math.sin(index / 8));
+  expect(voiceLevel(new Float32Array(1024))).toBe(0);
+  expect(voiceLevel(tone(10 ** (-22 / 20)))).toBeCloseTo(26 / 36, 1);
+  expect(voiceLevel(tone(10 ** (-13 / 20)))).toBeGreaterThan(0.9);
 });
