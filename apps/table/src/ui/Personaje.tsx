@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { Avatar, Button, Chip, IconButton, ListRow, Meter, StatCell, Tabs } from "../design/astarion";
 import type { IconName } from "../design/astarion";
 import type { Item, Seat, Sheet, StatId } from "../protocol/table";
@@ -26,12 +27,15 @@ export function sheetCaption(sheet: Sheet) {
 const initial = (name: string) => name.charAt(0).toUpperCase();
 
 /** The top of Personaje: PV and PM. Systems without vitals show neither. */
-export function Vitals({ sheet }: { sheet: Sheet }) {
+export function Vitals({ sheet, onInfo }: { sheet: Sheet; onInfo?: (info: Info) => void }) {
   if (sheet.system?.showVitals === false) return null;
+  const vital = (meter: ReactNode, info: Info) => (onInfo
+    ? <button type="button" className="meter-button" onClick={() => onInfo(info)}>{meter}</button>
+    : meter);
   return (
     <div className="vitals">
-      <Meter icon="heart" tag="PV" label="Puntos de vida" value={sheet.hp} max={sheet.maxHp} />
-      {!sheet.system && <Meter icon="diamond" tag="PM" label="Puntos de magia" value={sheet.mp} max={sheet.maxMp} tone="magic" />}
+      {vital(<Meter icon="heart" tag="PV" label="Puntos de vida" value={sheet.hp} max={sheet.maxHp} />, TERMS.PV)}
+      {!sheet.system && vital(<Meter icon="diamond" tag="PM" label="Puntos de magia" value={sheet.mp} max={sheet.maxMp} tone="magic" />, TERMS.PM)}
     </div>
   );
 }
@@ -245,7 +249,7 @@ export function PersonajeSheet({ sheet, name, party, seats, tab, onTab, onClose,
       }>
       {sheet ? (
         <>
-          <Vitals sheet={sheet} />
+          <Vitals sheet={sheet} onInfo={actions.onInfo} />
           {tabs.length > 1 && <Tabs className="personaje-tabs" label="Secciones del personaje" items={tabs} value={tab} onChange={onTab} />}
           <div className="tab-panel" role={tabs.length > 1 ? "tabpanel" : undefined}>
             {(tab === "ficha" || tabs.length === 1) && <SheetPanel sheet={sheet} party={party} seats={seats} {...actions} />}
