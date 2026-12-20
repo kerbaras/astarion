@@ -33,6 +33,8 @@ test("the recording Narrator files drafts, tool rounds and consults under the tu
     { provider: "openrouter", model: "x/y", reasoning: { effort: "low" } }, () => turn, calls);
   await assert.rejects(capped.generate(narration, [{ role: "user", text: "{}" }], []));
   assert.equal(calls.at(-1)?.capped, true, "a draft the spend cap stopped marks its game for replay");
+  await assert.rejects(capped.generate(storyteller, [{ role: "user", text: "consulta" }], []));
+  assert.equal(calls.at(-1)?.capped, undefined, "a Storyteller refresh after the recap changes no turn the table played");
 });
 
 const game = (arm: string, number: number, heard: string): GameRecord => ({

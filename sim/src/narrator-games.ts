@@ -87,8 +87,8 @@ export function recordingNarrator(model: Pick<DmModel, "generate">, spec: ModelS
         reply = await model.generate(system, messages, tools);
         return reply;
       } catch (error) {
-        // The Narrator turns a failed call into a fallback, so the spend stop is kept here for the game to see.
-        capped = error instanceof EvalStop && error.kind === "spend_cap";
+        // The Narrator turns a failed draft into a fallback, so the spend stop is kept here for the game to see.
+        capped = kind === "narration" && error instanceof EvalStop && error.kind === "spend_cap";
         throw error;
       } finally {
         calls.push({ turn: turn(), kind, draft, ...(facts?.role === "user" && { facts: facts.text }), ms: performance.now() - started,
