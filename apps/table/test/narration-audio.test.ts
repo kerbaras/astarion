@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { NarrationQueue, spokenShare, voiceLevel } from "../src/hooks/useNarrationAudio";
+import { NarrationQueue, voiceLevel } from "../src/hooks/useNarrationAudio";
 
 it("resumes the interrupted segment and plays the pending scenes in order", () => {
   const history = { cursor: 1, segments: 1 };
@@ -26,15 +26,6 @@ it("resumes the interrupted segment and plays the pending scenes in order", () =
   expect(queue.next(feed)).toBe(newer);
 });
 
-it("weights each segment by the characters it speaks", () => {
-  const cue = { segments: 2, chars: [300, 100] };
-  expect(spokenShare(cue, 0)).toBe(0);
-  expect(spokenShare(cue, 0, 0.5)).toBe(0.375);
-  expect(spokenShare(cue, 1)).toBe(0.75);
-  expect(spokenShare(cue, 1, 1)).toBe(1);
-  expect(spokenShare({ segments: 4 }, 2)).toBe(0.5);
-});
-
 it("reports a passage played, pending or partly read", () => {
   const queue = new NarrationQueue();
   const earlier = { cursor: 2, segments: 1 };
@@ -42,13 +33,13 @@ it("reports a passage played, pending or partly read", () => {
   const later = { cursor: 4, segments: 1 };
   expect(queue.played(current)).toBeUndefined();
   queue.start(current.cursor);
-  expect(queue.played(earlier)).toBe(1);
-  expect(queue.played(current)).toBe(0);
+  expect(queue.played(earlier)).toEqual({ segment: 1, clip: 0 });
+  expect(queue.played(current)).toEqual({ segment: 0, clip: 0 });
   queue.complete(current, 0);
-  expect(queue.played(current)).toBe(0.75);
-  expect(queue.played(later)).toBe(0);
+  expect(queue.played(current)).toEqual({ segment: 1, clip: 0 });
+  expect(queue.played(later)).toEqual({ segment: 0, clip: 0 });
   queue.complete(current, 1);
-  expect(queue.played(current)).toBe(1);
+  expect(queue.played(current)).toEqual({ segment: 2, clip: 0 });
 });
 
 it("maps silence to 0, normal speech to the middle and a stressed word near the top", () => {

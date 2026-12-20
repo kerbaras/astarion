@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionPages, wordsSpoken } from "../src/ui/caption";
+import { captionPages, wordsAt, wordsSpoken } from "../src/ui/caption";
 
 describe("captionPages", () => {
   it("keeps short sentences together on one page", () => {
@@ -38,5 +38,32 @@ describe("wordsSpoken", () => {
   it("never goes back as the voice moves on", () => {
     const counts = Array.from({ length: 101 }, (_, step) => wordsSpoken(words, step / 100));
     expect(counts.every((count, index) => index === 0 || count >= counts[index - 1])).toBe(true);
+  });
+});
+
+describe("wordsAt", () => {
+  // Two clips: "La puerta cede." then a longer second sentence.
+  const first = "La puerta cede.";
+  const second = "Adentro, el agua sube despacio por los escalones.";
+  const words = `${first} ${second}`.split(" ");
+  const cue = { segments: 2, chars: [first.length, second.length] };
+
+  it("lights exactly the first clip's words when that clip ends", () => {
+    expect(wordsAt(words, cue, { segment: 0, clip: 1 })).toBe(3);
+    expect(wordsAt(words, cue, { segment: 1, clip: 0 })).toBe(3);
+  });
+
+  it("never lights the next clip's words while the current one plays", () => {
+    for (let step = 0; step <= 20; step++) expect(wordsAt(words, cue, { segment: 0, clip: step / 20 })).toBeLessThanOrEqual(3);
+  });
+
+  it("lights every word once the voice is past the last clip", () => {
+    expect(wordsAt(words, cue, { segment: 2, clip: 0 })).toBe(words.length);
+    expect(wordsAt(words, cue, { segment: 1, clip: 1 })).toBe(words.length);
+  });
+
+  it("splits evenly by letters when the clip lengths are unknown", () => {
+    expect(wordsAt(words, { segments: 2 }, { segment: 1, clip: 0 })).toBeGreaterThan(0);
+    expect(wordsAt(words, { segments: 2 }, { segment: 1, clip: 0 })).toBeLessThan(words.length);
   });
 });

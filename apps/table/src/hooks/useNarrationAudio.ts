@@ -13,14 +13,8 @@ const LEVEL_RANGE_DB = 36;
 /** The clip on the speaker: which passage and segment, and when it started on the audio clock. */
 type Playing = { cue: AudioCue; segment: number; started: number; duration: number };
 
-/** How much of a passage has been said, 0 to 1, weighting each segment by the characters it speaks. */
-export function spokenShare({ segments, chars }: Pick<AudioCue, "segments" | "chars">, segment: number, clip = 0) {
-  const weights = chars?.length === segments ? chars : Array.from({ length: segments }, () => 1);
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  if (!total || segment >= segments) return 1;
-  const before = weights.slice(0, segment).reduce((sum, weight) => sum + weight, 0);
-  return (before + weights[segment] * Math.min(1, Math.max(0, clip))) / total;
-}
+/** Where the voice is in a passage: the clip it is reading and how far through that clip, 0 to 1. Past the last clip once read. */
+export type VoicePosition = { segment: number; clip: number };
 
 /** RMS loudness of the samples on a 0 to 1 scale. */
 export function voiceLevel(samples: Float32Array) {
@@ -48,10 +42,10 @@ export class NarrationQueue {
     return cursor === this.#cursor ? this.#segment : 0;
   }
 
-  /** How much of a passage this queue has played: 1 once behind it, 0 ahead of it, undefined before it starts. */
-  played(cue: AudioCue) {
+  /** Where this queue is in a passage between clips: past it once behind it, at its start ahead of it, undefined before it starts. */
+  played(cue: AudioCue): VoicePosition | undefined {
     if (this.#cursor === undefined) return undefined;
-    return cue.cursor < this.#cursor ? 1 : spokenShare(cue, this.segment(cue));
+    return { segment: cue.cursor < this.#cursor ? cue.segments : this.segment(cue), clip: 0 };
   }
 
   complete({ cursor, segments }: AudioCue, index: number) {
@@ -210,16 +204,19 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     return voiceLevel(current.samples);
   }, []);
 
-  /** How much of the passage at this cursor the voice has said, 0 to 1, or null when the voice will not read it. */
-  const playhead = useCallback((cue: AudioCue) => {
+  /** Where the voice is in the passage at this cursor, or null when the voice will not read it. */
+  const playhead = useCallback((cue: AudioCue): VoicePosition | null => {
     if (!session.current) return null;
     const now = playing.current;
     if (now?.cue.cursor === cue.cursor) {
       const elapsed = (context.current?.currentTime ?? now.started) - now.started;
-      return spokenShare(cue, now.segment, now.duration > 0 ? elapsed / now.duration : 1);
+      return { segment: now.segment, clip: now.duration > 0 ? Math.min(1, Math.max(0, elapsed / now.duration)) : 1 };
     }
     return queue.current.played(cue) ?? null;
   }, []);
 
-  return { available: Boolean(source.narrationAudio && latest), enabled, speaking, unavailable, toggle, blocksMic, level, playhead };
+  /** The passage the voice is reading or about to read, so the caption can show it rather than a later line. */
+  const reading = enabled ? next ?? null : null;
+
+  return { available: Boolean(source.narrationAudio && latest), enabled, speaking, unavailable, toggle, blocksMic, level, playhead, reading };
 }

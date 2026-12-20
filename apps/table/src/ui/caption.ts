@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { VoicePosition } from "../hooks/useNarrationAudio";
 import type { FeedEntry } from "../state/table";
 
 type AudioCue = NonNullable<Extract<FeedEntry, { kind: "narration" }>["audio"]>;
@@ -72,6 +73,31 @@ export function wordsSpoken(words: readonly string[], share: number) {
   return spoken;
 }
 
+/**
+ * How many words of the passage the voice has said at this position. Each clip reads the run of words
+ * whose letters fall in its share of the passage's characters, so a clip boundary lands on the right word.
+ */
+export function wordsAt(words: readonly string[], { segments, chars }: Pick<AudioCue, "segments" | "chars">, { segment, clip }: VoicePosition) {
+  if (segment >= segments) return words.length;
+  const weights = chars?.length === segments ? chars : Array.from({ length: segments }, () => 1);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const letters = words.reduce((sum, word) => sum + word.length + 1, 0);
+  let end = 0;
+  const ends = weights.map((weight) => (end += weight) / total * letters);
+  let before = 0;
+  let at = 0;
+  const current: string[] = [];
+  for (const word of words) {
+    const middle = at + word.length / 2;
+    at += word.length + 1;
+    const owner = ends.findIndex((limit) => middle < limit);
+    if (owner === -1 || owner > segment) break;
+    if (owner < segment) before += 1;
+    else current.push(word);
+  }
+  return before + wordsSpoken(current, clip);
+}
+
 /** The page that holds the last word said, and how many of its words are said. */
 function pageAt(counts: readonly number[], spoken: number) {
   let page = 0;
@@ -85,8 +111,8 @@ function pageAt(counts: readonly number[], spoken: number) {
 
 export type CaptionSource = { id: string; text: string; label?: string; animate: boolean; audio?: AudioCue };
 export type Caption = { label?: string; spoken: string; pending: string };
-/** How far the voice is through a passage, 0 to 1, or null when the voice will not read it. */
-export type Playhead = (cue: AudioCue) => number | null;
+/** Where the voice is in a passage, or null when the voice will not read it. */
+export type Playhead = (cue: AudioCue) => VoicePosition | null;
 
 /**
  * The line being said now, a page at a time. While Ciro's voice reads a passage the words
@@ -122,12 +148,12 @@ export function useCaption(source: CaptionSource | null, playhead?: Playhead): C
       return { page, words: Math.min(counts[page], Math.floor((elapsed / 1000) * WORDS_PER_SECOND) + 1) };
     };
     const tick = () => {
-      const share = audio.current && playhead ? playhead(audio.current) : null;
-      const at = share !== null ? pageAt(counts, wordsSpoken(words, share))
+      const voice = audio.current && playhead ? playhead(audio.current) : null;
+      const at = voice && audio.current ? pageAt(counts, wordsAt(words, audio.current, voice))
         : animate ? paced() : { page: pages.length - 1, words: counts[pages.length - 1] };
       setPosition((last) => last?.id === id && last.page === at.page && last.words === at.words ? last : { id, ...at });
       // A voiced passage keeps listening while it is shown whole, since the voice may be switched on to read it.
-      if (at.page === pages.length - 1 && at.words === counts[at.page] && (share !== null || !audio.current)) clearInterval(timer);
+      if (at.page === pages.length - 1 && at.words === counts[at.page] && (voice !== null || !audio.current)) clearInterval(timer);
     };
     const timer = setInterval(tick, 50);
     tick();
