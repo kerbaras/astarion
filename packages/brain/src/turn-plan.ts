@@ -1243,6 +1243,66 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
 
 type LiteralIntentSource = (intent: TurnPlanIntent, span?: string) => boolean;
 
+/**
+ * Heroes who each declare the same check, or the same maneuver gated by it, as their one action make one attempt: a hero
+ * who can lead the check takes it (one spending Inspiration, else one doing the maneuver itself) and the others give its
+ * authorized Ayuda, so the turn needs no clarification and a miss is not rerolled alone.
+ */
+function joinSharedManeuver(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]): TurnPlanIntent[] {
+  const checkFor = (intent: TurnPlanIntent) => {
+    if (intent.kind === "check") return scene?.checks.find(({ id }) => id === intent.checkId);
+    const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
+    const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
+    const feature = scene?.features.find(({ id }) => id === featureId);
+    if (!feature) return undefined;
+    const available = feature.transitions.filter(({ from }) => from === feature.state);
+    const transitionId = source?.transitionId ?? intent.transitionId;
+    const transition = transitionId ? available.find(({ id }) => id === transitionId) : available.length === 1 ? available[0] : undefined;
+    return transition?.requiresCheck ? scene?.checks.find(({ id }) => id === transition.requiresCheck) : undefined;
+  };
+  const groups = new Map<string, { check: NonNullable<PlanContext["scene"]>["checks"][number]; claims: TurnPlanIntent[] }>();
+  const primaryActors = intents.filter(({ kind }) => PRIMARY_ACTION_KINDS.has(kind)).map(({ actor }) => actor);
+  for (const intent of intents) {
+    if (intent.dependsOn?.length || intent.fallbackFor) continue;
+    if (primaryActors.filter((actor) => actor === intent.actor).length > 1) continue;
+    const check = checkFor(intent);
+    if (!check?.help) continue;
+    const group = groups.get(check.id) ?? { check, claims: [] };
+    group.claims.push(intent);
+    groups.set(check.id, group);
+  }
+  const joined = new Map<string, TurnPlanIntent[]>();
+  const leadFor = new Map<string, string>();
+  for (const { check, claims } of groups.values()) {
+    if (new Set(claims.map(({ actor }) => actor)).size < 2) continue;
+    const blocked = (actor: string) => check.outOfReachFor?.includes(actor)
+      || check.unavailableFor.some(({ heroId, reason }) => heroId === actor && !reason.endsWith("without new Ayuda"));
+    const eligible = claims.filter(({ actor }) => !blocked(actor));
+    const rank = ({ inspiration, kind }: TurnPlanIntent) => (inspiration ? 2 : 0) + (kind === "check" ? 0 : 1);
+    const lead = (eligible.length ? eligible : claims).reduce((best, claim) => rank(claim) > rank(best) ? claim : best);
+    if (claims.some(({ actor, inspiration }) => inspiration && actor !== lead.actor)) continue;
+    for (const claim of claims) {
+      joined.set(claim.id, []);
+      if (claim !== lead) leadFor.set(claim.id, lead.id);
+    }
+    joined.set(claims[0].id, [
+      ...claims.filter(({ actor }) => actor !== lead.actor).map(({ id, actor, span }): TurnPlanIntent => ({
+        id, kind: "help", actor, span, checkId: check.id, helpedPlayerId: lead.actor, participation: check.help!,
+      })),
+      lead,
+    ]);
+  }
+  if (!joined.size) return [...intents];
+  const toLead = (id: string) => leadFor.get(id) ?? id;
+  return intents.flatMap((intent) => joined.get(intent.id) ?? [intent]).map((intent) => ({
+    ...intent,
+    ...(intent.dependsOn && { dependsOn: [...new Set(intent.dependsOn.map(toLead))] }),
+    ...(intent.fallbackFor && { fallbackFor: { ...intent.fallbackFor, intentId: toLead(intent.fallbackFor.intentId) } }),
+    ...(intent.departureCondition && { departureCondition: intent.departureCondition.map((requirement) =>
+      "intentId" in requirement && requirement.intentId ? { ...requirement, intentId: toLead(requirement.intentId) } : requirement) }),
+  }));
+}
+
 function competingFeatureAction(
   intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], hasLiteralSource: LiteralIntentSource,
 ) {
@@ -1795,6 +1855,7 @@ function declaredActionProblem(
         || (systemTransition && intent.systemAction && Object.hasOwn(system.actions, intent.systemAction.action)
           && (intent.kind === "check" || intent.kind === "skill")
           && intent.featureId === action.featureId && intent.transitionId === action.id && declarationContains(action.span, intent.span))
+        || (intent.kind === "help" && action.kind === "check" && intent.checkId === action.id)
         || (intent.kind === action.kind && (intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
             : intent.featureId === action.featureId && intent.transitionId === action.id)));
@@ -2680,7 +2741,8 @@ export async function planTurn(
     const parsed = turnPlanDraftSchema.safeParse(raw);
     const consumedIds = parsed.data?.consumedInputIds;
     const consumedInputs = params.inputs.filter(({ id }) => id === undefined || consumedIds === undefined || consumedIds.includes(id));
-    const normalizedIntents = parsed.data?.intents.map((intent) => normalizeAllyCallout(intent, context.party)) ?? [];
+    const normalizedIntents = joinSharedManeuver(parsed.data?.intents.map((intent) => normalizeAllyCallout(intent, context.party)) ?? [],
+      context.scene);
     const selections = bindClarificationSelections(consumedInputs, normalizedIntents, params.clarification);
     const selectedSpan = (intent: TurnPlanIntent) => [...selections.values()].find((selection) => selection.intent === intent)?.option.span;
     let problem: string | undefined;
