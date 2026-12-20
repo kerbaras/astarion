@@ -34,7 +34,7 @@ const hostedContexts = {
   "gm-storyteller": createGmStorytellerContextSystem,
 };
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
-const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "medium" };
+const defaultNarrator = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
 
 type ModelSettings = { provider?: string; name?: string; effort?: string };
 
@@ -184,7 +184,7 @@ async function main() {
       + "host pide a OpenAI el modo Fast (--service-tier priority, el doble por token) para los modelos con tarifa Fast publicada; --service-tier default vuelve al nivel estándar, y serve lo usa por defecto.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
-      + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
+      + "     Predeterminado: gpt-6.2-sol como director y narrador (OpenAI, medium; requiere OPENAI_API_KEY).\n"
       + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
       + "     Usá --provider gemini para jugar con Gemini 3.1 Flash-Lite.");
   }
