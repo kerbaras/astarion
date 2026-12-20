@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Avatar, Label, ListRow, NarratorMark, Radio } from "../design/astarion";
 
 /** Entrada: the wordmark and the table code, the big line, Ciro, what to choose, and the way in at the bottom. */
@@ -53,10 +53,29 @@ export function ChoiceRow({ checked, onSelect, letter, title, note, last }: {
   );
 }
 
+const ARROW_STEP: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+
+/** The choice an arrow key moves to, wrapping as in a radio group; null for any other key. */
+export function arrowChoice(key: string, index: number, count: number) {
+  const step = ARROW_STEP[key];
+  return step === undefined || count === 0 ? null : (index + step + count) % count;
+}
+
+/** Arrow keys move to the next choice in the group and pick it, as the radios they replace did. */
+function pickWithArrows(event: KeyboardEvent<HTMLElement>) {
+  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".choice-row:not(:disabled)")];
+  const index = rows.indexOf(event.target as HTMLButtonElement);
+  const next = index < 0 ? null : arrowChoice(event.key, index, rows.length);
+  if (next === null) return;
+  event.preventDefault();
+  rows[next].focus();
+  rows[next].click();
+}
+
 /** A group of choices under its mono label. */
 export function ChoiceGroup({ label, busy, children }: { label: string; busy?: boolean; children: ReactNode }) {
   return (
-    <section className="entrada-group" aria-label={label} aria-busy={busy}>
+    <section className="entrada-group" aria-label={label} aria-busy={busy} onKeyDown={pickWithArrows}>
       <Label as="h2">{label}</Label>
       <div className="entrada-rows">{children}</div>
     </section>
