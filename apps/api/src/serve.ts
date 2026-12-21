@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -116,16 +116,16 @@ const maxOpenGames = 8;
 const maxOpenRoomsPerAccount = 3;
 
 /** A table password: what the device types is checked once, then a cookie carries `proof` so it is not typed again. */
-type PasswordGate = { matches(password: string): boolean; proof: Buffer };
+type PasswordGate = { matches(password: string): Promise<boolean>; proof: Buffer };
 
-function passwordGate(hash: Buffer, check: (password: string) => Buffer): PasswordGate {
+function passwordGate(hash: Buffer, check: (password: string) => Buffer | Promise<Buffer>): PasswordGate {
   // A typed password is checked with scrypt once; repeats of the one that matched compare a SHA-256 digest.
   let accepted: Buffer | undefined;
   return {
     matches(password) {
       const typed = digest(password);
       if (accepted && timingSafeEqual(accepted, typed)) return true;
-      if (!timingSafeEqual(hash, check(password))) return false;
+      if (!timingSafeEqual(hash, await check(password))) return false;
       accepted = typed;
       return true;
     },
@@ -133,11 +133,13 @@ function passwordGate(hash: Buffer, check: (password: string) => Buffer): Passwo
   };
 }
 
-const scryptKey = (password: string, salt: Buffer) => scryptSync(password.normalize("NFC"), salt, 32);
+const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>;
+/** Off the event loop: a run of wrong guesses at one table never stalls the others. */
+const scryptKey = (password: string, salt: Buffer) => scryptAsync(password.normalize("NFC"), salt, 32);
 
-export function roomPassword(password: string): NonNullable<Room["password"]> {
+export async function roomPassword(password: string): Promise<NonNullable<Room["password"]>> {
   const salt = randomBytes(16);
-  return { salt: salt.toString("base64url"), hash: scryptKey(password, salt).toString("base64url") };
+  return { salt: salt.toString("base64url"), hash: (await scryptKey(password, salt)).toString("base64url") };
 }
 
 /** The device's seat token, so a reload or another tab on the same browser sits back down as the same character. */
@@ -392,7 +394,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     if (open.length >= maxOpenGames) throw new GameError(503, "This playtest server has reached its game limit.");
     const settings: Room = {
       ownerId: account.id, createdAt: Date.now(), kit: { id: kit.id, title: kit.title }, models,
-      ...(password !== undefined && { password: roomPassword(password) }),
+      ...(password !== undefined && { password: await roomPassword(password) }),
     };
     const { gameId } = createLobby(size, 2, undefined, false, true, { settings, kit });
     audit({ event: "room_opened", gameId, kit: kit.id, size, password: password !== undefined });
@@ -472,7 +474,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         if (gate && !hostOnlyCommand && !hostRetry && !(account && account.id === room?.ownerId)) {
           const password = request.headers["x-astarion-password"];
           const typed = typeof password === "string" && password !== "";
-          if (typed ? !gate.matches(password) : !knowsPassword(request, gate)) {
+          if (typed ? !(await gate.matches(password)) : !knowsPassword(request, gate)) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
           }
           if (typed && web) setCookie(request, response, match[1], passwordCookie, gate.proof.toString("base64url"));
