@@ -57,7 +57,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
 
   const closed = !playing ? (connection.detail ?? CONNECTION[connection.status].word)
     : rolling ? "Primero respondé la tirada."
-      : hosted && !canAct ? (hosted.paused || hosted.phase === "retryable" ? "La mesa está en pausa." : hosted.phase === "lobby" ? "La partida todavía no empezó." : "Esperá tu turno para actuar.")
+      : hosted && !canAct && !(playing && hosted.canAside && !hosted.paused) ? (hosted.paused || hosted.phase === "retryable" ? "La mesa está en pausa." : hosted.phase === "lobby" ? "La partida todavía no empezó." : "Esperá tu turno para actuar.")
         : controls.sending ? "Enviando…" : null;
 
   const sendAction = async () => {
