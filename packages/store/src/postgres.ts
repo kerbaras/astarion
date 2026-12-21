@@ -336,7 +336,11 @@ export class PostgresGameStore {
 
   /** Copies a whole SQLite game into Postgres in one transaction; the game must not exist there yet. */
   async importGame(gameId: string, db: DatabaseSync) {
-    const rows = readGameRows(gameId, db, allGameKeys(db));
+    // One read transaction, so a host still writing the file cannot split what is copied.
+    db.exec("BEGIN");
+    let rows: GameRows;
+    try { rows = readGameRows(gameId, db, allGameKeys(db)); }
+    finally { db.exec("COMMIT"); }
     if (rows.checkpoint === undefined) throw new Error(`${gameId} has no hosted checkpoint.`);
     await this.#db.transaction(async (tx) => {
       await tx.insert(games).values({ id: gameId, checkpoint: rows.checkpoint! });
