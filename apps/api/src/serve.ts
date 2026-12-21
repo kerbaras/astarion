@@ -391,6 +391,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     const { size, password, kit: kitId } = await body(request, roomInput);
     const kit = kitId === undefined ? kits[0] : kits.find(({ id }) => id === kitId);
     if (!kit) throw new GameError(400, "Esa historia no está disponible en este servidor.", "unknown_kit");
+    // Hashed before the limits are checked: nothing awaits between the check and the new table.
+    const hashed = password === undefined ? undefined : await roomPassword(password);
     const open = openGames();
     if (open.filter((game) => game.room?.ownerId === account.id).length >= maxOpenRoomsPerAccount) {
       throw new GameError(429, `Ya tenés ${maxOpenRoomsPerAccount} mesas abiertas. Cerrá una antes de abrir otra.`, "room_limit");
@@ -398,7 +400,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     if (open.length >= maxOpenGames) throw new GameError(503, "This playtest server has reached its game limit.");
     const settings: Room = {
       ownerId: account.id, createdAt: Date.now(), kit: { id: kit.id, title: kit.title }, models,
-      ...(password !== undefined && { password: await roomPassword(password) }),
+      ...(hashed && { password: hashed }),
     };
     const { gameId } = createLobby(size, 2, undefined, false, true, { settings, kit });
     audit({ event: "room_opened", gameId, kit: kit.id, size, password: password !== undefined });
