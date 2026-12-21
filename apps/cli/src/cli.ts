@@ -22,6 +22,8 @@ import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses
 import type { ServiceTier } from "@astarion/brain/providers";
 import type { RequestInterceptor } from "@astarion/brain/providers";
 import { serve } from "@astarion/api/serve";
+import { providerAccess, providerKeyVariable } from "@astarion/sdk/gateway";
+import { configureLogs } from "@astarion/sdk/log";
 import { linkGameId } from "@astarion/api/game-link";
 import { exportGame, importGames } from "@astarion/api/postgres-storage";
 import { openaiTranscriber } from "@astarion/voices/speech";
@@ -91,9 +93,8 @@ function configuredModel(provider: string, name?: string, effort?: string, openr
   if (openrouterProvider !== undefined && provider !== "openrouter") {
     throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
   }
-  const keyEnv = `${provider.toUpperCase()}_API_KEY`;
-  const key = process.env[keyEnv];
-  if (!key) throw new Error(`Falta la variable ${keyEnv}`);
+  const { key } = providerAccess(provider);
+  if (!key) throw new Error(`Falta la variable ${providerKeyVariable(provider)}`);
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   if (capped && provider !== "openai") throw new Error("--cap-usd requiere modelos oficiales de OpenAI con tarifas conocidas.");
@@ -146,6 +147,7 @@ async function database(positionals: string[], values: Record<string, string | b
 }
 
 async function main() {
+  configureLogs();
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
@@ -274,7 +276,7 @@ async function main() {
   if (action === "host" && provider === "openai") {
     const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
     const gateTier = serviceTier ?? "priority";
-    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", gateTier,
+    model.proseGate = openaiResponses(providerAccess("openai").key!, sol, "low", gateTier,
       spend?.budget.intercept("prose-gate", sol, gateTier), 1024);
   }
   const draftLog = action === "host" ? process.env.ASTARION_PRIVATE_TERRA_TRACE : undefined;
@@ -327,6 +329,7 @@ async function main() {
     }
     if (spend) console.log(`Límite de gasto del director: USD ${spend.budget.capUsd}.`);
     const password = process.env.ASTARION_GAME_PASSWORD;
+    const openaiKey = providerAccess("openai").key;
     const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
     const terminalReward = process.env.ASTARION_TERMINAL_REWARD;
     await serve(model, hostedLog!, dataDir!, port, seed, timeout * 1000, manualRolls,
@@ -336,13 +339,13 @@ async function main() {
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
         strictNarration: action === "host",
-        transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
+        transcribe: action === "host" && openaiKey ? openaiTranscriber(openaiKey, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
         contextSystem: longQdrant
-          ? createLongQdrantGameMasterContextSystem({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
+          ? createLongQdrantGameMasterContextSystem({ url: process.env.ASTARION_QDRANT_URL, apiKey: openaiKey, budget: spend?.budget })
           : hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
         rulesSearch: process.env.ASTARION_QDRANT_URL
-          ? createRulesSearch({ url: process.env.ASTARION_QDRANT_URL, apiKey: process.env.OPENAI_API_KEY, budget: spend?.budget })
+          ? createRulesSearch({ url: process.env.ASTARION_QDRANT_URL, apiKey: openaiKey, budget: spend?.budget })
           : undefined,
       });
     return;

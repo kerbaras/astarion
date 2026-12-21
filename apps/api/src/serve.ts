@@ -15,6 +15,8 @@ import type { DmContextSystemOption } from "@astarion/brain/context";
 import type { RulesSearch } from "@astarion/brain/rules-index";
 import type { DmModel } from "@astarion/brain";
 import { createNarrationAudio } from "@astarion/voices/narration-audio";
+import { providerAccess } from "@astarion/sdk/gateway";
+import { log, structuredLogs } from "@astarion/sdk/log";
 import { actionText, tableMessage, tableTurn } from "@astarion/chatroom/table-protocol";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
@@ -413,6 +415,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   const stopping = new AbortController();
   const server = createServer(async (request, response) => {
     const method = request.method;
+    const started = performance.now();
     let route = "unknown";
     let gameId: string | undefined;
     let auditRequest = !web;
@@ -649,6 +652,12 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         }
       }
       if (auditRequest) audit({ event: "request", method, route, gameId, status: response.statusCode });
+      if (structuredLogs()) {
+        const status = response.statusCode;
+        log(status >= 500 ? "error" : status >= 400 ? "warn" : "info", "request", {
+          method, route, gameId, status, durationMs: Math.round(performance.now() - started),
+        });
+      }
     }
   });
   server.requestTimeout = 15_000;
@@ -710,7 +719,7 @@ export async function serve(
   const mesaDir = process.env.ASTARION_MESA_DIR;
   const accounts = web ? accountsFromEnv(process.env, web.publicOrigin) : undefined;
   const kits = accounts ? kitCatalog(process.env.ASTARION_KITS_DIR, kitCampaign) : undefined;
-  const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const elevenLabsKey = providerAccess("elevenlabs").key;
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const audit = fileAudit(path);
   const databaseUrl = process.env.ASTARION_DATABASE_URL;
@@ -723,6 +732,8 @@ export async function serve(
     // Loaded only when used: the Postgres driver adds startup time a file-backed host does not need.
     storage = databaseUrl ? await (await import("@astarion/store/postgres")).PostgresGameStore.open(databaseUrl, {
       lock: true,
+      // A rolling deploy starts this host before the previous one has stopped and released the database.
+      lockWaitMs: 60_000,
       onFlushError: (error) => audit({ event: "storage_flush_failed", error: String(error) }),
       onLockLost: (error) => {
         console.error(`Se perdió la conexión que reserva la base de datos; el host se detiene para no competir con otro. (${String(error)})`);

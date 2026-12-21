@@ -5,7 +5,10 @@
   "type": "module",
   "exports": {
     "./context": "./dist/src/context.js",
+    "./gateway": "./dist/src/gateway.js",
+    "./log": "./dist/src/log.js",
     "./model": "./dist/src/model.js",
+    "./network": "./dist/src/network.js",
     "./observability": "./dist/src/observability.js"
   }
 }

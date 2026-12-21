@@ -264,6 +264,8 @@ class SqliteMirror implements Mirror {
 export type StoreOptions = {
   /** Take the single-host lock; a second host on the same database fails to start. */
   lock?: boolean;
+  /** How long to keep retrying a held lock, so a rolling deploy's new host waits for the old one to let go. */
+  lockWaitMs?: number;
   /** A flush failed; the mirror retries on its own and requests answer 503 until it succeeds. */
   onFlushError?: (error: unknown) => void;
   /** The connection holding the host lock dropped; another host may now take over, so stop serving. */
@@ -293,8 +295,13 @@ export class PostgresGameStore {
       await migrate(drizzle(pool), { migrationsFolder });
       if (options.lock) {
         lock = await pool.connect();
-        const { rows: [{ locked }] } = await lock.query<{ locked: boolean }>(`SELECT pg_try_advisory_lock(${hostLockKey}) AS locked`);
-        if (!locked) throw new Error("Another Astarion host is already serving this database.");
+        const deadline = Date.now() + (options.lockWaitMs ?? 0);
+        for (;;) {
+          const { rows: [{ locked }] } = await lock.query<{ locked: boolean }>(`SELECT pg_try_advisory_lock(${hostLockKey}) AS locked`);
+          if (locked) break;
+          if (Date.now() >= deadline) throw new Error("Another Astarion host is already serving this database.");
+          await delay(Math.min(500, Math.max(0, deadline - Date.now())));
+        }
         lock.on("error", (error) => options.onLockLost?.(error));
       }
       return new PostgresGameStore(pool, lock, options);

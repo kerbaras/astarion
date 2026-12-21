@@ -38,12 +38,19 @@ test("Langfuse is off by default and rejects incomplete or public endpoints", (t
   const warn = (message: string) => warnings.push(message);
   assert.equal(configureLangfuse({}, warn), undefined);
   assert.deepEqual(warnings, []);
-  for (const host of [undefined, "https://cloud.langfuse.com", "https://127.example.com", "https://100.64.example.com"]) {
+  for (const host of [undefined, "http://us.cloud.langfuse.com", "https://langfuse.example.com", "https://127.example.com",
+    "https://us.cloud.langfuse.com/api", "http://langfuse.railway.internal.example.com"]) {
     assert.equal(configureLangfuse({ ...env, LANGFUSE_HOST: host }, warn), undefined);
   }
-  assert.equal(warnings.length, 4);
+  assert.equal(warnings.length, 6);
   assert.equal(fetch.mock.callCount(), 0);
   assert.ok(!warnings.join().includes(env.LANGFUSE_SECRET_KEY));
+});
+
+test("Langfuse accepts Langfuse Cloud and Railway private services", () => {
+  for (const host of ["https://us.cloud.langfuse.com", "https://cloud.langfuse.com", "http://langfuse-web.railway.internal:3000"]) {
+    assert.ok(configureLangfuse({ ...env, LANGFUSE_HOST: host }, (warning) => assert.fail(warning)), host);
+  }
 });
 
 test("Langfuse accepts single-label Docker Compose hostnames", () => {
