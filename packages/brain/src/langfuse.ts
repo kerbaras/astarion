@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
+import { bareOrigin, privateOrigin } from "@astarion/sdk/network";
 import { DmTracer, redact } from "./observability.js";
 import type { TurnTrace } from "./observability.js";
 import { tokenCost, tokenRates } from "./pricing.js";
@@ -27,17 +27,12 @@ function turnMetadata(generations: readonly Generation[], costs: ReadonlyMap<Gen
   };
 }
 
-function privateOrigin(value?: string): string | undefined {
-  if (!value) return;
-  try {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
-      || url.pathname !== "/" || url.search || url.hash) return;
-    const ip = isIP(url.hostname) === 4 ? url.hostname.split(".").map(Number) : [];
-    const tailnet = ip.length === 4 && ip[0] === 100 && ip[1] >= 64 && ip[1] <= 127;
-    const serviceName = /^[a-z0-9_-]+$/.test(url.hostname);
-    if (serviceName || url.hostname === "[::1]" || ip[0] === 127 || tailnet) return url.origin;
-  } catch { /* Invalid origin. */ }
+/** Langfuse Cloud's US and EU regions; anything else must stay on a private network. */
+const cloudOrigins = new Set(["https://us.cloud.langfuse.com", "https://cloud.langfuse.com"]);
+
+function langfuseOrigin(value?: string): string | undefined {
+  const cloud = bareOrigin(value, ["https:"])?.origin;
+  return cloud && cloudOrigins.has(cloud) ? cloud : privateOrigin(value);
 }
 
 function ingestionBatch(turn: TurnTrace) {
@@ -94,9 +89,9 @@ function ingestionBatch(turn: TurnTrace) {
 export function langfuseExporter(env: NodeJS.ProcessEnv = process.env) {
   const { LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY } = env;
   if (LANGFUSE_HOST === undefined && LANGFUSE_PUBLIC_KEY === undefined && LANGFUSE_SECRET_KEY === undefined) return;
-  const origin = privateOrigin(LANGFUSE_HOST);
+  const origin = langfuseOrigin(LANGFUSE_HOST);
   if (!origin || !LANGFUSE_PUBLIC_KEY?.trim() || !LANGFUSE_SECRET_KEY?.trim()) {
-    throw new Error("Set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
+    throw new Error("Set LANGFUSE_HOST to Langfuse Cloud, a loopback or Tailscale IPv4 origin, or a private service and set both project keys.");
   }
   const secrets = Object.entries(env)
     .flatMap(([name, value]) => /(?:_API_KEY|_SECRET_KEY|_PUBLIC_KEY|_TOKEN|_PASSWORD)$/.test(name) && value ? [value] : [])
@@ -125,7 +120,7 @@ export function configureLangfuse(
   try {
     exportTurn = langfuseExporter(env);
   } catch {
-    warn("Langfuse disabled: set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
+    warn("Langfuse disabled: set LANGFUSE_HOST to Langfuse Cloud, a loopback or Tailscale IPv4 origin, or a private service and set both project keys.");
     return;
   }
   if (!exportTurn) return;

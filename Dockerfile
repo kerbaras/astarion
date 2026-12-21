@@ -18,4 +18,5 @@ ENV ASTARION_MESA_DIR=/app/apps/table/dist
 COPY --from=build /app /app
 RUN install -d -m 0700 -o node -g node /data
 USER node
-CMD ["node", "apps/cli/dist/src/cli.js", "host", "--log", "/data/demo.jsonl"]
+# Railway (and most container hosts) route to $PORT; RAILWAY_PUBLIC_DOMAIN, when set, is the origin invites point at.
+CMD ["/bin/sh", "-c", "exec node apps/cli/dist/src/cli.js host --log /data/demo.jsonl --bind 0.0.0.0 --port \"${PORT:-8787}\" ${RAILWAY_PUBLIC_DOMAIN:+--public-url \"https://$RAILWAY_PUBLIC_DOMAIN\"}"]

@@ -65,3 +65,16 @@ test("a second host cannot take a database another host holds, and can once it l
   const second = await PostgresGameStore.open(url, { lock: true });
   await second.close();
 });
+
+test("a host waiting for the lock takes over once the previous host lets go", { skip }, async () => {
+  const url = await database();
+  const previous = await PostgresGameStore.open(url, { lock: true });
+  const started = Date.now();
+  const next = PostgresGameStore.open(url, { lock: true, lockWaitMs: 10_000 });
+  setTimeout(() => void previous.close(), 700);
+  await (await next).close();
+  assert.ok(Date.now() - started >= 700);
+  const holder = await PostgresGameStore.open(url, { lock: true });
+  await assert.rejects(PostgresGameStore.open(url, { lock: true, lockWaitMs: 600 }), /Another Astarion host is already serving/);
+  await holder.close();
+});

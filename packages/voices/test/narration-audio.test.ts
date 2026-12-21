@@ -156,3 +156,19 @@ test("a clip queued behind busy requests gives up once its deadline passes and c
   assert.deepEqual(await audio("voice", "Línea 5."), Buffer.from("clip"));
   assert.equal(calls, 6);
 });
+
+test("through the gateway, clips use its ElevenLabs route and authenticate with the gateway key", async (t) => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  Object.assign(process.env, { ASTARION_GATEWAY_URL: "http://gateway.railway.internal:4000", ASTARION_GATEWAY_KEY: "sk-virtual" });
+  const requests: [string, Record<string, string>][] = [];
+  const audio = createNarrationAudio("sk-virtual", async (url, options) => {
+    requests.push([String(url), options?.headers as Record<string, string>]);
+    return new Response("clip");
+  });
+  assert.deepEqual(await audio("voice", "Pasá."), Buffer.from("clip"));
+  assert.deepEqual(requests, [[
+    "http://gateway.railway.internal:4000/elevenlabs/v1/text-to-speech/voice/stream?output_format=mp3_44100_64",
+    { authorization: "Bearer sk-virtual", "content-type": "application/json" },
+  ]]);
+});

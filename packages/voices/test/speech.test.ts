@@ -38,3 +38,14 @@ for (const text of [
     assert.equal(await transcribing(t, text), text);
   });
 }
+
+test("through the gateway, transcription uses its OpenAI route with the gateway key", async (t) => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  Object.assign(process.env, { ASTARION_GATEWAY_URL: "https://gateway.example.com", ASTARION_GATEWAY_KEY: "sk-virtual" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ text: "Abro la puerta." }));
+  assert.equal(await openaiTranscriber("sk-virtual")(clip, []), "Abro la puerta.");
+  const [url, init] = fetch.mock.calls[0].arguments as [string, RequestInit];
+  assert.equal(url, "https://gateway.example.com/openai_passthrough/v1/audio/transcriptions");
+  assert.deepEqual(init.headers, { authorization: "Bearer sk-virtual" });
+});
