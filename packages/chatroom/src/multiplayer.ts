@@ -141,6 +141,7 @@ type Checkpoint = {
   heldDeclarations?: HeldDeclaration[];
 };
 type CanonRecord = SqliteCanonLog["record"];
+type NewSeat = { playerId: string; name: string; job: JobId; gender?: Gender; seats: number };
 type TableActor = ReturnType<typeof d20Canon>["party"][number]
   | (SystemSheet & { systemLabel: string; caido: boolean; zone: "cuerpo_a_cuerpo" });
 type OutstandingAction = { actionId: string; playerId: string; text: string };
@@ -418,23 +419,23 @@ export class MultiplayerGame {
 
   /** Persists the checkpoint, committing any `canon` writes in the same transaction. */
   #save(receipt?: HostedCommandReceipt, canon?: (record: CanonRecord) => void) {
-    const contextState = this.#contextSystem.exportState ? this.#contextSystem.exportState() : this.#savedContextState;
-    const checkpoint: Checkpoint = {
-      settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
-      entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
-      ...(contextState !== undefined && (this.#contextSystem.id === "default"
-        ? { sceneCompaction: contextState as SceneCompaction }
-        : { contextState })),
-      ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
-      deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
-      ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt, ...(this.#pauseKind && { pauseKind: this.#pauseKind }) }),
-      ...(this.#retryFromCanon && { retryFromCanon: true }),
-      passed: [...this.#passed], receipts: [...this.#receipts],
-      ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
-      recovery: [...this.#recovery], revisions: [...this.#revisions],
-      ...(this.#members.size && { members: [...this.#members] }),
-    };
     const write = () => {
+      const contextState = this.#contextSystem.exportState ? this.#contextSystem.exportState() : this.#savedContextState;
+      const checkpoint: Checkpoint = {
+        settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
+        entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
+        ...(contextState !== undefined && (this.#contextSystem.id === "default"
+          ? { sceneCompaction: contextState as SceneCompaction }
+          : { contextState })),
+        ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
+        deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+        ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt, ...(this.#pauseKind && { pauseKind: this.#pauseKind }) }),
+        ...(this.#retryFromCanon && { retryFromCanon: true }),
+        passed: [...this.#passed], receipts: [...this.#receipts],
+        ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
+        recovery: [...this.#recovery], revisions: [...this.#revisions],
+        ...(this.#members.size && { members: [...this.#members] }),
+      };
       if (this.#journal) {
         this.#db.prepare(`
           INSERT INTO turn_journal (turn, stage, journal) VALUES (?, ?, ?)
@@ -595,12 +596,21 @@ export class MultiplayerGame {
   }
 
   join(name: string, job: JobId, gender?: Gender, accountId?: string) {
+    if (this.#phase !== "lobby") throw new GameError(409, "La mesa ya no tiene asientos libres.");
     if (accountId === undefined) return this.#join(name, job, gender);
     if (this.#members.has(accountId)) throw new GameError(409, "Ya tenés un personaje en esta mesa.", "already_seated");
-    const seat = this.#join(name, job, gender);
-    this.#members.set(accountId, seat.playerId);
-    this.#save();
-    return seat;
+    let seat!: NewSeat;
+    try {
+      // The character and the account's membership commit together, so a crash cannot leave a seat no account holds.
+      this.#save(undefined, (record) => {
+        seat = this.#recordCharacter(record, name, job, gender);
+        this.#members.set(accountId, seat.playerId);
+      });
+    } catch (error) {
+      this.#members.delete(accountId);
+      throw error;
+    }
+    return this.#seated(seat);
   }
 
   get room() {
@@ -647,7 +657,11 @@ export class MultiplayerGame {
   }
 
   #join(name: string, job: JobId, gender?: Gender, seatId?: string) {
-    if (this.#phase !== "lobby") throw new GameError(409, "La mesa ya no tiene asientos libres.");
+    return this.#seated(this.#store.transaction((record) => this.#recordCharacter(record, name, job, gender, seatId)));
+  }
+
+  /** Records a new character in the caller's transaction; `#seated` seats it once committed. */
+  #recordCharacter(record: CanonRecord, name: string, job: JobId, gender?: Gender, seatId?: string): NewSeat {
     const displayName = formatCharacterName(name.normalize("NFC"));
     const { party } = this.#view();
     if (party.some((hero) => nameKey(hero.name) === nameKey(displayName))) {
@@ -659,15 +673,12 @@ export class MultiplayerGame {
     const setup = { sessionId: this.id, actor: !seatId && this.#settings.seatInvites ? "shared-seat" : "setup" };
     const table = systemTable(replay(this.#store.read()).run.ruleset);
     if (table) {
-      this.#store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
+      record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
         args: table.starter(playerId, displayName, job) }, setup);
-      this.#store.record({ type: "set_sheet", playerId, sheet: { id: playerId, name: displayName, job } }, setup);
-      this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job });
-      this.#seen.set(playerId, Date.now());
-      this.#openLobby(party.length + 1);
-      return { playerId, token: this.#playerToken(playerId) };
+      record({ type: "set_sheet", playerId, sheet: { id: playerId, name: displayName, job } }, setup);
+      return { playerId, name: displayName, job, seats: party.length + 1 };
     }
-    const event = this.#store.record({
+    const event = record({
       type: "resolve_rule", action: "create_character",
       args: {
         id: playerId, name: displayName, job, ...(gender && { gender }),
@@ -677,11 +688,15 @@ export class MultiplayerGame {
     if (event.type !== "rule_resolved") throw new Error("Expected d20 rule result");
     const outcome = event.payload.outcome as D20Outcome;
     if (outcome.kind !== "character_created") throw new Error("Expected d20 character");
-    this.#store.record({ type: "set_sheet", playerId, sheet: outcome.character }, setup);
-    this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job, ...(gender && { gender }) });
-    this.#seen.set(playerId, Date.now());
-    this.#openLobby(party.length + 1);
-    return { playerId, token: this.#playerToken(playerId) };
+    record({ type: "set_sheet", playerId, sheet: outcome.character }, setup);
+    return { playerId, name: displayName, job, ...(gender && { gender }), seats: party.length + 1 };
+  }
+
+  #seated({ seats, ...hero }: NewSeat) {
+    this.audit({ event: "join", gameId: this.id, ...hero });
+    this.#seen.set(hero.playerId, Date.now());
+    this.#openLobby(seats);
+    return { playerId: hero.playerId, token: this.#playerToken(hero.playerId) };
   }
 
   #openLobby(seats: number) {
