@@ -8,6 +8,25 @@ import { color, radius, size, space, type } from "../design/tokens";
 
 const signed = (value: number) => (value < 0 ? `−${-value}` : `+${value}`);
 
+function subtitle({ job, gender, level, defense, system }: Sheet) {
+  const parts = system
+    ? [job, system.label, system.showVitals !== false && defense !== undefined ? `${system.defenseLabel} ${defense}` : null]
+    : [jobLabel(job, gender), `Nivel ${level}`, defense === undefined ? null : `Defensa ${defense}`];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function Row({ title, meta, trailing, figure }: { title: string; meta?: string; trailing: string; figure?: boolean }) {
+  return (
+    <View style={styles.row}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[type.rowTitle, { color: color.ink }]}>{title}</Text>
+        {meta ? <Text style={[type.meta, { color: color.ink2 }]}>{meta}</Text> : null}
+      </View>
+      <Text style={[figure ? type.figure : type.meta, { color: figure ? color.ink : color.ink2 }]}>{trailing}</Text>
+    </View>
+  );
+}
+
 /** The hero's sheet in a bottom sheet: vitals, attributes, skills, abilities and what they carry. */
 export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | undefined; visible: boolean; onClose: () => void }) {
   const insets = useSafeAreaInsets();
@@ -25,7 +44,7 @@ export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | und
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={[type.headingLg, { color: color.ink }]}>{sheet.name}</Text>
                 <Text style={[type.meta, { color: color.ink2 }]}>
-                  {`${jobLabel(sheet.job, sheet.gender)} · Nivel ${sheet.level}${sheet.defense === undefined ? "" : ` · Defensa ${sheet.defense}`}`}
+                  {subtitle(sheet)}
                 </Text>
               </View>
             </View>
@@ -38,14 +57,34 @@ export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | und
             {sheet.conditions.length > 0 && (
               <View style={styles.chips}>{sheet.conditions.map((condition) => <Chip key={condition}>{condition}</Chip>)}</View>
             )}
-            <View style={styles.section}>
-              <Label>Atributos</Label>
-              {[STAT_IDS.slice(0, 3), STAT_IDS.slice(3)].map((row) => (
-                <View key={row.join()} style={styles.stats}>
-                  {row.map((id) => <StatCell key={id} value={signed(sheet.stats[id])} label={STAT_NAMES[id]} />)}
+            {sheet.system ? (
+              <>
+                <View style={styles.section}>
+                  <Label>{`Atributos · ${sheet.system.label}`}</Label>
+                  {sheet.system.attributes.map(({ label, value, detail }) => (
+                    <Row key={label} title={label.charAt(0).toUpperCase() + label.slice(1)} meta={detail} trailing={String(value)} figure />
+                  ))}
+                  {sheet.system.facts.map(({ label, value }) => <Row key={label} title={label} trailing={value} />)}
                 </View>
-              ))}
-            </View>
+                {sheet.system.resources.length > 0 && (
+                  <View style={styles.section}>
+                    <Label>Recursos</Label>
+                    {sheet.system.resources.map(({ label, remaining, max }) => (
+                      <Row key={label} title={label} trailing={`${remaining}/${max}`} figure />
+                    ))}
+                  </View>
+                )}
+              </>
+            ) : (
+              <View style={styles.section}>
+                <Label>Atributos</Label>
+                {[STAT_IDS.slice(0, 3), STAT_IDS.slice(3)].map((row) => (
+                  <View key={row.join()} style={styles.stats}>
+                    {row.map((id) => <StatCell key={id} value={signed(sheet.stats[id])} label={STAT_NAMES[id]} />)}
+                  </View>
+                ))}
+              </View>
+            )}
             {sheet.skills.length > 0 && (
               <View style={styles.section}>
                 <Label>Habilidades</Label>
@@ -66,7 +105,7 @@ export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | und
                 ))}
               </View>
             )}
-            <View style={styles.section}>
+            {!sheet.system && <View style={styles.section}>
               <Label>{`Inventario · ${sheet.inventory.coins} monedas`}</Label>
               {[...sheet.inventory.weapons, ...sheet.inventory.armor, ...sheet.inventory.consumables].map((item) => (
                 <View key={item.id} style={styles.row}>
@@ -79,7 +118,7 @@ export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | und
                   </Text>
                 </View>
               ))}
-            </View>
+            </View>}
           </ScrollView>
         )}
         <Button large onPress={onClose}>Volver a la mesa</Button>
