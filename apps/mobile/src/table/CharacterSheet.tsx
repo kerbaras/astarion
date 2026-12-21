@@ -107,8 +107,8 @@ export function CharacterSheet({ sheet, visible, onClose }: { sheet: Sheet | und
             )}
             {!sheet.system && <View style={styles.section}>
               <Label>{`Inventario · ${sheet.inventory.coins} monedas`}</Label>
-              {[...sheet.inventory.weapons, ...sheet.inventory.armor, ...sheet.inventory.consumables].map((item) => (
-                <View key={item.id} style={styles.row}>
+              {[...sheet.inventory.weapons, ...sheet.inventory.armor, ...sheet.inventory.consumables].map((item, index) => (
+                <View key={`${item.id}-${index}`} style={styles.row}>
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[type.rowTitle, { color: color.ink }]}>{item.name}</Text>
                     {item.detail ? <Text style={[type.meta, { color: color.ink2 }]}>{item.detail}</Text> : null}
