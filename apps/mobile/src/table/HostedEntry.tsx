@@ -110,7 +110,7 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
     const { seat, source } = session;
     return (
       <TableScreen source={source} seat={{ id: seat.playerId, name: seat.name }} onLeave={() => { source.disconnect(); onLeave(); }}
-        asset={(src) => (/^https?:\/\//.test(src) ? src : src.startsWith("/") ? `${link.origin}${src}` : null)} />
+        asset={(src) => (/^https?:\/\//.test(src) ? { uri: src } : src.startsWith("/") ? { uri: `${link.origin}${src}` } : null)} />
     );
   }
 

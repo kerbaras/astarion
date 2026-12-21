@@ -10,6 +10,12 @@ import { Button, Status } from "../design/ui";
 import { TableScreen } from "../table/TableScreen";
 
 const game = recording as Recording;
+/** The recording's handouts, bundled with the app since there is no host to serve them. */
+const HANDOUTS: Record<string, number> = {
+  "/handouts/mapa-encrucijada.webp": require("@astarion/table/handouts/mapa-encrucijada.webp"),
+  "/handouts/puerta-del-musgo.webp": require("@astarion/table/handouts/puerta-del-musgo.webp"),
+  "/handouts/reina-druida.webp": require("@astarion/table/handouts/reina-druida.webp"),
+};
 const seats = game.events.map(({ event }) => event).find((event): event is Extract<TableEvent, { kind: "seats" }> => event.kind === "seats")?.seats ?? [];
 
 /** A real recorded game replayed on the phone: pick a hero and play along with a practice Ciro. */
@@ -19,7 +25,7 @@ export default function Grabada() {
   const source = useMemo(() => (playing ? new ReplaySource(game) : null), [playing]);
   const seat = seats.find((entry) => entry.id === hero);
   if (source && seat) {
-    return <TableScreen source={source} seat={seat} onLeave={() => setPlaying(false)} />;
+    return <TableScreen source={source} seat={seat} asset={(src) => HANDOUTS[src] ?? null} onLeave={() => setPlaying(false)} />;
   }
   return (
     <Entrada code="Partida grabada" title={game.title} lead="Una partida real, repetida en tu teléfono. Elegí a quién jugar; Ciro te pide tiradas de práctica."

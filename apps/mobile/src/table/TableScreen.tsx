@@ -10,6 +10,7 @@ import { Avatar, Button, Label, NarratorMark, Status } from "../design/ui";
 import { color, radius, size, space, type } from "../design/tokens";
 import { CharacterSheet } from "./CharacterSheet";
 import { Feed } from "./Feed";
+import type { HandoutImage } from "./Feed";
 import { RollCard } from "./RollCard";
 import { inputId, useHostedControls, useTurnClock } from "./useHostedControls";
 import { useTable } from "./useTable";
@@ -17,8 +18,8 @@ import { useTable } from "./useTable";
 type Props = {
   source: TableSource;
   seat: { id: string; name: string };
-  /** Turns a handout's `src` into an image URI; hosted tables serve them from the host. */
-  asset?: (src: string) => string | null;
+  /** Turns a handout's `src` into an image; hosted tables serve them from the host, a recording bundles its own. */
+  asset?: (src: string) => HandoutImage | null;
   onLeave: () => void;
 };
 

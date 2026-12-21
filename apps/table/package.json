@@ -15,6 +15,7 @@
     "./hosted-status": "./src/ui/hosted-status.ts",
     "./rolls": "./src/ui/rolls.ts",
     "./seats": "./src/ui/seats.ts",
+    "./handouts/*": "./public/handouts/*",
     "./recordings/*": "./public/recordings/*"
   },
   "scripts": {

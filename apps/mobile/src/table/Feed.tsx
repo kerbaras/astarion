@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { ReactElement } from "react";
 import { FlatList, Image, StyleSheet, Text, View } from "react-native";
+import { SvgUri } from "react-native-svg";
 import type { Seat } from "@astarion/table/protocol";
 import { outcomeWord, readRollResult, rollLine } from "@astarion/table/rolls";
 import { feedId } from "@astarion/table/state";
@@ -8,12 +9,15 @@ import type { FeedEntry } from "@astarion/table/state";
 import { Label } from "../design/ui";
 import { color, radius, space, type } from "../design/tokens";
 
+/** A bundled image (`require`) or a remote one. */
+export type HandoutImage = number | { uri: string };
+
 type Props = {
   feed: FeedEntry[];
   seats: Seat[];
   playerId: string;
-  /** Turns a handout's `src` into an image URI, or null when this source has none to show. */
-  asset: (src: string) => string | null;
+  /** Turns a handout's `src` into an image: a bundled asset or a URI, or null when this source has none to show. */
+  asset: (src: string) => HandoutImage | null;
   empty: ReactElement;
   footer?: ReactElement;
 };
@@ -98,11 +102,15 @@ function Line({ entry, mine, name, asset }: { entry: FeedEntry; mine: boolean; n
     case "scene":
       return <Label style={styles.divider} tone="ink">{entry.name}</Label>;
     case "handout": {
-      const uri = asset(entry.handout.src);
+      const image = asset(entry.handout.src);
       return (
         <View style={styles.handout}>
           <Label mark>{entry.handout.kind === "map" ? "Ciro muestra un mapa" : "Ciro muestra algo"}</Label>
-          {uri && <Image source={{ uri }} style={styles.handoutImage} resizeMode="cover" accessibilityLabel={entry.handout.title} />}
+          {image !== null && (typeof image === "object" && /\.svg(?:[?#]|$)/i.test(image.uri) ? (
+            <View style={styles.handoutImage} accessibilityLabel={entry.handout.title} accessible>
+              <SvgUri uri={image.uri} width="100%" height="100%" />
+            </View>
+          ) : <Image source={image} style={styles.handoutImage} resizeMode="cover" accessibilityLabel={entry.handout.title} />)}
           <Text style={[type.rowTitleStrong, { color: color.ink }]}>{entry.handout.title}</Text>
           {entry.handout.caption ? <Text style={[type.meta, { color: color.ink2 }]}>{entry.handout.caption}</Text> : null}
         </View>
@@ -126,5 +134,5 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   handout: { gap: space[2] },
-  handoutImage: { width: "100%", aspectRatio: 4 / 3, borderRadius: radius.md, backgroundColor: color.surface },
+  handoutImage: { width: "100%", aspectRatio: 4 / 3, overflow: "hidden", borderRadius: radius.md, backgroundColor: color.surface },
 });
