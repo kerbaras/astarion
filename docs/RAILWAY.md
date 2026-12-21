@@ -24,6 +24,7 @@ Root directory `deploy/gateway`, config file `deploy/gateway/railway.json`. Do n
 
 | Variable | Value |
 | --- | --- |
+| `PORT` | `4000` (the gateway listens there, and Railway's deploy health check probes `PORT`) |
 | `LITELLM_MASTER_KEY` | a long random `sk-...` string; admin only, never given to the API |
 | `DATABASE_URL` | `postgresql://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/litellm` |
 | `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` | the provider keys |
@@ -57,9 +58,11 @@ Generate a Railway domain for this service only. The container listens on `$PORT
 
 ```sh
 docker build -t astarion-gateway deploy/gateway
-docker run --rm -p 4000:4000 -e LITELLM_MASTER_KEY=sk-local -e DATABASE_URL=postgresql://... \
-  -e OPENAI_API_KEY -e OPENROUTER_API_KEY -e GEMINI_API_KEY -e ELEVENLABS_API_KEY astarion-gateway
-ASTARION_GATEWAY_URL=http://[::1]:4000 ASTARION_GATEWAY_KEY=sk-... pnpm dm host
+# Docker's default bridge forwards published ports over IPv4, so listen on 0.0.0.0 here instead of Railway's "::".
+docker run --rm -p 127.0.0.1:4000:4000 -e LITELLM_MASTER_KEY=sk-local -e DATABASE_URL=postgresql://... \
+  -e OPENAI_API_KEY -e OPENROUTER_API_KEY -e GEMINI_API_KEY -e ELEVENLABS_API_KEY \
+  astarion-gateway --config /app/config.yaml --host 0.0.0.0 --port 4000
+ASTARION_GATEWAY_URL=http://127.0.0.1:4000 ASTARION_GATEWAY_KEY=sk-... pnpm dm host
 ```
 
 Without `ASTARION_GATEWAY_URL` every call goes straight to each provider with its own `<PROVIDER>_API_KEY`, as before.
