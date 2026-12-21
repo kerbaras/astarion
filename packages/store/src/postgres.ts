@@ -205,13 +205,14 @@ class SqliteMirror implements Mirror {
       const waiters = this.#waiters;
       this.#waiters = [];
       for (const waiter of waiters) waiter.reject(error);
-      this.onError(error);
       if (!this.#closed) {
         this.#retry = setTimeout(() => {
           this.#retry = undefined;
           void this.#flush();
         }, retryMs[Math.min(this.#failures++, retryMs.length - 1)]);
       }
+      try { this.onError(error); }
+      catch { /* A failing report must not stop the retry. */ }
     } finally {
       this.#flushing = false;
       if (this.#dirty.size && !this.#retry) this.#kick();
