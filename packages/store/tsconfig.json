@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": ".", "outDir": "./dist", "tsBuildInfoFile": "./dist/tsconfig.tsbuildinfo",
+    // drizzle-orm ships declarations for every dialect and driver it supports; only the Postgres ones are installed.
+    "skipLibCheck": true },
+  "include": ["src", "test"]
+}

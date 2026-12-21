@@ -5,14 +5,20 @@
   "type": "module",
   "exports": {
     "./serve": "./dist/src/serve.js",
-    "./game-link": "./dist/src/game-link.js"
+    "./game-link": "./dist/src/game-link.js",
+    "./postgres-storage": "./dist/src/postgres-storage.js"
   },
   "dependencies": {
     "@astarion/brain": "workspace:*",
     "@astarion/chatroom": "workspace:*",
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",
+    "@astarion/store": "workspace:*",
     "@astarion/voices": "workspace:*",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
   }
 }
