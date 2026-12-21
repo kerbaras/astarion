@@ -34,7 +34,7 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   const mine = useRef<HostedSeat | null>(null);
 
   const sit = (api: HostedApi, seat: HostedSeat) => {
-    void seatStore.save(link.gameId, { ...seat, password: api.password });
+    void seatStore.save(link.gameId, { ...seat, password: api.password, origin: link.origin });
     setApi(api);
     setInvite(null);
     setSession({ seat, source: new HostedSource(api, seat, () => void seatStore.forget(link.gameId)) });
@@ -50,7 +50,7 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
         sit(api, seat);
         return;
       }
-      const stored = await seatStore.read(link.gameId);
+      const stored = await seatStore.read(link.gameId, link.origin);
       const next = client(link, secret || stored?.password || "");
       if (recovery) {
         sit(next, await next.recover(recovery));
