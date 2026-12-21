@@ -22,6 +22,8 @@ async function cacheClip(clip: NarrationClip, cue: AudioCue, segment: number) {
 }
 
 /** Plays one file to its end, resolving early when the signal aborts. */
+class DevicePaused extends Error {}
+
 function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: () => void) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
@@ -46,6 +48,8 @@ function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: ()
         onStart();
       }
       if (status.didJustFinish) finish();
+      // Android pauses the clip itself when headphones are unplugged; the voice stays off instead of moving to the speaker.
+      else if (started && !status.playing && status.playbackState === "ready") finish(new DevicePaused());
     });
     signal.addEventListener("abort", abort, { once: true });
     player.replace({ uri });
@@ -79,6 +83,13 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
     session.current = null;
   }, [source]);
 
+  const stop = useCallback(() => {
+    session.current?.abort();
+    session.current = null;
+    playing.current = null;
+    setEnabled(false);
+  }, []);
+
   useEffect(() => {
     const current = session.current;
     const output = player.current;
@@ -99,7 +110,8 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
           file = await cacheClip(clip, next, index);
           if (signal.aborted) break;
           await play(output, file.uri, signal, () => { playing.current = { cue: next, segment: index }; });
-        } catch {
+        } catch (cause) {
+          if (cause instanceof DevicePaused) stop();
           if (signal.aborted) return;
         } finally {
           playing.current = null;
@@ -109,14 +121,7 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
       }
       if (!signal.aborted) advance((revision) => revision + 1);
     })();
-  }, [enabled, next, nextRevision, source, cues]);
-
-  const stop = useCallback(() => {
-    session.current?.abort();
-    session.current = null;
-    playing.current = null;
-    setEnabled(false);
-  }, []);
+  }, [enabled, next, nextRevision, source, cues, stop]);
 
   /** Switches the voice on from the latest passage; calling it again while it is on does nothing. */
   const start = useCallback(async () => {

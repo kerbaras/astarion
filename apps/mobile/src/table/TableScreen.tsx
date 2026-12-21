@@ -74,30 +74,34 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       : hosted && !canAct && !(playing && hosted.canAside && !hosted.paused) ? (hosted.paused || hosted.phase === "retryable" ? "La mesa está en pausa." : hosted.phase === "lobby" ? "La partida todavía no empezó." : "Esperá tu turno para actuar.")
         : controls.sending ? "Enviando…" : null;
 
+  /** Sends an action; false when it was not taken, so the caller can keep the words. */
   const sendText = async (text: string) => {
-    if (!text || closed) return;
+    if (!text || closed) return false;
     setError(null);
     try {
       if (hosted) {
-        if (!(await controls.submit({ kind: "action", text }))) return;
+        if (!(await controls.submit({ kind: "action", text }))) return false;
       } else {
         await source.send({ kind: "action", playerId: seat.id, inputId: inputId(), turn: state.turn, text });
       }
       setDraft("");
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo enviar tu acción.");
+      return false;
     }
   };
   const sendAction = () => sendText(draft.trim());
 
-  // Ciro's voice starts on its own once there is a passage to read, until the player switches it off.
-  const narrationWanted = useRef(true);
+  // Ciro's voice starts on its own once, when there is a passage to read; after that only the speaker button turns it on.
+  const voiceStarted = useRef(false);
   const { available: voiceAvailable, enabled: voiceOn, start: startVoice, stop: stopVoice } = narration;
   useEffect(() => {
-    if (playing && narrationWanted.current && voiceAvailable && !voiceOn) void startVoice();
+    if (!playing || voiceStarted.current || !voiceAvailable || voiceOn) return;
+    voiceStarted.current = true;
+    void startVoice();
   }, [playing, voiceAvailable, voiceOn, startVoice]);
   const switchVoice = () => {
-    narrationWanted.current = !voiceOn;
     if (voiceOn) stopVoice();
     else void startVoice();
   };
@@ -106,7 +110,9 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   const releaseMic = async () => {
     clearTimeout(micCap.current);
     const heard = await dictation.release();
-    if (heard) await sendText([draft.trim(), heard].filter(Boolean).join(" "));
+    if (!heard) return;
+    const text = [draft.trim(), heard].filter(Boolean).join(" ");
+    if (!(await sendText(text))) setDraft(text);
   };
   const pressMic = () => {
     if (closed) return;
@@ -116,6 +122,14 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     micCap.current = setTimeout(() => void releaseMic(), PTT_CAP_S * 1000);
   };
   useEffect(() => () => clearTimeout(micCap.current), []);
+  // A roll prompt or a closed table takes the mic button away mid-hold, so its release never fires: drop the clip.
+  const micShown = !rolling && !closed;
+  const { release: releaseDictation } = dictation;
+  useEffect(() => {
+    if (micShown) return;
+    clearTimeout(micCap.current);
+    void releaseDictation(true);
+  }, [micShown, releaseDictation]);
 
   const reading = narration.reading;
   const passage = reading ? state.feed.find((entry): entry is Extract<typeof entry, { kind: "narration" }> =>
