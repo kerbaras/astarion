@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { importLangfuse } from "../src/langfuse-import.js";
-import { configureLangfuse } from "../src/langfuse.js";
+import { configureLangfuse, langfuseExporter } from "../src/langfuse.js";
 import { DmTracer } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import { gemini, openai, openrouter } from "../src/providers.js";
@@ -251,6 +251,25 @@ test("a failed exporter does not change the turn result", async () => {
   });
   assert.deepEqual(await play({ ...model, observability }), baseline);
   await exportFailed;
+});
+
+test("a generation still running when its turn ends exports as a closed warning span", async (t) => {
+  let body: unknown;
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    body = options.body;
+    return Response.json({});
+  });
+  await langfuseExporter(env)!({
+    name: "dm.turn", sessionId: "reopened", start: 1_000, end: 2_000, input: {}, output: "reopened",
+    observations: [{
+      kind: "generation", name: "brain", provider: "OpenAI", model: "gpt-6.2-sol", parameters: {}, tools: [],
+      start: 1_500, end: 0, input: [],
+    }],
+  });
+  const [, planning] = exportedSpans(body);
+  assert.equal(planning.endTimeUnixNano, `${2_000n * 1_000_000n}`);
+  assert.equal(planning.attrs["langfuse.observation.level"], "WARNING");
+  assert.match(planning.attrs["langfuse.observation.status_message"], /Still running/);
 });
 
 test("historical import preserves audit turns, links canon, and safely resumes after rejection", async (t) => {

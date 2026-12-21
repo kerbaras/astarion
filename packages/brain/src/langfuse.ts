@@ -70,10 +70,15 @@ function otlpTraces(turn: TurnTrace) {
     observation: Record<string, unknown>,
   ) => ({
     traceId, spanId, ...(parentSpanId && { parentSpanId }), name, kind: 1,
-    startTimeUnixNano: nanos(start), endTimeUnixNano: nanos(end),
+    startTimeUnixNano: nanos(start), endTimeUnixNano: nanos(end || turn.end),
     attributes: attributes({
       ...traceWide, "langfuse.observation.input": input, "langfuse.observation.output": output,
-      ...(failed && { "langfuse.observation.level": "ERROR" }), ...observation,
+      ...(failed && { "langfuse.observation.level": "ERROR" }),
+      ...(!end && {
+        "langfuse.observation.level": "WARNING",
+        "langfuse.observation.status_message": "Still running when the turn ended (reopened by a newer message).",
+      }),
+      ...observation,
     }),
     status: { code: failed ? 2 : 1 },
   });
