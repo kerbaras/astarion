@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { asc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -236,13 +237,20 @@ class SqliteMirror implements Mirror {
     });
   }
 
+  /** Settles once every write is durable, retrying on the flush schedule before giving up. */
   async close() {
-    if (this.#retry) {
-      clearTimeout(this.#retry);
-      this.#retry = undefined;
-    }
     try {
-      await this.flushed();
+      for (let attempt = 0; ; attempt++) {
+        clearTimeout(this.#retry);
+        this.#retry = undefined;
+        try {
+          await this.flushed();
+          return;
+        } catch (error) {
+          if (attempt === retryMs.length) throw error;
+          await delay(retryMs[attempt]);
+        }
+      }
     } finally {
       this.#closed = true;
       clearTimeout(this.#retry);
