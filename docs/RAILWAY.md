@@ -37,6 +37,11 @@ railway ssh --service gateway -- env MAX_BUDGET_USD=100 RPM_LIMIT=300 python /ap
 
 The key's `max_budget` resets every `BUDGET_DURATION` (30 days by default); over budget the gateway answers 422, over `rpm_limit` 429. Change limits later with `/key/update`, or revoke the key with `/key/delete` without touching any provider key.
 
+The key's budget does not cover OpenRouter or transcription: LiteLLM records OpenRouter pass-through calls at $0 and does not log `/audio/transcriptions` at all. Two provider-side caps are required deploy steps:
+
+1. Give the gateway's `OPENROUTER_API_KEY` a credit limit in OpenRouter's key settings.
+2. Issue the gateway's `OPENAI_API_KEY` from an OpenAI project with a monthly budget set.
+
 ## API
 
 | Variable | Value |
