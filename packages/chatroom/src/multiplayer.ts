@@ -1443,8 +1443,14 @@ export class MultiplayerGame {
     this.#save(undefined, this.#runtimeVersion === 1 && mode === "play" ? (record) => {
       for (const [playerId, text] of journal.inputs) this.#acceptAction(record, replay(this.#store.read()), playerId, text);
     } : undefined);
+    const tracer = this.#model.observability;
+    const traceInput = () => ({
+      turn: journal.turn,
+      inputs: [...journal.inputs.map(([playerId, text]) => ({ playerId, text })),
+        ...(journal.inboxInputs ?? []).map(({ playerId, text }) => ({ playerId, text }))],
+    });
     const run = this.#runtimeVersion === 2
-      ? this.#playRuntime2(journal)
+      ? (tracer ? tracer.turn(this.id, traceInput(), () => this.#playRuntime2(journal)) : this.#playRuntime2(journal))
       : mode === "play"
         ? this.#play(journal)
         : this.#resolveActions(journal).then(() => this.#advanceCombat(mode === "retryFromCanon")).then(() => "done" as const);

@@ -10,6 +10,7 @@ import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { DmModel, Reply } from "@astarion/brain/model";
+import { configureLangfuse } from "@astarion/brain/langfuse";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import type { MessageReply } from "@astarion/brain/turn-plan";
 import { sluiceKit } from "@astarion/brain/test/sluice-fixtures";
@@ -472,4 +473,47 @@ test("a held opening attack appears in the prompt and resolves on confirmation i
   assert.ok(strike, "Bea's declared attack resolved without her typing it again");
   const turn = events().filter((event) => event.type === "turn_started" && event.seq < strike.seq).at(-1);
   assert.deepEqual(turn?.payload, { actor: bea.playerId, round: 1 });
+});
+
+test("a hosted runtime 2 turn exports its trace to Langfuse", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-trace-"));
+  const exported: { traceId: string; name: string; attributes: { key: string; value: { stringValue: string } }[] }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(url, "https://us.cloud.langfuse.com/api/public/otel/v1/traces");
+    const { resourceSpans } = JSON.parse(String(options.body));
+    exported.push(...resourceSpans[0].scopeSpans[0].spans);
+    return Response.json({});
+  });
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) {
+        const { beats = [] } = JSON.parse((messages[0] as { text: string }).text) as { beats?: { ref: string }[] };
+        return { text: JSON.stringify({ ambience: null, callback: null, invitation: null,
+          segments: beats.map(({ ref }) => ({ kind: "narration", ref, text: "La escena responde." })) }) };
+      }
+      const [input] = JSON.parse((messages[0] as { text: string }).text).inputs as { text: string }[];
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
+        dispositions: [{ input: 0, span: input.text, status: "table_talk", reason: "Te escucho." }] } }] };
+    },
+    observability: configureLangfuse({
+      LANGFUSE_HOST: "https://us.cloud.langfuse.com", LANGFUSE_PUBLIC_KEY: "pk-lf-test", LANGFUSE_SECRET_KEY: "sk-lf-test",
+    }),
+  };
+  const game = new MultiplayerGame(model, "traced", join(dir, "game.sqlite"), () => {}, {
+    size: 1, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "mago", "femenino");
+  game.submit(ana.token, 1, "Miro alrededor.");
+  for (let i = 0; i < 400 && !exported.length; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  const [root] = exported;
+  const attribute = (key: string) => root?.attributes.find((item) => item.key === key)?.value.stringValue;
+  assert.equal(root?.name, "dm.turn");
+  assert.equal(attribute("langfuse.session.id"), "traced");
+  assert.deepEqual(JSON.parse(attribute("langfuse.observation.input")!), { turn: 1, inputs: [{ playerId: ana.playerId, text: "Miro alrededor." }] });
+  assert.equal(attribute("langfuse.observation.output"), "done");
 });

@@ -48,7 +48,7 @@ export function redact(trace: TurnTrace, secrets: readonly string[]): TurnTrace 
 export class DmTracer {
   constructor(readonly send: TraceExporter, private readonly secrets: readonly string[] = []) {}
 
-  async turn(sessionId: string, input: unknown, play: () => Promise<string>): Promise<string> {
+  async turn<T>(sessionId: string, input: unknown, play: () => Promise<T>): Promise<T> {
     const trace: TurnTrace = { name: "dm.turn", sessionId, start: Date.now(), end: 0, input, observations: [] };
     try {
       const result = await scope.run({ trace, role: "brain", fallbackIds: new Map() }, play);

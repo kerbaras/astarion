@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { importLangfuse } from "../src/langfuse-import.js";
-import { configureLangfuse } from "../src/langfuse.js";
+import { configureLangfuse, langfuseExporter } from "../src/langfuse.js";
 import { DmTracer } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import { gemini, openai, openrouter } from "../src/providers.js";
@@ -20,6 +20,26 @@ const env = {
   OPENAI_API_KEY: "openai-fixture-secret",
 };
 const input = { text: `Voy al sur. ${env.OPENROUTER_API_KEY}`, playerId: "ana", mode: "exploracion" as const };
+
+type OtlpSpan = {
+  traceId: string; spanId: string; parentSpanId?: string; name: string; startTimeUnixNano: string; endTimeUnixNano: string;
+  attributes: { key: string; value: { stringValue: string } }[];
+};
+
+function exportedSpans(body: unknown) {
+  const { resourceSpans } = JSON.parse(String(body)) as { resourceSpans: { scopeSpans: { spans: OtlpSpan[] }[] }[] };
+  return resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).map((span) => {
+    const attrs: Record<string, any> = {};
+    for (const { key, value } of span.attributes) {
+      try {
+        attrs[key] = JSON.parse(value.stringValue);
+      } catch {
+        attrs[key] = value.stringValue;
+      }
+    }
+    return { ...span, attrs };
+  });
+}
 
 async function play(model: DmModel) {
   const log = new SqliteCanonLog(":memory:");
@@ -63,18 +83,19 @@ test("Langfuse accepts single-label Docker Compose hostnames", () => {
 });
 
 test("Langfuse exports the turn, model iterations and tool span without changing replay", { timeout: 5000 }, async (t) => {
-  type Ingestion = { batch: { type: string; body: Record<string, any> }[] };
-  let uploaded!: (ingestion: Ingestion) => void;
-  const exportComplete = new Promise<Ingestion>((resolve) => { uploaded = resolve; });
+  type Spans = ReturnType<typeof exportedSpans>;
+  let uploaded!: (spans: Spans) => void;
+  const exportComplete = new Promise<Spans>((resolve) => { uploaded = resolve; });
   let brainCalls = 0;
   let ingestions = 0;
   const narration = "llegás a [[southern_dungeon]].";
   t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
-    if (url === `${env.LANGFUSE_HOST}/api/public/ingestion`) {
+    if (url === `${env.LANGFUSE_HOST}/api/public/otel/v1/traces`) {
       assert.equal(options.redirect, "error");
+      assert.equal((options.headers as Record<string, string>)["x-langfuse-ingestion-version"], "4");
       ingestions++;
-      uploaded(JSON.parse(String(options.body)));
-      return Response.json({ errors: [] }, { status: 207 });
+      uploaded(exportedSpans(options.body));
+      return Response.json({});
     }
     const payload = JSON.parse(String(options.body));
     const openRouterCall = url.includes("openrouter.ai");
@@ -111,46 +132,53 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   assert.ok(tracer);
   assert.deepEqual(await play(makeModel(tracer)), baseline);
 
-  const { batch } = await exportComplete;
+  const spans = await exportComplete;
   assert.equal(ingestions, 1);
-  assert.deepEqual(batch.map(({ type }) => type),
-    ["trace-create", "span-create", "generation-create", "generation-create", "span-create", "generation-create", "generation-create"]);
-  const [turn, root, brain, verification, tool, iteration, terra] = batch.map(({ body }) => body);
-  assert.equal(turn.name, "dm.turn");
-  assert.equal(turn.output, baseline.narration);
-  assert.deepEqual(turn.metadata, {
-    provider: "OpenRouter", model: "openai/gpt-6.1-sol", llmRounds: 4, brainRounds: 2,
-    pricedCalls: 4, totalCostUsd: 0.0010606,
-  });
-  assert.equal(root.traceId, turn.id);
+  assert.deepEqual(spans.map(({ attrs }) => attrs["langfuse.observation.type"]),
+    ["span", "generation", "generation", "tool", "generation", "generation"]);
+  const [root, brain, verification, tool, iteration, terra] = spans;
+  assert.equal(root.name, "dm.turn");
+  assert.equal(root.attrs["langfuse.observation.output"], baseline.narration);
+  for (const span of spans) {
+    assert.equal(span.traceId, root.traceId);
+    assert.equal(span.attrs["langfuse.trace.name"], "dm.turn");
+    assert.equal(span.attrs["langfuse.session.id"], root.attrs["langfuse.session.id"]);
+    assert.deepEqual(Object.fromEntries(Object.entries(span.attrs).filter(([key]) => key.startsWith("langfuse.trace.metadata."))), {
+      "langfuse.trace.metadata.provider": "OpenRouter", "langfuse.trace.metadata.model": "openai/gpt-6.1-sol",
+      "langfuse.trace.metadata.llmRounds": 4, "langfuse.trace.metadata.brainRounds": 2,
+      "langfuse.trace.metadata.pricedCalls": 4, "langfuse.trace.metadata.totalCostUsd": 0.0010606,
+    });
+  }
   for (const child of [brain, verification, tool, iteration, terra]) {
-    assert.equal(child.parentObservationId, root.id);
-    assert.ok(Date.parse(child.startTime) <= Date.parse(child.endTime));
+    assert.equal(child.parentSpanId, root.spanId);
+    assert.ok(BigInt(child.startTimeUnixNano) <= BigInt(child.endTimeUnixNano));
   }
   assert.equal(brain.name, "brain");
-  assert.equal(brain.model, "openai/gpt-6.1-sol");
-  assert.equal(brain.modelParameters.reasoning_effort, "medium");
-  assert.equal(brain.modelParameters.provider, '{"only":["openai/ultrafast"],"allow_fallbacks":false}');
-  assert.equal(brain.input[0].role, "system");
-  assert.deepEqual(brain.usageDetails, { input: 30, input_cached: 12, output: 2, output_reasoning: 4, total: 48 });
-  assert.deepEqual(brain.metadata.reasoningSummary, ["Look up the destination."]);
-  assert.equal(brain.metadata.costSource, "provider");
-  assert.deepEqual(brain.costDetails, { total: 0.001 });
-  assert.equal(brain.output.tool_calls[0].id, "travel");
+  assert.equal(brain.attrs["langfuse.observation.model.name"], "openai/gpt-6.1-sol");
+  const parameters = brain.attrs["langfuse.observation.model.parameters"];
+  assert.equal(parameters.reasoning_effort, "medium");
+  assert.equal(parameters.provider, '{"only":["openai/ultrafast"],"allow_fallbacks":false}');
+  assert.equal(brain.attrs["langfuse.observation.input"][0].role, "system");
+  assert.deepEqual(brain.attrs["langfuse.observation.usage_details"],
+    { input: 30, input_cached: 12, output: 2, output_reasoning: 4, total: 48 });
+  assert.deepEqual(brain.attrs["langfuse.observation.metadata.reasoningSummary"], ["Look up the destination."]);
+  assert.equal(brain.attrs["langfuse.observation.metadata.costSource"], "provider");
+  assert.deepEqual(brain.attrs["langfuse.observation.cost_details"], { total: 0.001 });
+  assert.equal(brain.attrs["langfuse.observation.output"].tool_calls[0].id, "travel");
   assert.equal(verification.name, "travel-intent");
-  assert.deepEqual(verification.metadata.tools, []);
+  assert.deepEqual(verification.attrs["langfuse.observation.metadata.tools"], []);
   assert.equal(tool.name, "move_party");
-  assert.equal(tool.metadata.callId, "travel");
-  assert.equal(tool.output.event.type, "party_moved");
-  assert.equal(iteration.input.at(-1).role, "tool");
-  assert.deepEqual(iteration.costDetails, { total: 0 });
+  assert.equal(tool.attrs["langfuse.observation.metadata.callId"], "travel");
+  assert.equal(tool.attrs["langfuse.observation.output"].event.type, "party_moved");
+  assert.equal(iteration.attrs["langfuse.observation.input"].at(-1).role, "tool");
+  assert.deepEqual(iteration.attrs["langfuse.observation.cost_details"], { total: 0 });
   assert.equal(terra.name, "narrator");
-  assert.equal(terra.model, "gpt-6.1-terra");
-  assert.equal(terra.output.content, narration);
-  assert.deepEqual(terra.metadata.tools, []);
-  assert.equal(terra.metadata.costSource, "estimate");
-  assert.deepEqual(terra.costDetails, { input: 0.0000306, output: 0.00003, total: 0.0000606 });
-  const serialized = JSON.stringify(batch);
+  assert.equal(terra.attrs["langfuse.observation.model.name"], "gpt-6.1-terra");
+  assert.equal(terra.attrs["langfuse.observation.output"].content, narration);
+  assert.deepEqual(terra.attrs["langfuse.observation.metadata.tools"], []);
+  assert.equal(terra.attrs["langfuse.observation.metadata.costSource"], "estimate");
+  assert.deepEqual(terra.attrs["langfuse.observation.cost_details"], { input: 0.0000306, output: 0.00003, total: 0.0000606 });
+  const serialized = JSON.stringify(spans);
   for (const value of [...Object.values(env).slice(1), "not-for-trace"]) {
     assert.ok(!serialized.includes(value), "observability contains a credential or private provider data");
   }
@@ -225,6 +253,25 @@ test("a failed exporter does not change the turn result", async () => {
   await exportFailed;
 });
 
+test("a generation still running when its turn ends exports as a closed warning span", async (t) => {
+  let body: unknown;
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    body = options.body;
+    return Response.json({});
+  });
+  await langfuseExporter(env)!({
+    name: "dm.turn", sessionId: "reopened", start: 1_000, end: 2_000, input: {}, output: "reopened",
+    observations: [{
+      kind: "generation", name: "brain", provider: "OpenAI", model: "gpt-6.2-sol", parameters: {}, tools: [],
+      start: 1_500, end: 0, input: [],
+    }],
+  });
+  const [, planning] = exportedSpans(body);
+  assert.equal(planning.endTimeUnixNano, `${2_000n * 1_000_000n}`);
+  assert.equal(planning.attrs["langfuse.observation.level"], "WARNING");
+  assert.match(planning.attrs["langfuse.observation.status_message"], /Still running/);
+});
+
 test("historical import preserves audit turns, links canon, and safely resumes after rejection", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-langfuse-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -247,26 +294,27 @@ test("historical import preserves audit turns, links canon, and safely resumes a
     { turn: 3, gameId: "other", event: "action", playerId: "ana", text: "ignore another game" },
   ];
   writeFileSync(log, audit.map((row) => JSON.stringify({ gameId, at: first, ...row })).join("\n"));
-  const batches: { type: string; timestamp: string; body: Record<string, unknown> }[][] = [];
+  const batches: ReturnType<typeof exportedSpans>[] = [];
   const fetch = t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
-    batches.push(JSON.parse(String(options.body)).batch);
-    return Response.json({ errors: batches.length === 2 ? [{}] : [] }, { status: 207 });
+    batches.push(exportedSpans(options.body));
+    return Response.json(batches.length === 2 ? { partialSuccess: { rejectedSpans: 1 } } : {});
   });
   await assert.rejects(importLangfuse(log, sqlite, gameId, env), /stopped at turn 2 \(1 traces accepted\)/);
   assert.equal(await importLangfuse(log, sqlite, gameId, env), 2);
   assert.equal(fetch.mock.callCount(), 4);
-  const [trace, root, tool] = batches[0].map(({ body }) => body);
-  assert.equal(trace.sessionId, gameId);
-  assert.equal(trace.timestamp, first);
-  assert.equal(root.endTime, last);
-  assert.deepEqual(tool.output, { ok: true, seq: canon.seq, canonType: canon.type });
-  assert.deepEqual(trace.output, { narration: [{ kind: "dm", text: "El viento sopla.", at: last }] });
-  assert.notEqual(root.level, "ERROR");
-  assert.equal(batches[3][1].body.level, "ERROR");
+  const [root, tool] = batches[0];
+  const nanos = (iso: string) => `${BigInt(Date.parse(iso)) * 1_000_000n}`;
+  assert.equal(root.attrs["langfuse.session.id"], gameId);
+  assert.equal(root.startTimeUnixNano, nanos(first));
+  assert.equal(root.endTimeUnixNano, nanos(last));
+  assert.deepEqual(tool.attrs["langfuse.observation.output"], { ok: true, seq: canon.seq, canonType: canon.type });
+  assert.deepEqual(root.attrs["langfuse.observation.output"], { narration: [{ kind: "dm", text: "El viento sopla.", at: last }] });
+  assert.notEqual(root.attrs["langfuse.observation.level"], "ERROR");
+  assert.equal(batches[3][0].attrs["langfuse.observation.level"], "ERROR");
   for (const [original, retry] of [[batches[0], batches[2]], [batches[1], batches[3]]]) {
-    assert.deepEqual(original.map(({ body }) => body), retry.map(({ body }) => body));
+    assert.deepEqual(original, retry);
   }
   assert.doesNotMatch(JSON.stringify(batches), /openrouter-fixture-secret|do not send|ignore another game/);
   assert.doesNotMatch(JSON.stringify(batches), /planner details stay in the host audit/);
-  assert.match(JSON.stringify(trace.input), /\[REDACTED\]/);
+  assert.match(JSON.stringify(root.attrs["langfuse.observation.input"]), /\[REDACTED\]/);
 });
