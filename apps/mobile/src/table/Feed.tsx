@@ -43,6 +43,7 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
       }}
       scrollEventThrottle={64}
       onContentSizeChange={() => pinned.current && list.current?.scrollToEnd({ animated: feed.length > 1 })}
+      onLayout={() => pinned.current && list.current?.scrollToEnd({ animated: false })}
       renderItem={({ item, index }) => {
         const turn = turnOf(item);
         const previous = feed.slice(0, index).reduce((max, entry) => Math.max(max, turnOf(entry)), 0);
