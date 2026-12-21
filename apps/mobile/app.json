@@ -46,14 +46,6 @@
           "backgroundColor": "#0d1117"
         }
       ],
-      [
-        "expo-build-properties",
-        {
-          "android": {
-            "usesCleartextTraffic": true
-          }
-        }
-      ],
       "./plugins/with-release-signing"
     ],
     "experiments": {
