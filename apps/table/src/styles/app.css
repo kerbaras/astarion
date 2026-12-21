@@ -997,10 +997,6 @@ button.as-toast {
   color: var(--ink-2);
 }
 
-.entrada-fields .as-tabs {
-  align-self: flex-start;
-}
-
 .entrada-note {
   margin-top: var(--space-4);
   font: var(--text-meta);
