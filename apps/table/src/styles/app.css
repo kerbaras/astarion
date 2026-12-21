@@ -984,6 +984,19 @@ button.as-toast {
   margin-top: var(--space-3);
 }
 
+.room-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.room-link .field {
+  flex: 1;
+  min-width: 0;
+  font: var(--text-meta);
+  color: var(--ink-2);
+}
+
 .entrada-note {
   margin-top: var(--space-4);
   font: var(--text-meta);

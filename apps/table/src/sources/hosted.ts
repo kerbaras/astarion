@@ -65,13 +65,18 @@ function rejection(cause: HostedError): Extract<Receipt, { kind: "rejected" }> {
 export class HostedApi {
   readonly path: string;
 
-  /** An empty password sends none: open tables need none, and a device that typed one is remembered by its cookie. */
-  constructor(gameId: string, readonly password = "", private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
+  /**
+   * An empty password sends none: open tables need none, and a device that typed one is remembered by its cookie.
+   * At a table an account opened, `account` gives the signed-in session's token, which the host takes instead of a seat token.
+   */
+  constructor(gameId: string, readonly password = "", private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args),
+    readonly account?: () => Promise<string | null>) {
     this.path = `/games/${gameId}`;
   }
 
-  private fetch(path: string, body?: object | Blob, token?: string, signal?: AbortSignal, timeout = 10_000) {
+  private async fetch(path: string, body?: object | Blob, seatToken?: string, signal?: AbortSignal, timeout = 10_000) {
     const audio = body instanceof Blob;
+    const token = this.account ? await this.account() : seatToken;
     return this.fetcher(this.path + path, {
       method: body ? "POST" : "GET",
       headers: {

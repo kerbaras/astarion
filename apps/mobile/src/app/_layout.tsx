@@ -8,6 +8,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { MonaSans_400Regular, MonaSans_500Medium, MonaSans_600SemiBold } from "@expo-google-fonts/mona-sans";
 import { GeistMono_400Regular, GeistMono_500Medium } from "@expo-google-fonts/geist-mono";
 import { color } from "../design/tokens";
+import { AccountProvider } from "../account/account";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -20,9 +21,11 @@ export default function RootLayout() {
 
   if (!loaded && !failed) return null;
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground }, animation: "fade" }} />
-    </SafeAreaProvider>
+    <AccountProvider>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground }, animation: "fade" }} />
+      </SafeAreaProvider>
+    </AccountProvider>
   );
 }

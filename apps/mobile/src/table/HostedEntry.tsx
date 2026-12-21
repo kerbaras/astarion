@@ -9,6 +9,9 @@ import { tableCode } from "./link";
 import type { TableLink } from "./link";
 import { seatStore } from "./seat-store";
 import { TableScreen } from "./TableScreen";
+import { useAccount } from "../account/account";
+import { SignInEntry } from "../account/SignInEntry";
+import { hostOrigin } from "../account/config";
 
 type Job = Parameters<HostedApi["join"]>[1];
 const JOBS: { id: Job; label: string }[] = [
@@ -16,11 +19,18 @@ const JOBS: { id: Job; label: string }[] = [
   { id: "mago", label: "Mago" }, { id: "sanador", label: "Sanador" },
 ];
 
-const client = (link: TableLink, password: string) =>
-  new HostedApi(link.gameId, password, (path, init) => fetch(`${link.origin}${path}`, init));
+/** At a table an account opened, `account` gives the session token the host takes in place of a seat token. */
+const client = (link: TableLink, password: string, account?: () => Promise<string | null>) =>
+  new HostedApi(link.gameId, password, (path, init) => fetch(`${link.origin}${path}`, init), account);
 
 /** Sits this phone at a hosted table: the seat it already holds, an invite or recovery link, or a new hero in the lobby. */
 export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () => void }) {
+  const account = useAccount();
+  /** The table belongs to an account: the signed-in account is the seat, on any device. */
+  const [signed, setSigned] = useState(false);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  /** The Clerk session only ever goes to the host this build signs in for, never to whatever server a pasted link names. */
+  const accountHost = account.configured && link.origin === hostOrigin;
   const [password, setPassword] = useState("");
   const [locked, setLocked] = useState(false);
   const [recovery, setRecovery] = useState(link.recovery);
@@ -40,7 +50,7 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
     setSession({ seat, source: new HostedSource(api, seat, () => void seatStore.forget(link.gameId)) });
   };
 
-  const enter = async (secret: string) => {
+  const enter = async (secret: string, signedTable = signed): Promise<void> => {
     try {
       if (api) {
         const seat = await (invite !== null
@@ -51,7 +61,7 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
         return;
       }
       const stored = await seatStore.read(link.gameId, link.origin);
-      const next = client(link, secret || stored?.password || "");
+      const next = client(link, secret || stored?.password || "", signedTable ? account.token : undefined);
       if (recovery) {
         const seat = await next.recover(recovery).catch(async (cause) => {
           // A used recovery code is gone; this phone may already hold the seat it recovered.
@@ -75,12 +85,25 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
         const { phase } = await next.lobby();
         if (phase !== "lobby") {
           throw new Error(phase === "finished" ? "La mesa está cerrada."
-            : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
+            : signedTable ? "La partida ya empezó y tu cuenta no tiene personaje en esta mesa."
+              : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
         }
         setApi(next);
       }
       setLocked(false);
     } catch (cause) {
+      if (cause instanceof HostedError && cause.code === "sign_in") {
+        if (!accountHost) {
+          setError("Esta mesa pide una cuenta de otro servidor. Abrí el enlace en el navegador.");
+          return;
+        }
+        if (account.signedIn && !signedTable) {
+          setSigned(true);
+          return await enter(secret, true);
+        }
+        setNeedsSignIn(true);
+        return;
+      }
       if (cause instanceof HostedError && cause.code === "invalid_password") {
         setLocked(true);
         if (secret) setError(cause.message);
@@ -104,7 +127,22 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   };
 
   const enterOnOpen = useEffectEvent(() => void enter(""));
-  useEffect(() => enterOnOpen(), []);
+  // Wait for Clerk to restore a saved session, so a returning player is not asked to sign in again.
+  useEffect(() => {
+    if (account.loaded) enterOnOpen();
+  }, [account.loaded]);
+
+  const enterSignedIn = () => {
+    setNeedsSignIn(false);
+    setSigned(true);
+    setBusy(true);
+    void enter("", true);
+  };
+
+  if (needsSignIn) {
+    return <SignInEntry code={tableCode(link.gameId)} title="Sumate a la mesa" onBack={onLeave} onSignedIn={enterSignedIn}
+      lead="Esta mesa es de quien la abrió y su grupo: iniciá sesión con tu mail para sentarte." />;
+  }
 
   if (session && api) {
     const { seat, source } = session;

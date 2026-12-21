@@ -14,6 +14,19 @@ The room is open: share the one printed short link (`/p/<code>`, the same 128 ra
 
 The spend cap uses estimated OpenAI token prices for the requested service tier (Fast mode for `host` unless `--service-tier default`) and reserves for each request before sending it, including concurrent requests. It accounts for both the director and narrator and keeps reservations for calls with unknown usage. Only official OpenAI models with known prices are supported with the cap. `.model-spend.sqlite` in `--data-dir` stores the cap and spend, so a process restart or restoring an earlier game does not reset the tally. Keep this file in place; an existing ledger does not accept a different cap. Review the table notice and audit if the cap is reached.
 
+## Sign in with Clerk
+
+Set `CLERK_PUBLISHABLE_KEY` and either `CLERK_JWT_KEY` (the instance's PEM public key: verification needs no network call) or `CLERK_SECRET_KEY` (the host fetches the instance's keys once), and the host's home page (`/`) becomes where people sign in and open their own tables. The host no longer opens a table of its own at start. A signed-in account chooses the story kit, the seats (2–4) and an optional password of 8 or more characters; the director and narrator are the host's models. Each account keeps up to three open tables.
+
+A signed-in table only answers signed-in accounts: anyone with the link signs in, types the password once if there is one (the owner never does) and creates a character. The account is the seat, so the same person sits back down from any browser or phone, and recovery links are off at these tables. Clerk session tokens from a browser must come from `--public-url`'s origin; the phone app sends none. The host lists the story kits under `ASTARION_KITS_DIR` (each `<name>/kit.json`; the repository's `campaigns/` by default) with `--kit`'s first. The host token still opens link-only tables through `POST /games`.
+
+```sh
+CLERK_PUBLISHABLE_KEY=pk_live_… CLERK_JWT_KEY="$(cat clerk-jwt.pem)" \
+  pnpm dm host --public-url https://mesa.example --data-dir "$RUN/games" --cap-usd 100
+```
+
+In the Clerk Dashboard, add the host's origin to the instance's allowed origins and turn on sign-in by email code for the phone app.
+
 ## Store games in Postgres
 
 Set `ASTARION_DATABASE_URL` and the host keeps every game in Postgres instead of files in `--data-dir`. On start it applies the schema migrations, takes a Postgres advisory lock (a second host on the same database refuses to start) and rebuilds each game's SQLite working copy under `--data-dir/postgres-working-copy`, replacing whatever was there. Every canon event, turn journal, checkpoint and command receipt is copied to Postgres in commit order, and API answers wait until what they show is stored; while Postgres refuses writes they answer `503 storage_unavailable` and the copy retries. Canon in Postgres is append-only like the SQLite log, and projections are still rebuilt by replay. `.model-spend.sqlite` and `--checkpoints-dir` stay on local disk, and checkpoint restore below applies to file storage only.
