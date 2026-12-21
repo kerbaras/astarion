@@ -120,7 +120,10 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   };
 
   const enterOnOpen = useEffectEvent(() => void enter(""));
-  useEffect(() => enterOnOpen(), []);
+  // Wait for Clerk to restore a saved session, so a returning player is not asked to sign in again.
+  useEffect(() => {
+    if (account.loaded) enterOnOpen();
+  }, [account.loaded]);
 
   const enterSignedIn = () => {
     setNeedsSignIn(false);
