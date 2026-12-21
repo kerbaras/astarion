@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -210,4 +211,23 @@ test("SQLite saves move into Postgres and back out for the replay tools unchange
     ...before,
     readiness: before.readiness.map((seat: object) => ({ ...seat, present: false })),
   }));
+});
+
+test("a save from before turn journals and hosted receipts still imports", { skip }, async (t) => {
+  const { url } = await database(t);
+  const sqliteDir = tempDir(t);
+  const sqliteHost = await host(t, sqliteDir);
+  const { gameId, path } = await playTwoTurns(sqliteHost.request);
+  await sqliteHost.stop();
+  const save = new DatabaseSync(join(sqliteDir, `${gameId}.sqlite`));
+  save.exec("DROP TABLE hosted_command_receipts; DROP TABLE turn_journal;");
+  save.close();
+
+  const store = await PostgresGameStore.open(url, { lock: true });
+  t.after(() => store.close());
+  assert.deepEqual(await importGames(store, sqliteDir), { imported: [gameId], skipped: [] });
+  const workDir = tempDir(t);
+  await checkoutGames(store, workDir);
+  const { request } = await host(t, workDir, store);
+  assert.equal((await request(path, 200)).turn, 2);
 });

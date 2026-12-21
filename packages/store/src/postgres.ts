@@ -83,8 +83,10 @@ function allGameKeys(db: DatabaseSync): Keys {
 
 function readGameRows(gameId: string, db: DatabaseSync, keys: Keys): GameRows {
   const rows = <T>(table: string, query: string, map: (row: Record<string, unknown>) => T, order: (key: SQLInputValue[]) => number = () => 0) => {
+    const wanted = [...keys.get(table)?.values() ?? []];
+    if (!wanted.length) return [];
     const statement = db.prepare(query);
-    return [...keys.get(table)?.values() ?? []].sort((a, b) => order(a) - order(b))
+    return wanted.sort((a, b) => order(a) - order(b))
       .flatMap((key) => {
         const row = statement.get(...key);
         return row ? [map(row)] : [];
