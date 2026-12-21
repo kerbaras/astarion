@@ -1,7 +1,6 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { FlatList, Image, StyleSheet, Text, View } from "react-native";
-import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { SvgUri } from "react-native-svg";
 import type { Seat } from "@astarion/table/protocol";
 import { outcomeWord, readRollResult, rollLine } from "@astarion/table/rolls";
@@ -9,6 +8,7 @@ import { feedId } from "@astarion/table/state";
 import type { FeedEntry } from "@astarion/table/state";
 import { Label } from "../design/ui";
 import { color, radius, space, type } from "../design/tokens";
+import { FeedFollow } from "./follow";
 
 /** A bundled image (`require`) or a remote one. */
 export type HandoutImage = number | { uri: string };
@@ -26,10 +26,12 @@ type Props = {
 /** The text table: Ciro plain on the ground, players labelled, your own lines the only bubble. Newest at the bottom. */
 export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
   const list = useRef<FlatList<FeedEntry>>(null);
-  const pinned = useRef(true);
+  const [follow] = useState(() => new FeedFollow());
   const name = (id: string) => seats.find((seat) => seat.id === id)?.name ?? "Alguien";
-  const follow = ({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    pinned.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 120;
+  const toEnd = (animated: boolean) => {
+    if (!follow.pinned) return;
+    follow.following();
+    list.current?.scrollToEnd({ animated });
   };
   return (
     <FlatList
@@ -42,12 +44,13 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
       ListFooterComponent={footer}
       accessibilityLabel="Historia"
       keyboardShouldPersistTaps="handled"
-      // Only the reader's own scrolling unpins the story; the follow-along scroll fires onScroll mid-animation.
-      onScrollEndDrag={follow}
-      onMomentumScrollEnd={follow}
-      onScrollToTop={() => { pinned.current = false; }}
-      onContentSizeChange={() => pinned.current && list.current?.scrollToEnd({ animated: feed.length > 1 })}
-      onLayout={() => pinned.current && list.current?.scrollToEnd({ animated: false })}
+      onScrollBeginDrag={() => follow.dragBegan()}
+      onScroll={({ nativeEvent }) => follow.scrolled(nativeEvent)}
+      onScrollEndDrag={({ nativeEvent }) => follow.dragEnded(nativeEvent)}
+      onMomentumScrollEnd={({ nativeEvent }) => follow.momentumEnded(nativeEvent)}
+      onScrollToTop={() => follow.scrolledToTop()}
+      onContentSizeChange={() => toEnd(feed.length > 1)}
+      onLayout={() => toEnd(false)}
       renderItem={({ item, index }) => {
         const turn = turnOf(item);
         const previous = feed.slice(0, index).reduce((max, entry) => Math.max(max, turnOf(entry)), 0);
