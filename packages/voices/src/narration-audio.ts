@@ -1,4 +1,4 @@
-import { providerAccess } from "@astarion/sdk/gateway";
+import { providerEndpoint } from "@astarion/sdk/gateway";
 import { deliveryCues } from "@astarion/narrator/spoken-segments";
 import type { DeliveryCue, SpokenSegment } from "@astarion/narrator/spoken-segments";
 
@@ -76,9 +76,9 @@ export function createNarrationAudio(
   /** Counted from when a clip is requested, queue wait included, so it ends before the browser stops waiting at 15 s. */
   timeoutMs = 12_000,
 ) {
-  const { baseUrl, viaGateway } = providerAccess("elevenlabs");
+  const { baseUrl, key, viaGateway } = providerEndpoint("elevenlabs", apiKey);
   // The gateway authenticates its own virtual key and adds the ElevenLabs key itself.
-  const auth: Record<string, string> = viaGateway ? { authorization: `Bearer ${apiKey}` } : { "xi-api-key": apiKey };
+  const auth: Record<string, string> = viaGateway ? { authorization: `Bearer ${key}` } : { "xi-api-key": key };
   const clips = new Map<string, Promise<Buffer | null>>();
   const retainedSizes = new Map<string, number>();
   let remaining = maxCharacters;

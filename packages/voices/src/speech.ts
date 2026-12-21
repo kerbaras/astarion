@@ -1,4 +1,4 @@
-import { providerAccess } from "@astarion/sdk/gateway";
+import { providerEndpoint } from "@astarion/sdk/gateway";
 import { ProviderRejection } from "@astarion/sdk/model";
 
 /** Transcribes one held push-to-talk clip. Audio stays in memory and is never stored or logged. */
@@ -82,8 +82,9 @@ function usageCost(model: string, usage: Usage | undefined) {
 }
 
 /** OpenAI speech-to-text; with a host budget, each clip is charged against the same spend cap as the director. */
-export function openaiTranscriber(key: string, budget?: TranscriptionMeter, model = transcriptionModel): Transcriber {
-  const url = `${providerAccess("openai").baseUrl}/audio/transcriptions`;
+export function openaiTranscriber(apiKey: string, budget?: TranscriptionMeter, model = transcriptionModel): Transcriber {
+  const { baseUrl, key } = providerEndpoint("openai", apiKey);
+  const url = `${baseUrl}/audio/transcriptions`;
   const transcribe = async (audio: Blob, names: readonly string[]) => {
     const extension = audioExtension(audio.type);
     if (!extension) throw new Error(`Unsupported audio type: ${audio.type}`);

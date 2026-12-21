@@ -162,7 +162,7 @@ test("through the gateway, clips use its ElevenLabs route and authenticate with 
   t.after(() => { process.env = saved; });
   Object.assign(process.env, { ASTARION_GATEWAY_URL: "http://gateway.railway.internal:4000", ASTARION_GATEWAY_KEY: "sk-virtual" });
   const requests: [string, Record<string, string>][] = [];
-  const audio = createNarrationAudio("sk-virtual", async (url, options) => {
+  const audio = createNarrationAudio("xi-provider", async (url, options) => {
     requests.push([String(url), options?.headers as Record<string, string>]);
     return new Response("clip");
   });

@@ -49,6 +49,15 @@ export function providerAccess(provider: Provider, env: NodeJS.ProcessEnv = proc
   return { baseUrl: directBaseUrls[provider], key: env[`${provider.toUpperCase()}_API_KEY`]?.trim() || undefined, viaGateway: false };
 }
 
+/**
+ * Where a client holding `apiKey` for `provider` sends its calls, and the key to send: through a configured gateway
+ * only the gateway's own key is accepted, whichever provider key the caller was given.
+ */
+export function providerEndpoint(provider: Provider, apiKey: string, env: NodeJS.ProcessEnv = process.env) {
+  const { baseUrl, key, viaGateway } = providerAccess(provider, env);
+  return { baseUrl, key: viaGateway ? key! : apiKey, viaGateway };
+}
+
 /** The variable a missing key is configured in, for error messages. */
 export function providerKeyVariable(provider: Provider, env: NodeJS.ProcessEnv = process.env) {
   return gatewayOrigin(env) ? "ASTARION_GATEWAY_KEY" : `${provider.toUpperCase()}_API_KEY`;

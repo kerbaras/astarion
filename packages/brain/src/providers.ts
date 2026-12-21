@@ -2,7 +2,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { ProviderRejection, withActionIntentCheck } from "./model.js";
 import type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 import { observeGeneration } from "./observability.js";
-import { providerAccess } from "@astarion/sdk/gateway";
+import { providerEndpoint } from "@astarion/sdk/gateway";
 
 export type RequestInterceptor = <T>(
   body: string, send: (signal?: AbortSignal) => Promise<T>,
@@ -41,9 +41,9 @@ type GeminiPart = {
 export const defaultGeminiModel = "gemini-3.1-flash-lite";
 export const defaultOpenAiModel = "gpt-4.1-mini";
 
-export function gemini(key: string, model = defaultGeminiModel): DmModel {
+export function gemini(apiKey: string, model = defaultGeminiModel): DmModel {
   const parameters = { temperature: 0.2, maxOutputTokens: 800 };
-  const { baseUrl } = providerAccess("gemini");
+  const { baseUrl, key } = providerEndpoint("gemini", apiKey);
   const thinking = model === defaultGeminiModel ? { thinkingLevel: "MINIMAL" } : undefined;
   return withActionIntentCheck({
     generate: observeGeneration("Gemini", model, { ...parameters, ...thinking }, async (system, messages, tools) => {
@@ -108,7 +108,8 @@ export function openai(
   serviceTier: ServiceTier = "default",
 ): DmModel {
   if (/^gpt-6\.\d+-sol(?:-|$)/u.test(model)) return openaiResponses(key, model, reasoningEffort, serviceTier, intercept);
-  const chat = chatCompletions("OpenAI", `${providerAccess("openai").baseUrl}/chat/completions`, key, model, reasoningEffort,
+  const { baseUrl, key: auth } = providerEndpoint("openai", key);
+  const chat = chatCompletions("OpenAI", `${baseUrl}/chat/completions`, auth, model, reasoningEffort,
     undefined, intercept, serviceTier);
   if (!reasoningEffort) return chat;
   const responses = openaiResponses(key, model, reasoningEffort, serviceTier, intercept);
@@ -128,11 +129,12 @@ type ResponsesItem = { id?: string } & (
   | { type: "reasoning"; encrypted_content?: string; summary?: { type: string; text?: string }[] }
 );
 
-export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
+export function openaiResponses(apiKey: string, model: string, reasoningEffort?: ReasoningEffort,
   serviceTier: ServiceTier = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096,
   format?: { name: string; schema: object }, timeoutMs?: number): DmModel {
   const parameters = { service_tier: serviceTier, max_output_tokens: maxOutputTokens };
-  const url = `${providerAccess("openai").baseUrl}/responses`;
+  const { baseUrl, key } = providerEndpoint("openai", apiKey);
+  const url = `${baseUrl}/responses`;
   return withActionIntentCheck({
     generate: observeGeneration("OpenAI", model, {
       ...parameters, ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
@@ -192,10 +194,11 @@ export function openrouter(
   routeProvider?: string,
   reasoning?: OpenRouterReasoning,
 ): DmModel {
+  const { baseUrl, key: auth } = providerEndpoint("openrouter", key);
   return chatCompletions(
     "OpenRouter",
-    `${providerAccess("openrouter").baseUrl}/chat/completions`,
-    key,
+    `${baseUrl}/chat/completions`,
+    auth,
     model,
     reasoningEffort,
     routeProvider,

@@ -47,7 +47,7 @@ test("the gateway must be private or HTTPS, a bare origin, and come with its key
   assert.equal(gatewayOrigin({ ASTARION_GATEWAY_URL: " " }), undefined);
 });
 
-test("model and embedding calls reach the gateway's provider routes with the gateway key", async (t) => {
+test("model and embedding calls reach the gateway's provider routes with the gateway key, not the caller's", async (t) => {
   useGateway(t);
   const calls: { url: string; headers: Record<string, string> }[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
@@ -61,7 +61,8 @@ test("model and embedding calls reach the gateway's provider routes with the gat
     }
     return Response.json({ choices: [{ message: { content: "a" } }] });
   });
-  const key = providerAccess("openai").key!;
+  // Callers such as the simulators still hold provider keys; through the gateway only its own key is sent.
+  const key = "sk-provider";
   await gemini(key).generate("", [], []);
   await openai(key).generate("", [], []);
   await openaiResponses(key, "gpt-6.2-sol").generate("", [], []);

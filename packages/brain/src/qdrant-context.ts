@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { providerAccess } from "@astarion/sdk/gateway";
+import { providerEndpoint } from "@astarion/sdk/gateway";
 import type { ContextBundle } from "./context-system.js";
 import type { EvalBudget } from "./request-budget.js";
 import type { PublicHistoryLine } from "./long-context.js";
@@ -24,8 +24,9 @@ export class QdrantError extends Error {
   }
 }
 
-export function openaiEmbedder(key: string, budget?: EvalBudget): Embed {
-  const url = `${providerAccess("openai").baseUrl}/embeddings`;
+export function openaiEmbedder(apiKey: string, budget?: EvalBudget): Embed {
+  const { baseUrl, key } = providerEndpoint("openai", apiKey);
+  const url = `${baseUrl}/embeddings`;
   return async (input) => {
     const body = JSON.stringify({ model: embeddingModel, input });
     const maxTokens = Buffer.byteLength(body);
