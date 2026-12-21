@@ -45,6 +45,7 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
       // Only the reader's own scrolling unpins the story; the follow-along scroll fires onScroll mid-animation.
       onScrollEndDrag={follow}
       onMomentumScrollEnd={follow}
+      onScrollToTop={() => { pinned.current = false; }}
       onContentSizeChange={() => pinned.current && list.current?.scrollToEnd({ animated: feed.length > 1 })}
       onLayout={() => pinned.current && list.current?.scrollToEnd({ animated: false })}
       renderItem={({ item, index }) => {
