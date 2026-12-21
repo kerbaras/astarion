@@ -67,7 +67,11 @@ export function useDictation(transcribe?: (audio: Blob) => Promise<string>) {
       if (hold.current !== current) return false;
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
-      if (hold.current !== current) return false;
+      if (hold.current !== current) {
+        // A prepared recorder refuses the next prepare until it is stopped.
+        await recorder.stop().catch(() => undefined);
+        return false;
+      }
       recorder.record();
       return true;
     })().catch((cause: unknown) => {
