@@ -53,7 +53,12 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
       const stored = await seatStore.read(link.gameId, link.origin);
       const next = client(link, secret || stored?.password || "");
       if (recovery) {
-        sit(next, await next.recover(recovery));
+        const seat = await next.recover(recovery).catch(async (cause) => {
+          // A used recovery code is gone; this phone may already hold the seat it recovered.
+          if (!(cause instanceof HostedError && cause.status === 401 && stored)) throw cause;
+          return next.me(stored.token).catch(() => { throw cause; });
+        });
+        sit(next, seat);
         setRecovery(null);
         return;
       }
