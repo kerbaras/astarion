@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
+import { useCaption } from "@astarion/table/caption";
 import { rollCheck } from "@astarion/table/dice";
 import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
 import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
@@ -14,6 +15,10 @@ import type { HandoutImage } from "./Feed";
 import { RollCard } from "./RollCard";
 import { inputId, useHostedControls, useTurnClock } from "./useHostedControls";
 import { useTable } from "./useTable";
+import { MicIcon, SpeakerIcon } from "../voice/icons";
+import { Subtitles } from "../voice/Subtitles";
+import { useDictation } from "../voice/useDictation";
+import { useNarration } from "../voice/useNarration";
 
 type Props = {
   source: TableSource;
@@ -22,6 +27,9 @@ type Props = {
   asset?: (src: string) => HandoutImage | null;
   onLeave: () => void;
 };
+
+/** The longest a player can hold the mic before the clip is sent as it is. */
+const PTT_CAP_S = 45;
 
 const CONNECTION: Record<string, { tone: "live" | "narrator" | "quiet"; word: string }> = {
   connecting: { tone: "quiet", word: "Conectando" },
@@ -43,6 +51,11 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   const [sheetOpen, setSheetOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const narration = useNarration(source, state.feed);
+  const speech = Boolean(hosted?.speech);
+  const transcribe = useMemo(() => (speech && source.transcribe ? (audio: Blob) => source.transcribe!(audio) : undefined),
+    [source, speech]);
+  const dictation = useDictation(transcribe);
 
   const playing = connection.status === "live" || connection.status === "replay";
   const canAct = Boolean(playing && (hosted
@@ -61,8 +74,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       : hosted && !canAct && !(playing && hosted.canAside && !hosted.paused) ? (hosted.paused || hosted.phase === "retryable" ? "La mesa está en pausa." : hosted.phase === "lobby" ? "La partida todavía no empezó." : "Esperá tu turno para actuar.")
         : controls.sending ? "Enviando…" : null;
 
-  const sendAction = async () => {
-    const text = draft.trim();
+  const sendText = async (text: string) => {
     if (!text || closed) return;
     setError(null);
     try {
@@ -76,6 +88,40 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       setError(cause instanceof Error ? cause.message : "No se pudo enviar tu acción.");
     }
   };
+  const sendAction = () => sendText(draft.trim());
+
+  // Ciro's voice starts on its own once there is a passage to read, until the player switches it off.
+  const narrationWanted = useRef(true);
+  const { available: voiceAvailable, enabled: voiceOn, start: startVoice, stop: stopVoice } = narration;
+  useEffect(() => {
+    if (playing && narrationWanted.current && voiceAvailable && !voiceOn) void startVoice();
+  }, [playing, voiceAvailable, voiceOn, startVoice]);
+  const switchVoice = () => {
+    narrationWanted.current = !voiceOn;
+    if (voiceOn) stopVoice();
+    else void startVoice();
+  };
+
+  const micCap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const releaseMic = async () => {
+    clearTimeout(micCap.current);
+    const heard = await dictation.release();
+    if (heard) await sendText([draft.trim(), heard].filter(Boolean).join(" "));
+  };
+  const pressMic = () => {
+    if (closed) return;
+    setError(null);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    dictation.press();
+    micCap.current = setTimeout(() => void releaseMic(), PTT_CAP_S * 1000);
+  };
+  useEffect(() => () => clearTimeout(micCap.current), []);
+
+  const reading = narration.reading;
+  const passage = reading ? state.feed.find((entry): entry is Extract<typeof entry, { kind: "narration" }> =>
+    entry.kind === "narration" && entry.audio?.cursor === reading.cursor) : undefined;
+  const caption = useCaption(passage ? { id: passage.id, text: passage.text, animate: false, audio: passage.audio } : null,
+    narration.playhead);
 
   const roll = async (answer?: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -128,6 +174,12 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
           <Text style={[type.barTitle, { color: color.ink }]} numberOfLines={1}>{state.scene?.name ?? "Astarion"}</Text>
           <Status tone={status.tone}>{status.word}</Status>
         </View>
+        {narration.available && (
+          <Pressable onPress={switchVoice} accessibilityRole="switch" accessibilityState={{ checked: voiceOn }}
+            accessibilityLabel="Voz de Ciro" hitSlop={4} style={({ pressed }) => [styles.voice, pressed && { opacity: 0.8 }]}>
+            <SpeakerIcon on={voiceOn} color={voiceOn ? color.ink : color.ink2} />
+          </Pressable>
+        )}
         <Pressable onPress={() => setSheetOpen(true)} accessibilityRole="button" accessibilityLabel={`Hoja de ${name}`} hitSlop={4}>
           <Avatar initial={name[0] ?? "?"} />
         </Pressable>
@@ -149,6 +201,8 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
             {state.ending.recap.map((line) => <Text key={line} style={[type.body, { color: color.ink }]}>{line}</Text>)}
           </View>
         ) : undefined} />
+
+      {voiceOn && caption && <Subtitles caption={caption} />}
 
       <View style={[styles.tray, { paddingBottom: insets.bottom + space[3] }]}>
         {hosted && (
@@ -187,19 +241,37 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
           </View>
         )}
         {rollCard}
-        {(error ?? (rolling ? null : receiptError)) && (
-          <Text style={[type.bodySm, { color: color.danger }]} accessibilityRole="alert">{error ?? receiptError}</Text>
+        {(error ?? (rolling ? null : dictation.error ?? receiptError)) && (
+          <Text style={[type.bodySm, { color: color.danger }]} accessibilityRole="alert">{error ?? dictation.error ?? receiptError}</Text>
         )}
         {!rolling && (
           <View style={styles.composer}>
-            <TextInput value={draft} onChangeText={setDraft} editable={!closed} onSubmitEditing={() => void sendAction()}
-              placeholder={closed ?? `¿Qué hace ${name}?`} placeholderTextColor={color.ink2} returnKeyType="send"
-              keyboardAppearance="dark" selectionColor={color.ink} style={[type.body, styles.input]} maxLength={1000}
-              accessibilityLabel="Mensaje para la mesa" />
-            <Pressable onPress={() => void sendAction()} disabled={Boolean(closed) || !draft.trim()} accessibilityRole="button"
-              accessibilityLabel="Enviar" style={[styles.send, (closed || !draft.trim()) && { opacity: 0.4 }]}>
-              <Text style={[type.actionLg, { color: color.onInk }]}>↑</Text>
-            </Pressable>
+            {dictation.talking || dictation.transcribing ? (
+              <View style={styles.listening} accessibilityRole="text" accessibilityLiveRegion="polite">
+                {dictation.talking ? <View style={styles.liveDot} /> : <ActivityIndicator size="small" color={color.ink2} />}
+                <Text style={[type.body, { flex: 1, color: color.ink }]} numberOfLines={1}>
+                  {dictation.talking ? "Te escucho · soltá para enviar" : "Pasando tu voz a texto…"}
+                </Text>
+                {dictation.talking && <Text style={[type.readout, { color: color.ink2 }]}>{clockText(dictation.elapsed)}</Text>}
+              </View>
+            ) : (
+              <TextInput value={draft} onChangeText={setDraft} editable={!closed} onSubmitEditing={() => void sendAction()}
+                placeholder={closed ?? `¿Qué hace ${name}?`} placeholderTextColor={color.ink2} returnKeyType="send"
+                keyboardAppearance="dark" selectionColor={color.ink} style={[type.body, styles.input]} maxLength={1000}
+                accessibilityLabel="Mensaje para la mesa" />
+            )}
+            {dictation.available && (!draft.trim() || dictation.talking || dictation.transcribing) ? (
+              <Pressable onPressIn={pressMic} onPressOut={() => void releaseMic()} disabled={Boolean(closed) || dictation.transcribing}
+                accessibilityRole="button" accessibilityLabel="Mantené apretado para hablar" hitSlop={6}
+                style={[styles.send, dictation.talking && styles.micHeld, (closed || dictation.transcribing) && { opacity: 0.4 }]}>
+                <MicIcon color={color.onInk} />
+              </Pressable>
+            ) : (
+              <Pressable onPress={() => void sendAction()} disabled={Boolean(closed) || !draft.trim()} accessibilityRole="button"
+                accessibilityLabel="Enviar" style={[styles.send, (closed || !draft.trim()) && { opacity: 0.4 }]}>
+                <Text style={[type.actionLg, { color: color.onInk }]}>↑</Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -224,5 +296,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full, backgroundColor: color.surface, borderWidth: 1, borderColor: color.edge,
   },
   input: { flex: 1, height: size.target, color: color.ink, paddingVertical: 0 },
+  voice: { width: size.discMd, height: size.discMd, alignItems: "center", justifyContent: "center", borderRadius: radius.full, borderWidth: 1, borderColor: color.edge },
+  listening: { flex: 1, height: size.target, flexDirection: "row", alignItems: "center", gap: space[2] },
+  liveDot: { width: 8, height: 8, borderRadius: radius.full, backgroundColor: color.danger },
+  micHeld: { transform: [{ scale: 1.15 }] },
   send: { width: size.discMd, height: size.discMd, alignItems: "center", justifyContent: "center", borderRadius: radius.full, backgroundColor: color.ink },
 });

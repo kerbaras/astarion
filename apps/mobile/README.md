@@ -26,4 +26,8 @@ pnpm --filter @astarion/mobile lint
 pnpm --filter @astarion/mobile test
 ```
 
-Not in this version yet: narrated voice, push-to-talk and handout lightbox.
+## Voice
+
+When the host has an ElevenLabs key, Ciro's narration plays aloud (`expo-audio`) with subtitles that follow the voice; the speaker button in the header turns it off and on. When the host can transcribe (an OpenAI key), holding the mic button records the player's action and letting go sends what was said, as the web table does; a tap or a silent hold sends nothing. The microphone is only open while the button is held, and the OS asks for permission the first time.
+
+Not in this version yet: handout lightbox.
