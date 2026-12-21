@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { ReactElement } from "react";
 import { FlatList, Image, StyleSheet, Text, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { SvgUri } from "react-native-svg";
 import type { Seat } from "@astarion/table/protocol";
 import { outcomeWord, readRollResult, rollLine } from "@astarion/table/rolls";
@@ -27,6 +28,9 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
   const list = useRef<FlatList<FeedEntry>>(null);
   const pinned = useRef(true);
   const name = (id: string) => seats.find((seat) => seat.id === id)?.name ?? "Alguien";
+  const follow = ({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    pinned.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 120;
+  };
   return (
     <FlatList
       ref={list}
@@ -38,10 +42,9 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
       ListFooterComponent={footer}
       accessibilityLabel="Historia"
       keyboardShouldPersistTaps="handled"
-      onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
-        pinned.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 120;
-      }}
-      scrollEventThrottle={64}
+      // Only the reader's own scrolling unpins the story; the follow-along scroll fires onScroll mid-animation.
+      onScrollEndDrag={follow}
+      onMomentumScrollEnd={follow}
       onContentSizeChange={() => pinned.current && list.current?.scrollToEnd({ animated: feed.length > 1 })}
       onLayout={() => pinned.current && list.current?.scrollToEnd({ animated: false })}
       renderItem={({ item, index }) => {
