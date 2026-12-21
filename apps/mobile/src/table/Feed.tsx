@@ -115,7 +115,7 @@ function Line({ entry, mine, name, asset }: { entry: FeedEntry; mine: boolean; n
             <View style={styles.handoutImage} accessibilityLabel={entry.handout.title} accessible>
               {typeof image === "object" && /\.svg(?:[?#]|$)/i.test(image.uri)
                 ? <SvgUri uri={image.uri} width="100%" height="100%" />
-                : <Image source={image} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+                : <Image source={image} style={styles.fill} resizeMode="cover" />}
             </View>
           )}
           <Text style={[type.rowTitleStrong, { color: color.ink }]}>{entry.handout.title}</Text>
@@ -141,5 +141,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   handout: { gap: space[2] },
+  fill: { width: "100%", height: "100%" },
   handoutImage: { width: "100%", aspectRatio: 4 / 3, overflow: "hidden", borderRadius: radius.md, backgroundColor: color.surface },
 });
