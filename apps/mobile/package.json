@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@astarion/table": "workspace:*",
+    "@clerk/expo": "4.18.11",
     "@expo-google-fonts/geist-mono": "^0.4.3",
     "@expo-google-fonts/mona-sans": "^0.4.1",
     "expo": "~58.1.4",

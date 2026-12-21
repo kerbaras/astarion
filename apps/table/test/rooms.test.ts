@@ -1,0 +1,44 @@
+import { describe, expect, it, vi } from "vitest";
+import { HostedApi, HostedError } from "../src/sources/hosted";
+import { RoomsApi, roomStatus } from "../src/sources/rooms";
+
+const game = "game_" + "b".repeat(32);
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const authorization = (fetcher: ReturnType<typeof vi.fn>, call = 0) => new Headers(fetcher.mock.calls[call][1].headers).get("authorization");
+
+describe("Signed-in tables", () => {
+  it("sends the account's Clerk session to list, offer and open tables", async () => {
+    const fetcher = vi.fn(async (path: string) => path === "/kits"
+      ? reply(200, { kits: [{ id: "canon_demo", title: "Demo" }], models: { director: "d", narrator: "n" } })
+      : reply(path === "/games" ? 200 : 404, { rooms: [] }));
+    const api = new RoomsApi(async () => "clerk-session", fetcher as unknown as typeof fetch);
+    expect((await api.options()).kits).toEqual([{ id: "canon_demo", title: "Demo" }]);
+    expect(await api.list()).toEqual([]);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(["/kits", "/games"]);
+    expect(authorization(fetcher)).toBe("Bearer clerk-session");
+  });
+
+  it("opens a table without sending an empty password, and surfaces the host's reason when it refuses", async () => {
+    const fetcher = vi.fn(async () => reply(429, { error: "Ya tenés 3 mesas abiertas.", code: "room_limit" }));
+    const api = new RoomsApi(async () => "clerk-session", fetcher as unknown as typeof fetch);
+    const refused = await api.open({ size: 3, kit: "canon_demo", password: "" }).catch((cause) => cause);
+    expect(refused).toBeInstanceOf(HostedError);
+    expect(refused).toMatchObject({ status: 429, code: "room_limit", message: "Ya tenés 3 mesas abiertas." });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ size: 3, kit: "canon_demo" });
+  });
+
+  it("at an account's table sends the Clerk session in place of the seat token", async () => {
+    const fetcher = vi.fn(async () => reply(200, { phase: "lobby" }));
+    const signed = new HostedApi(game, "", fetcher as unknown as typeof fetch, async () => "clerk-session");
+    await signed.start("seat-token");
+    expect(authorization(fetcher)).toBe("Bearer clerk-session");
+    const byLink = new HostedApi(game, "", fetcher as unknown as typeof fetch);
+    await byLink.start("seat-token");
+    expect(authorization(fetcher, 1)).toBe("Bearer seat-token");
+  });
+
+  it("reads a table's state for the lists", () => {
+    expect(roomStatus({ phase: "lobby", taken: 1, size: 4, password: false })).toBe("1 de 4 sentados");
+    expect(roomStatus({ phase: "waiting", taken: 3, size: 3, password: true })).toBe("En juego · Con contraseña");
+  });
+});

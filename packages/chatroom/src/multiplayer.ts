@@ -64,8 +64,11 @@ const recoveryLifetime = 5 * 60_000;
 const presenceLifetime = 5_000;
 const lateCombatMove = "That turn's deadline has passed.";
 
+export type GameErrorCode = "invalid_password" | "invalid_seat" | "seat_taken" | "already_seated" | "sign_in" | "sign_in_table"
+  | "unknown_kit" | "room_limit";
+
 export class GameError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat" | "seat_taken") { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: GameErrorCode) { super(message); }
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
@@ -92,6 +95,15 @@ type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
 /** `size` caps the party; an `openSeats` table waits for a seated player to start it instead of starting when full. */
 type Settings = {
   size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean; openSeats?: boolean;
+  room?: Room;
+};
+/** A table a signed-in account opened: its owner, the story kit and models it plays with, and its optional password's scrypt hash. */
+export type Room = {
+  ownerId: string;
+  createdAt: number;
+  kit: { id: string; title: string };
+  models: { director: string; narrator: string };
+  password?: { salt: string; hash: string };
 };
 type PauseCause = "host" | "narration";
 export type TablePause = {
@@ -124,6 +136,8 @@ type Checkpoint = {
   asideCommandReceipts?: [string, AsideCommandReceipt][];
   recovery?: [string, Recovery][];
   revisions?: [string, number][];
+  /** The account each seat of a signed-in table belongs to, as [accountId, playerId]. */
+  members?: [string, string][];
   heldDeclarations?: HeldDeclaration[];
 };
 type CanonRecord = SqliteCanonLog["record"];
@@ -212,6 +226,7 @@ export class MultiplayerGame {
   readonly #asideCommandReceipts: Map<string, AsideCommandReceipt>;
   readonly #recovery: Map<string, Recovery>;
   readonly #revisions: Map<string, number>;
+  readonly #members: Map<string, string>;
   readonly #seen = new Map<string, number>();
   readonly #model: DmModel;
   readonly #context: { sessionId: string; actor: string };
@@ -273,6 +288,7 @@ export class MultiplayerGame {
         ...(create.topologyId !== undefined && { topologyId: create.topologyId }),
         ...(create.seatInvites && { seatInvites: true }),
         ...(create.openSeats && { openSeats: true }),
+        ...(create.room && { room: create.room }),
       });
       if (!settings) throw new Error("Missing hosted game checkpoint");
       this.#settings = settings;
@@ -293,6 +309,7 @@ export class MultiplayerGame {
       this.#asideCommandReceipts = new Map(saved?.asideCommandReceipts);
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
+      this.#members = new Map(saved?.members);
       this.#actions = saved?.actions ?? [];
       this.#savedContextState = saved?.contextState ?? saved?.sceneCompaction;
       this.#contextSystem = resolveContextSystem(host.contextSystem, {
@@ -415,6 +432,7 @@ export class MultiplayerGame {
       passed: [...this.#passed], receipts: [...this.#receipts],
       ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
       recovery: [...this.#recovery], revisions: [...this.#revisions],
+      ...(this.#members.size && { members: [...this.#members] }),
     };
     const write = () => {
       if (this.#journal) {
@@ -576,8 +594,29 @@ export class MultiplayerGame {
     };
   }
 
-  join(name: string, job: JobId, gender?: Gender) {
-    return this.#join(name, job, gender);
+  join(name: string, job: JobId, gender?: Gender, accountId?: string) {
+    if (accountId === undefined) return this.#join(name, job, gender);
+    if (this.#members.has(accountId)) throw new GameError(409, "Ya tenés un personaje en esta mesa.", "already_seated");
+    const seat = this.#join(name, job, gender);
+    this.#members.set(accountId, seat.playerId);
+    this.#save();
+    return seat;
+  }
+
+  get room() {
+    return this.#settings.room;
+  }
+
+  /** The seat an account holds at this table, from any device it signs in on. */
+  accountSeat(accountId: string) {
+    const playerId = this.#members.get(accountId);
+    const player = playerId && this.#view(this.#events()).party.find(({ id }) => id === playerId);
+    return player ? { playerId: player.id, name: player.name, token: this.#playerToken(player.id) } : null;
+  }
+
+  /** How full the table is, for the lists of tables an account opened or sits at. */
+  seats() {
+    return { taken: this.#view(this.#events()).party.length, size: this.#settings.size };
   }
 
   seatInvites() {

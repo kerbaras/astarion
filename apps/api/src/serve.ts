@@ -1,14 +1,14 @@
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { z } from "zod";
 import { GameError, MultiplayerGame } from "@astarion/chatroom/multiplayer";
-import type { Audit } from "@astarion/chatroom/multiplayer";
+import type { Audit, Room } from "@astarion/chatroom/multiplayer";
 import type { DmContextSystemOption } from "@astarion/brain/context";
 import type { RulesSearch } from "@astarion/brain/rules-index";
 import type { DmModel } from "@astarion/brain";
@@ -18,6 +18,10 @@ import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { gameLink } from "./game-link.js";
 import { checkoutGames, gameFile } from "./postgres-storage.js";
+import { accountsFromEnv } from "./accounts.js";
+import type { Account, Accounts } from "./accounts.js";
+import { loadDemoKitCampaign } from "@astarion/brain/text-session";
+import { loadExternalKit } from "@astarion/brain/kit";
 import { openSeatRevocations } from "@astarion/chatroom/seat-revocations";
 import type { PostgresGameStore } from "@astarion/store/postgres";
 import { EvalStop } from "@astarion/brain/request-budget";
@@ -92,6 +96,12 @@ const actionInput = z.strictObject({
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
 const retryInput = z.strictObject({ turn: tableTurn });
+/** A table a signed-in account opens: its seats, an optional password and a story kit; the host's models play it. */
+const roomInput = z.strictObject({
+  size: z.int().min(2).max(4).default(4),
+  password: z.string().min(8).max(128).regex(/^[^\p{Cc}]+$/u).transform((value) => value.normalize("NFC")).optional(),
+  kit: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(64).optional(),
+});
 const activityInput = z.union([
   z.strictObject({ activity: z.enum(["typing", "talking", "idle"]) }),
   z.strictObject({ listening: z.enum(["playing", "heard", "off"]) }),
@@ -101,6 +111,34 @@ const seatInput = recoveryInput.extend({ character: joinInput.optional() });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|me|start|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
+/** Open tables one host keeps at once, and per account that opened them. */
+const maxOpenGames = 8;
+const maxOpenRoomsPerAccount = 3;
+
+/** A table password: what the device types is checked once, then a cookie carries `proof` so it is not typed again. */
+type PasswordGate = { matches(password: string): boolean; proof: Buffer };
+
+function passwordGate(hash: Buffer, check: (password: string) => Buffer): PasswordGate {
+  // A typed password is checked with scrypt once; repeats of the one that matched compare a SHA-256 digest.
+  let accepted: Buffer | undefined;
+  return {
+    matches(password) {
+      const typed = digest(password);
+      if (accepted && timingSafeEqual(accepted, typed)) return true;
+      if (!timingSafeEqual(hash, check(password))) return false;
+      accepted = typed;
+      return true;
+    },
+    proof: createHmac("sha256", hash).update("astarion-table-password").digest(),
+  };
+}
+
+const scryptKey = (password: string, salt: Buffer) => scryptSync(password.normalize("NFC"), salt, 32);
+
+export function roomPassword(password: string): NonNullable<Room["password"]> {
+  const salt = randomBytes(16);
+  return { salt: salt.toString("base64url"), hash: scryptKey(password, salt).toString("base64url") };
+}
 
 /** The device's seat token, so a reload or another tab on the same browser sits back down as the same character. */
 const seatCookie = "astarion_seat";
@@ -121,6 +159,16 @@ function setCookie(request: IncomingMessage, response: ServerResponse, gameId: s
   const secure = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
   response.appendHeader("set-cookie", `${name}=${value ?? ""}; Path=/games/${gameId}; Max-Age=${
     value === null ? 0 : cookieLifetimeSeconds}; HttpOnly; SameSite=Strict${secure}`);
+}
+
+/** The host-wide `ASTARION_GAME_PASSWORD`, which every table without its own setting asks for. */
+function hostPasswordGate(password: string) {
+  return passwordGate(digest(password), digest);
+}
+
+function roomPasswordGate({ salt, hash }: NonNullable<Room["password"]>) {
+  const key = Buffer.from(salt, "base64url");
+  return passwordGate(Buffer.from(hash, "base64url"), (password) => scryptKey(password, key));
 }
 
 function sendWeb(response: ServerResponse, type: string, content: string) {
@@ -218,16 +266,41 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   storage?: Pick<PostgresGameStore, "mirrorGame" | "mirrorSeatRevisions" | "flushed">;
   /** Serve the player pages and remember devices with cookies; a password, when set, is asked once per device. */
   web?: boolean;
+  /** Clerk sign-in: signed-in accounts open their own tables and sit at them from any device. */
+  accounts?: Accounts;
+  /** The story kits an account can open a table with, the default first; the demo kit when none is given. */
+  kits?: CampaignPackageV2[];
+  /** The director and narrator every table plays with, as the host labels them. */
+  models?: Room["models"];
 }) {
   const web = options.web ?? false;
-  const mesa = web && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
+  const { accounts } = options;
+  if (accounts && !(web && options.mesaDir)) throw new Error("El inicio de sesión necesita la Mesa (ASTARION_MESA_DIR).");
+  const mesa = web && options.mesaDir ? mesaAssets(options.mesaDir, accounts) : undefined;
   const canShowAssets = Boolean(mesa);
-  const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
-  const passwordProof = passwordDigest && createHmac("sha256", passwordDigest).update("astarion-table-password").digest();
-  const knowsPassword = (request: IncomingMessage) => {
+  const hostPassword = options.gamePassword === undefined ? undefined : hostPasswordGate(options.gamePassword);
+  const roomGates = new Map<string, PasswordGate>();
+  /** The password a table asks for: its own when an account opened it, otherwise the host-wide one. */
+  const gateFor = (gameId: string, game: MultiplayerGame | undefined) => {
+    const password = game?.room?.password;
+    if (!game?.room) return hostPassword;
+    if (!password) return undefined;
+    let gate = roomGates.get(gameId);
+    if (!gate) roomGates.set(gameId, gate = roomPasswordGate(password));
+    return gate;
+  };
+  const knowsPassword = (request: IncomingMessage, gate: PasswordGate) => {
     const proof = cookie(request, passwordCookie);
-    return Boolean(passwordProof && proof && /^[A-Za-z0-9_-]{43}$/.test(proof)
-      && timingSafeEqual(passwordProof, Buffer.from(proof, "base64url")));
+    return Boolean(proof && /^[A-Za-z0-9_-]{43}$/.test(proof) && timingSafeEqual(gate.proof, Buffer.from(proof, "base64url")));
+  };
+  const kits = options.kits?.length ? options.kits : [options.kitCampaign ?? loadDemoKitCampaign()];
+  const models = options.models ?? { director: "predeterminado", narrator: "predeterminado" };
+  /** The signed-in account a Clerk session token names; tables that belong to accounts answer nobody else. */
+  const signedIn = async (request: IncomingMessage): Promise<Account> => {
+    const token = bearer(request);
+    const account = accounts && token && await accounts.verify(token);
+    if (!account) throw new GameError(401, "Iniciá sesión para entrar a esta mesa.", "sign_in");
+    return account;
   };
   const hostDigest = digest(options.hostToken);
   const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
@@ -285,7 +358,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     throw error;
   }
   function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false,
-    openSeats = false) {
+    openSeats = false, room?: { settings: Room; kit: CampaignPackageV2 }) {
     if (runtime === 1 && topologyId !== undefined) {
       throw new GameError(400, "topologyId is only supported for runtime 2.");
     }
@@ -295,10 +368,35 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     const game = new MultiplayerGame(model, gameId, path, audit, {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
       runtime, seatInvites, openSeats, ...(topologyId !== undefined && { topologyId }),
-      ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
+      ...(room ? { room: room.settings, kitCampaign: room.kit } : runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
     }, { ...options, seatRevocations, canShowAssets, mirror: mirror(gameId) });
     games.set(gameId, game);
     return { gameId, size, runtime };
+  }
+  const openGames = () => [...games.values()].filter((game) => !game.finished);
+  /** A table this account opened or sits at, as its lists show it. */
+  const roomSummary = (game: MultiplayerGame, room: Room, account: Account) => ({
+    gameId: game.id, link: gameLink(game.id), kit: room.kit, models: room.models, phase: game.lobby().phase, ...game.seats(),
+    owner: room.ownerId === account.id, seated: game.accountSeat(account.id) !== null, password: Boolean(room.password),
+    createdAt: new Date(room.createdAt).toISOString(),
+  });
+  async function openRoom(request: IncomingMessage) {
+    const account = await signedIn(request);
+    const { size, password, kit: kitId } = await body(request, roomInput);
+    const kit = kitId === undefined ? kits[0] : kits.find(({ id }) => id === kitId);
+    if (!kit) throw new GameError(400, "Esa historia no está disponible en este servidor.", "unknown_kit");
+    const open = openGames();
+    if (open.filter((game) => game.room?.ownerId === account.id).length >= maxOpenRoomsPerAccount) {
+      throw new GameError(429, `Ya tenés ${maxOpenRoomsPerAccount} mesas abiertas. Cerrá una antes de abrir otra.`, "room_limit");
+    }
+    if (open.length >= maxOpenGames) throw new GameError(503, "This playtest server has reached its game limit.");
+    const settings: Room = {
+      ownerId: account.id, createdAt: Date.now(), kit: { id: kit.id, title: kit.title }, models,
+      ...(password !== undefined && { password: roomPassword(password) }),
+    };
+    const { gameId } = createLobby(size, 2, undefined, false, true, { settings, kit });
+    audit({ event: "room_opened", gameId, kit: kit.id, size, password: password !== undefined });
+    return roomSummary(games.get(gameId)!, settings, account);
   }
   const stopping = new AbortController();
   const server = createServer(async (request, response) => {
@@ -312,6 +410,11 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (web && method === "GET") {
         const play = playerPage.test(url.pathname);
+        if (accounts && url.pathname === "/kits") {
+          route = "kits";
+          await signedIn(request);
+          return send(response, 200, { kits: kits.map(({ id, title }) => ({ id, title })), models });
+        }
         if (mesa?.(url.pathname, response)) return;
         if (play) return sendWeb(response, "text/html", gamePage);
         if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
@@ -322,12 +425,27 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       }
       if (url.pathname === "/games") {
         route = "create";
+        if (method === "GET" && accounts) {
+          route = "rooms";
+          const account = await signedIn(request);
+          const rooms = [...games.values()].flatMap((game) => {
+            const { room } = game;
+            return room && !game.finished && (room.ownerId === account.id || game.accountSeat(account.id))
+              ? [roomSummary(game, room, account)] : [];
+          });
+          return send(response, 200, { rooms: rooms.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+        }
         if (method === "POST") {
+          if (accounts && !isHost(bearer(request))) {
+            const room = await openRoom(request);
+            gameId = room.gameId;
+            return send(response, 201, room);
+          }
           if (!isHost(bearer(request))) {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
           const { size, runtime, topologyId, open } = await body(request, createInput);
-          if ([...games.values()].filter((game) => !game.finished).length >= 8) {
+          if (openGames().length >= maxOpenGames) {
             throw new GameError(503, "This playtest server has reached its game limit.");
           }
           const lobby = createLobby(size, runtime, topologyId, false, open);
@@ -338,32 +456,39 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       const match = gamePath.exec(url.pathname);
       if (match) {
         route = match[2] ?? "state";
-        const deviceSeat = web ? cookie(request, seatCookie) : undefined;
-        const token = bearer(request) ?? deviceSeat;
-        const host = isHost(token);
+        const game = games.get(match[1]);
+        const room = game?.room;
+        const deviceSeat = web && !room ? cookie(request, seatCookie) : undefined;
+        const host = isHost(bearer(request) ?? deviceSeat);
+        // At an account's table the signed-in account is the seat: its Clerk session token stands in for the seat token.
+        const account = room && !host ? await signedIn(request) : undefined;
+        const token = account ? game!.accountSeat(account.id)?.token : bearer(request) ?? deviceSeat;
         const hostOnlyCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
         const hostRetry = method === "POST" && route === "retry" && host;
         if (hostOnlyCommand && !host) {
           throw new GameError(401, "Supply the host token as a Bearer credential.");
         }
-        if (passwordDigest && !hostOnlyCommand && !hostRetry) {
+        const gate = gateFor(match[1], game);
+        if (gate && !hostOnlyCommand && !hostRetry && !(account && account.id === room?.ownerId)) {
           const password = request.headers["x-astarion-password"];
           const typed = typeof password === "string" && password !== "";
-          if (typed ? !timingSafeEqual(passwordDigest, digest(password)) : !knowsPassword(request)) {
+          if (typed ? !gate.matches(password) : !knowsPassword(request, gate)) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
           }
-          if (typed && web) setCookie(request, response, match[1], passwordCookie, passwordProof!.toString("base64url"));
+          if (typed && web) setCookie(request, response, match[1], passwordCookie, gate.proof.toString("base64url"));
         }
         auditRequest = true;
         gameId = match[1];
         const seatGameId = gameId;
         /** Seats this device: the API answers the seat as before and the cookie keeps it across reloads. */
         const seated = <T extends { token: string } | null>(seat: T) => {
-          if (web && seat) setCookie(request, response, seatGameId, seatCookie, seat.token);
+          if (web && seat && !room) setCookie(request, response, seatGameId, seatCookie, seat.token);
           return seat;
         };
-        const game = games.get(gameId);
         if (!game) throw new GameError(404, "Game not found.");
+        if (room && (route === "recovery" || route === "recover" || route === "seat")) {
+          throw new GameError(409, "Esta mesa usa cuentas: entrá con tu cuenta desde cualquier dispositivo.", "sign_in_table");
+        }
         if (route === "lobby" && method === "GET") return send(response, 200, game.lobby());
         if (route === "state" && method === "GET") {
           const after = url.searchParams.get("after") ?? "0";
@@ -420,7 +545,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
-          return send(response, 201, seated(game.join(name, job, gender)));
+          return send(response, 201, seated(game.join(name, job, gender, account?.id)));
         }
         if (route === "seat" && method === "POST" && web) {
           const { code, character } = await body(request, seatInput);
@@ -534,10 +659,27 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   };
 }
 
+const defaultKitsDir = new URL("../../../../campaigns/", import.meta.url).pathname;
+
+/** The story kits accounts choose from: `--kit` first, then every `<dir>/<name>/kit.json`, the repository's campaigns by default. */
+export function kitCatalog(dir = defaultKitsDir, first?: CampaignPackageV2) {
+  if (!isAbsolute(dir)) throw new Error("ASTARION_KITS_DIR debe ser una ruta absoluta.");
+  const kits = first ? [first] : [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const path = join(dir, entry.name, "kit.json");
+    if (!entry.isDirectory() || !existsSync(path)) continue;
+    const kit = loadExternalKit(path, "ASTARION_KITS_DIR");
+    if (!kits.some(({ id }) => id === kit.id)) kits.push(kit);
+  }
+  if (!kits.length) throw new Error(`ASTARION_KITS_DIR no tiene ninguna historia (${dir}).`);
+  return kits;
+}
+
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
   /** `seats` caps a new table; it starts when a seated player says so, not when the seats fill. */
-  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0"; seats?: number; resumeGame?: string },
+  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0"; seats?: number; resumeGame?: string;
+    models?: Room["models"] },
   defaultRuntime: 1 | 2 = 2,
   kitCampaign?: CampaignPackageV2,
   runOptions?: HostRunOptions,
@@ -552,6 +694,8 @@ export async function serve(
     throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
   }
   const mesaDir = process.env.ASTARION_MESA_DIR;
+  const accounts = web ? accountsFromEnv(process.env, web.publicOrigin) : undefined;
+  const kits = accounts ? kitCatalog(process.env.ASTARION_KITS_DIR, kitCampaign) : undefined;
   const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const audit = fileAudit(path);
@@ -575,6 +719,7 @@ export async function serve(
     game = createGameServer(model, {
       audit, dataDir: gamesDir, storage, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
       mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
+      accounts, kits, models: web?.models,
       narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
     });
   } catch (error) {
@@ -602,7 +747,7 @@ export async function serve(
         resolve();
       });
     });
-    if (web && !gameId) {
+    if (web && !gameId && !accounts) {
       gameId = game.createLobby(web.seats ?? 4, defaultRuntime, undefined, false, true).gameId;
     }
   } catch (error) {
@@ -622,6 +767,10 @@ export async function serve(
     console.log(password === undefined
       ? "Mesa abierta: entra cualquiera con el enlace, sin contraseña."
       : "Mesa con contraseña: cada dispositivo la escribe una sola vez.");
+  }
+  if (accounts) {
+    console.log(`Mesas: ${web?.publicOrigin ?? localOrigin}/ (iniciá sesión con Clerk para abrir una; historias: ${
+      kits!.map(({ id }) => id).join(", ")}).`);
   }
   if (!configuredToken) {
     console.log(`Host token (keep private): ${hostToken}`);

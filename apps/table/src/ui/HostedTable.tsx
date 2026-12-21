@@ -7,6 +7,8 @@ import { ChoiceGroup, ChoiceRow, Entrada, EntradaCiro } from "./Entrada";
 import { Table } from "./Table";
 import type { TableView } from "./Table";
 import { jobBlurb } from "./seats";
+import { useAccount } from "../account";
+import { SignInEntry } from "./Home";
 
 type Job = Parameters<HostedApi["join"]>[1];
 const JOBS: { id: Job; label: string }[] = [
@@ -22,6 +24,10 @@ function linkFragment() {
 }
 
 export function HostedTable({ gameId }: { gameId: string }) {
+  const account = useAccount();
+  /** The table belongs to an account: the signed-in account is the seat, on any device. */
+  const [signedTable, setSignedTable] = useState(false);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [recovery, setRecovery] = useState(() => linkFragment().recovery);
   const [invite, setInvite] = useState(() => linkFragment().invite);
   const [password, setPassword] = useState("");
@@ -73,8 +79,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
     setInvite(null);
   };
 
-  const enter = async (secret = password) => {
+  const enter = async (secret = password, signed = signedTable) => {
     if (busy) return;
+    let retried = false;
     const revision = navigation.current;
     const saved = store.read();
     const code = invite ?? (saved && "invite" in saved ? saved.invite : null);
@@ -89,7 +96,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
         if (revision === navigation.current) sit(api, seat);
         return;
       }
-      const client = new HostedApi(gameId, secret);
+      const client = new HostedApi(gameId, secret, undefined, signed ? account.token : undefined);
       if (recovery) {
         const seat = await client.recover(recovery);
         if (revision !== navigation.current) return;
@@ -119,15 +126,23 @@ export function HostedTable({ gameId }: { gameId: string }) {
           const lobby = await client.lobby();
           if (revision !== navigation.current) return;
           if (lobby.phase === "lobby") setApi(client);
-          else throw new Error(lobby.phase === "finished"
-            ? "La mesa está cerrada."
-            : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
+          else throw new Error(lobby.phase === "finished" ? "La mesa está cerrada."
+            : signed ? "La partida ya empezó y tu cuenta no tiene personaje en esta mesa."
+              : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
         }
       }
       setLocked(false);
       setPassword("");
     } catch (cause) {
       if (revision !== navigation.current) return;
+      if (cause instanceof HostedError && cause.code === "sign_in") {
+        if (account.signedIn && !signed) {
+          retried = true;
+          setSignedTable(true);
+          void enter(secret, true);
+        } else setNeedsSignIn(true);
+        return;
+      }
       if (cause instanceof HostedError && cause.code === "invalid_password") {
         setLocked(true);
         if (secret) setError(cause.message);
@@ -140,7 +155,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       }
       setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
     } finally {
-      if (revision === navigation.current) {
+      if (revision === navigation.current && !retried) {
         setBusy(false);
         setEntering(false);
       }
@@ -152,6 +167,20 @@ export function HostedTable({ gameId }: { gameId: string }) {
     entered.current = visit;
     void enter("");
   }, [visit]);
+
+  useEffect(() => {
+    if (!needsSignIn || !account.signedIn) return;
+    setNeedsSignIn(false);
+    setSignedTable(true);
+    setEntering(true);
+    setVisit((count) => count + 1);
+  }, [needsSignIn, account.signedIn]);
+
+  const code = `Mesa ${gameId.replace(/^game_/, "").slice(0, 4).toUpperCase()}`;
+  if (needsSignIn) {
+    return <SignInEntry code={code} title="Sumate a la mesa"
+      lead="Esta mesa es de quien la abrió y su grupo: iniciá sesión para sentarte. Tu cuenta te sienta desde cualquier dispositivo." />;
+  }
 
   if (session && api) {
     const { seat, source, attempt } = session;
@@ -170,7 +199,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
           setSession(null);
           setApi(null);
         }}
-        recoveryLink={async () => {
+        recoveryLink={api.account ? undefined : async () => {
           const { code } = await api.recovery(seat.token);
           return new URL(`${location.pathname}#recovery=${code}`, location.origin).href;
         }}
@@ -184,7 +213,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       : recovery ? "Recuperá tu personaje donde lo dejaste."
         : api ? "Elegí un nombre y una clase, y sentate. La partida empieza cuando alguien de la mesa lo diga." : undefined;
   return (
-    <Entrada code={`Mesa ${gameId.replace(/^game_/, "").slice(0, 4).toUpperCase()}`} title={heading} lead={lead} busy={entering || busy}
+    <Entrada code={code} title={heading} lead={lead} busy={entering || busy}
       onSubmit={() => void enter()}
       foot={!entering && (
         <>

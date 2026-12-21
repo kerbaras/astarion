@@ -10,6 +10,8 @@ import type { SourceKind } from "./ui/Gate";
 import { Table } from "./ui/Table";
 import type { TableView } from "./ui/Table";
 import { HostedTable } from "./ui/HostedTable";
+import { Home } from "./ui/Home";
+import { clerkKey } from "./account";
 
 type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number; grant?: LiveKitGrant; view?: TableView };
 export type SavedSeat = { seatId: string; kind: SourceKind };
@@ -35,7 +37,8 @@ async function createSource(recording: Recording, grant?: LiveKitGrant): Promise
 
 export function App() {
   const gameId = hostedGameId(location.pathname);
-  return gameId ? <HostedTable gameId={gameId} /> : <PracticeTable />;
+  if (gameId) return <HostedTable gameId={gameId} />;
+  return clerkKey() && location.pathname === "/" ? <Home /> : <PracticeTable />;
 }
 
 function PracticeTable() {

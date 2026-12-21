@@ -11,6 +11,7 @@
     "./caption": "./src/ui/caption.ts",
     "./sources/hosted": "./src/sources/hosted.ts",
     "./sources/hosted-seat": "./src/sources/hosted-seat.ts",
+    "./sources/rooms": "./src/sources/rooms.ts",
     "./sources/replay": "./src/sources/replay.ts",
     "./sources/recording": "./src/sources/recording.ts",
     "./dice": "./src/dice/dice.ts",
@@ -31,6 +32,8 @@
     "export-recording": "node --experimental-strip-types scripts/export-recording.ts"
   },
   "dependencies": {
+    "@clerk/localizations": "4.30.0",
+    "@clerk/react": "6.22.4",
     "livekit-client": "~2.25.0",
     "livekit-server-sdk": "~2.19.3",
     "react": "~19.3.0",

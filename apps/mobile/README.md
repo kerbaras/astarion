@@ -14,6 +14,7 @@ Scan the QR code with Expo Go (App Store / Play Store) or press `a` for a runnin
 
 - **Sumate a la mesa** takes the invitation a host prints (`pnpm dm host`), e.g. `https://…/p/<código>/`, also with `#seat=` or `#recovery=`. The phone must reach the host: use its public or tailnet URL; an Android emulator reaches a host on the same machine at `http://10.0.2.2:8787/p/<código>/`.
 - `astarion://mesa?link=<enlace>` (in Expo Go `exp://<metro>/--/mesa?link=<enlace>`) opens a table directly.
+- **Abrir una mesa** signs in with an emailed code and opens a table on the host. It shows only in builds made with `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_ASTARION_HOST` (the host's origin). A table a signed-in account opened asks for sign-in when its link is opened, and the account sits back down on any device.
 - **Probar una partida grabada** replays *La Puerta del Musgo* with a practice Ciro, no host needed.
 
 The seat and the table password are kept in the OS keychain (`expo-secure-store`), so reopening the link sits back down.

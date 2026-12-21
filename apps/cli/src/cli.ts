@@ -330,7 +330,9 @@ async function main() {
     const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
     const terminalReward = process.env.ASTARION_TERMINAL_REWARD;
     await serve(model, hostedLog!, dataDir!, port, seed, timeout * 1000, manualRolls,
-      action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind, seats, resumeGame } : undefined,
+      action === "host" || password !== undefined ? {
+        publicOrigin: publicUrl?.origin, password, bind, seats, resumeGame, models: { director: brain.label, narrator: narrator.label },
+      } : undefined,
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
         strictNarration: action === "host",
