@@ -1,5 +1,8 @@
+import { cryptoRandom } from "../dice/dice";
+import type { Random } from "../dice/dice";
 import { keptDie } from "../protocol/table";
-import type { RollMode, RollTerm, TableEvent } from "../protocol/table";
+import type { HostedRoll, RollMode, RollTerm, TableEvent } from "../protocol/table";
+import { STAT_NAMES } from "./seats";
 
 type RollLike = { sides: number; rolls: number[]; mode?: RollMode; terms?: RollTerm[]; modifier: number; total: number };
 
@@ -55,3 +58,37 @@ export function readRollResult(entry: ResultEntry) {
   const value = outcome || natural ? total : effect?.[1] ?? total;
   return { who: who.trim(), what: what.join(" · ").trim() || undefined, value, word, natural };
 }
+
+/** "Sumás +3 de Agilidad." — what gets added, as a sentence. */
+export function addsSentence(terms: RollTerm[]) {
+  const parts = terms.filter(({ value }) => value !== 0)
+    .map(({ label, value }) => `${value > 0 ? "+" : "−"}${Math.abs(value)} de ${termName(label)}`);
+  if (parts.length === 0) return null;
+  return `Sumás ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`}.`;
+}
+
+export const termName = (label: string) => STAT_NAMES[label as keyof typeof STAT_NAMES] ?? label;
+
+/** "12 + 3 de Agilidad = 15"; a natural 20 "20 natural · pasa siempre". */
+export function pickerReadout(face: number, sides: number, terms: RollTerm[]) {
+  if (sides === 20 && face === 20) return "20 natural · pasa siempre";
+  const bonus = terms.filter(({ value }) => value !== 0);
+  if (bonus.length === 0) return `Sacaste ${face}`;
+  const total = bonus.reduce((sum, { value }) => sum + value, face);
+  return `${face}${bonus.map(({ label, value }) => ` ${value < 0 ? "−" : "+"} ${Math.abs(value)} de ${termName(label)}`).join("")} = ${total}`;
+}
+
+export function makeRollAnswer({ dice }: HostedRoll, random: Random = cryptoRandom) {
+  const faces = Array.from({ length: dice.count }, () => random(dice.sides) + 1);
+  const total = faces.reduce((sum, face) => sum + face, dice.terms.reduce((sum, term) => sum + term.value, 0));
+  return dice.keep ? faces.join(" ") : String(total);
+}
+
+export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]) {
+  if (keep) return `Ingresá los ${count} dados por separado (de 1 a ${sides}).`;
+  const modifier = terms.reduce((sum, term) => sum + term.value, 0);
+  return `Total entre ${count + modifier} y ${count * sides + modifier}${modifier ? ", con el modificador" : ""}.`;
+}
+
+/** The command for a roll: "Tirá Percibir", also when the host labels it "prueba de Percibir". */
+export const rollTitle = (label: string) => `Tirá ${label.replace(/^prueba de\s+/i, "")}`;

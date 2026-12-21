@@ -1,17 +1,5 @@
 import { Button, IconButton, Label, ShakeDie as Die } from "../design/astarion";
 import type { Motion } from "../hooks/useMotion";
-import type { RollTerm } from "../protocol/table";
-import { STAT_NAMES } from "./seats";
-
-/** "Sumás +3 de Agilidad." — what gets added, as a sentence. */
-export function addsSentence(terms: RollTerm[]) {
-  const parts = terms.filter(({ value }) => value !== 0)
-    .map(({ label, value }) => `${value > 0 ? "+" : "−"}${Math.abs(value)} de ${termName(label)}`);
-  if (parts.length === 0) return null;
-  return `Sumás ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}`}.`;
-}
-
-export const termName = (label: string) => STAT_NAMES[label as keyof typeof STAT_NAMES] ?? label;
 
 /** The head of a roll sheet: who asks, the command, the reason and target, and what gets added. */
 export function RollHead({ asked, title, reason, adds, onClose }: {
@@ -43,13 +31,4 @@ export function ShakeDie({ motion, onRoll, disabled, rolling }: { motion: Motion
       {motion.state === "insecure" && <p className="roll-hint">Para agitar, abrí la mesa con https://</p>}
     </div>
   );
-}
-
-/** "12 + 3 de Agilidad = 15"; a natural 20 "20 natural · pasa siempre". */
-export function pickerReadout(face: number, sides: number, terms: RollTerm[]) {
-  if (sides === 20 && face === 20) return "20 natural · pasa siempre";
-  const bonus = terms.filter(({ value }) => value !== 0);
-  if (bonus.length === 0) return `Sacaste ${face}`;
-  const total = bonus.reduce((sum, { value }) => sum + value, face);
-  return `${face}${bonus.map(({ label, value }) => ` ${value < 0 ? "−" : "+"} ${Math.abs(value)} de ${termName(label)}`).join("")} = ${total}`;
 }

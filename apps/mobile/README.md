@@ -1,0 +1,29 @@
+# Astarion mobile
+
+The player's table as a native app for iOS and Android: one Expo (React Native) codebase. It speaks the same hosted protocol as `apps/table` and imports its protocol, reducer, hosted source, replay source, dice and roll helpers from `@astarion/table`, so both clients fold the same events the same way.
+
+## Try it
+
+With Node 22, from the repo root:
+
+```sh
+pnpm install && pnpm --filter @astarion/mobile start
+```
+
+Scan the QR code with Expo Go (App Store / Play Store) or press `a` for a running Android emulator.
+
+- **Sumate a la mesa** takes the invitation a host prints (`pnpm dm host`), e.g. `https://…/p/<código>/`, also with `#seat=` or `#recovery=`. The phone must reach the host: use its public or tailnet URL; an Android emulator reaches a host on the same machine at `http://10.0.2.2:8787/p/<código>/`.
+- `astarion://mesa?link=<enlace>` (in Expo Go `exp://<metro>/--/mesa?link=<enlace>`) opens a table directly.
+- **Probar una partida grabada** replays *La Puerta del Musgo* with a practice Ciro, no host needed.
+
+The seat and the table password are kept in the OS keychain (`expo-secure-store`), so reopening the link sits back down.
+
+## Checks
+
+```sh
+pnpm --filter @astarion/mobile typecheck
+pnpm --filter @astarion/mobile lint
+pnpm --filter @astarion/mobile test
+```
+
+Not in this version yet: narrated voice, push-to-talk and handout lightbox.
