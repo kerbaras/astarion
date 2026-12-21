@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { z } from "zod";
@@ -663,7 +665,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   };
 }
 
-const defaultKitsDir = new URL("../../../../campaigns/", import.meta.url).pathname;
+const defaultKitsDir = fileURLToPath(new URL("../../../../campaigns/", import.meta.url));
 
 /** The story kits accounts choose from: `--kit` first, then every `<dir>/<name>/kit.json`, the repository's campaigns by default. */
 export function kitCatalog(dir = defaultKitsDir, first?: CampaignPackageV2) {
