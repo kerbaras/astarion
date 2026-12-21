@@ -10,10 +10,15 @@
     "backgroundColor": "#0d1117",
     "ios": {
       "bundleIdentifier": "com.kerbaras.astarion",
-      "supportsTablet": true
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.kerbaras.astarion",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#0d1117",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -40,7 +45,16 @@
           "imageWidth": 160,
           "backgroundColor": "#0d1117"
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "./plugins/with-release-signing"
     ],
     "experiments": {
       "typedRoutes": true

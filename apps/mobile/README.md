@@ -26,6 +26,38 @@ pnpm --filter @astarion/mobile lint
 pnpm --filter @astarion/mobile test
 ```
 
+## Release builds
+
+`/ios` and `/android` are generated, not committed. From `apps/mobile`, regenerate them and undo the script rewrite prebuild makes:
+
+```sh
+npx expo prebuild --clean && git checkout package.json
+```
+
+Bump `version`, `ios.buildNumber` and `android.versionCode` in `app.json` for each release.
+
+**Android.** Release builds are signed with the upload key named by four Gradle properties, kept out of the repo (e.g. in `~/.gradle/gradle.properties` or as `ORG_GRADLE_PROJECT_*` variables):
+
+```properties
+ASTARION_UPLOAD_STORE_FILE=/path/to/android-upload.p12
+ASTARION_UPLOAD_STORE_PASSWORD=…
+ASTARION_UPLOAD_KEY_ALIAS=astarion-upload
+ASTARION_UPLOAD_KEY_PASSWORD=…
+```
+
+```sh
+cd android && ./gradlew bundleRelease assembleRelease
+```
+
+gives the Play Store bundle (`app/build/outputs/bundle/release/app-release.aab`) and an installable APK (`app/build/outputs/apk/release/app-release.apk`). Without the properties a release build falls back to the debug key. The app allows plain `http://` so a host on the LAN or tailnet works, as it does on iOS.
+
+**iOS.** Signing needs an Apple Developer team with an Apple Distribution certificate and an App Store provisioning profile for `com.kerbaras.astarion` in the keychain; then archive and export:
+
+```sh
+cd ios && xcodebuild -workspace Astarion.xcworkspace -scheme Astarion -configuration Release \
+  -archivePath build/Astarion.xcarchive -destination generic/platform=iOS archive DEVELOPMENT_TEAM=<team id>
+```
+
 ## Voice
 
 When the host has an ElevenLabs key, Ciro's narration plays aloud (`expo-audio`) with subtitles that follow the voice; the speaker button in the header turns it off and on. When the host can transcribe (an OpenAI key), holding the mic button records the player's action and letting go sends what was said, as the web table does; a tap or a silent hold sends nothing. The microphone is only open while the button is held, and the OS asks for permission the first time.
