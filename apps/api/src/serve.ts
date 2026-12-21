@@ -556,18 +556,21 @@ export async function serve(
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const audit = fileAudit(path);
   const databaseUrl = process.env.ASTARION_DATABASE_URL;
-  // Loaded only when used: the Postgres driver adds startup time a file-backed host does not need.
-  const storage = databaseUrl ? await (await import("@astarion/store/postgres")).PostgresGameStore.open(databaseUrl, {
-    lock: true,
-    onFlushError: (error) => audit({ event: "storage_flush_failed", error: String(error) }),
-    onLockLost: (error) => {
-      console.error(`Se perdió la conexión que reserva la base de datos; el host se detiene para no competir con otro. (${String(error)})`);
-      process.exit(1);
-    },
-  }) : undefined;
-  const gamesDir = storage ? join(dataDir, "postgres-working-copy") : dataDir;
+  // Checking out games replaces the working copy, so the data directory is locked first.
+  const dataDirLock = databaseUrl ? lockDataDir(dataDir) : undefined;
+  const gamesDir = databaseUrl ? join(dataDir, "postgres-working-copy") : dataDir;
+  let storage: PostgresGameStore | undefined;
   let game: ReturnType<typeof createGameServer>;
   try {
+    // Loaded only when used: the Postgres driver adds startup time a file-backed host does not need.
+    storage = databaseUrl ? await (await import("@astarion/store/postgres")).PostgresGameStore.open(databaseUrl, {
+      lock: true,
+      onFlushError: (error) => audit({ event: "storage_flush_failed", error: String(error) }),
+      onLockLost: (error) => {
+        console.error(`Se perdió la conexión que reserva la base de datos; el host se detiene para no competir con otro. (${String(error)})`);
+        process.exit(1);
+      },
+    }) : undefined;
     if (storage) await checkoutGames(storage, gamesDir);
     game = createGameServer(model, {
       audit, dataDir: gamesDir, storage, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
@@ -575,12 +578,16 @@ export async function serve(
       narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
     });
   } catch (error) {
-    await storage?.close();
+    try { await storage?.close(); }
+    finally { dataDirLock?.close(); }
     throw error;
   }
   const close = async () => {
     try { await game.close(); }
-    finally { await storage?.close(); }
+    finally {
+      try { await storage?.close(); }
+      finally { dataDirLock?.close(); }
+    }
   };
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
