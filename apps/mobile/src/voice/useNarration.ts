@@ -10,7 +10,7 @@ import type { NarrationClip, TableSource } from "@astarion/table/sources/source"
 import type { FeedEntry } from "@astarion/table/state";
 
 type AudioCue = NonNullable<Extract<FeedEntry, { kind: "narration" }>["audio"]>;
-/** A clip that has not started this long after it was loaded is skipped rather than holding the queue. */
+/** A clip that has not loaded this long after it was handed to the player is skipped rather than holding the queue. */
 const CLIP_LOAD_TIMEOUT_MS = 10_000;
 
 /** Writes a clip to the cache, since the native player reads a file rather than bytes. */
@@ -41,9 +41,10 @@ function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: ()
     };
     const subscription = player.addListener("playbackStatusUpdate", (status) => {
       if (status.error) return finish(new Error(status.error));
+      // A loaded clip waiting for the phone to give the audio back (after a call) plays then rather than being skipped.
+      if (status.playbackState === "ready") clearTimeout(stalled);
       if (!started && status.playing) {
         started = true;
-        clearTimeout(stalled);
         onStart();
       }
       if (status.didJustFinish) return finish();
