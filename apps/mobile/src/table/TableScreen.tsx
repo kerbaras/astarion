@@ -93,15 +93,14 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   };
   const sendAction = () => sendText(draft.trim());
 
-  // Ciro's voice starts on its own once, when there is a passage to read; after that only the speaker button turns it on.
-  const voiceStarted = useRef(false);
+  // Ciro's voice starts on its own once there is a passage to read, until the player switches it off.
+  const narrationWanted = useRef(true);
   const { available: voiceAvailable, enabled: voiceOn, start: startVoice, stop: stopVoice } = narration;
   useEffect(() => {
-    if (!playing || voiceStarted.current || !voiceAvailable || voiceOn) return;
-    voiceStarted.current = true;
-    void startVoice();
+    if (playing && narrationWanted.current && voiceAvailable && !voiceOn) void startVoice();
   }, [playing, voiceAvailable, voiceOn, startVoice]);
   const switchVoice = () => {
+    narrationWanted.current = !voiceOn;
     if (voiceOn) stopVoice();
     else void startVoice();
   };
