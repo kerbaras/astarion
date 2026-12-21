@@ -64,6 +64,44 @@ describe("FeedFollow", () => {
     expect(follow(feed)).toBe(true);
   });
 
+  it("stops following when the reader's Android mouse wheel scrolls up away from the end, with no drag", () => {
+    const feed = new FeedFollow();
+    feed.scrolled(at(1400, 2000));
+    feed.scrolled(at(1100, 2000)); // each wheel step moves the story up; Android sends momentum begin and end, never a drag
+    feed.scrolled(at(800, 2000));
+    feed.momentumEnded(at(800, 2000));
+    expect(follow(feed)).toBe(false);
+  });
+
+  it("follows again once the reader's mouse wheel scrolls back down to the end", () => {
+    const feed = new FeedFollow();
+    feed.scrolled(at(1400, 2000));
+    feed.scrolled(at(800, 2000));
+    feed.momentumEnded(at(800, 2000));
+    feed.scrolled(at(1400, 2000));
+    feed.momentumEnded(at(1400, 2000));
+    expect(follow(feed)).toBe(true);
+  });
+
+  it("keeps following while its own scroll moves down through scroll events", () => {
+    const feed = new FeedFollow();
+    feed.scrolled(at(800, 1400));
+    expect(follow(feed)).toBe(true); // the story grew to 2000; the feed animates down from 800
+    feed.scrolled(at(1000, 2000));
+    feed.scrolled(at(1200, 2600)); // the roll result grows it again mid-animation
+    feed.momentumEnded(at(1200, 2600));
+    expect(follow(feed)).toBe(true);
+  });
+
+  it("keeps following when closing the keyboard pulls the offset up while it sits at the end", () => {
+    const feed = new FeedFollow();
+    feed.scrolled(at(1400, 2000));
+    feed.scrolled(at(1100, 2000 - 300)); // the list grows by the keyboard's height and the offset clamps to the new end
+    expect(follow(feed)).toBe(true);
+    feed.momentumEnded(at(1200, 2600)); // its own scroll, ended short of a story that grew meanwhile
+    expect(follow(feed)).toBe(true);
+  });
+
   it("stops following when the reader taps the status bar to jump to the top", () => {
     const feed = new FeedFollow();
     feed.scrolledToTop();

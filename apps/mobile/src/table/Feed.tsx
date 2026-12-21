@@ -45,6 +45,7 @@ export function Feed({ feed, seats, playerId, asset, empty, footer }: Props) {
       accessibilityLabel="Historia"
       keyboardShouldPersistTaps="handled"
       onScrollBeginDrag={() => follow.dragBegan()}
+      onScroll={({ nativeEvent }) => follow.scrolled(nativeEvent)}
       onScrollEndDrag={({ nativeEvent }) => follow.dragEnded(nativeEvent)}
       onMomentumScrollEnd={({ nativeEvent }) => follow.momentumEnded(nativeEvent)}
       onScrollToTop={() => follow.scrolledToTop()}
