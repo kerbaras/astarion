@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import type { AudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
@@ -22,7 +23,7 @@ async function cacheClip(clip: NarrationClip, cue: AudioCue, segment: number) {
 }
 
 /** Plays one file to its end, resolving early when the signal aborts. */
-function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: () => void) {
+function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: () => void, onHold: (held: boolean) => void) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
     let started = false;
@@ -45,7 +46,9 @@ function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: ()
         clearTimeout(stalled);
         onStart();
       }
-      if (status.didJustFinish) finish();
+      if (status.didJustFinish) return finish();
+      // Android pauses a clip itself when headphones are unplugged, and around a call or a trip to the background.
+      if (started) onHold(!status.playing && status.playbackState === "ready");
     });
     signal.addEventListener("abort", abort, { once: true });
     player.replace({ uri });
@@ -67,6 +70,8 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
   const cues = queue.cues;
   const [enabled, setEnabled] = useState(false);
   const [nextRevision, advance] = useState(0);
+  const [held, setHeld] = useState<number | null>(null);
+  const skip = useRef<AbortController | null>(null);
   const ready = feed.flatMap((entry) => entry.kind === "narration" && entry.audio ? [entry.audio] : []);
   const latest = ready.at(-1);
   const next = cues.next(ready);
@@ -89,27 +94,47 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
       const load = (index: number) => read(next.cursor, index, signal).catch(() => null);
       const first = cues.segment(next);
       let pending = load(first);
-      for (let index = first; index < next.segments && !signal.aborted; index++) {
+      const skipped = new AbortController();
+      const stopped = () => skipped.abort();
+      signal.addEventListener("abort", stopped, { once: true });
+      skip.current = skipped;
+      for (let index = first; index < next.segments && !skipped.signal.aborted; index++) {
         let file: File | null = null;
         try {
           const clip = await pending;
-          if (signal.aborted) break;
+          if (skipped.signal.aborted) break;
           if (index + 1 < next.segments) pending = load(index + 1);
           if (!clip) continue;
           file = await cacheClip(clip, next, index);
-          if (signal.aborted) break;
-          await play(output, file.uri, signal, () => { playing.current = { cue: next, segment: index }; });
+          if (skipped.signal.aborted) break;
+          await play(output, file.uri, skipped.signal, () => { playing.current = { cue: next, segment: index }; },
+            (paused) => setHeld(paused ? next.cursor : null));
         } catch {
           if (signal.aborted) return;
         } finally {
           playing.current = null;
+          setHeld(null);
           if (file?.exists) file.delete();
-          if (!signal.aborted) cues.complete(next, index);
+          // A passage left paused by the phone when a newer one arrives is not read on: the voice moves to the next one.
+          if (!signal.aborted) cues.complete(next, skipped.signal.aborted ? next.segments - 1 : index);
         }
       }
+      signal.removeEventListener("abort", stopped);
+      if (skip.current === skipped) skip.current = null;
       if (!signal.aborted) advance((revision) => revision + 1);
     })();
   }, [enabled, next, nextRevision, source, cues]);
+
+  // Leaving the app pauses the clip too, before the app reports it is in the background; expo-audio resumes that one on return.
+  const [foreground, setForeground] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setForeground(state === "active"));
+    return () => subscription.remove();
+  }, []);
+  const newest = latest?.cursor;
+  useEffect(() => {
+    if (foreground && held !== null && newest !== undefined && newest > held) skip.current?.abort();
+  }, [held, newest, foreground]);
 
   const stop = useCallback(() => {
     session.current?.abort();
@@ -134,7 +159,7 @@ export function useNarration(source: TableSource, feed: readonly FeedEntry[]) {
     }
   }, [latest, source, cues]);
 
-  const listening = !enabled ? "off" : next ? "playing" : "heard";
+  const listening = !enabled ? "off" : next && held === null ? "playing" : "heard";
   useEffect(() => {
     if (!source.listening) return;
     const report = source.listening.bind(source, listening);
