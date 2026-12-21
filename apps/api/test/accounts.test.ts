@@ -84,6 +84,9 @@ test("a signed-in account opens a table with a password and a story kit; another
   assert.deepEqual(models, { director: "openai/director-test", narrator: "openai/narrator-test" });
   assert.equal((await read(await call("/games", { as: ana, body: { kit: "missing" } }), 400)).code, "unknown_kit");
   assert.equal((await call("/games", { as: ana, body: { password: "short" } })).status, 400);
+  for (const password of ["clave-con-🐉-dragón", " espacio-delante", "espacio-detrás "]) {
+    assert.equal((await call("/games", { as: ana, body: { password } })).status, 400, "a header cannot carry it as typed");
+  }
 
   const room = await read(await call("/games", { as: ana, body: { size: 3, password: "contraseña-mesa", kit: "lantern_watch" } }), 201);
   assert.equal(room.link, gameLink(room.gameId));

@@ -99,7 +99,9 @@ const retryInput = z.strictObject({ turn: tableTurn });
 /** A table a signed-in account opens: its seats, an optional password and a story kit; the host's models play it. */
 const roomInput = z.strictObject({
   size: z.int().min(2).max(4).default(4),
-  password: z.string().min(8).max(128).regex(/^[^\p{Cc}]+$/u).transform((value) => value.normalize("NFC")).optional(),
+  // Players send it in a header, which carries Latin-1 without surrounding spaces: no emoji, no spaces at either end.
+  password: z.string().transform((value) => value.normalize("NFC")).pipe(
+    z.string().min(8).max(128).regex(/^[\x21-\x7E\xA1-\xFF](?:[\x20-\x7E\xA0-\xFF]*[\x21-\x7E\xA1-\xFF])?$/)).optional(),
   kit: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(64).optional(),
 });
 const activityInput = z.union([
