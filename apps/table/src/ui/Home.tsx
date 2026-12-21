@@ -65,6 +65,16 @@ function Rooms({ account }: { account: Account }) {
     }
   };
 
+  const close = async (room: Room) => {
+    setError("");
+    try {
+      await api.close(room.gameId);
+      setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cerrar la mesa.");
+    }
+  };
+
   if (opened) return <Opened room={opened} onBack={() => { setRooms((list) => [opened, ...list]); setOpened(null); }} />;
 
   return (
@@ -80,11 +90,22 @@ function Rooms({ account }: { account: Account }) {
         <section className="entrada-group" aria-label="Tus mesas">
           <Label as="h2">Tus mesas</Label>
           <div className="entrada-rows">
-            {rooms.map((room, index) => (
-              <ListRow key={room.gameId} strong divider={index < rooms.length - 1} href={room.link} title={room.kit.title}
-                meta={`${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`}
-                trailing={<Icon name="chevron-right" size={16} />} />
-            ))}
+            {rooms.map((room, index) => {
+              const meta = `${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`;
+              const divider = index < rooms.length - 1;
+              return room.owner && room.phase === "lobby" ? (
+                <ListRow key={room.gameId} strong divider={divider} title={room.kit.title} meta={meta}
+                  trailing={(
+                    <>
+                      <Button variant="link" onClick={() => void close(room)}>Cerrar</Button>
+                      <Button variant="outline" href={room.link}>Entrar</Button>
+                    </>
+                  )} />
+              ) : (
+                <ListRow key={room.gameId} strong divider={divider} href={room.link} title={room.kit.title} meta={meta}
+                  trailing={<Icon name="chevron-right" size={16} />} />
+              );
+            })}
           </div>
         </section>
       )}

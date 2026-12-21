@@ -163,10 +163,15 @@ test("an account's tables, seats and password survive a host restart, and each a
   assert.equal(listed.kit.id, "canon_demo", "the default story kit");
   assert.equal(listed.taken, 1);
 
-  await read(await call("/games", { as: ana, body: {} }), 201);
+  const { gameId: spare } = await read(await call("/games", { as: ana, body: {} }), 201);
   await read(await call("/games", { as: ana, body: {} }), 201);
   assert.equal((await read(await call("/games", { as: ana, body: {} }), 429)).code, "room_limit");
   await read(await call("/games", { as: leo, body: {} }), 201);
+
+  // Only the account that opened a lobby closes it, and closing frees one of its tables.
+  assert.equal((await call(`/games/${spare}/close`, { as: leo, body: {} })).status, 401);
+  assert.deepEqual(await read(await call(`/games/${spare}/close`, { as: ana, body: {} }), 200), { phase: "finished" });
+  await read(await call("/games", { as: ana, body: {} }), 201);
 });
 
 test("the host token still opens link-only tables next to accounts' tables", async (t) => {

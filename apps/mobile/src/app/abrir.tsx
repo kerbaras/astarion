@@ -65,6 +65,16 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
     }
   };
 
+  const close = async (room: Room) => {
+    setError("");
+    try {
+      await api.close(room.gameId);
+      setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cerrar la mesa.");
+    }
+  };
+
   if (opened) {
     const link = `${origin}${opened.link}`;
     return (
@@ -99,11 +109,16 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
         <View style={{ gap: space[2] }}>
           <Label>Tus mesas</Label>
           {rooms.map((room, index) => (
-            <Pressable key={room.gameId} accessibilityRole="link" onPress={() => enter(`${origin}${room.link}`)}
-              style={({ pressed }) => [styles.row, index < rooms.length - 1 && styles.divider, pressed && { opacity: 0.8 }]}>
-              <Text style={[type.rowTitleStrong, { color: color.ink }]}>{room.kit.title}</Text>
-              <Text style={[type.meta, { color: color.ink2 }]}>{`${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`}</Text>
-            </Pressable>
+            <View key={room.gameId} style={[styles.room, index < rooms.length - 1 && styles.divider]}>
+              <Pressable accessibilityRole="link" onPress={() => enter(`${origin}${room.link}`)}
+                style={({ pressed }) => [styles.row, pressed && { opacity: 0.8 }]}>
+                <Text style={[type.rowTitleStrong, { color: color.ink }]}>{room.kit.title}</Text>
+                <Text style={[type.meta, { color: color.ink2 }]}>{`${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`}</Text>
+              </Pressable>
+              {room.owner && room.phase === "lobby" && (
+                <Button variant="link" accessibilityLabel={`Cerrar ${room.kit.title}`} onPress={() => void close(room)}>Cerrar</Button>
+              )}
+            </View>
           ))}
         </View>
       )}
@@ -140,7 +155,8 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
 
 const styles = StyleSheet.create({
   link: { flexDirection: "row", alignItems: "center", gap: space[3], padding: space[4], borderRadius: radius.sm, backgroundColor: color.surface },
-  row: { minHeight: 58, justifyContent: "center", gap: 2 },
+  room: { flexDirection: "row", alignItems: "center", gap: space[3] },
+  row: { flex: 1, minHeight: 58, justifyContent: "center", gap: 2 },
   divider: { borderBottomWidth: 1, borderBottomColor: color.rule },
   sizes: { flexDirection: "row", gap: space[2] },
   size: { minWidth: 56, height: 40, borderRadius: radius.full, borderWidth: 1, borderColor: color.edge, alignItems: "center", justifyContent: "center" },

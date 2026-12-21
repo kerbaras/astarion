@@ -40,6 +40,8 @@ export class RoomsApi {
   open({ size, kit, password }: OpenRoom) {
     return this.request<Room>("/games", { size, kit, ...(password && { password }) });
   }
+  /** Closes a lobby this account opened, which frees one of its open tables. */
+  async close(gameId: string) { await this.request(`/games/${gameId}/close`, {}); }
 }
 
 /** How a table's state reads in a list: who is seated and whether it started. */

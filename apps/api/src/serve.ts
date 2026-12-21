@@ -126,7 +126,7 @@ function passwordGate(hash: Buffer, check: (password: string) => Buffer | Promis
   // A typed password is checked with scrypt once; repeats of the one that matched compare a SHA-256 digest.
   let accepted: Buffer | undefined;
   return {
-    matches(password) {
+    async matches(password) {
       const typed = digest(password);
       if (accepted && timingSafeEqual(accepted, typed)) return true;
       if (!timingSafeEqual(hash, await check(password))) return false;
@@ -469,13 +469,15 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         // At an account's table the signed-in account is the seat: its Clerk session token stands in for the seat token.
         const account = room && !host ? await signedIn(request) : undefined;
         const token = account ? game!.accountSeat(account.id)?.token : bearer(request) ?? deviceSeat;
-        const hostOnlyCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
+        const owner = account !== undefined && account.id === room?.ownerId;
+        // The account that opened a table may close its lobby too, which frees one of its open tables.
+        const hostOnlyCommand = method === "POST" && ((route === "close" && !owner) || route === "pause" || route === "resume");
         const hostRetry = method === "POST" && route === "retry" && host;
         if (hostOnlyCommand && !host) {
           throw new GameError(401, "Supply the host token as a Bearer credential.");
         }
         const gate = gateFor(match[1], game);
-        if (gate && !hostOnlyCommand && !hostRetry && !(account && account.id === room?.ownerId)) {
+        if (gate && !hostOnlyCommand && !hostRetry && !owner) {
           const password = request.headers["x-astarion-password"];
           const typed = typeof password === "string" && password !== "";
           if (typed ? !(await gate.matches(password)) : !knowsPassword(request, gate)) {
