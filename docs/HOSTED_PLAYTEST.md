@@ -14,6 +14,15 @@ The room is open: share the one printed short link (`/p/<code>`, the same 128 ra
 
 The spend cap uses estimated OpenAI token prices for the requested service tier (Fast mode for `host` unless `--service-tier default`) and reserves for each request before sending it, including concurrent requests. It accounts for both the director and narrator and keeps reservations for calls with unknown usage. Only official OpenAI models with known prices are supported with the cap. `.model-spend.sqlite` in `--data-dir` stores the cap and spend, so a process restart or restoring an earlier game does not reset the tally. Keep this file in place; an existing ledger does not accept a different cap. Review the table notice and audit if the cap is reached.
 
+## Store games in Postgres
+
+Set `ASTARION_DATABASE_URL` and the host keeps every game in Postgres instead of files in `--data-dir`. On start it applies the schema migrations, takes a Postgres advisory lock (a second host on the same database refuses to start) and rebuilds each game's SQLite working copy under `--data-dir/postgres-working-copy`, replacing whatever was there. Every canon event, turn journal, checkpoint and command receipt is copied to Postgres in commit order, and API answers wait until what they show is stored; while Postgres refuses writes they answer `503 storage_unavailable` and the copy retries. Canon in Postgres is append-only like the SQLite log, and projections are still rebuilt by replay. `.model-spend.sqlite` and `--checkpoints-dir` stay on local disk, and checkpoint restore below applies to file storage only.
+
+```sh
+ASTARION_DATABASE_URL=postgres://… pnpm dm db import --data-dir "$RUN/games"   # move existing saves in; games already stored are skipped
+ASTARION_DATABASE_URL=postgres://… pnpm dm db export --game <id|code> --out game.sqlite   # one game as a file for the replay tools
+```
+
 ## Share over a Cloudflare tunnel
 
 A Cloudflare quick tunnel needs no account and gives an HTTPS origin, so the seat and password cookies work. Start it first, then pass its origin to the host so it prints the full invitation:

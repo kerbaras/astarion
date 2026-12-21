@@ -23,6 +23,7 @@ import type { ServiceTier } from "@astarion/brain/providers";
 import type { RequestInterceptor } from "@astarion/brain/providers";
 import { serve } from "@astarion/api/serve";
 import { linkGameId } from "@astarion/api/game-link";
+import { exportGame, importGames } from "@astarion/api/postgres-storage";
 import { openaiTranscriber } from "@astarion/voices/speech";
 import { tableRollResults, tableTurnOrder } from "@astarion/brain/table-display";
 import { startTextSession, textSnapshot } from "@astarion/brain/text-session";
@@ -117,6 +118,33 @@ function parseSeed(value: string | undefined) {
   return seed;
 }
 
+/** `db import` moves a SQLite data directory into Postgres; `db export` writes one game back out for the replay tools. */
+async function database(positionals: string[], values: Record<string, string | boolean | undefined>) {
+  const [, command] = positionals;
+  const options = command === "import" ? ["data-dir"] : command === "export" ? ["game", "out"] : [];
+  const url = process.env.ASTARION_DATABASE_URL;
+  if (!url || positionals.length !== 2 || !options.length || Object.keys(values).some((name) => !options.includes(name))
+    || options.some((name) => typeof values[name] !== "string" || !values[name])) {
+    throw new Error("Uso: ASTARION_DATABASE_URL=postgres://… pnpm dm db import --data-dir <directorio>\n"
+      + "     ASTARION_DATABASE_URL=postgres://… pnpm dm db export --game <id|código del enlace> --out <partida.sqlite>");
+  }
+  const { PostgresGameStore } = await import("@astarion/store/postgres");
+  const store = await PostgresGameStore.open(url, { lock: command === "import" });
+  try {
+    if (command === "import") {
+      const { imported, skipped } = await importGames(store, values["data-dir"] as string);
+      console.log(`Importadas ${imported.length} partidas a Postgres${skipped.length ? `; ya estaban ${skipped.length}` : ""}.`);
+    } else {
+      const game = values.game as string;
+      const gameId = linkGameId(game) ?? game;
+      await exportGame(store, gameId, values.out as string);
+      console.log(`${gameId} → ${values.out}`);
+    }
+  } finally {
+    await store.close();
+  }
+}
+
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -131,6 +159,7 @@ async function main() {
       runtime: { type: "string" }, kit: { type: "string" },
       seats: { type: "string" }, "resume-game": { type: "string" }, "cap-usd": { type: "string" },
       "checkpoints-dir": { type: "string" }, context: { type: "string" }, "service-tier": { type: "string" },
+      out: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -141,6 +170,10 @@ async function main() {
     }
     const turns = await importLangfuse(values.log, values.sqlite, values.game);
     console.log(`Langfuse accepted ${turns} turn traces for ${values.game}.`);
+    return;
+  }
+  if (action === "db") {
+    await database(positionals, values);
     return;
   }
   const hosted = action === "serve" || action === "host";

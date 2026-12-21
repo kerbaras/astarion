@@ -171,6 +171,31 @@ type Journal = {
 
 class NarrationUnavailableError extends Error {}
 
+/** Keeps a durable copy of a game's SQLite file; `close()` settles once its last write is copied. */
+export type GameMirror = { close(): Promise<void> };
+
+const checkpointTable = "hosted_game (id INTEGER PRIMARY KEY CHECK (id = 1), checkpoint TEXT NOT NULL) STRICT";
+const turnTables = `
+  CREATE TABLE IF NOT EXISTS turn_journal (
+    turn INTEGER PRIMARY KEY CHECK (turn > 0),
+    stage TEXT NOT NULL CHECK (stage IN ('collected', 'planned', 'committed', 'narrated')),
+    journal TEXT NOT NULL CHECK (json_valid(journal))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS hosted_command_receipts (
+    player_id TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    turn INTEGER NOT NULL REFERENCES turn_journal(turn),
+    input_digest TEXT NOT NULL,
+    PRIMARY KEY (player_id, command_id)
+  ) STRICT;
+`;
+
+/** Creates an empty hosted game file's tables, ready to receive a saved game's rows. */
+export function createHostedGameTables(db: DatabaseSync) {
+  db.exec(`CREATE TABLE ${checkpointTable}; ${turnTables}`);
+  new SqliteCanonLog(db).close();
+}
+
 export class MultiplayerGame {
   readonly #store: SqliteCanonLog;
   readonly #db: DatabaseSync;
@@ -211,6 +236,7 @@ export class MultiplayerGame {
   #closing = false;
   #closeWork?: Promise<void>;
   #released = false;
+  #mirror?: GameMirror;
   #idleCombatTurns = 0;
   #retryFromCanon = false;
   #narrationHeard = false;
@@ -223,7 +249,8 @@ export class MultiplayerGame {
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
       seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
-      canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio; rulesSearch?: RulesSearch } = {},
+      canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio; rulesSearch?: RulesSearch;
+      mirror?: (db: DatabaseSync, created: boolean) => GameMirror } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -233,23 +260,9 @@ export class MultiplayerGame {
     try {
       this.#db = db = new DatabaseSync(path);
       if (create) {
-        this.#db.exec("CREATE TABLE hosted_game (id INTEGER PRIMARY KEY CHECK (id = 1), checkpoint TEXT NOT NULL) STRICT");
+        this.#db.exec(`CREATE TABLE ${checkpointTable}`);
       }
-      this.#db.exec(`
-        PRAGMA busy_timeout = 5000;
-        CREATE TABLE IF NOT EXISTS turn_journal (
-          turn INTEGER PRIMARY KEY CHECK (turn > 0),
-          stage TEXT NOT NULL CHECK (stage IN ('collected', 'planned', 'committed', 'narrated')),
-          journal TEXT NOT NULL CHECK (json_valid(journal))
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS hosted_command_receipts (
-          player_id TEXT NOT NULL,
-          command_id TEXT NOT NULL,
-          turn INTEGER NOT NULL REFERENCES turn_journal(turn),
-          input_digest TEXT NOT NULL,
-          PRIMARY KEY (player_id, command_id)
-        ) STRICT;
-      `);
+      this.#db.exec(`PRAGMA busy_timeout = 5000; ${turnTables}`);
       const row = this.#db.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get();
       const saved = row && JSON.parse(String(row.checkpoint)) as Checkpoint;
       const settings: Settings | undefined = saved?.settings ?? (create && {
@@ -331,6 +344,7 @@ export class MultiplayerGame {
           this.#save();
         }
       }
+      this.#mirror = host.mirror?.(this.#db, Boolean(create));
       if (this.finished) this.#closeFinishedGame();
     } catch (error) {
       db?.close();
@@ -1281,7 +1295,10 @@ export class MultiplayerGame {
       await this.#contextSyncWork;
     } finally {
       try { await this.#contextSystem.close?.(); }
-      finally { this.#release(); }
+      finally {
+        try { await this.#mirror?.close(); }
+        finally { this.#release(); }
+      }
     }
   }
 

@@ -13,6 +13,17 @@ jobs:
   test:
     name: Typecheck and test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: astarion
+          POSTGRES_PASSWORD: astarion
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U astarion" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      ASTARION_TEST_DATABASE_URL: postgres://astarion:astarion@localhost:5432/astarion
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

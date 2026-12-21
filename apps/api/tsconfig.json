@@ -7,6 +7,7 @@
     { "path": "../../packages/chatroom" },
     { "path": "../../packages/engine" },
     { "path": "../../packages/package-schema" },
+    { "path": "../../packages/store" },
     { "path": "../../packages/voices" }
   ]
 }

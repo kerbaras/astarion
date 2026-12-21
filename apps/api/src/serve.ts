@@ -17,7 +17,9 @@ import { actionText, tableMessage, tableTurn } from "@astarion/chatroom/table-pr
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { gameLink } from "./game-link.js";
+import { checkoutGames, gameFile } from "./postgres-storage.js";
 import { openSeatRevocations } from "@astarion/chatroom/seat-revocations";
+import type { PostgresGameStore } from "@astarion/store/postgres";
 import { EvalStop } from "@astarion/brain/request-budget";
 import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
 import type { Transcriber } from "@astarion/voices/speech";
@@ -97,7 +99,6 @@ const activityInput = z.union([
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|me|start|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
-const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -176,7 +177,7 @@ function stateVersion({ narration: _narration, actions: _actions, rollResults: _
   return createHash("sha256").update(JSON.stringify(view)).digest("base64url").slice(0, 22);
 }
 
-function send(response: ServerResponse, status: number, data: unknown) {
+function writeJson(response: ServerResponse, status: number, data: unknown) {
   const plain = typeof data === "string";
   response.writeHead(status, {
     "content-type": plain ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
@@ -213,6 +214,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
   gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string; resumeGame?: string;
   narrationAudio?: ReturnType<typeof createNarrationAudio>;
+  /** Copies every game write to Postgres; API answers wait until what they show is stored. */
+  storage?: Pick<PostgresGameStore, "mirrorGame" | "mirrorSeatRevisions" | "flushed">;
   /** Serve the player pages and remember devices with cookies; a password, when set, is asked once per device. */
   web?: boolean;
 }) {
@@ -238,17 +241,19 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       auditWarning = true;
     }
   };
+  const { storage } = options;
+  const mirror = (gameId: string) => storage && ((db: DatabaseSync, created: boolean) => storage.mirrorGame(gameId, db, { created }));
   const lock = lockDataDir(options.dataDir);
   let seatRevocations: ReturnType<typeof openSeatRevocations> | undefined;
   try {
-    seatRevocations = openSeatRevocations(options.dataDir);
+    seatRevocations = openSeatRevocations(options.dataDir, storage && ((db) => storage.mirrorSeatRevisions(db)));
     for (const file of readdirSync(options.dataDir, { withFileTypes: true })) {
       const match = gameFile.exec(file.name);
       if (!file.isFile() || !match) continue;
       const [, gameId] = match;
       try {
         const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined,
-          { ...options, seatRevocations, canShowAssets });
+          { ...options, seatRevocations, canShowAssets, mirror: mirror(gameId) });
         games.set(gameId, game);
       } catch {
         const game = games.get(gameId);
@@ -275,7 +280,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     }
   } catch (error) {
     for (const game of games.values()) void game.close().catch(() => {});
-    try { seatRevocations?.close(); } finally { lock.close(); }
+    void seatRevocations?.close().catch(() => {});
+    lock.close();
     throw error;
   }
   function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false,
@@ -290,7 +296,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
       runtime, seatInvites, openSeats, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
-    }, { ...options, seatRevocations, canShowAssets });
+    }, { ...options, seatRevocations, canShowAssets, mirror: mirror(gameId) });
     games.set(gameId, game);
     return { gameId, size, runtime };
   }
@@ -300,6 +306,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     let route = "unknown";
     let gameId: string | undefined;
     let auditRequest = !web;
+    let reply: Parameters<typeof writeJson> | undefined;
+    const send = (...answer: Parameters<typeof writeJson>) => { reply = answer; };
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (web && method === "GET") {
@@ -491,6 +499,16 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       else send(response, 500, { error: "The server could not process the request." });
     } finally {
       request.resume();
+      // Answer only once what the answer shows is stored, so a crash never takes back what a player saw.
+      if (reply) {
+        try {
+          await storage?.flushed();
+          writeJson(...reply);
+        } catch (error) {
+          audit({ event: "storage_unavailable", route, gameId, error: String(error) });
+          writeJson(reply[0], 503, { error: "The game could not be saved; try again in a moment.", code: "storage_unavailable" });
+        }
+      }
       if (auditRequest) audit({ event: "request", method, route, gameId, status: response.statusCode });
     }
   });
@@ -509,7 +527,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       }
       const results = await Promise.allSettled([...games.values()].map((game) => game.close()));
-      try { seatRevocations?.close(); } finally { lock.close(); }
+      try { await seatRevocations?.close(); } finally { lock.close(); }
       const failure = results.find((result) => result.status === "rejected");
       if (failure) throw failure.reason;
     },
@@ -536,11 +554,41 @@ export async function serve(
   const mesaDir = process.env.ASTARION_MESA_DIR;
   const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
-  const game = createGameServer(model, {
-    audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
-    mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
-    narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
-  });
+  const audit = fileAudit(path);
+  const databaseUrl = process.env.ASTARION_DATABASE_URL;
+  // Checking out games replaces the working copy, so the data directory is locked first.
+  const dataDirLock = databaseUrl ? lockDataDir(dataDir) : undefined;
+  const gamesDir = databaseUrl ? join(dataDir, "postgres-working-copy") : dataDir;
+  let storage: PostgresGameStore | undefined;
+  let game: ReturnType<typeof createGameServer>;
+  try {
+    // Loaded only when used: the Postgres driver adds startup time a file-backed host does not need.
+    storage = databaseUrl ? await (await import("@astarion/store/postgres")).PostgresGameStore.open(databaseUrl, {
+      lock: true,
+      onFlushError: (error) => audit({ event: "storage_flush_failed", error: String(error) }),
+      onLockLost: (error) => {
+        console.error(`Se perdió la conexión que reserva la base de datos; el host se detiene para no competir con otro. (${String(error)})`);
+        process.exit(1);
+      },
+    }) : undefined;
+    if (storage) await checkoutGames(storage, gamesDir);
+    game = createGameServer(model, {
+      audit, dataDir: gamesDir, storage, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
+      mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
+      narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
+    });
+  } catch (error) {
+    try { await storage?.close(); }
+    finally { dataDirLock?.close(); }
+    throw error;
+  }
+  const close = async () => {
+    try { await game.close(); }
+    finally {
+      try { await storage?.close(); }
+      finally { dataDirLock?.close(); }
+    }
+  };
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
   try {
@@ -558,10 +606,10 @@ export async function serve(
       gameId = game.createLobby(web.seats ?? 4, defaultRuntime, undefined, false, true).gameId;
     }
   } catch (error) {
-    await game.close();
+    await close();
     throw error;
   }
-  console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${dataDir})`);
+  console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${storage ? "Postgres" : dataDir})`);
   const runtimeLabel = defaultRuntime === 2
     ? `runtime 2 (kit ${kitCampaign?.id ?? "canon-demo"} v2)` : "runtime 1 (legado)";
   console.log(`Partidas nuevas: ${runtimeLabel}, ${
@@ -578,7 +626,7 @@ export async function serve(
   if (!configuredToken) {
     console.log(`Host token (keep private): ${hostToken}`);
   }
-  const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
+  const stop = () => { void close().catch(() => { process.exitCode = 1; }); };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
 }

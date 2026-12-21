@@ -1,0 +1,21 @@
+{
+  "name": "@astarion/store",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./postgres": "./dist/src/postgres.js",
+    "./schema": "./dist/src/schema.js"
+  },
+  "scripts": {
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11"
+  }
+}

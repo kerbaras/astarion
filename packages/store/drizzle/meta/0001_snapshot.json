@@ -1,0 +1,429 @@
+{
+  "id": "d99830da-e3a7-488e-96dc-3112a25656a4",
+  "prevId": "a518403a-0725-4e73-9504-1968ab1346b5",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.canon_events": {
+      "name": "canon_events",
+      "schema": "",
+      "columns": {
+        "game_id": {
+          "name": "game_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_json": {
+          "name": "event_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "canon_events_game_id_games_id_fk": {
+          "name": "canon_events_game_id_games_id_fk",
+          "tableFrom": "canon_events",
+          "columnsFrom": [
+            "game_id"
+          ],
+          "tableTo": "games",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "canon_events_game_id_seq_pk": {
+          "name": "canon_events_game_id_seq_pk",
+          "columns": [
+            "game_id",
+            "seq"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "canon_events_seq_positive": {
+          "name": "canon_events_seq_positive",
+          "value": "seq > 0"
+        },
+        "canon_events_event_json": {
+          "name": "canon_events_event_json",
+          "value": "(event_json::json IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.command_receipts": {
+      "name": "command_receipts",
+      "schema": "",
+      "columns": {
+        "game_id": {
+          "name": "game_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "command_id": {
+          "name": "command_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_digest": {
+          "name": "input_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_seq": {
+          "name": "event_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "turn": {
+          "name": "turn",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "step_id": {
+          "name": "step_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "command_receipts_game_id_event_seq_canon_events_game_id_seq_fk": {
+          "name": "command_receipts_game_id_event_seq_canon_events_game_id_seq_fk",
+          "tableFrom": "command_receipts",
+          "columnsFrom": [
+            "game_id",
+            "event_seq"
+          ],
+          "tableTo": "canon_events",
+          "columnsTo": [
+            "game_id",
+            "seq"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "command_receipts_game_id_session_id_command_id_pk": {
+          "name": "command_receipts_game_id_session_id_command_id_pk",
+          "columns": [
+            "game_id",
+            "session_id",
+            "command_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "command_receipts_event_seq": {
+          "name": "command_receipts_event_seq",
+          "columns": [
+            "game_id",
+            "event_seq"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "command_receipts_command_id": {
+          "name": "command_receipts_command_id",
+          "value": "length(command_id) > 0"
+        },
+        "command_receipts_turn_positive": {
+          "name": "command_receipts_turn_positive",
+          "value": "turn > 0"
+        },
+        "command_receipts_step": {
+          "name": "command_receipts_step",
+          "value": "(turn IS NULL) = (step_id IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.games": {
+      "name": "games",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "checkpoint_json": {
+          "name": "checkpoint_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "games_id_format": {
+          "name": "games_id_format",
+          "value": "id ~ '^game_[a-f0-9]{32}$'"
+        },
+        "games_checkpoint_json": {
+          "name": "games_checkpoint_json",
+          "value": "(checkpoint_json::json IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.hosted_command_receipts": {
+      "name": "hosted_command_receipts",
+      "schema": "",
+      "columns": {
+        "game_id": {
+          "name": "game_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "player_id": {
+          "name": "player_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "command_id": {
+          "name": "command_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "turn": {
+          "name": "turn",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_digest": {
+          "name": "input_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "hosted_command_receipts_game_id_turn_turn_journals_game_id_turn_fk": {
+          "name": "hosted_command_receipts_game_id_turn_turn_journals_game_id_turn_fk",
+          "tableFrom": "hosted_command_receipts",
+          "columnsFrom": [
+            "game_id",
+            "turn"
+          ],
+          "tableTo": "turn_journals",
+          "columnsTo": [
+            "game_id",
+            "turn"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "hosted_command_receipts_game_id_player_id_command_id_pk": {
+          "name": "hosted_command_receipts_game_id_player_id_command_id_pk",
+          "columns": [
+            "game_id",
+            "player_id",
+            "command_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.seat_revisions": {
+      "name": "seat_revisions",
+      "schema": "",
+      "columns": {
+        "game_id": {
+          "name": "game_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "player_id": {
+          "name": "player_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "seat_revisions_game_id_games_id_fk": {
+          "name": "seat_revisions_game_id_games_id_fk",
+          "tableFrom": "seat_revisions",
+          "columnsFrom": [
+            "game_id"
+          ],
+          "tableTo": "games",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "seat_revisions_game_id_player_id_pk": {
+          "name": "seat_revisions_game_id_player_id_pk",
+          "columns": [
+            "game_id",
+            "player_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "seat_revisions_revision_positive": {
+          "name": "seat_revisions_revision_positive",
+          "value": "revision > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.turn_journals": {
+      "name": "turn_journals",
+      "schema": "",
+      "columns": {
+        "game_id": {
+          "name": "game_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "turn": {
+          "name": "turn",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "journal_json": {
+          "name": "journal_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "turn_journals_game_id_games_id_fk": {
+          "name": "turn_journals_game_id_games_id_fk",
+          "tableFrom": "turn_journals",
+          "columnsFrom": [
+            "game_id"
+          ],
+          "tableTo": "games",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "turn_journals_game_id_turn_pk": {
+          "name": "turn_journals_game_id_turn_pk",
+          "columns": [
+            "game_id",
+            "turn"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "turn_journals_turn_positive": {
+          "name": "turn_journals_turn_positive",
+          "value": "turn > 0"
+        },
+        "turn_journals_stage": {
+          "name": "turn_journals_stage",
+          "value": "stage IN ('collected', 'planned', 'committed', 'narrated')"
+        },
+        "turn_journals_journal_json": {
+          "name": "turn_journals_journal_json",
+          "value": "(journal_json::json IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
