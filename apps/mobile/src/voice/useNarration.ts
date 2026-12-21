@@ -42,14 +42,14 @@ function play(player: AudioPlayer, uri: string, signal: AbortSignal, onStart: ()
     const subscription = player.addListener("playbackStatusUpdate", (status) => {
       if (status.error) return finish(new Error(status.error));
       // A loaded clip waiting for the phone to give the audio back (after a call) plays then rather than being skipped.
-      if (status.playbackState === "ready") clearTimeout(stalled);
+      if (status.isLoaded) clearTimeout(stalled);
       if (!started && status.playing) {
         started = true;
         onStart();
       }
       if (status.didJustFinish) return finish();
       // Android pauses a clip itself when headphones are unplugged, and around a call or a trip to the background.
-      if (started) onHold(!status.playing && status.playbackState === "ready");
+      if (started) onHold(!status.playing && status.isLoaded);
     });
     signal.addEventListener("abort", abort, { once: true });
     player.replace({ uri });
