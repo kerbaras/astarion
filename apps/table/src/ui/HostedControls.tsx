@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Button, D20Grid, Label } from "../design/astarion";
-import { cryptoRandom } from "../dice/dice";
-import type { Random } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import type { HostedIntent, HostedRoll, HostedTurn, PlayerIntent, Receipt } from "../protocol/table";
 import type { TableSource } from "../sources/source";
-import { RollHead, ShakeDie, addsSentence, pickerReadout } from "./RollPrompt";
+import { clockText, hostedStatus, pauseName } from "./hosted-status";
+import { RollHead, ShakeDie } from "./RollPrompt";
+import { addsSentence, makeRollAnswer, pickerReadout, rollAnswerHint, rollTitle } from "./rolls";
 import { Sheet } from "./Sheet";
 
 type Intent = PlayerIntent | HostedIntent;
@@ -64,30 +64,6 @@ export function useTurnClock(deadline: number | null) {
   return deadline === null ? null : Math.max(0, Math.ceil((deadline - now) / 1_000));
 }
 
-const PHASES: Record<HostedTurn["phase"], string> = {
-  lobby: "Esperando al grupo",
-  waiting: "Recibiendo acciones",
-  resolving: "Ciro resuelve",
-  retryable: "Turno en pausa",
-  finished: "Partida terminada",
-};
-
-function pauseName(state: HostedTurn) {
-  return state.pause?.cause === "narration" ? "Pausa del narrador" : "Mesa en pausa";
-}
-
-/** What the hosted table is doing now, in a few words. */
-export function hostedStatus(state: HostedTurn, playerId: string, { offline = false, narrating = false } = {}) {
-  const combat = state.combat;
-  const mine = combat?.actorId === playerId;
-  return offline
-    ? state.paused ? `${pauseName(state)} · Sin conexión` : "Sin conexión con el anfitrión"
-    : state.paused ? `${pauseName(state)} · Tu asiento sigue activo`
-      : narrating ? "Ciro está narrando"
-        : combat ? (mine ? "Combate · Tu turno" : `Combate · ${combat.actorName ?? "Ciro"} · Acción bloqueada`)
-          : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
-}
-
 type StatusProps = { state: HostedTurn; playerId: string; seconds: number | null; offline?: boolean; narrating?: boolean };
 
 /** One mono line over the composer: what the table is doing, the turn clock, and the initiative order while waiting. */
@@ -105,8 +81,6 @@ export function HostedStatus({ state, playerId, seconds, offline = false, narrat
     </div>
   );
 }
-
-export const clockText = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 /** A note in the tray for something the table is waiting on: a pause or a lost host. */
 export function TableNote({ label, title, children, actions }: { label: string; title: string; children: ReactNode; actions?: ReactNode }) {
@@ -169,25 +143,10 @@ export function HostedOfflineNote({ state }: { state: HostedTurn }) {
   );
 }
 
-export function makeRollAnswer({ dice }: HostedRoll, random: Random = cryptoRandom) {
-  const faces = Array.from({ length: dice.count }, () => random(dice.sides) + 1);
-  const total = faces.reduce((sum, face) => sum + face, dice.terms.reduce((sum, term) => sum + term.value, 0));
-  return dice.keep ? faces.join(" ") : String(total);
-}
-
 export function rollCommand(text: string) {
   const match = /^\/tirar(?:\s+([\s\S]+))?$/i.exec(text.trim());
   return match ? { answer: match[1] ?? "" } : null;
 }
-
-export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]) {
-  if (keep) return `Ingresá los ${count} dados por separado (de 1 a ${sides}).`;
-  const modifier = terms.reduce((sum, term) => sum + term.value, 0);
-  return `Total entre ${count + modifier} y ${count * sides + modifier}${modifier ? ", con el modificador" : ""}.`;
-}
-
-/** The command for a roll: "Tirá Percibir", also when the host labels it "prueba de Percibir". */
-export const rollTitle = (label: string) => `Tirá ${label.replace(/^prueba de\s+/i, "")}`;
 
 /** A roll the host asks for: shake to roll, or say what a real die showed. It has no close icon; the scrim puts it away. */
 export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswer, initialReal, sending, error, onSubmit, onClose }: {

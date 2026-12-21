@@ -7,8 +7,8 @@ import type { DieRoll } from "../dice/dice";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import { MODE_INFO } from "./glossary";
-import { RollHead, ShakeDie, addsSentence } from "./RollPrompt";
-import { rollMath } from "./rolls";
+import { RollHead, ShakeDie } from "./RollPrompt";
+import { addsSentence, rollMath } from "./rolls";
 import { Sheet } from "./Sheet";
 import { STAT_NAMES } from "./seats";
 

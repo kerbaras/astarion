@@ -1,0 +1,227 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as Haptics from "expo-haptics";
+import { rollCheck } from "@astarion/table/dice";
+import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
+import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
+import type { TableSource } from "@astarion/table/sources/source";
+import { Avatar, Button, Label, NarratorMark, Status } from "../design/ui";
+import { color, radius, size, space, type } from "../design/tokens";
+import { CharacterSheet } from "./CharacterSheet";
+import { Feed } from "./Feed";
+import { RollCard } from "./RollCard";
+import { inputId, useHostedControls, useTurnClock } from "./useHostedControls";
+import { useTable } from "./useTable";
+
+type Props = {
+  source: TableSource;
+  seat: { id: string; name: string };
+  /** Turns a handout's `src` into an image URI; hosted tables serve them from the host. */
+  asset?: (src: string) => string | null;
+  onLeave: () => void;
+};
+
+const CONNECTION: Record<string, { tone: "live" | "narrator" | "quiet"; word: string }> = {
+  connecting: { tone: "quiet", word: "Conectando" },
+  live: { tone: "live", word: "En vivo" },
+  reconnecting: { tone: "quiet", word: "Reconectando" },
+  replay: { tone: "narrator", word: "Partida grabada" },
+  ended: { tone: "quiet", word: "Terminada" },
+  error: { tone: "quiet", word: "Sin conexión" },
+};
+
+/** The table on a phone: the story, the hero's sheet a tap away, and one tray for whatever the table needs now. */
+export function TableScreen({ source, seat, asset = () => null, onLeave }: Props) {
+  const insets = useSafeAreaInsets();
+  const { state, connection } = useTable(source);
+  const hosted = state.hosted;
+  const controls = useHostedControls(source, state.turn, seat.id, hosted?.roll?.rollId);
+  const seconds = useTurnClock(hosted ? state.deadline : null);
+  const [draft, setDraft] = useState("");
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  const playing = connection.status === "live" || connection.status === "replay";
+  const canAct = Boolean(playing && (hosted
+    ? hosted.canAct && (hosted.freeFlow || (seconds !== 0 && !controls.confirmed))
+    : true));
+  const hostedRoll = hosted && canAct ? hosted.roll : null;
+  const request = hosted ? undefined : state.requests.find((entry) => entry.playerId === seat.id);
+  const rolling = Boolean(hostedRoll || request);
+  const myTurn = Boolean(hosted && canAct && !hosted.freeFlow);
+  const sheet = state.sheets[seat.id];
+  const name = sheet?.name ?? seat.name;
+  const receiptError = controls.receipt?.kind === "rejected" ? controls.receipt.error : null;
+
+  const closed = !playing ? (connection.detail ?? CONNECTION[connection.status].word)
+    : rolling ? "Primero respondé la tirada."
+      : hosted && !canAct ? (hosted.paused || hosted.phase === "retryable" ? "La mesa está en pausa." : hosted.phase === "lobby" ? "La partida todavía no empezó." : "Esperá tu turno para actuar.")
+        : controls.sending ? "Enviando…" : null;
+
+  const sendAction = async () => {
+    const text = draft.trim();
+    if (!text || closed) return;
+    setError(null);
+    try {
+      if (hosted) {
+        if (!(await controls.submit({ kind: "action", text }))) return;
+      } else {
+        await source.send({ kind: "action", playerId: seat.id, inputId: inputId(), turn: state.turn, text });
+      }
+      setDraft("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo enviar tu acción.");
+    }
+  };
+
+  const roll = async (answer?: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (hostedRoll) {
+      await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
+    } else if (request) {
+      const rolled = answer ? { rolls: [Number(answer)] } : rollCheck(request.sides, request.mode, request.modifier);
+      await source.send({
+        kind: "roll", playerId: seat.id, inputId: inputId(), turn: state.turn, requestId: request.id,
+        sides: request.sides, rolls: rolled.rolls, modifier: request.modifier, ...(request.mode && { mode: request.mode }),
+      });
+    }
+  };
+
+  const start = async () => {
+    if (!source.start || starting) return;
+    setStarting(true);
+    setError(null);
+    try { await source.start(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo empezar la partida."); }
+    finally { setStarting(false); }
+  };
+
+  const rollCard = hostedRoll ? (
+    <RollCard key={hostedRoll.rollId} title={rollTitle(hostedRoll.label)} reason={hostedRoll.roll} terms={hostedRoll.dice.terms}
+      formula={`${hostedRoll.dice.count > 1 ? hostedRoll.dice.count : ""}${rollFormula(hostedRoll.dice.sides, hostedRoll.dice.terms, 0)}`}
+      single={hostedRoll.dice.count === 1 && !hostedRoll.dice.keep ? { sides: hostedRoll.dice.sides } : undefined}
+      manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} error={receiptError}
+      onRoll={() => void roll()}
+      onAnswer={(answer) => {
+        const { count, keep, terms } = hostedRoll.dice;
+        void roll(count === 1 && !keep ? String(Number(answer) + terms.reduce((sum, term) => sum + term.value, 0)) : answer);
+      }} />
+  ) : request ? (
+    <RollCard key={request.id} title={rollTitle(request.label)} terms={request.terms ?? []}
+      reason={request.dc === undefined ? undefined : `Necesitás ${request.dc} o más.`}
+      formula={rollFormula(request.sides, request.terms, request.modifier)}
+      single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false}
+      onRoll={() => void roll()} onAnswer={(answer) => void roll(answer)} />
+  ) : null;
+
+  const status = CONNECTION[connection.status];
+  const offline = connection.status === "reconnecting";
+  const collecting = hosted && !offline && !hosted.paused && hosted.phase === "waiting";
+
+  return (
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={[styles.top, { paddingTop: insets.top + space[2] }]}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[type.barTitle, { color: color.ink }]} numberOfLines={1}>{state.scene?.name ?? "Astarion"}</Text>
+          <Status tone={status.tone}>{status.word}</Status>
+        </View>
+        <Pressable onPress={() => setSheetOpen(true)} accessibilityRole="button" accessibilityLabel={`Hoja de ${name}`} hitSlop={4}>
+          <Avatar initial={name[0] ?? "?"} />
+        </Pressable>
+        <Button variant="link" onPress={onLeave}>Salir</Button>
+      </View>
+
+      <Feed feed={state.feed} seats={state.seats} playerId={seat.id} asset={asset}
+        empty={
+          <View style={styles.empty}>
+            <NarratorMark size={48} />
+            <Text style={[type.body, { color: color.ink2, textAlign: "center" }]}>
+              {playing ? "Ciro prepara la escena." : "Conectando con la mesa…"}
+            </Text>
+          </View>
+        }
+        footer={state.ending ? (
+          <View style={styles.note}>
+            <Label mark>Fin de la partida</Label>
+            {state.ending.recap.map((line) => <Text key={line} style={[type.body, { color: color.ink }]}>{line}</Text>)}
+          </View>
+        ) : undefined} />
+
+      <View style={[styles.tray, { paddingBottom: insets.bottom + space[3] }]}>
+        {hosted && (
+          <View style={styles.statusLine}>
+            <Label>{`${hostedStatus(hosted, seat.id, { offline })}${collecting && !hosted.freeFlow && hosted.ready ? " · Confirmaste" : ""}`}</Label>
+            {collecting && seconds !== null && <Label tone="ink">{clockText(seconds)}</Label>}
+            {connection.status === "live" && !hosted.paused && (hosted.phase === "retryable" ? (
+              <Button variant="link" disabled={controls.sending || Boolean(hosted.pauseReason)} onPress={() => void controls.retry()}>Retomar turno</Button>
+            ) : myTurn && !hostedRoll && (
+              <Button variant="link" disabled={controls.sending || hosted.ready} onPress={() => void controls.submit({ kind: "ready" })}>Pasar turno</Button>
+            ))}
+          </View>
+        )}
+        {hosted?.pauseReason && <Text style={[type.bodySm, { color: color.ink2 }]} accessibilityRole="text">{hosted.pauseReason}</Text>}
+        {hosted?.phase === "lobby" && playing && (
+          <View style={styles.note}>
+            <Label>Sala abierta</Label>
+            <Text style={[type.heading, { color: color.ink }]}>{`En la mesa: ${state.seats.map((entry) => entry.name).join(", ")}`}</Text>
+            <Text style={[type.bodySm, { color: color.inkSoft }]}>
+              Compartí el enlace con quien falte. Cuando estén todos, cualquiera empieza la partida.
+            </Text>
+            {source.start && <Button busy={starting} onPress={() => void start()}>Empezar la partida</Button>}
+          </View>
+        )}
+        {hosted?.paused && playing && (
+          <View style={styles.note}>
+            <Label>{`${pauseName(hosted)} · Tu asiento sigue activo`}</Label>
+            <Text style={[type.heading, { color: color.ink }]}>
+              {hosted.pause?.cause === "narration" ? "Tu asiento y tus acciones están a salvo" : "Tu asiento sigue activo"}
+            </Text>
+            <Text style={[type.bodySm, { color: color.inkSoft }]}>
+              {hosted.pause?.cause === "narration"
+                ? "Ciro no pudo validar el relato de este turno y la mesa se pausó para no inventar nada. No te desconectaste ni tenés que volver a entrar."
+                : "El anfitrión pausó la mesa por un momento. Tus acciones están a salvo; no hace falta volver a entrar ni reenviar nada."}
+            </Text>
+          </View>
+        )}
+        {rollCard}
+        {(error ?? (rolling ? null : receiptError)) && (
+          <Text style={[type.bodySm, { color: color.danger }]} accessibilityRole="alert">{error ?? receiptError}</Text>
+        )}
+        {!rolling && (
+          <View style={styles.composer}>
+            <TextInput value={draft} onChangeText={setDraft} editable={!closed} onSubmitEditing={() => void sendAction()}
+              placeholder={closed ?? `¿Qué hace ${name}?`} placeholderTextColor={color.ink2} returnKeyType="send"
+              keyboardAppearance="dark" selectionColor={color.ink} style={[type.body, styles.input]} maxLength={1000}
+              accessibilityLabel="Mensaje para la mesa" />
+            <Pressable onPress={() => void sendAction()} disabled={Boolean(closed) || !draft.trim()} accessibilityRole="button"
+              accessibilityLabel="Enviar" style={[styles.send, (closed || !draft.trim()) && { opacity: 0.4 }]}>
+              <Text style={[type.actionLg, { color: color.onInk }]}>↑</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
+      <CharacterSheet sheet={sheet} visible={sheetOpen} onClose={() => setSheetOpen(false)} />
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.ground },
+  top: {
+    flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: 20, paddingBottom: space[3],
+    borderBottomWidth: 1, borderBottomColor: color.rule,
+  },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: space[4], paddingVertical: space[12] },
+  tray: { gap: space[3], paddingHorizontal: 20, paddingTop: space[3], borderTopWidth: 1, borderTopColor: color.rule, backgroundColor: color.ground },
+  statusLine: { minHeight: size.target, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space[3] },
+  note: { gap: space[2], padding: space[4], borderRadius: radius.md, backgroundColor: color.surface, borderWidth: 1, borderColor: color.edge },
+  composer: {
+    height: 52, flexDirection: "row", alignItems: "center", gap: space[2], paddingLeft: space[4], paddingRight: 6,
+    borderRadius: radius.full, backgroundColor: color.surface, borderWidth: 1, borderColor: color.edge,
+  },
+  input: { flex: 1, height: size.target, color: color.ink, paddingVertical: 0 },
+  send: { width: size.discMd, height: size.discMd, alignItems: "center", justifyContent: "center", borderRadius: radius.full, backgroundColor: color.ink },
+});

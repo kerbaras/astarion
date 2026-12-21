@@ -3,6 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./protocol": "./src/protocol/table.ts",
+    "./state": "./src/state/table.ts",
+    "./sources/source": "./src/sources/source.ts",
+    "./sources/hosted": "./src/sources/hosted.ts",
+    "./sources/hosted-seat": "./src/sources/hosted-seat.ts",
+    "./sources/replay": "./src/sources/replay.ts",
+    "./sources/recording": "./src/sources/recording.ts",
+    "./dice": "./src/dice/dice.ts",
+    "./hosted-status": "./src/ui/hosted-status.ts",
+    "./rolls": "./src/ui/rolls.ts",
+    "./seats": "./src/ui/seats.ts",
+    "./recordings/*": "./public/recordings/*"
+  },
   "scripts": {
     "dev": "vite --host",
     "build": "tsc -b && vite build",

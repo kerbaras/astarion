@@ -1,0 +1,147 @@
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { HostedSeat } from "@astarion/table/sources/hosted";
+import { HostedApi, HostedError, HostedSource } from "@astarion/table/sources/hosted";
+import { rejectedHostedInvite, resolveHostedInvite } from "@astarion/table/sources/hosted-seat";
+import { jobBlurb } from "@astarion/table/seats";
+import { ChoiceGroup, ChoiceRow, Entrada, EntradaCiro } from "../design/Entrada";
+import { Button, Field, Status } from "../design/ui";
+import { tableCode } from "./link";
+import type { TableLink } from "./link";
+import { seatStore } from "./seat-store";
+import { TableScreen } from "./TableScreen";
+
+type Job = Parameters<HostedApi["join"]>[1];
+const JOBS: { id: Job; label: string }[] = [
+  { id: "guerrero", label: "Guerrero" }, { id: "asesino", label: "Asesino" },
+  { id: "mago", label: "Mago" }, { id: "sanador", label: "Sanador" },
+];
+
+const client = (link: TableLink, password: string) =>
+  new HostedApi(link.gameId, password, (path, init) => fetch(`${link.origin}${path}`, init));
+
+/** Sits this phone at a hosted table: the seat it already holds, an invite or recovery link, or a new hero in the lobby. */
+export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () => void }) {
+  const [password, setPassword] = useState("");
+  const [locked, setLocked] = useState(false);
+  const [recovery, setRecovery] = useState(link.recovery);
+  const [invite, setInvite] = useState(link.invite);
+  const [api, setApi] = useState<HostedApi | null>(null);
+  const [session, setSession] = useState<{ seat: HostedSeat; source: HostedSource } | null>(null);
+  const [name, setName] = useState("");
+  const [job, setJob] = useState<Job>("guerrero");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const mine = useRef<HostedSeat | null>(null);
+
+  const sit = (api: HostedApi, seat: HostedSeat) => {
+    void seatStore.save(link.gameId, { ...seat, password: api.password });
+    setApi(api);
+    setInvite(null);
+    setSession({ seat, source: new HostedSource(api, seat, () => void seatStore.forget(link.gameId)) });
+  };
+
+  const enter = async (secret: string) => {
+    try {
+      if (api) {
+        const seat = await (invite !== null
+          ? resolveHostedInvite(api, invite, mine.current, { name: name.trim(), job })
+          : api.join(name.trim(), job));
+        if (!seat) throw new Error("No se pudo abrir este asiento.");
+        sit(api, seat);
+        return;
+      }
+      const stored = await seatStore.read(link.gameId);
+      const next = client(link, secret || stored?.password || "");
+      if (recovery) {
+        sit(next, await next.recover(recovery));
+        setRecovery(null);
+        return;
+      }
+      mine.current = await next.me(stored?.token).catch((cause) => {
+        if (cause instanceof HostedError && cause.code === "invalid_seat") return null;
+        throw cause;
+      });
+      if (invite !== null) {
+        const seat = await resolveHostedInvite(next, invite, mine.current);
+        if (seat) sit(next, seat);
+        else setApi(next);
+      } else if (mine.current) sit(next, mine.current);
+      else {
+        const { phase } = await next.lobby();
+        if (phase !== "lobby") {
+          throw new Error(phase === "finished" ? "La mesa está cerrada."
+            : "La partida ya empezó. Pedile a tu grupo un enlace para recuperar tu personaje.");
+        }
+        setApi(next);
+      }
+      setLocked(false);
+    } catch (cause) {
+      if (cause instanceof HostedError && cause.code === "invalid_password") {
+        setLocked(true);
+        if (secret) setError(cause.message);
+        return;
+      }
+      if (invite !== null && !recovery && rejectedHostedInvite(cause, !api)) {
+        setInvite(null);
+        setApi(null);
+      }
+      setError(cause instanceof Error && cause.message !== "Network request failed" ? cause.message
+        : "No pudimos llegar a la mesa. Revisá el enlace y tu conexión.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = () => {
+    setBusy(true);
+    setError("");
+    void enter(password);
+  };
+
+  const enterOnOpen = useEffectEvent(() => void enter(""));
+  useEffect(() => enterOnOpen(), []);
+
+  if (session && api) {
+    const { seat, source } = session;
+    return (
+      <TableScreen source={source} seat={{ id: seat.playerId, name: seat.name }} onLeave={() => { source.disconnect(); onLeave(); }}
+        asset={(src) => (/^https?:\/\//.test(src) ? src : src.startsWith("/") ? `${link.origin}${src}` : null)} />
+    );
+  }
+
+  const entering = busy && !api && !locked;
+  const title = entering ? "Entrando a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Sumate a la mesa";
+  const lead = entering ? undefined
+    : locked ? "La mesa tiene contraseña: te la pasa quien la abrió. Este teléfono la recuerda después."
+      : api ? "Elegí un nombre y una clase, y sentate. La partida empieza cuando alguien de la mesa lo diga." : undefined;
+  const ready = !api || name.trim().length > 0;
+  return (
+    <Entrada code={tableCode(link.gameId)} title={title} lead={error || lead}
+      foot={!entering && (
+        <>
+          <Button large busy={busy} disabled={!ready} onPress={submit}>
+            {api ? `Sentarme como ${name.trim() || "tu personaje"}` : locked ? "Entrar" : "Reintentar"}
+          </Button>
+          <Button variant="link" onPress={onLeave}>Volver</Button>
+        </>
+      )}>
+      <EntradaCiro state={entering ? "Conectando" : "Narrador"} aside={<Status tone="live">En vivo</Status>} />
+      {!entering && locked && !api && (
+        <Field label="Contraseña de la mesa" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
+          autoCorrect={false} returnKeyType="go" onSubmitEditing={submit} />
+      )}
+      {api && (
+        <>
+          <Field label="Tu personaje" value={name} onChangeText={setName} placeholder="Nombre" maxLength={40}
+            autoCapitalize="words" autoCorrect={false} returnKeyType="done" />
+          <ChoiceGroup label="Clase">
+            {JOBS.map(({ id, label }, index) => (
+              <ChoiceRow key={id} checked={job === id} onSelect={() => setJob(id)} letter={label[0]} title={label}
+                note={jobBlurb(label)} last={index === JOBS.length - 1} />
+            ))}
+          </ChoiceGroup>
+        </>
+      )}
+    </Entrada>
+  );
+}

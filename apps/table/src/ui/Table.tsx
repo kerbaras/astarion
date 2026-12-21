@@ -27,14 +27,15 @@ import { DiceTray } from "./DiceTray";
 import type { RollPreset } from "./DiceTray";
 import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
 import { readDeviceSetting, writeDeviceSetting } from "../sources/device-settings";
-import { HostedLobbyNote, HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, clockText, rollCommand, rollTitle, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedLobbyNote, HostedOfflineNote, HostedPauseNote, HostedRollTray, HostedStatus, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
 import { Notice } from "./Notice";
 import type { NoticeItem } from "./Notice";
 import { PersonajeSheet } from "./Personaje";
 import type { CharacterTab } from "./Personaje";
 import { ActionRow, Roster, SwitchMark } from "./Roster";
 import type { SeatState } from "./Roster";
-import { outcomeWord, readRollResult } from "./rolls";
+import { clockText } from "./hosted-status";
+import { outcomeWord, readRollResult, rollTitle } from "./rolls";
 import { InfoSheet, Sheet, SheetSection } from "./Sheet";
 import type { Info } from "./Sheet";
 
