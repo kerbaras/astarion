@@ -117,9 +117,14 @@ async function writeGameRows(tx: Transaction, gameId: string, rows: GameRows) {
     await tx.insert(games).values({ id: gameId, checkpoint: rows.checkpoint })
       .onConflictDoUpdate({ target: games.id, set: { checkpoint: rows.checkpoint, updatedAt: sql`now()` } });
   }
-  // One statement per event: the append-only trigger checks each sequence against the rows before it.
-  for (const event of rows.events) await tx.insert(canonEvents).values(event);
-  if (rows.receipts.length) await tx.insert(commandReceipts).values(rows.receipts);
+  if (rows.events.length) {
+    // A retry after a commit whose acknowledgement was lost skips what that commit already appended.
+    const [{ stored }] = await tx.select({ stored: sql<number>`coalesce(max(${canonEvents.seq}), 0)` })
+      .from(canonEvents).where(eq(canonEvents.gameId, gameId));
+    // One statement per event: the append-only trigger checks each sequence against the rows before it.
+    for (const event of rows.events) if (event.seq > stored) await tx.insert(canonEvents).values(event);
+  }
+  if (rows.receipts.length) await tx.insert(commandReceipts).values(rows.receipts).onConflictDoNothing();
   if (rows.journals.length) {
     await tx.insert(turnJournals).values(rows.journals).onConflictDoUpdate({
       target: [turnJournals.gameId, turnJournals.turn],
