@@ -11,6 +11,7 @@ import { seatStore } from "./seat-store";
 import { TableScreen } from "./TableScreen";
 import { useAccount } from "../account/account";
 import { SignInEntry } from "../account/SignInEntry";
+import { hostOrigin } from "../account/config";
 
 type Job = Parameters<HostedApi["join"]>[1];
 const JOBS: { id: Job; label: string }[] = [
@@ -28,6 +29,8 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   /** The table belongs to an account: the signed-in account is the seat, on any device. */
   const [signed, setSigned] = useState(false);
   const [needsSignIn, setNeedsSignIn] = useState(false);
+  /** The Clerk session only ever goes to the host this build signs in for, never to whatever server a pasted link names. */
+  const accountHost = account.configured && link.origin === hostOrigin;
   const [password, setPassword] = useState("");
   const [locked, setLocked] = useState(false);
   const [recovery, setRecovery] = useState(link.recovery);
@@ -90,6 +93,10 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
       setLocked(false);
     } catch (cause) {
       if (cause instanceof HostedError && cause.code === "sign_in") {
+        if (!accountHost) {
+          setError("Esta mesa pide una cuenta de otro servidor. Abrí el enlace en el navegador.");
+          return;
+        }
         if (account.signedIn && !signedTable) {
           setSigned(true);
           return await enter(secret, true);
@@ -133,12 +140,8 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   };
 
   if (needsSignIn) {
-    return account.configured
-      ? <SignInEntry code={tableCode(link.gameId)} title="Sumate a la mesa" onBack={onLeave} onSignedIn={enterSignedIn}
-        lead="Esta mesa es de quien la abrió y su grupo: iniciá sesión con tu mail para sentarte." />
-      : <Entrada code={tableCode(link.gameId)} title="Esta mesa pide una cuenta"
-        lead="Esta versión de la app no tiene inicio de sesión. Abrí el enlace en el navegador."
-        foot={<Button large onPress={onLeave}>Volver</Button>} />;
+    return <SignInEntry code={tableCode(link.gameId)} title="Sumate a la mesa" onBack={onLeave} onSignedIn={enterSignedIn}
+      lead="Esta mesa es de quien la abrió y su grupo: iniciá sesión con tu mail para sentarte." />;
   }
 
   if (session && api) {
