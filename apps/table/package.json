@@ -7,6 +7,8 @@
     "./protocol": "./src/protocol/table.ts",
     "./state": "./src/state/table.ts",
     "./sources/source": "./src/sources/source.ts",
+    "./narration-audio": "./src/hooks/useNarrationAudio.ts",
+    "./caption": "./src/ui/caption.ts",
     "./sources/hosted": "./src/sources/hosted.ts",
     "./sources/hosted-seat": "./src/sources/hosted-seat.ts",
     "./sources/replay": "./src/sources/replay.ts",

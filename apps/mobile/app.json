@@ -27,6 +27,13 @@
       "expo-font",
       "expo-secure-store",
       [
+        "expo-audio",
+        {
+          "microphonePermission": "Astarion usa el micrófono solo mientras mantenés apretado el botón para decir tu acción.",
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
