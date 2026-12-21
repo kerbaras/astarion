@@ -116,7 +116,7 @@ function Line({ entry, mine, name, asset }: { entry: FeedEntry; mine: boolean; n
             <View style={styles.handoutImage} accessibilityLabel={entry.handout.title} accessible>
               {typeof image === "object" && /\.svg(?:[?#]|$)/i.test(image.uri)
                 ? <SvgUri uri={image.uri} width="100%" height="100%" />
-                : <Image source={image} style={styles.fill} resizeMode="cover" />}
+                : <Image source={image} style={styles.fill} resizeMode={entry.handout.kind === "map" ? "contain" : "cover"} />}
             </View>
           )}
           <Text style={[type.rowTitleStrong, { color: color.ink }]}>{entry.handout.title}</Text>
