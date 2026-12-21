@@ -49,7 +49,7 @@ ASTARION_UPLOAD_KEY_PASSWORD=…
 cd android && ./gradlew bundleRelease assembleRelease
 ```
 
-gives the Play Store bundle (`app/build/outputs/bundle/release/app-release.aab`) and an installable APK (`app/build/outputs/apk/release/app-release.apk`). Without the properties a release build falls back to the debug key. The app allows plain `http://` so a host on the LAN or tailnet works, as it does on iOS.
+gives the Play Store bundle (`app/build/outputs/bundle/release/app-release.aab`) and an installable APK (`app/build/outputs/apk/release/app-release.apk`). Without the properties a release build falls back to the debug key. The app allows plain `http://` so a host on the LAN or tailnet works, as it does on iOS. Turn that off (`android.usesCleartextTraffic` in `app.json`) before any store submission, once the hosted HTTPS API exists: over `http://` the table password and seat token cross the network unencrypted.
 
 **iOS.** Signing needs an Apple Developer team with an Apple Distribution certificate and an App Store provisioning profile for `com.kerbaras.astarion` in the keychain; then archive and export:
 
