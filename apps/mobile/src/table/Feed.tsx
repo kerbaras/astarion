@@ -107,11 +107,14 @@ function Line({ entry, mine, name, asset }: { entry: FeedEntry; mine: boolean; n
       return (
         <View style={styles.handout}>
           <Label mark>{entry.handout.kind === "map" ? "Ciro muestra un mapa" : "Ciro muestra algo"}</Label>
-          {image !== null && (typeof image === "object" && /\.svg(?:[?#]|$)/i.test(image.uri) ? (
+          {image !== null && (
+            // The frame sets the size: a bundled image would otherwise bring its own pixel height.
             <View style={styles.handoutImage} accessibilityLabel={entry.handout.title} accessible>
-              <SvgUri uri={image.uri} width="100%" height="100%" />
+              {typeof image === "object" && /\.svg(?:[?#]|$)/i.test(image.uri)
+                ? <SvgUri uri={image.uri} width="100%" height="100%" />
+                : <Image source={image} style={StyleSheet.absoluteFill} resizeMode="cover" />}
             </View>
-          ) : <Image source={image} style={styles.handoutImage} resizeMode="cover" accessibilityLabel={entry.handout.title} />)}
+          )}
           <Text style={[type.rowTitleStrong, { color: color.ink }]}>{entry.handout.title}</Text>
           {entry.handout.caption ? <Text style={[type.meta, { color: color.ink2 }]}>{entry.handout.caption}</Text> : null}
         </View>
