@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HostedApi, HostedError } from "../src/sources/hosted";
-import { RoomsApi, roomStatus } from "../src/sources/rooms";
+import { RoomsApi, roomPasswordProblem, roomStatus } from "../src/sources/rooms";
 
 const game = "game_" + "b".repeat(32);
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -41,5 +41,15 @@ describe("Signed-in tables", () => {
   it("reads a table's state for the lists", () => {
     expect(roomStatus({ phase: "lobby", taken: 1, size: 4, password: false })).toBe("1 de 4 sentados");
     expect(roomStatus({ phase: "waiting", taken: 3, size: 3, password: true })).toBe("En juego · Con contraseña");
+  });
+
+  it("refuses, in Spanish, a password the host could not take", async () => {
+    const fetcher: Fetcher = vi.fn();
+    const api = new RoomsApi(async () => "clerk-session", fetcher as unknown as typeof fetch);
+    await expect(api.open({ size: 2, kit: "lantern_watch", password: "clave 🐉 dragón" })).rejects.toThrow(/emojis/);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(roomPasswordProblem("corta")).toMatch(/entre 8 y 128/);
+    expect(roomPasswordProblem(" con-espacio")).toMatch(/espacios/);
+    expect(roomPasswordProblem("año-de-linterna")).toBeNull();
   });
 });

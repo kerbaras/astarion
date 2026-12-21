@@ -37,11 +37,23 @@ export class RoomsApi {
 
   options() { return this.request<RoomOptions>("/kits"); }
   async list() { return (await this.request<{ rooms: Room[] }>("/games")).rooms; }
-  open({ size, kit, password }: OpenRoom) {
+  async open({ size, kit, password }: OpenRoom) {
+    const problem = password ? roomPasswordProblem(password) : null;
+    if (problem) throw new Error(problem);
     return this.request<Room>("/games", { size, kit, ...(password && { password }) });
   }
   /** Closes a lobby this account opened, which frees one of its open tables. */
   async close(gameId: string) { await this.request(`/games/${gameId}/close`, {}); }
+}
+
+/** Why the host would refuse this password, in the player's words: players send it in a header, which carries Latin-1 without surrounding spaces. */
+export function roomPasswordProblem(password: string) {
+  const typed = password.normalize("NFC");
+  if (typed.length < 8 || typed.length > 128) return "La contraseña necesita entre 8 y 128 caracteres.";
+  if (!/^[\x21-\x7E\xA1-\xFF](?:[\x20-\x7E\xA0-\xFF]*[\x21-\x7E\xA1-\xFF])?$/.test(typed)) {
+    return "La contraseña no puede tener emojis ni espacios al principio o al final.";
+  }
+  return null;
 }
 
 /** How a table's state reads in a list: who is seated and whether it started. */
