@@ -62,19 +62,22 @@ const seatCapture = `
 `;
 
 function allGameKeys(db: DatabaseSync): Keys {
+  // Saves from before turn journals and hosted receipts existed lack those tables.
+  const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => name));
   const keyed = (query: string, key: (row: Record<string, unknown>) => SQLInputValue[]) =>
     new Map(db.prepare(query).all().map((row) => {
       const values = key(row);
       return [values.join("\0"), values] as const;
     }));
-  return new Map([
-    ["hosted_game", keyed("SELECT 1 AS id FROM hosted_game", () => [])],
-    ["canon_events", keyed("SELECT seq FROM canon_events", ({ seq }) => [Number(seq)])],
-    ["command_receipts", keyed("SELECT event_seq FROM command_receipts", ({ event_seq }) => [Number(event_seq)])],
-    ["turn_journal", keyed("SELECT turn FROM turn_journal", ({ turn }) => [Number(turn)])],
-    ["hosted_command_receipts", keyed("SELECT player_id, command_id FROM hosted_command_receipts",
-      ({ player_id, command_id }) => [String(player_id), String(command_id)])],
-  ]);
+  const queries: [string, string, (row: Record<string, unknown>) => SQLInputValue[]][] = [
+    ["hosted_game", "SELECT 1 AS id FROM hosted_game", () => []],
+    ["canon_events", "SELECT seq FROM canon_events", ({ seq }) => [Number(seq)]],
+    ["command_receipts", "SELECT event_seq FROM command_receipts", ({ event_seq }) => [Number(event_seq)]],
+    ["turn_journal", "SELECT turn FROM turn_journal", ({ turn }) => [Number(turn)]],
+    ["hosted_command_receipts", "SELECT player_id, command_id FROM hosted_command_receipts",
+      ({ player_id, command_id }) => [String(player_id), String(command_id)]],
+  ];
+  return new Map(queries.filter(([table]) => tables.has(table)).map(([table, query, key]) => [table, keyed(query, key)]));
 }
 
 function readGameRows(gameId: string, db: DatabaseSync, keys: Keys): GameRows {
