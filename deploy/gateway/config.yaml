@@ -1,0 +1,31 @@
+# The API calls providers through LiteLLM's pass-through routes (see packages/sdk/src/gateway.ts), so request
+# bodies stay byte-for-byte what each provider expects. The gateway swaps the caller's virtual key for the
+# provider key below, and the virtual key's budget and rate limits apply to every route.
+#   /openai_passthrough/v1/... -> api.openai.com   (OPENAI_API_KEY)
+#   /openrouter/v1/...  -> openrouter.ai/api       (OPENROUTER_API_KEY)
+#   /gemini/v1beta/...  -> generativelanguage...   (GEMINI_API_KEY)
+#   /elevenlabs/v1/...  -> api.elevenlabs.io       (ELEVENLABS_API_KEY, declared below)
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Spend is written to Postgres in batches; one replica needs no Redis.
+  proxy_batch_write_at: 60
+  # Spend logs keep costs and token counts, never the players' prompts or the narration.
+  store_prompts_in_spend_logs: false
+  pass_through_endpoints:
+    - path: /elevenlabs
+      target: https://api.elevenlabs.io
+      include_subpath: true
+      auth: true
+      headers:
+        xi-api-key: os.environ/ELEVENLABS_API_KEY
+      # Character-billed audio has no token usage; a flat estimate per clip keeps it inside the key's budget.
+      cost_per_request: 0.002
+
+litellm_settings:
+  # The API sends its own richer per-turn traces to Langfuse; the gateway adds none.
+  callbacks: []
+
+# MCP servers the gateway brokers go under `mcp_servers:` (each with `url`, `transport` and `auth_type`); their tokens
+# stay on the gateway like the provider keys. Astarion's host calls none today.

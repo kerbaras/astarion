@@ -7,6 +7,7 @@
     "@astarion/api": "workspace:*",
     "@astarion/brain": "workspace:*",
     "@astarion/engine": "workspace:*",
+    "@astarion/sdk": "workspace:*",
     "@astarion/store": "workspace:*",
     "@astarion/voices": "workspace:*"
   }

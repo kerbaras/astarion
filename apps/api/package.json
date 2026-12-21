@@ -13,6 +13,7 @@
     "@astarion/chatroom": "workspace:*",
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",
+    "@astarion/sdk": "workspace:*",
     "@astarion/store": "workspace:*",
     "@astarion/voices": "workspace:*",
     "zod": "^4.6.7"
