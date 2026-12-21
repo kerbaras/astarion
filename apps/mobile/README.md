@@ -28,10 +28,10 @@ pnpm --filter @astarion/mobile test
 
 ## Release builds
 
-`/ios` and `/android` are generated, not committed. From `apps/mobile`, regenerate them and undo the script rewrite prebuild makes:
+`/ios` and `/android` are generated, not committed. From `apps/mobile`, regenerate them and put back the two scripts prebuild rewrites:
 
 ```sh
-npx expo prebuild --clean && git checkout package.json
+npx expo prebuild --clean && npm pkg set scripts.android="expo start --android" scripts.ios="expo start --ios"
 ```
 
 Bump `version`, `ios.buildNumber` and `android.versionCode` in `app.json` for each release.
