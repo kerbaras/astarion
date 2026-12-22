@@ -36,16 +36,18 @@ export function storyGraph(state: Projection, sessionId: string, knowledge: Tabl
     nodes.push({ id: `place:${id}`, entity: "place", name: definition.name, tags: { dangerTier: definition.dangerTier ?? 1 },
       revealed: sceneKnown(`location:${id}`) });
   }
-  for (const { between: [a, b], kind } of world.atlas.connections) {
+  for (const { between: [a, b], kind, hidden } of world.atlas.connections) {
     edges.push({ from: `place:${a}`, relation: "connects", to: `place:${b}`, note: kind,
-      revealed: sceneKnown(`location:${a}`) && sceneKnown(`location:${b}`) });
+      revealed: !hidden && kind !== "hidden_passage" && sceneKnown(`location:${a}`) && sceneKnown(`location:${b}`) });
   }
   for (const hero of projectPartyCharacters(state)) {
     nodes.push({ id: `hero:${hero.id}`, entity: "hero", name: hero.name, tags: { class: hero.job, level: hero.level }, revealed: true });
     if (sceneId) edges.push({ from: `hero:${hero.id}`, relation: "in_scene", to: `scene:${sceneId}`, revealed: true });
   }
   for (const [id, npc] of world.npcs) {
-    const at = [...world.scenes.keys()].find((scene) => npcInScene(world, sessionId, scene, id));
+    const moved = npc.relocations?.filter((entry) => entry.sessionId === sessionId).at(-1)?.location;
+    const scenes = moved?.kind === "party" ? sceneId ? [sceneId] : []
+      : moved ? [moved.id] : [...world.scenes].flatMap(([scene, { definition }]) => definition.npcIds.includes(id) ? [scene] : []);
     const met = knowledge.knowsName(id) || npc.utterances.some((entry) => entry.sessionId === sessionId)
       || [...visited].some((scene) => npcInScene(world, sessionId, scene, id));
     const node = `npc:${id}`;
@@ -56,13 +58,12 @@ export function storyGraph(state: Projection, sessionId: string, knowledge: Tabl
       secrets: { ...!knowledge.knowsName(id) && { name: npc.name }, want: npc.want, fear: npc.fear, boundary: npc.boundary },
       revealed: met,
     });
-    if (at) edges.push({ from: node, relation: "in_scene", to: `scene:${at}`, revealed: met && sceneKnown(at) });
-    const shown = new Set(npc.utterances.flatMap((entry) => entry.sessionId === sessionId ? entry.propIds ?? [] : []));
-    for (const item of at ? npcPurse(world, sessionId, at, id) : []) {
+    for (const scene of scenes) edges.push({ from: node, relation: "in_scene", to: `scene:${scene}`, revealed: met && sceneKnown(scene) });
+    for (const item of scenes.length ? npcPurse(world, sessionId, scenes[0], id) : []) {
       if (item.kind !== "item") continue;
       const object = `object:${id}:${item.id}`;
-      nodes.push({ id: object, entity: "object", name: item.name, tags: { quantity: item.quantity }, revealed: met && shown.has(item.id) });
-      edges.push({ from: node, relation: "carries", to: object, revealed: met && shown.has(item.id) });
+      nodes.push({ id: object, entity: "object", name: item.name, tags: { quantity: item.quantity }, revealed: false });
+      edges.push({ from: node, relation: "carries", to: object, revealed: false });
     }
     for (const ware of npc.wares ?? []) {
       const object = `object:${id}:${ware.id}`;
@@ -76,9 +77,18 @@ export function storyGraph(state: Projection, sessionId: string, knowledge: Tabl
       }
     }
   }
-  for (const [id, { definition }] of world.clues) {
+  const shownProps = new Set([...world.npcs.values()].flatMap(({ utterances }) =>
+    utterances.flatMap((entry) => entry.sessionId === sessionId ? entry.propIds ?? [] : [])));
+  for (const [id, { definition, handoffs }] of world.clues) {
     const revealed = knowledge.isPublicFactText(definition.fact);
     nodes.push({ id: `clue:${id}`, entity: "clue", name: definition.fact, tags: {}, revealed });
+    if (definition.prop) {
+      const passed = handoffs?.filter((entry) => entry.sessionId === sessionId) ?? [];
+      const holder = passed.at(-1)?.toId ?? definition.prop.holderNpcId;
+      const seen = revealed || shownProps.has(id) || passed.length > 0;
+      nodes.push({ id: `object:${id}`, entity: "object", name: definition.prop.name, tags: {}, revealed: seen });
+      edges.push({ from: `${world.npcs.has(holder) ? "npc" : "hero"}:${holder}`, relation: "carries", to: `object:${id}`, revealed: seen });
+    }
     for (const discovery of definition.discoveries) {
       if (discovery.method === "ask" && discovery.topologyId === world.topology.id) {
         edges.push({ from: `npc:${discovery.npcId}`, relation: "knows", to: `clue:${id}`, revealed });

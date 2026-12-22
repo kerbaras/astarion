@@ -8,12 +8,12 @@ import { createQdrantMemory } from "../src/qdrant-context.js";
 import { revealedStory, storyGraph } from "../src/story-graph.js";
 import type { StoryGraph } from "../src/story-graph.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
-import { setupStore } from "./sluice-fixtures.js";
+import { setupStore, sluiceKit } from "./sluice-fixtures.js";
 
 const sessionId = "run_1";
 
-function table(t: TestContext) {
-  const { store, ctx } = setupStore(t);
+function table(t: TestContext, kit = sluiceKit()) {
+  const { store, ctx } = setupStore(t, 12, kit);
   const graph = () => {
     const state = replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset);
     return storyGraph(state, sessionId, tableKnowledge(state, sessionId));
@@ -26,7 +26,9 @@ function table(t: TestContext) {
 const node = (graph: StoryGraph, id: string) => graph.nodes.find((entry) => entry.id === id);
 
 test("the story graph is rebuilt from the kit and the event log, flagging what the players have learned", (t) => {
-  const { graph, spawnSeal } = table(t);
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = { name: "Llave del pestillo", holderNpcId: "guard", releases: [{ topologyId: "sluice", sceneId: "yard" }] };
+  const { graph, spawnSeal } = table(t, kit);
   spawnSeal();
   const story = graph();
   assert.deepEqual(story, graph(), "the same log always rebuilds the same graph");
@@ -43,10 +45,15 @@ test("the story graph is rebuilt from the kit and the event log, flagging what t
   assert.ok(story.edges.some(({ from, relation, to, revealed }) =>
     from === "npc:guard" && relation === "carries" && to === "object:guard:sello" && !revealed));
   assert.ok(story.edges.every(({ revealed }) => typeof revealed === "boolean"));
+  assert.deepEqual(story.edges.filter(({ from, relation }) => from === "npc:guard" && relation === "in_scene")
+    .map(({ to, revealed }) => [to, revealed]), [["scene:yard", true], ["scene:inside", false]], "the kit places the guard in both rooms");
+  assert.deepEqual(node(story, "object:latch"), { id: "object:latch", entity: "object", name: "Llave del pestillo", tags: {}, revealed: false });
+  assert.ok(story.edges.some(({ from, relation, to }) => from === "npc:guard" && relation === "carries" && to === "object:latch"),
+    "a clue prop is carried by its holder");
 
   const known = revealedStory(story);
   assert.ok(known.nodes.every(({ revealed }) => revealed) && known.edges.every(({ revealed }) => revealed));
-  assert.doesNotMatch(JSON.stringify(known), /Sereno|Inundación|pestillo|Sello de bronce|Sala de cadenas/u);
+  assert.doesNotMatch(JSON.stringify(known), /Sereno|Inundación|pestillo|Sello de bronce|Sala de cadenas/iu);
   assert.ok(known.edges.some(({ from, relation, to }) => from === "hero:ana" && relation === "in_scene" && to === "scene:yard"));
 });
 
@@ -106,4 +113,14 @@ test("the narrator retrieves only revealed story entries while the Storyteller r
   assert.ok((await memory.story("narrator", graph(), "La compuerta")).messages, "a lost collection is rebuilt from canon");
   await memory.close();
   assert.equal(collections.size, 0);
+});
+
+test("an entry the players learn is re-flagged in Qdrant even when its text did not change", async (t) => {
+  fakeQdrant(t);
+  const memory = createQdrantMemory({ url: undefined, async embed(texts) { return texts.map(() => [1, 0]); } })();
+  const clue = (revealed: boolean): StoryGraph => ({ nodes: [{ id: "clue:latch", entity: "clue", name: "El pestillo abre la puerta", tags: {}, revealed }], edges: [] });
+  assert.deepEqual(await memory.story("narrator", clue(false), "la puerta"), {});
+  const found = await memory.story("narrator", clue(true), "la puerta");
+  assert.match(JSON.stringify(found.messages), /El pestillo abre la puerta/u);
+  await memory.close();
 });
