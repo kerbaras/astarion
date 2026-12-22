@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent, ReactNode, TouchEvent } from "react";
-import { Aura, Button, Caption, Icon, Label, ListRow, NarratorMark, PrivateAnswer, SeatTray, Status, SwipeHandle, TopBar } from "../design/astarion";
+import { Aura, Button, Caption, Icon, IconButton, Label, ListRow, NarratorMark, PrivateAnswer, SeatTray, Status, SwipeHandle, TopBar } from "../design/astarion";
+import type { IconName } from "../design/astarion";
 import type { NarratorState } from "../design/astarion";
 import type { Handout, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
@@ -9,6 +10,7 @@ import { feedId } from "../state/table";
 import type { FeedEntry } from "../state/table";
 import { useCallVoice } from "../hooks/useCallVoice";
 import { useComposerDraft } from "../hooks/useComposerDraft";
+import { useLayout } from "../hooks/useLayout";
 import { useMotion } from "../hooks/useMotion";
 import { useNarrationAudio } from "../hooks/useNarrationAudio";
 import { useShake } from "../hooks/useShake";
@@ -32,15 +34,24 @@ import { Notice } from "./Notice";
 import type { NoticeItem } from "./Notice";
 import { PersonajeSheet } from "./Personaje";
 import type { CharacterTab } from "./Personaje";
-import { ActionRow, Roster, SwitchMark } from "./Roster";
+import { ActionRow, Roster, RosterRows, SwitchMark } from "./Roster";
 import type { SeatState } from "./Roster";
 import { clockText } from "./hosted-status";
+import { TableRail } from "./TableRail";
 import { outcomeWord, readRollResult, rollTitle } from "./rolls";
-import { InfoSheet, Sheet, SheetSection } from "./Sheet";
+import { DockedSheets, InfoSheet, Sheet, SheetSection } from "./Sheet";
 import type { Info } from "./Sheet";
 
 export type TableView = "call" | "chat";
 type Panel = "personaje" | "mesa" | "mapas";
+/** What the desktop side panel can hold. The history is the stage itself in the chat, so there it shows Personaje. */
+type DockTab = "historia" | "personaje" | "mapas";
+
+const DOCK: Record<DockTab, { title: string; icon: IconName; open: string; close: string }> = {
+  historia: { title: "Historia", icon: "menu", open: "Ver la historia de la mesa", close: "Cerrar la historia" },
+  personaje: { title: "Personaje", icon: "user", open: "Ver tu personaje", close: "Cerrar tu personaje" },
+  mapas: { title: "Mapas e imágenes", icon: "map", open: "Ver mapas e imágenes", close: "Cerrar mapas e imágenes" },
+};
 
 /** Below this visible height (landscape, or the keyboard is up) the Aura shrinks. */
 const SHORT_VIEWPORT_PX = 640;
@@ -73,9 +84,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const narrationAudio = useNarrationAudio(source, state.feed);
   const motion = useMotion();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
+  const layout = useLayout();
+  const wide = layout !== "phone";
+  const docked = layout === "desktop";
   const viewKey = draftScope ? `view:${draftScope}:${seat.id}` : undefined;
   const [view, setView] = useState<TableView>(() => savedView(viewKey) ?? initialView ?? "call");
+  /** A sheet over the table. On a desktop, Personaje and the maps open in the side panel instead. */
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [dockTab, setDockTab] = useState<DockTab | null>("historia");
   const [characterTab, setCharacterTab] = useState<CharacterTab>("ficha");
   const [mapId, setMapId] = useState<string | null>(null);
   const draftKey = draftScope ? `astarion.draft:${draftScope}:${seat.id}` : undefined;
@@ -120,6 +136,21 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const sessionClock = useElapsed(status !== "connecting");
   const viewRef = useRef(view);
   viewRef.current = view;
+  const dockShown = !docked ? null : view === "chat" && dockTab === "historia" ? "personaje" : dockTab;
+
+  const openPanel = useCallback((next: Panel) => {
+    if (docked && next !== "mesa") setDockTab(next);
+    else if (!(wide && next === "mesa")) setPanel(next);
+  }, [docked, wide]);
+
+  // A window that grows into a wider layout takes its open sheet along: to the side panel, or to the sidebar.
+  useEffect(() => {
+    if (!panel) return;
+    if (docked && panel !== "mesa") {
+      setDockTab(panel);
+      setPanel(null);
+    } else if (wide && panel === "mesa") setPanel(null);
+  }, [docked, wide, panel]);
 
   useEffect(() => {
     if (!viewKey) return;
@@ -137,8 +168,8 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   useEffect(() => {
     if (status === "connecting") return;
     if (seenMaps === null) setSeenMaps(state.handouts.length);
-    else if (panel === "mapas") setSeenMaps(state.handouts.length);
-  }, [status, panel, state.handouts.length, seenMaps]);
+    else if (panel === "mapas" || dockShown === "mapas") setSeenMaps(state.handouts.length);
+  }, [status, panel, dockShown, state.handouts.length, seenMaps]);
 
   // The closing recap is a sheet of its own; a game that ends while a seat reads another takes it there.
   useEffect(() => {
@@ -261,10 +292,12 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     setDice(selection);
   }
 
+  // On a desktop the live table stays on screen: writing opens the history beside it.
   const openChat = (asOffroll: boolean) => {
     setOffroll(asOffroll);
     setPanel(null);
-    setView("chat");
+    if (docked && view === "call") setDockTab("historia");
+    else setView("chat");
     setFocusKey((key) => (key ?? 0) + 1);
   };
 
@@ -514,10 +547,35 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     <TopBar className="table-header" title={title} status={status === "live" ? "En vivo" : undefined}
       time={status === "live" ? (myTurn && seconds !== null ? clockText(seconds) : clock(sessionClock)) : undefined}
       leading={chat ? "user" : "menu"} leadingLabel={chat ? `Personaje: ${myName}` : "Ver el chat de la mesa"}
-      onLeading={chat ? () => setPanel("personaje") : () => setView("chat")}
-      people={state.seats.length} onPeople={() => setPanel("mesa")}
+      onLeading={chat ? () => openPanel("personaje") : () => setView("chat")}
+      people={state.seats.length} onPeople={() => openPanel("mesa")}
       peopleLabel={`La mesa: ${state.seats.length} ${state.seats.length === 1 ? "lugar" : "lugares"}${unseenMaps > 0 ? ", hay mapas nuevos" : ""}`} />
   );
+
+  // On a tablet or a desktop the sidebar holds the seats and the places, so the bar keeps the scene and what opens beside it.
+  const panelButton = (tab: DockTab) => {
+    const open = docked ? dockShown === tab : tab === "historia" ? false : panel === tab;
+    const toggle = () => {
+      if (docked) setDockTab(open ? null : tab);
+      else if (tab === "historia") setView("chat");
+      else setPanel(tab);
+    };
+    return (
+      <span key={tab} className={`table-toolbar__tab${open ? " is-open" : ""}`}>
+        <IconButton icon={DOCK[tab].icon} label={open ? DOCK[tab].close : DOCK[tab].open} tone={open ? "ink" : "muted"} onClick={toggle} />
+      </span>
+    );
+  };
+  const toolbar = (
+    <header className="table-toolbar">
+      <div className="table-toolbar__title">{title}</div>
+      {status === "live" && <Status tone="live" time={myTurn && seconds !== null ? clockText(seconds) : clock(sessionClock)}>En vivo</Status>}
+      <div className="table-toolbar__tabs">
+        {(["historia", "personaje", "mapas"] as const).filter((tab) => !(tab === "historia" && view === "chat")).map(panelButton)}
+      </div>
+    </header>
+  );
+  const header = (chat: boolean) => (wide ? toolbar : topBar(chat));
 
   // Swipe up for Personaje, left for the map, right to put the map away. Touch drags are read from
   // touch events: the browser cancels their pointers as soon as it starts panning.
@@ -531,7 +589,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     // A drag that scrolled a short table was a scroll, not a swipe.
     if (!start || scroll !== start.scroll) return;
     const dx = x - start.x, dy = y - start.y;
-    if (dy < -SWIPE_PX && Math.abs(dy) > Math.abs(dx)) setPanel("personaje");
+    if (dy < -SWIPE_PX && Math.abs(dy) > Math.abs(dx)) openPanel("personaje");
     else if (dx < -SWIPE_PX && Math.abs(dx) > Math.abs(dy) && latestMap) showMap(latestMap);
     else if (dx > SWIPE_PX && Math.abs(dx) > Math.abs(dy) && mapHandout) setMapId(null);
   };
@@ -558,7 +616,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const callView = (
     <main className={`as-root table-call${tray ? " has-tray" : ""}${short ? " is-short" : ""}`} inert={overlay}
       {...swipeHandlers}>
-      {topBar(false)}
+      {header(false)}
       <Aura className="table-aura" state={ciro.aura} level={narrationAudio.level} size={tray || short ? 200 : 330} />
       {latestMap && (
         <SwipeHandle className={`table-edge${mapHandout ? " is-left" : ""}`} side={mapHandout ? "left" : "right"}
@@ -574,14 +632,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           : caption && <Caption speaker={caption.label} said={caption.spoken} rest={caption.pending} />}
       </div>
       <div className="table-tray">
-        {tray ?? (
+        {tray ?? (wide ? null : (
           <button type="button" className="seats-button" onClick={() => setPanel("mesa")} aria-label="Ver quién está en la mesa">
             <SeatTray seats={state.seats.map((other) => {
               const seatNow = seatState(other.id);
               return { initial: initial(other.name), name: other.id === seat.id ? "Vos" : other.name, speaking: seatNow.talking, muted: seatNow.muted };
             })} />
           </button>
-        )}
+        ))}
       </div>
       <CallControls
         writeBadge={Boolean(actionDraft.text.trim())}
@@ -597,24 +655,13 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           onCancelling: setCancelling,
         }}
       />
-      <SwipeHandle className="table-swipe" side="up" label="Ver tu personaje" onClick={() => setPanel("personaje")}>Personaje</SwipeHandle>
+      {!docked && <SwipeHandle className="table-swipe" side="up" label="Ver tu personaje" onClick={() => openPanel("personaje")}>Personaje</SwipeHandle>}
     </main>
   );
 
   const composingNote = hosted?.freeFlow ? composingText(hosted.composing ?? []) : null;
-  const chatView = (
-    <main className="as-root table-chat" inert={overlay}>
-      {topBar(true)}
-      <div className="chat-ciro">
-        <NarratorMark size={30} />
-        <div className="chat-ciro__text">
-          <span className="chat-ciro__name">Ciro</span>
-          <Label role="status">{ciro.word}</Label>
-        </div>
-        {playing && (
-          <Button variant="link" className="chat-join" onClick={joinCall}><Icon name="phone" size={16} />Entrar a la llamada</Button>
-        )}
-      </div>
+  const chatBody = (
+    <>
       <Feed
         feed={hosted ? state.feed.filter((entry) => entry.kind !== "table_note"
           || !entry.text.startsWith("No se pudo completar el turno.")
@@ -661,13 +708,88 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           }}
         />
       </div>
+    </>
+  );
+  const chatView = (
+    <main className="as-root table-chat" inert={overlay}>
+      {header(true)}
+      <div className="chat-ciro">
+        <NarratorMark size={30} />
+        <div className="chat-ciro__text">
+          <span className="chat-ciro__name">Ciro</span>
+          <Label role="status">{ciro.word}</Label>
+        </div>
+        {playing && (
+          <Button variant="link" className="chat-join" onClick={joinCall}><Icon name="phone" size={16} />Entrar a la llamada</Button>
+        )}
+      </div>
+      {chatBody}
     </main>
   );
 
   const ciroState = ciro.word;
+  const tableActions = (
+    <>
+      <SheetSection>En la mesa</SheetSection>
+      <div className="rows">
+        {narrationAudio.available && (
+          <ActionRow title="Narración en voz alta" note={narrationAudio.enabled ? "Ciro lee cada pasaje" : "Solo texto"}
+            pressed={narrationAudio.enabled} end={<SwitchMark on={narrationAudio.enabled} />} onClick={toggleNarration} />
+        )}
+        {voice.available && !voice.dictating && voice.playback && (
+          <ActionRow title="Voz de Ciro" note="En la sala en vivo" pressed={!voice.dmMuted} end={<SwitchMark on={!voice.dmMuted} />} onClick={voice.toggleDm} />
+        )}
+        <ActionRow title="Mapas e imágenes"
+          note={unseenMaps > 0 ? `${unseenMaps === 1 ? "Uno nuevo" : `${unseenMaps} nuevos`}` : state.handouts.length === 0 ? "Todavía ninguno" : `${state.handouts.length} ${state.handouts.length === 1 ? "compartido" : "compartidos"}`}
+          end={unseenMaps > 0 ? <Label as="span">Nuevo</Label> : undefined} onClick={() => openPanel("mapas")} />
+        {hosted && status === "live" && (
+          <ActionRow title="Consulta privada" note="Preguntá por tu ficha o las reglas" onClick={() => openChat(true)} />
+        )}
+        <ActionRow title="Tirar dados" note="Una tirada libre" disabled={!playing} onClick={() => openDice({})} />
+        <ActionRow title="Dejar la mesa" last onClick={() => { setPanel(null); leave(); }} />
+      </div>
+      {hosted && status === "live" && Boolean(state.scene?.clues?.length) && (
+        <>
+          <SheetSection>Pistas de la escena</SheetSection>
+          <div className="rows">
+            {state.scene?.clues?.map((clue, index, clues) => <ListRow key={index} className="sheet-clue" title={clue} divider={index < clues.length - 1} />)}
+          </div>
+        </>
+      )}
+    </>
+  );
+  const rosterRows = <RosterRows seats={state.seats} sheets={state.sheets} me={seat.id} ciroState={ciroState} seatState={seatState} />;
+
+  const dock = dockShown && (
+    <aside className="as-root table-dock" aria-label={DOCK[dockShown].title} inert={overlay}>
+      <header className="table-dock__head">
+        <h2 className="table-dock__title">{DOCK[dockShown].title}</h2>
+        <IconButton icon="x" align="end" label={DOCK[dockShown].close} onClick={() => setDockTab(null)} />
+      </header>
+      <DockedSheets value>
+        {dockShown === "historia" && <div className="table-dock__chat">{chatBody}</div>}
+        {dockShown === "personaje" && (
+          <PersonajeSheet sheet={sheet} name={seat.name} party={party} seats={state.seats} tab={characterTab} onTab={setCharacterTab}
+            onClose={() => setDockTab(null)} {...actions} />
+        )}
+        {dockShown === "mapas" && (
+          <Sheet label="Mapas e imágenes" onClose={() => setDockTab(null)}>
+            <MapsList handouts={state.handouts} onOpen={setViewing} />
+          </Sheet>
+        )}
+      </DockedSheets>
+    </aside>
+  );
+
   return (
-    <div className={`as-root table table--${view}`}>
+    <div className={`as-root table table--${view}${wide ? " table--wide" : ""}${dock ? " table--docked" : ""}`}>
+      {wide && (
+        <TableRail view={view} people={state.seats.length + 1} onCall={joinCall} onChat={() => setView("chat")} inert={overlay} roster={rosterRows}>
+          {tableActions}
+        </TableRail>
+      )}
       {view === "call" ? callView : chatView}
+      {dock}
       {notice && <Notice key={notice.id} notice={notice} />}
 
       {panel === "personaje" && (
@@ -677,32 +799,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
 
       {panel === "mesa" && (
         <Roster seats={state.seats} sheets={state.sheets} me={seat.id} ciroState={ciroState} seatState={seatState} onClose={closePanel}>
-          <SheetSection>En la mesa</SheetSection>
-          <div className="rows">
-            {narrationAudio.available && (
-              <ActionRow title="Narración en voz alta" note={narrationAudio.enabled ? "Ciro lee cada pasaje" : "Solo texto"}
-                pressed={narrationAudio.enabled} end={<SwitchMark on={narrationAudio.enabled} />} onClick={toggleNarration} />
-            )}
-            {voice.available && !voice.dictating && voice.playback && (
-              <ActionRow title="Voz de Ciro" note="En la sala en vivo" pressed={!voice.dmMuted} end={<SwitchMark on={!voice.dmMuted} />} onClick={voice.toggleDm} />
-            )}
-            <ActionRow title="Mapas e imágenes"
-              note={unseenMaps > 0 ? `${unseenMaps === 1 ? "Uno nuevo" : `${unseenMaps} nuevos`}` : state.handouts.length === 0 ? "Todavía ninguno" : `${state.handouts.length} ${state.handouts.length === 1 ? "compartido" : "compartidos"}`}
-              end={unseenMaps > 0 ? <Label as="span">Nuevo</Label> : undefined} onClick={() => setPanel("mapas")} />
-            {hosted && status === "live" && (
-              <ActionRow title="Consulta privada" note="Preguntá por tu ficha o las reglas" onClick={() => openChat(true)} />
-            )}
-            <ActionRow title="Tirar dados" note="Una tirada libre" disabled={!playing} onClick={() => openDice({})} />
-            <ActionRow title="Dejar la mesa" last onClick={() => { setPanel(null); leave(); }} />
-          </div>
-          {hosted && status === "live" && Boolean(state.scene?.clues?.length) && (
-            <>
-              <SheetSection>Pistas de la escena</SheetSection>
-              <div className="rows">
-                {state.scene?.clues?.map((clue, index, clues) => <ListRow key={index} className="sheet-clue" title={clue} divider={index < clues.length - 1} />)}
-              </div>
-            </>
-          )}
+          {tableActions}
         </Roster>
       )}
 

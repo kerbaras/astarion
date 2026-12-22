@@ -1,22 +1,35 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import { Avatar, Label, ListRow, NarratorMark, Radio } from "../design/astarion";
+import { AccountButton } from "../account";
+import { Aura, Avatar, Label, ListRow, NarratorMark, Radio } from "../design/astarion";
+import { useMediaQuery } from "../hooks/useLayout";
 
-/** Entrada: the wordmark and the table code, the big line, Ciro, what to choose, and the way in at the bottom. */
+/** Matches the two-column Entrada in app.css. */
+const TWO_COLUMNS = "(min-width: 960px) and (min-height: 560px)";
+
+/**
+ * Entrada: the wordmark, the table code and the account, the big line, Ciro, what to choose, and the way in at the
+ * bottom. A wide window sets the big line beside Ciro's aura and the choices in a column of their own.
+ */
 export function Entrada({ code, title, lead, children, foot, busy, onSubmit }: {
   code: string; title: string; lead?: string; children?: ReactNode; foot?: ReactNode; busy?: boolean;
   onSubmit?: () => void;
 }) {
+  const twoColumns = useMediaQuery(TWO_COLUMNS);
   const body = (
     <>
-      <div className="entrada-body">
-        <header className="entrada-top">
-          <span className="entrada-wordmark">Astarion</span>
+      <header className="entrada-top">
+        <span className="entrada-wordmark">Astarion</span>
+        <div className="entrada-top__end">
           <Label>{code}</Label>
-        </header>
+          <AccountButton />
+        </div>
+      </header>
+      <div className="entrada-intro">
+        {twoColumns && <Aura className="entrada-aura" state="listening" size={280} />}
         <h1 className="entrada-display">{title}</h1>
         {lead && <p className="entrada-lead">{lead}</p>}
-        {children}
       </div>
+      <div className="entrada-body">{children}</div>
       {foot && <div className="entrada-foot">{foot}</div>}
     </>
   );

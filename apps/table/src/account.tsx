@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
-import { ClerkProvider, useAuth } from "@clerk/react";
+import { ClerkProvider, UserButton, useAuth } from "@clerk/react";
 import { esUY } from "@clerk/localizations";
 
 /** The signed-in account on this device; `configured` is false on a host without Clerk, where tables open by link only. */
@@ -65,4 +65,14 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       <ClerkAccount>{children}</ClerkAccount>
     </ClerkProvider>
   );
+}
+
+/**
+ * Clerk's own account button: the player's avatar, which opens their profile and settings and signs them out.
+ * Nothing on a host without accounts, or before the player signs in. With the name, the avatar leads, like a row.
+ */
+export function AccountButton({ showName }: { showName?: boolean }) {
+  const { configured, signedIn } = useAccount();
+  if (!configured || !signedIn) return null;
+  return <UserButton showName={showName} appearance={showName ? { elements: { userButtonBox: { flexDirection: "row-reverse" } } } : undefined} />;
 }
