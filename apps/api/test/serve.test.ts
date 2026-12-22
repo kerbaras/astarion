@@ -157,6 +157,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const holdPerson = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "¿Qué tirada de salvación pide Hold Person?" }, ada.token);
   assert.match(holdPerson.answer, /^Hold Person: .*wisdom saving throw/);
+  const fireBolt = await request(game + "/messages", 200,
+    { kind: "query", turn: first.turn, text: "¿Qué hace Rayo de fuego?" }, ada.token);
+  assert.match(fireBolt.answer, /^Fire Bolt: /);
   const condition = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "¿Bea tiene alguna condición?" }, ada.token);
   assert.equal(condition.answer, "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones.");
@@ -164,7 +167,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
   assert.equal(checked.phase, "waiting", JSON.stringify(audit.filter(({ event }) => event === "turn_error")));
-  assert.ok(checked.rollResults.some(({ text }: { text: string }) => text.includes("Ada · check")));
+  assert.ok(checked.rollResults.some(({ text }: { text: string }) => text.includes("Ada · Percepción")),
+    JSON.stringify(checked.rollResults));
+  assert.ok(checked.rollResults.every(({ text }: { text: string }) => !/check|perception/.test(text)));
   assert.ok(checked.narration.some(({ text }: { text: string }) => text.includes("Ada distingue con claridad lo que tiene delante.")));
   await send(ada.token, checked.turn, "Lanzo Proyectil mágico.");
   let fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
@@ -221,7 +226,7 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   await request(game + "/messages", 202, { kind: "action", turn: first.turn, text: "Examino los juncos.", inputId: "check" }, ada.token);
   const checked = await poll(state, (view) => view.turn > first.turn && view.phase === "waiting");
   assert.ok(checked.rollResults.some(({ text, dice }: { text: string; dice: { sides: number }[] }) =>
-    text.includes("Ada · check") && dice[0].sides === 10));
+    text.includes("Ada · Prueba") && dice[0].sides === 10));
   await request(game + "/messages", 202, { kind: "action", turn: checked.turn, text: "Ataco a la rata.", inputId: "attack" }, ada.token);
   const fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
   assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
@@ -409,6 +414,15 @@ for (const manualRolls of [false, true]) {
     assert.equal(execution.results.find(({ intentId }) => intentId === "steal_hero_2")?.rejection?.code, "already_resolved");
   });
 }
+
+test("dnd5e asks for a manual check by its Spanish skill name", (t) => {
+  const { store, ctx, plan } = ledgerTable(t, "dnd5e");
+  const execution = executeTurnPlan(plan(["hero_1"]), store, ctx, { manualRolls: true });
+  assert.equal(execution.pendingRoll?.label, "Juego de manos");
+  assert.match(execution.pendingRoll.prompt, /tirá Juego de manos\.$/);
+  assert.doesNotMatch(execution.pendingRoll.prompt, /sleight_of_hand/);
+  assert.match(execution.pendingRoll.roll, /^1d20 \+ \d+ \(modificador\)$/);
+});
 
 for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
   test(`${id} rolls nothing for a transition that already happened`, (t) => {

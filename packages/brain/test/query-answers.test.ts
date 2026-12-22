@@ -9,6 +9,15 @@ const sheet: Parameters<typeof answerQuery>[0] = {
   abilities: [{ id: "curar", name: "Curar", range: "cerca" }],
 };
 
+test("the actions answer names weapons and spells the way the table does", () => {
+  const ada: Parameters<typeof answerSystemQuery>[0] = {
+    id: "ada", name: "Ada", kind: "character", job: "Mago", level: 1, hp: 8, maxHp: 8, defense: 12, defenseLabel: "CA",
+    inspiration: 0, dead: false, facts: [], resources: [], conditions: [], attributes: [], actions: ["quarterstaff", "fire-bolt"],
+  };
+  const names: Record<string, string> = { quarterstaff: "Bastón", "fire-bolt": "Rayo de fuego" };
+  assert.equal(answerSystemQuery(ada, "¿Qué acciones tengo?", [], [], (id) => names[id]), "Ada: Acciones: Bastón y Rayo de fuego.");
+});
+
 test("a named skill's mana cost is not a request for another sheet", () => {
   assert.match(answerQuery(sheet, "¿Cuánto maná cuesta Curar?"), /Curar: 1 PM/);
 });

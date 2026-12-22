@@ -33,6 +33,8 @@ export type SystemTable = {
   actionSucceeded?(action: string, outcome: JsonValue): boolean | undefined;
   /** The table's name for a roll the ruleset requested under an engine label, such as a Blades action id. */
   rollLabel?(label: string): string | undefined;
+  /** The table's name for a resolved system roll, from its action and arguments: "Percepción", "Espada larga". */
+  rollName?(action: string, args: Record<string, JsonValue>): string | undefined;
   describeRoll?(action: string, outcome: JsonValue): { label: string; faces: number[]; kept: number; result: string } | undefined;
   creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
   prepare?(state: Projection, actorId: string, action: string, args: Record<string, JsonValue>): Record<string, JsonValue>;
