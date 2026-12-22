@@ -157,12 +157,15 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   if (namedRule) return formatRule(namedRule);
   const searched = () => searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
     question, { limit: 1 }).map(formatRule).join(" ");
-  const procedure = checkProcedure.test(fold(question)) ? searched() : "";
+  const clause = checkProcedure.exec(fold(question))?.[0];
+  const procedure = clause ? searched() : "";
+  // A rule answers the how-to-roll clause, so only the rest of the question asks about the sheet.
+  const sheetText = procedure && clause ? words(fold(question).replace(clause, " ")) : text;
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const own = bare(sheet.name);
   const namesAnotherSubject = otherSubjects.map(bare).some((name) => name && name !== own && mentions(text, name));
-  const asks = (labels: string[]) => labels.some((label) => label && mentions(text, label));
+  const asks = (labels: string[]) => labels.some((label) => label && mentions(sheetText, label));
   const statusLabels = ["como estoy", "estado"];
   const healthLabels = ["pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida"];
   const defenseLabels = ["defensa", "clase de armadura", sheet.defenseLabel];
@@ -181,9 +184,9 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     if (sheet.showVitals !== false && (status || asks(defenseLabels))) {
       answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
     }
-    const attributes = !procedure && asks(attributeLabels);
+    const attributes = asks(attributeLabels);
     for (const { id, label, value, detail } of sheet.attributes) {
-      if (attributes || (!procedure && asks([label, id ?? ""]))) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+      if (attributes || asks([label, id ?? ""])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
     }
     for (const { label, value } of sheet.facts) {
       if (asks([label])) answers.push(`${label}: ${value}.`);
@@ -193,7 +196,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
       if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
     }
     const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? action;
-    if (!procedure && asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
+    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
     if (answers.length) return [`${sheet.name}: ${answers.join(" ")}`, procedure].filter(Boolean).join(" ");
   }
   return procedure || (asks(labels) ? "" : searched());

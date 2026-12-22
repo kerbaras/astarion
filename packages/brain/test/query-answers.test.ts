@@ -193,4 +193,6 @@ test("a question about how to roll a check answers with the rule, not the sheet 
   for (const question of ["¿Cómo se tira una prueba de característica?", "¿Cómo se hace una tirada de habilidades?"]) {
     assert.match(answerSystemQuery({ ...sheet, actions: ["longsword"] }, question, [], rules), /^Ability checks and saving throws/, question);
   }
+  assert.match(answerSystemQuery(sheet, "¿Cuáles son mis atributos? ¿Cómo se tira una prueba de Fuerza?", [], rules),
+    /^Ada: Fuerza: 10 \(\+0\)\. Ability checks and saving throws/);
 });
