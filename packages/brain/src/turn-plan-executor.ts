@@ -7,7 +7,7 @@ import {
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
-import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
+import { advanceCombat, ambusherTier, combatRecovery, DEFEATED, hostileTargets, openEncounter, partyAmbushBudget, retreatTravel } from "./combat-driver.js";
 import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemFoes, systemTable } from "./system-table.js";
 import { rulesetFor } from "@astarion/engine";
 import type { CombatRecorder } from "./combat-driver.js";
@@ -1247,11 +1247,16 @@ function closeBeat(
   for (const { seq } of ambushes) if (committedSeqs.includes(seq)) committedSeqs.splice(committedSeqs.indexOf(seq), 1);
   const record: CombatRecorder = (command, key) => recordIdempotent(command, "beat", key);
   const ambushers = [...new Set(ambushes.map(({ payload }) => payload.npcId))];
-  // A system table fights only what it has stat blocks for, and only if it runs turns; otherwise the ambush stays a hostile NPC.
-  const foes = systemTable(read().run.ruleset) ? systemFoes(read(), sessionId, ambushers) : ambushers;
-  const fight = !foes.length ? [] : systemTable(read().run.ruleset)
+  const state = read();
+  const budget = partyAmbushBudget(state, sessionId);
+  // One foe per standing hero. A system table fights only what it has stat blocks for within the budget's tier, and only
+  // if it runs turns; the rest stay hostile NPCs. The d20 table sizes each ambusher down to the budget instead.
+  const system = systemTable(state.run.ruleset);
+  const foes = (system ? systemFoes(state, sessionId, ambushers).filter((id) => ambusherTier(state, id) <= budget.tier) : ambushers)
+    .slice(0, budget.foes);
+  const fight = !foes.length ? [] : system
     ? [...openSystemEncounter(read, sessionId, foes, record), ...advanceSystemCombat(read, sessionId, record)]
-    : [...openEncounter(read, sessionId, foes, record), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
+    : [...openEncounter(read, sessionId, foes, record, budget), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
   return [...ambushes, ...fight].map(({ seq }) => seq);
 }
 

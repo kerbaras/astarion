@@ -104,8 +104,9 @@ test("hybrid search reuses a complete collection and falls back to keywords whil
   assert.throws(() => createRulesSearch({ url: "http://qdrant.example:6333", embed: async () => [] }), /loopback/u);
 });
 
-function table5e(t: test.TestContext) {
+function table5e(t: test.TestContext, edit?: (kit: ReturnType<typeof loadExternalKit>) => void) {
   const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+  edit?.(kit);
   const store = new SqliteCanonLog(":memory:");
   t.after(() => store.close());
   const sessionId = "table";
@@ -160,6 +161,17 @@ test("on 5e an ambush opens the fight with its first turn started, and a foe wit
   const combat = store.project().sessions.get("table")?.combat;
   assert.ok(combat?.order.some(({ id }) => id === "giant_rat"));
   assert.ok(combat?.actor, "the first turn is under way");
+});
+
+test("on 5e an ambusher above what a level 1 hero can face stays out of the fight and only turns hostile", (t) => {
+  const { store, ctx } = table5e(t, ({ kit }) => {
+    kit.npcs.push({ ...kit.npcs[0], id: "oso", name: "Oso pardo", monsterId: "brown-bear" });
+    kit.topologies.find(({ id }) => id === "mill")!.scenes.find(({ id }) => id === "yard")!.npcIds.push("oso");
+  });
+  executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [], intents: [],
+    subscriptions: [{ id: "oso_ataca", when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId: "oso" }], reason: "Defiende su cueva" }] }, store, ctx);
+  assert.equal(store.project().sessions.get("table")?.combat, undefined, "a Brown Bear (CR 1, tier 2) is beyond tier 1");
+  assert.equal(store.project().sceneWorld!.npcs.get("oso")?.disposition, "hostile");
 });
 
 test("on 5e the Game Master spawns monsters from the bestiary up to its place's danger tier, and they fight with that stat block", (t) => {

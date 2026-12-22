@@ -1,11 +1,12 @@
-import { bossTactic, DEFEATED_DISPOSITION, presentHeroes, projectScene } from "@astarion/engine";
-import type { CanonEvent, Command, Projection } from "@astarion/engine";
-import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
+import { ambushBudget, bossTactic, dangerTier, DEFEATED_DISPOSITION, presentHeroes, projectScene } from "@astarion/engine";
+import type { AmbushBudget, CanonEvent, Command, Projection } from "@astarion/engine";
+import { combatDistance, createMonster, monsterTier, sizeAmbusher } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { recordTravel } from "./terminal-reward.js";
-import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
+import { systemTable } from "./system-table.js";
+import { projectCharacterSheets, projectPartyCharacters, routeNeed } from "./turn-plan.js";
 
 /** Records one engine command; `key` is stable for the canon head it was decided at, so a retry never applies it twice. */
 export type CombatRecorder = (command: Command, key: string) => CanonEvent;
@@ -51,17 +52,43 @@ export function kitBossForNpc(bosses: CampaignPackageV2["kit"]["bosses"], id: st
     ?? bosses.find(({ npcId }) => npcId === id);
 }
 
-/** Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. */
-export function openEncounter(read: () => Projection, sessionId: string, npcIds: readonly string[], record: CombatRecorder) {
+function kitBosses(state: Projection) {
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  return campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
+}
+
+/** The danger tier an NPC fights at in an ambush: its d20 numbers, its bestiary entry's tier, or 1 for a generic stat block. */
+export function ambusherTier(state: Projection, npcId: string): number {
+  const npc = state.sceneWorld?.npcs.get(npcId);
+  const table = systemTable(state.run.ruleset);
+  if (table) return table.bestiary?.find(({ id }) => id === (npc?.monsterId ?? npcId))?.tier ?? 1;
+  return monsterTier(kitMonster(npcId, npc?.name ?? npcId, kitBossForNpc(kitBosses(state), npcId, state.generatedWorld?.bossId), npc?.rank));
+}
+
+/** What an ambush may throw at the heroes standing in this session's scene, at a place of `placeTier` (by default where they are). */
+export function partyAmbushBudget(state: Projection, sessionId: string, placeTier?: number): AmbushBudget {
+  const here = new Set(presentHeroes(state, sessionId));
+  const sceneId = projectScene(state, sessionId)?.id;
+  const tier = placeTier ?? (sceneId && state.sceneWorld ? dangerTier(state.sceneWorld, sceneId) : 1);
+  return ambushBudget(tier, projectPartyCharacters(state).filter(({ id, hp }) => here.has(id) && hp > 0));
+}
+
+/**
+ * Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. An ambush
+ * passes its budget, and each ambusher fights sized to it.
+ */
+export function openEncounter(
+  read: () => Projection, sessionId: string, npcIds: readonly string[], record: CombatRecorder, ambush?: AmbushBudget,
+) {
   const state = read();
   if (state.sessions.get(sessionId)?.combat) throw new Error("Ya hay un combate en curso");
   const present = hostileTargets(state, sessionId);
-  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
-  const bosses = campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
+  const bosses = kitBosses(state);
   const monsters = npcIds.map((id) => {
     const name = present.get(id);
     if (!name) throw new Error(`Ese PNJ no está presente para pelear: ${id}`);
-    return kitMonster(id, name, kitBossForNpc(bosses, id, state.generatedWorld?.bossId), state.sceneWorld?.npcs.get(id)?.rank);
+    const monster = kitMonster(id, name, kitBossForNpc(bosses, id, state.generatedWorld?.bossId), state.sceneWorld?.npcs.get(id)?.rank);
+    return ambush ? sizeAmbusher(monster, ambush) : monster;
   });
   const withTable = new Set(presentHeroes(state, sessionId));
   const heroes = [...projectCharacterSheets(state).values()].filter(({ id, hp, caido }) => withTable.has(id) && hp > 0 && !caido);
