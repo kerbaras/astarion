@@ -23,7 +23,7 @@ const COMMON_GENDER = new Set([
 /** The grammatical gender of a role's head noun from its ending, when the ending settles it; nouns used for either gender stay undecided. */
 function nounGender(noun: string, plural: boolean): Gender | undefined {
   if (NOUN_GENDERS[noun]) return NOUN_GENDERS[noun];
-  if (COMMON_GENDER.has(noun) || /(?:ista|eta|ía|cida|crata)s?$/u.test(noun)) return undefined;
+  if (COMMON_GENDER.has(plural ? noun.replace(/s$/u, "") : noun) || COMMON_GENDER.has(noun) || /(?:ista|eta|ía|cida|crata)s?$/u.test(noun)) return undefined;
   if ((plural ? /(?:as|ciones|siones|dades|tudes)$/u : /(?:a|ción|sión|dad|tud)$/u).test(noun)) return "femenino";
   if ((plural ? /(?:os|ores|ones)$/u : /(?:o|or|ón)$/u).test(noun)) return "masculino";
   return undefined;
