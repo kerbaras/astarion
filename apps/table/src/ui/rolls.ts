@@ -1,7 +1,7 @@
 import { cryptoRandom } from "../dice/dice";
 import type { Random } from "../dice/dice";
 import { keptDie } from "../protocol/table";
-import type { HostedRoll, RollMode, RollTerm, TableEvent } from "../protocol/table";
+import type { HostedRoll, RollDiceGroup, RollMode, RollTerm, TableEvent } from "../protocol/table";
 import { STAT_NAMES } from "./seats";
 
 type RollLike = { sides: number; rolls: number[]; mode?: RollMode; terms?: RollTerm[]; modifier: number; total: number };
@@ -94,3 +94,17 @@ export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]
 
 /** The command for a roll: "Tirá Percibir", also when the host labels it "prueba de Percibir". */
 export const rollTitle = (label: string) => `Tirá ${label.replace(/^prueba de\s+/i, "")}`;
+
+type RollResult = Extract<TableEvent, { kind: "roll_result" }>;
+
+/**
+ * The dice a seat threw, among the roll results that came back since: the first group
+ * with the thrown sides and count, from the seat's own line on. A hit's damage can come
+ * on its own line under the target's name, so lines after the seat's own count too.
+ * `undefined` while the seat's result has not come back; `null` when it came without those dice.
+ */
+export function thrownDice(fresh: readonly RollResult[], who: string, sides: number, count: number): RollDiceGroup | null | undefined {
+  const own = fresh.findIndex((entry) => readRollResult(entry).who === who);
+  if (own < 0) return undefined;
+  return fresh.slice(own).flatMap((entry) => entry.dice).find((group) => group.sides === sides && group.count === count) ?? null;
+}

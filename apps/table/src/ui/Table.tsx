@@ -40,7 +40,7 @@ import { ActionRow, Roster, RosterRows, SwitchMark } from "./Roster";
 import type { SeatState } from "./Roster";
 import { clockText } from "./hosted-status";
 import { TableRail } from "./TableRail";
-import { outcomeWord, readRollResult, rollTitle } from "./rolls";
+import { outcomeWord, readRollResult, rollTitle, thrownDice } from "./rolls";
 import { DockedSheets, InfoSheet, Sheet, SheetSection } from "./Sheet";
 import type { Info } from "./Sheet";
 
@@ -147,14 +147,12 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
       awaitingRoll.current = null;
       return;
     }
-    // An attack and its damage can come back together: take the result for the dice that were thrown.
-    const result = state.feed.find((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
-      entry.kind === "roll_result" && !awaiting.seen.has(entry.id) && readRollResult(entry).who === myName
-      && entry.dice[0]?.sides === awaiting.sides && entry.dice[0].count === awaiting.count);
-    if (!result) return;
+    const fresh = state.feed.filter((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
+      entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
+    const group = thrownDice(fresh, myName, awaiting.sides, awaiting.count);
+    if (group === undefined) return;
     awaitingRoll.current = null;
-    const [group] = result.dice;
-    if (group.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
     else toss.cancel();
   }, [state.feed, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;

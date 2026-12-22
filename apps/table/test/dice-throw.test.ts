@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DIE_SYMMETRY, DiceThrow, keptIndex } from "../src/dice/throw.ts";
+import { thrownDice } from "../src/ui/rolls.ts";
 
 /** A small seeded generator so every throw in these tests is the same throw. */
 function seeded(seed: number) {
@@ -88,5 +89,29 @@ describe("keptIndex", () => {
     expect(keptIndex([4, 19], "desventaja")).toBe(0);
     expect(keptIndex([7], "ventaja")).toBeUndefined();
     expect(keptIndex([3, 5], "normal")).toBeUndefined();
+  });
+});
+
+describe("thrownDice", () => {
+  const result = (id: string, text: string, ...dice: { count: number; sides: number; faces: number[] | null; total: number }[]) =>
+    ({ kind: "roll_result" as const, id, text, dice });
+  const attack = result("a", "Ana · Ataque sobre Goblin: 1d20: 15 + 3 = 18 vs DEF 12 → impacto", { count: 1, sides: 20, faces: [15], total: 15 });
+  const damage = result("d", "Goblin: 1d6: 4 + 2 → pierde 6 PV", { count: 1, sides: 6, faces: [4], total: 4 });
+
+  it("finds damage dice on the target's line after the seat's attack", () => {
+    expect(thrownDice([attack, damage], "Ana", 6, 1)).toMatchObject({ faces: [4] });
+    expect(thrownDice([attack, damage], "Ana", 20, 1)).toMatchObject({ faces: [15] });
+  });
+
+  it("finds damage dice in the same line as the attack", () => {
+    const hit = result("h", "Ana · Ataque contra Goblin: 1d20: 15 = 18 vs DEF 12 → impacto · Daño: 1d8: 5 → 5 PV",
+      { count: 1, sides: 20, faces: [15], total: 15 }, { count: 1, sides: 8, faces: [5], total: 5 });
+    expect(thrownDice([hit], "Ana", 8, 1)).toMatchObject({ faces: [5] });
+  });
+
+  it("waits for the seat's own result and ignores another seat's", () => {
+    const other = result("o", "Luz · Prueba de Fuerza: 1d20: 9 = 9 vs CD 12 → fallo", { count: 1, sides: 20, faces: [9], total: 9 });
+    expect(thrownDice([other], "Ana", 20, 1)).toBeUndefined();
+    expect(thrownDice([damage, attack], "Ana", 6, 1)).toBeNull();
   });
 });

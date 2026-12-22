@@ -6,7 +6,7 @@ import { useCaption } from "@astarion/table/caption";
 import { rollCheck } from "@astarion/table/dice";
 import { keptIndex } from "@astarion/table/dice-throw";
 import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
-import { makeRollAnswer, readRollResult, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
+import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle, thrownDice } from "@astarion/table/rolls";
 import type { TableSource } from "@astarion/table/sources/source";
 import { Avatar, Button, Label, NarratorMark, Status } from "../design/ui";
 import { color, radius, size, space, type } from "../design/tokens";
@@ -150,14 +150,12 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       awaitingRoll.current = null;
       return;
     }
-    // An attack and its damage can come back together: take the result for the dice that were thrown.
-    const result = state.feed.find((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
-      entry.kind === "roll_result" && !awaiting.seen.has(entry.id) && readRollResult(entry).who === name
-      && entry.dice[0]?.sides === awaiting.sides && entry.dice[0].count === awaiting.count);
-    if (!result) return;
+    const fresh = state.feed.filter((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
+      entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
+    const group = thrownDice(fresh, name, awaiting.sides, awaiting.count);
+    if (group === undefined) return;
     awaitingRoll.current = null;
-    const [group] = result.dice;
-    if (group.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
     else toss.cancel();
   }, [state.feed, name, toss]);
 
