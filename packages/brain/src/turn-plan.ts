@@ -2852,18 +2852,20 @@ export async function planTurn(
         const refused = refusedSeats(candidatePlan);
         const retried = refusalRetry;
         if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
-        if (redeferred && !nudgedCritiques.has(`owed-reply:${redeferred.id}`)) {
-          const shouldNudge = attempt < PLAN_DRAFTS - 1;
+        if (redeferred) {
+          const key = `owed-reply:${redeferred.id}`;
+          const shouldNudge = !nudgedCritiques.has(key) && attempt < PLAN_DRAFTS - 1;
           params.onCritique?.({ kind: "redeferred_owed_reply", intentId: redeferred.id, detail: redeferred.span, nudged: shouldNudge });
           if (shouldNudge) {
-            fallbackPlan = candidatePlan;
-            nudgedCritiques.add(`owed-reply:${redeferred.id}`);
+            fallbackPlan ??= candidatePlan;
+            nudgedCritiques.add(key);
             messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${redeferred.npcId} ya dejó pendiente `
               + `${redeferred.id} («${redeferred.span}») y este plan lo hace diferir otra vez. Saldala en replyAnswers con su respuesta final, `
               + "que la mesa todavía no escuchó: el dato si lo sabe o, si no, que no lo tiene o no lo sabe, sin prometer revisarlo ni retomarlo. "
               + `Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
             continue;
           }
+          if (fallbackPlan) return fallbackPlan;
         }
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {

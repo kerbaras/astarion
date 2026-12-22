@@ -629,6 +629,40 @@ test("an NPC's owed answer reaches the table as that NPC's attributed line", asy
   assert.notDeepEqual(checkNarration(outcome, unattributed), [], "the narrator must introduce the NPC before the owed answer");
 });
 
+test("a draft that settles an owed reply is not displaced by later drafts that defer it again", async (t) => {
+  const campaign = loadDemoKitCampaign();
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  store.initialize(campaign, 7, init, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "hero_1", sheet: sheet("hero_1", "Vespera") }, init);
+  store.record({ type: "set_sheet", playerId: "hero_2", sheet: sheet("hero_2", "Bruno") }, init);
+  const hiding: TurnPlanIntent = { id: "bruno_pregunta_de_quien_se_esconde", kind: "talk", actor: "hero_2", span: "¿De quién te escondés?",
+    npcId: "mensajero", dialogueKind: "fear", questionOutcome: { status: "unknown", reason: "De quién me resguardo prefiero no hablar, Bruno." } };
+  const asked = executeTurnPlan({ ...plan(store, 1, [hiding]), messageReplies: [{ id: "m1:0:22", messageId: "m1", turn: 1, seat: "hero_2",
+    span: hiding.span, status: "intent", intentIds: [hiding.id] }] }, store, ctx, { manualRolls: false });
+  const owed = owedReplies([{ replyLedger: turnReplyLedger(asked, store.read()), intents: [hiding] }]);
+  const answer = "No sé si me viene siguiendo alguien, Bruno. No te puedo dar un nombre.";
+  const inputs = [{ id: "m2", seat: "hero_1", text: "Abro la compuerta a patadas." },
+    { id: "m3", seat: "hero_2", text: "¿Tenés un farol para alumbrar la compuerta?" }];
+  const lamp = { id: "bruno_pide_farol", kind: "talk", actor: "hero_2", span: inputs[1].text, npcId: "mensajero",
+    dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: "Tengo que ver si me queda alguno." } };
+  const kick = { input: 0, span: inputs[0].text, status: "rejected", reason: "La compuerta no cede a patadas." };
+  let drafts = 0;
+  const brain: DmModel = { async generate() {
+    drafts++;
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [lamp], dispositions: [kick],
+      ...(drafts === 1 && { replyAnswers: [{ id: owed[0].id, span: owed[0].span, answer }] }) } }] };
+  } };
+  const state = replay(store.read(), d20Ruleset);
+  const planned = await planTurn(brain, { runId: "run_1", turn: 2, sessionId: ctx.sessionId, state, events: store.read(), inputs, owedReplies: owed });
+  assert.equal(drafts, 3);
+  assert.deepEqual(planned.replyAnswers?.map(({ answer }) => answer), [answer]);
+});
+
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
