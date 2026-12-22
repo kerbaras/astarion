@@ -154,7 +154,8 @@ test("a monster beyond its new place's danger tier goes back to the Brain, check
         consumedInputIds: ["go"],
         intents: [{ id: "t", kind: "travel", actor: "ana", span, destinationId: "claro", sharedDeparture: true }],
         places: [darkWood],
-        spawns: [{ kind: "monster", sceneId: "claro", npc: wolf, reason: "Caza en el claro", ...attempts === 1 && { rank: "C" } }],
+        spawns: [{ kind: "monster", sceneId: "claro", npc: wolf, reason: "Caza en el claro",
+          ...attempts === 1 ? { rank: "C" } : attempts === 3 ? { rank: "E" } : {} }],
         subscriptions: [{ id: "lobo_acecha", when: attempts === 2 ? { on: "beat", every: 1 } : { on: "scene_entered", sceneId: "claro" },
           then: [{ do: "ambush", npcId: "lobo" }], reason: "Los huele" }],
       } }] };
@@ -163,7 +164,8 @@ test("a monster beyond its new place's danger tier goes back to the Brain, check
   assert.equal(attempts, 3);
   assert.deepEqual(plan.subscriptions?.[0]?.when, { on: "scene_entered", sceneId: "claro" });
   assert.equal(plan.places?.[0]?.locationId, "bosque_negro");
-  assert.deepEqual(plan.spawns?.map((spawn) => spawn.kind === "monster" && spawn.rank), [undefined]);
+  assert.deepEqual(plan.spawns?.map((spawn) => spawn.kind === "monster" && spawn.rank), ["E"],
+    "a rank D wolf fits the place, but two level 1 heroes only face danger 1 in an ambush");
 });
 
 test("the party walks off the map into a harder place the Game Master opens, and the engine sizes its monster to that danger", (t) => {
@@ -203,8 +205,8 @@ test("the party walks off the map into a harder place the Game Master opens, and
   executeTurnPlan(plan(3, { subscriptions: [{ id: "lobo_ataca", when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Hambre" }] }), store, ctx);
   assert.ok(combat()?.order.some(({ id }) => id === "lobo"));
   const sheet = state().sceneWorld!.actions.get(ctx.sessionId)!.monsters.get("lobo");
-  assert.equal(sheet?.rank, "D");
-  assert.equal(sheet?.maxHp, createMonster("D", { id: "lobo", name: "Lobo huargo" }).maxHp);
+  assert.equal(sheet?.rank, "E", "the ambush budget of two level 1 heroes sizes the rank D wolf down");
+  assert.equal(sheet?.maxHp, createMonster("E", { id: "lobo", name: "Lobo huargo" }).maxHp);
 
   const stranger = sceneEditCommandSchema.parse({ type: "spawn", kind: "npc", sceneId: "yard", reason: "Llega un viajero mientras no están",
     npc: { id: "viajero", name: "Viajero", archetype: "Buhonero", want: "Vender", fear: "Los lobos", boundary: "No cruza el bosque", voice: "Charlatán" } });
@@ -3653,6 +3655,88 @@ test("the Game Master hides the mimic in the barrel a hero kicks, and closing th
   assert.deepEqual(context().tables?.triggers, [], "spent once it went off");
   assert.equal(context().tables?.beat, 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+/** One level 1 hero of 14 HP, and a kit mimic in the next scene with boss numbers far above her. */
+function mimicDen(t: TestContext, seed: number) {
+  const kit = sluiceKit();
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "mimic", name: "Mímico", archetype: "Acechador", offers: [] });
+  kit.kit.topologies[0].scenes.find(({ id }) => id === "end")!.npcIds.push("mimic");
+  kit.kit.bosses.push({ id: "mimico_hambriento", npcId: "mimic", motive: "Comer lo que abra el tonel",
+    tactics: [{ cue: "El tonel se abre", tactic: "Muerde y no suelta" }],
+    stats: { hp: 48, def: 13, attackBonus: 6, damageDice: { count: 1, sides: 10 }, damageBonus: 4, attackRange: "cuerpo_a_cuerpo",
+      actionsPerRound: 1, agi: 2 } });
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  store.initialize(kit, seed, { ...ctx, actor: "setup" });
+  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), hp: 14, maxHp: 14 } }, { ...ctx, actor: "setup" });
+  const state = () => replay(store.read(), d20Ruleset);
+  const ana = () => state().party.get("ana")!.sheet as CharacterSheet;
+  return { store, ctx, state, ana };
+}
+
+const kickBarrel: TurnPlanIntent = { id: "i1", actor: "ana", span: "Pateo el tonel", kind: "improvise",
+  improvisation: { id: "patear", name: "Patear el tonel", target: "any", roll: "none" } };
+
+test("a lone level 1 hero survives the mimic ambush: the engine sizes it to the place and the party, and rolls initiative fairly", (t) => {
+  // Seed 2 is the live case: before the ambush budget, the mimic won initiative and dropped Ana from 14 HP in one bite.
+  const { store, ctx, state, ana } = mimicDen(t, 2);
+  executeTurnPlan(improvTurn(store, [kickBarrel], { subscriptions: [{ id: "mimico_tonel", when: { on: "beat", every: 1 },
+    then: [{ do: "ambush", npcId: "mimic" }], reason: "El tonel que patea Ana es el mímico" }] }), store, ctx);
+  assert.ok(state().sessions.get(ctx.sessionId)?.combat?.order.some(({ id }) => id === "mimic"), "the ambush still opens the fight");
+  const mimic = state().sceneWorld!.actions.get(ctx.sessionId)!.monsters.get("mimic")!;
+  assert.deepEqual([mimic.rank, mimic.isBoss, mimic.maxHp], ["E", false, 12], "fights at the tier 1 rank, not with its boss numbers");
+  const roundOfCrits = mimic.actionsPerRound * (2 * mimic.damageDice.count * mimic.damageDice.sides + mimic.damageBonus);
+  assert.ok(roundOfCrits < 14, `a round of criticals (${roundOfCrits}) cannot drop a 14 HP hero`);
+  assert.ok(ana().hp > 0 && !ana().caido, `Ana is standing when her turn comes (${ana().hp} HP)`);
+  const initiative = store.read().find((event): event is Extract<CanonEvent, { type: "rule_resolved" }> =>
+    event.type === "rule_resolved" && event.payload.action === "roll_initiative")!.payload.outcome as {
+    entries: { id: string; roll: number; agi: number; total: number }[] };
+  assert.deepEqual(initiative.entries.map(({ id, roll, agi, total }) => [id, total === roll + agi]), [["mimic", true], ["ana", true]],
+    "the ambusher rolls like anyone else, with no bonus for springing the trap");
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("an ambush brings one foe per standing hero, and the rest stay hostile in the scene", (t) => {
+  const { store, ctx, state } = mimicDen(t, 3);
+  executeTurnPlan(improvTurn(store, [kickBarrel], { subscriptions: [{ id: "todos_atacan", when: { on: "beat", every: 1 },
+    then: [{ do: "ambush", npcId: "mimic" }, { do: "ambush", npcId: "guard" }], reason: "El sereno estaba compinchado" }] }), store, ctx);
+  assert.deepEqual(state().sessions.get(ctx.sessionId)?.combat?.order.map(({ id }) => id).sort(), ["ana", "mimic"]);
+  assert.equal(state().sceneWorld!.npcs.get("guard")?.disposition, "hostile");
+});
+
+test("an ambush beyond what the party can face goes back to the Brain, and so do more ambushers than heroes", async (t) => {
+  const { store, ctx } = mimicDen(t, 2);
+  const events = store.read();
+  const span = "Pateo el tonel";
+  const lurker = (id: string) => ({ kind: "monster", sceneId: "yard", rank: "E", reason: "Vive entre los toneles",
+    npc: { id, name: "Rata del dique", archetype: "Alimaña", want: "Comer", fear: "El fuego", boundary: "Huye herida", voice: "Chilla" } });
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts > 1) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, [
+          /subscriptions: mimico_tonel haría que mimic \(peligro 6\) embosque a un grupo que ahí solo enfrenta peligro 1/u,
+          /subscriptions: mimico_tonel lanza 2 emboscadores contra 1 héroe\(s\) en pie; el motor deja uno por héroe\./u,
+        ][attempts - 2]);
+      }
+      const ambushers = [["mimic"], ["rata", "rata_2"], ["rata"]][attempts - 1];
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["kick"],
+        intents: [{ id: "q", kind: "scene_question", actor: "ana", span, targetId: "guard",
+          questionOutcome: { status: "visible", description: "El tonel suena hueco." } }],
+        ...attempts > 1 && { spawns: ambushers.map(lurker) },
+        subscriptions: [{ id: "mimico_tonel", when: { on: "beat", every: 1 }, reason: "Algo vive en el tonel",
+          then: ambushers.map((npcId) => ({ do: "ambush", npcId })) }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ id: "kick", seat: "ana", text: span }] });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.subscriptions?.[0]?.then, [{ do: "ambush", npcId: "rata" }]);
 });
 
 test("a hero steals one named object the Game Master put on an NPC, and the rest of the purse stays for a later theft", (t) => {

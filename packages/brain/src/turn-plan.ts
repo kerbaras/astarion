@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, agentEffectSchema, createLocationSchema, arrivalSceneId, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, openEnding, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, agentEffectSchema, createLocationSchema, arrivalSceneId, dangerTier, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, openEnding, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope, spawnableMonsters, spawnSchema, withPlannedContent, SPAWN_PRICE_BANDS, npcPurse, subscriptionSchema, triggerProblem, partyPlace, DEFEATED_DISPOSITION, npcInScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -19,6 +19,7 @@ import { IN_FICTION_CORRECTION, retractsOnAir } from "@astarion/narrator/prose-g
 import { withModelRole } from "./observability.js";
 import { ignoredOpenItem, openItems, settleText } from "./open-items.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { ambusherTier, partyAmbushBudget } from "./combat-driver.js";
 import { systemTable } from "./system-table.js";
 import { jobRewardQuestId } from "./terminal-reward.js";
 import { lootItemNames } from "./loot.js";
@@ -583,7 +584,7 @@ Reglas estrictas:
 - locations lista otras locaciones con su escena actual. Si la ficción exige que el mundo se mueva fuera de escena (una amenaza avanza, un pueblo celebra o cae), proponé sceneChanges con locationId, sceneId de esa locación y reason breve. El motor valida y registra el cambio; usalo poco, nunca para la locación donde está el grupo ni para anunciarle nada a la mesa.
 - tables (si está) es solo para vos: el reloj del juego, las tablas que valen donde está el grupo, las tiradas recientes con su resultado (known:false si el grupo todavía no lo sabe) y los efectos activos. Para tirar una (roll_table) agregá a tableActions.rolls su tableId, o rumors:true cuando alguien sale a buscar rumores, con reason breve; reveal:true solo si la mesa se entera ya (un rumor que le cuentan). El motor tira el dado, rechaza tablas que no valen acá y no repite rumores ya oídos. Una tabla con rollsOn distinto de gather_rumors la tira el motor solo cuando pasa eso (un conjuro, un nuevo día, una llegada): nunca la pidas en rolls; su resultado ya aparece en las tiradas recientes. Cuando el grupo descubra un resultado oculto, revelalo con tableActions.reveals {rollSeq}. Una fila "invención del DM" (needsInvention) pide tableActions.inventions {rollSeq, effect {name, text, target actor|party|location, durationMinutes?, endsWhen?}}: un efecto acotado que respete su guía; el Rulekeeper lo valida antes de que el motor lo registre. Cuando se cumple el fin de un efecto (por ejemplo, quitar maldición), tableActions.endEffects {effectId, reason}. Cuando en la ficción pasa tiempo (un descanso largo, una noche, un viaje), tableActions.passTime {minutes, reason}: los efectos vencen solos y en cada amanecer el motor tira las tablas del día. El motor ya pasa las horas de viaje que el mapa le da a la ruta; en un viaje usá passTime solo si tarda más (acampan, se desvían), con el total.
 - Disparadores: tables.triggers son las reglas que el motor corre solo (when → then) y tables.beat cuenta los beats de la mesa (cada plan cierra uno). Si algo tiene que pasar después sin que nadie lo pida (una criatura escondida que salta cuando la tocan, una tabla que se tira cada tanto), agregalo con subscriptions {id, when, then, chance?, repeat?, reason}. when es {on:"beat", every, locationId?} (cada every beats; con locationId solo cuenta mientras el grupo está ahí, y al volver se pone al día con una sola tirada), {on:"scene_entered", sceneId}, {on:"feature_transitioned", sceneId, featureId} o {on:"table_rolled", tableId}. then son hasta 3 de {do:"roll_table", tableId} o {do:"ambush", npcId}: ese PNJ (de la escena o de tables.nearbyNpcs, los que están cerca sin verse) irrumpe hostil en la escena del grupo, venga de donde venga, y el motor abre la pelea. chance es el porcentaje de que salte cada vez; sin repeat salta una sola vez. Para que salte al cerrar este mismo beat (alguien patea el tonel donde se esconde el mímico), usá {on:"beat", every:1}. Las reacciones encadenan a lo sumo 3 niveles por beat. No repitas un disparador que ya está en tables.triggers ni uses ambush con un PNJ que no tiene por qué atacar.
-- Gente, monstruos y lugares nuevos: tables.place dice dónde está el grupo (locationId, sceneId) y el tier de peligro de ese lugar (dangerTier, de 1 a 5). Si la ficción pide a alguien que el kit no tiene (un guardia, un viajero, un testigo), agregalo con spawns {kind:"npc", sceneId, npc:{id, name, archetype, want, fear, boundary, voice}, reason}: desde ahí está en esa escena en canon. Una criatura hostil es {kind:"monster", sceneId, npc:{…}, reason} y su ficha la pone el motor: con tables.place.monsterRanks, rank opcional entre esos (sin rank, el más alto que permite el tier); con tables.place.monsters, monsterId de esa lista. El motor rechaza un monstruo más fuerte de lo que permite el tier del lugar, y con tables.place.noMonsters no hay fichas para monstruos. Para que ataque ya en la escena del grupo, sumá en el mismo plan una subscription {on:"beat", every:1} con {do:"ambush", npcId}; si está en otra escena (como la de un lugar nuevo), usá {on:"scene_entered", sceneId} de esa escena, así ataca cuando el grupo llega. Si el grupo sale a campo traviesa o busca un lugar que no está en reachableExits, crealo con places {locationId, name, fromLocationId (tables.place.locationId), connection (${createLocationSchema.shape.connection.options.join(", ")}), travelHours?, dangerTier, scene:{sceneId, name, question, sensoryFrame?, description?, mood?, gmNotes?}, reason} y emití en el mismo plan el travel con destinationId de ese sceneId. dangerTier es a lo sumo uno más que el del lugar de origen: alejarse de lo conocido se pone más peligroso de a poco, y lo que spawnees en la escena nueva usa su tier. tables.place.cameFrom es el lugar de donde llegó el grupo: seguir, avanzar o adentrarse nunca es volver ahí; si ninguna otra salida de reachableExits va hacia donde apunta el grupo, abrí un lugar nuevo desde donde está ahora. No crees un lugar que ya está en el mapa ni uno que el grupo no fue a buscar.
+- Gente, monstruos y lugares nuevos: tables.place dice dónde está el grupo (locationId, sceneId) y el tier de peligro de ese lugar (dangerTier, de 1 a 5). Si la ficción pide a alguien que el kit no tiene (un guardia, un viajero, un testigo), agregalo con spawns {kind:"npc", sceneId, npc:{id, name, archetype, want, fear, boundary, voice}, reason}: desde ahí está en esa escena en canon. Una criatura hostil es {kind:"monster", sceneId, npc:{…}, reason} y su ficha la pone el motor: con tables.place.monsterRanks, rank opcional entre esos (sin rank, el más alto que permite el tier); con tables.place.monsters, monsterId de esa lista. El motor rechaza un monstruo más fuerte de lo que permite el tier del lugar, y con tables.place.noMonsters no hay fichas para monstruos. Para que ataque ya en la escena del grupo, sumá en el mismo plan una subscription {on:"beat", every:1} con {do:"ambush", npcId}; si está en otra escena (como la de un lugar nuevo), usá {on:"scene_entered", sceneId} de esa escena, así ataca cuando el grupo llega. Una emboscada trae a lo sumo una criatura por héroe en pie, y ninguna más peligrosa que el menor entre el tier del lugar y el del grupo (niveles 1-2 son tier 1, 3-4 tier 2, y así); el motor rechaza la que se pasa. Si el grupo sale a campo traviesa o busca un lugar que no está en reachableExits, crealo con places {locationId, name, fromLocationId (tables.place.locationId), connection (${createLocationSchema.shape.connection.options.join(", ")}), travelHours?, dangerTier, scene:{sceneId, name, question, sensoryFrame?, description?, mood?, gmNotes?}, reason} y emití en el mismo plan el travel con destinationId de ese sceneId. dangerTier es a lo sumo uno más que el del lugar de origen: alejarse de lo conocido se pone más peligroso de a poco, y lo que spawnees en la escena nueva usa su tier. tables.place.cameFrom es el lugar de donde llegó el grupo: seguir, avanzar o adentrarse nunca es volver ahí; si ninguna otra salida de reachableExits va hacia donde apunta el grupo, abrí un lugar nuevo desde donde está ahora. No crees un lugar que ya está en el mapa ni uno que el grupo no fue a buscar.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes. Listá en involves cada persona y cada objeto propio que la maniobra involucra, con su id canónico; un objeto mágico, raro o con peso en la trama nunca es common_gear. Una improvisación no crea personas, objetos ni hechos: si el jugador llama o afecta a alguien que no figura en el contexto, o usa un objeto que su héroe no tiene, no la improvises (el equipo común de su oficio, como las hierbas de un sanador, sí lo tiene: usarlo o regalarlo es una improvisación con common_gear); usá scene_question con ese span y questionOutcome:{status:"unknown",reason:"…"} contando dentro de la ficción que no aparece. Buscar a alguien que no figura sí es una prueba de Percibir o Investigar: listalo en involves como sought_person sin id, y su finding cuenta lo que de verdad hay sin hacerlo aparecer. Un éxito no es «no está»: el finding distingue algo de la escena que de lejos se le parece y cuenta qué es en verdad (una silueta entre los árboles que resulta ser una rama, una sombra que resulta ser un poste), sin nuevos PNJ ni objetos con peso en la trama.
@@ -2850,7 +2851,7 @@ export async function planTurn(
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? improvisedPremiseProblem(normalizedIntents, context, new Set((parsed.data.spawns ?? []).flatMap((spawn) =>
             (spawn.kind === "npc" || spawn.kind === "monster") && spawn.sceneId === context.scene?.id ? [spawn.npc.id] : [])))
-          ?? plannedContentProblem(parsed.data, params.state, context.scene?.id)
+          ?? plannedContentProblem(parsed.data, params.state, params.sessionId, context.scene?.id)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
@@ -3007,18 +3008,38 @@ function carriedItems(world: NonNullable<Projection["sceneWorld"]>, sessionId: s
 }
 
 /** The engine's refusal of a proposed spawn, so the Brain fixes it before an NPC quotes goods that never get stocked. */
-function subscriptionProblem(subscriptions: TurnPlanDraft["subscriptions"], state: Projection) {
+function subscriptionProblem(
+  subscriptions: TurnPlanDraft["subscriptions"], state: Projection, sessionId: string, hereSceneId: string | undefined,
+) {
   const ids = subscriptions?.map(({ id }) => id) ?? [];
   const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
   if (repeated) return `subscriptions: el id ${repeated} se repite; cada disparador necesita su propio id.`;
-  const blocker = state.sceneWorld && subscriptions?.map((subscription) => triggerProblem(state, subscription)).find(Boolean);
-  return blocker ? `subscriptions: el motor rechaza ${blocker}. Corregilo o quitá ese disparador.` : undefined;
+  const world = state.sceneWorld;
+  if (!world) return;
+  const blocker = subscriptions?.map((subscription) => triggerProblem(state, subscription)).find(Boolean);
+  if (blocker) return `subscriptions: el motor rechaza ${blocker}. Corregilo o quitá ese disparador.`;
+  for (const { id, when, then } of subscriptions ?? []) {
+    const ambushers = then.flatMap((action) => action.do === "ambush" ? [action.npcId] : []);
+    if (!ambushers.length) continue;
+    const sceneId = "sceneId" in when ? when.sceneId : hereSceneId;
+    const placeTier = when.on === "beat" && when.locationId ? world.atlas.locations.get(when.locationId)?.definition.dangerTier ?? 1
+      : sceneId ? dangerTier(world, sceneId) : 1;
+    const budget = partyAmbushBudget(state, sessionId, placeTier);
+    if (ambushers.length > budget.foes) {
+      return `subscriptions: ${id} lanza ${ambushers.length} emboscadores contra ${budget.foes} héroe(s) en pie; el motor deja uno por héroe.`;
+    }
+    const strong = ambushers.find((npcId) => ambusherTier(state, npcId) > budget.tier);
+    if (strong) {
+      return `subscriptions: ${id} haría que ${strong} (peligro ${ambusherTier(state, strong)}) embosque a un grupo que ahí solo enfrenta `
+        + `peligro ${budget.tier}, el menor entre el tier del lugar y el nivel del grupo. Elegí otra criatura, spawneá una de ese peligro o que no embosque.`;
+    }
+  }
 }
 
 /** What the engine would refuse in the plan's new places, spawns and triggers, each checked in the world the ones before it build. */
 function plannedContentProblem(
   { places = [], spawns = [], subscriptions }: Pick<TurnPlanDraft, "places" | "spawns" | "subscriptions">, state: Projection,
-  hereSceneId: string | undefined,
+  sessionId: string, hereSceneId: string | undefined,
 ) {
   const ids = spawns.flatMap((spawn) =>
     spawn.kind === "stock" ? spawn.wares.map(({ id }) => id) : [spawn.kind === "item" ? spawn.item.id : spawn.npc.id]);
@@ -3040,5 +3061,5 @@ function plannedContentProblem(
       return `${field}: el motor rechaza ${error.message}. Corregilo o quitá eso y lo que dependa de él.`;
     }
   }
-  return subscriptionProblem(subscriptions, planned);
+  return subscriptionProblem(subscriptions, planned, sessionId, hereSceneId);
 }

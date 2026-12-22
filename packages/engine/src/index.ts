@@ -31,6 +31,8 @@ export type {
   CanonEvent, Command, CreateLocation, EntityMoveCause, Spawn, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
+export { ambushBudget } from "./ambush.js";
+export type { AmbushBudget, AmbushHero } from "./ambush.js";
 export { bossTactic } from "./boss-tactics.js";
 export { dangerTier, spawnableMonsters, spawnBlocker, withPlannedContent } from "./spawn.js";
 export { triggerProblem } from "./triggers.js";
