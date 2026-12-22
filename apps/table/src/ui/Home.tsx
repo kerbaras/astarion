@@ -1,32 +1,44 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { SignIn } from "@clerk/react";
 import { useAccount } from "../account";
 import type { Account } from "../account";
 import { Button, Icon, Label, ListRow, SlideAction, Tabs } from "../design/astarion";
 import { RoomsApi, roomStatus } from "../sources/rooms";
 import type { Room, RoomOptions } from "../sources/rooms";
-import { ChoiceGroup, ChoiceRow, Entrada, EntradaCiro } from "./Entrada";
+import { ChoiceGroup, ChoiceRow, Entrada } from "./Entrada";
 
 const SIZES = ["2", "3", "4"] as const;
 
-/** Sign-in on the Entrada: Clerk opens over the page and the account comes back to it. */
+/**
+ * Sign-in on the Entrada: Clerk's form with Google, GitHub and email in place. Its pages, the provider's callback
+ * included, live in the URL hash, so any page the host serves can sign in and comes back to itself.
+ */
 export function SignInEntry({ code, title, lead }: { code: string; title: string; lead: string }) {
-  const account = useAccount();
+  const here = `${location.origin}${location.pathname}${location.search}`;
   return (
-    <Entrada code={code} title={title} lead={lead} busy={!account.loaded}
-      foot={account.loaded && <SlideAction onClick={account.signIn}>Iniciar sesión</SlideAction>}>
-      <EntradaCiro state="Narrador" />
+    <Entrada code={code} title={title} lead={lead}>
+      <SignIn routing="hash" withSignUp forceRedirectUrl={here} signUpForceRedirectUrl={here}
+        appearance={{ elements: { rootBox: { marginTop: 26 } } }} />
     </Entrada>
   );
 }
 
-/** The home page of a host with accounts: sign in, then open a table or go back to one. */
-export function Home() {
+/** On a host with accounts nothing opens until the player signs in. */
+export function RequireAccount({ children }: { children: ReactNode }) {
   const account = useAccount();
-  if (!account.loaded) return <Entrada code="Mesas" title="Entrando…" busy />;
+  if (!account.configured) return children;
+  if (!account.loaded) return <Entrada code="Astarion" title="Entrando…" busy />;
   if (!account.signedIn) {
-    return <SignInEntry code="Mesas" title="Abrí tu mesa" lead="Iniciá sesión para abrir una mesa o volver a las que ya tenés." />;
+    return <SignInEntry code="Cuenta" title="Entrá a la mesa"
+      lead="Iniciá sesión con Google, GitHub o tu mail para abrir una mesa o sumarte a la de tu grupo." />;
   }
-  return <Rooms account={account} />;
+  return children;
+}
+
+/** The home page of a host with accounts: open a table or go back to one. */
+export function Home() {
+  return <Rooms account={useAccount()} />;
 }
 
 function Rooms({ account }: { account: Account }) {

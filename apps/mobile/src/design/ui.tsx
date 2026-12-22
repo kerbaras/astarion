@@ -40,10 +40,12 @@ export function Status({ tone, children }: { tone: "live" | "narrator" | "quiet"
 type ButtonProps = {
   children: ReactNode; onPress?: () => void; disabled?: boolean; busy?: boolean;
   variant?: "primary" | "outline" | "link"; large?: boolean; style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
+  /** A mark before the words, such as a sign-in provider's logo. */
+  icon?: ReactNode;
 };
 
 /** The pills of the design system: one `ink` primary per screen, outline pills, and quiet text links. */
-export function Button({ children, onPress, disabled, busy, variant = "primary", large, style, accessibilityLabel }: ButtonProps) {
+export function Button({ children, onPress, disabled, busy, variant = "primary", large, style, accessibilityLabel, icon }: ButtonProps) {
   const primary = variant === "primary";
   const text: StyleProp<TextStyle> = [
     large ? type.actionLg : variant === "link" ? type.link : type.action,
@@ -53,9 +55,9 @@ export function Button({ children, onPress, disabled, busy, variant = "primary",
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, busy }}
       disabled={disabled || busy} onPress={onPress} hitSlop={variant === "link" ? 6 : undefined}
-      style={({ pressed }) => [styles.button, large && styles.buttonLarge, styles[variant],
+      style={({ pressed }) => [styles.button, large && styles.buttonLarge, icon !== undefined && styles.withIcon, styles[variant],
         (disabled || busy) && styles.disabled, pressed && styles.pressed, style]}>
-      {busy && primary ? <ActivityIndicator color={color.onInk} /> : <Text style={text}>{children}</Text>}
+      {busy && primary ? <ActivityIndicator color={color.onInk} /> : <>{icon}<Text style={text}>{children}</Text></>}
     </Pressable>
   );
 }
@@ -113,6 +115,7 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: radius.full },
   button: { minHeight: size.target, paddingHorizontal: 22, alignItems: "center", justifyContent: "center", borderRadius: radius.full },
   buttonLarge: { minHeight: size.action, alignSelf: "stretch" },
+  withIcon: { flexDirection: "row", gap: space["10px"] },
   primary: { backgroundColor: color.ink },
   outline: { paddingHorizontal: space["18px"], borderWidth: 1, borderColor: color.edge },
   link: { paddingHorizontal: space[3] },

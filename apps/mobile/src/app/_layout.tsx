@@ -9,6 +9,7 @@ import { MonaSans_400Regular, MonaSans_500Medium, MonaSans_600SemiBold } from "@
 import { GeistMono_400Regular, GeistMono_500Medium } from "@expo-google-fonts/geist-mono";
 import { color } from "../design/tokens";
 import { AccountProvider } from "../account/account";
+import { RequireAccount } from "../account/SignInEntry";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -24,7 +25,9 @@ export default function RootLayout() {
     <AccountProvider>
       <SafeAreaProvider>
         <StatusBar style="light" />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground }, animation: "fade" }} />
+        <RequireAccount>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground }, animation: "fade" }} />
+        </RequireAccount>
       </SafeAreaProvider>
     </AccountProvider>
   );
