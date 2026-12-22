@@ -2299,6 +2299,9 @@ test("a trip that never leaves passes no game time; a trip taken passes the time
   assert.equal(taken.tableRejections, undefined);
   const types = store.read().filter(({ seq }) => taken.committedSeqs.includes(seq)).map(({ type }) => type);
   assert.ok(types.indexOf("time_passed") < types.indexOf("scene_traveled"), "the trip's time passes as the party sets out");
+
+  executeTurnPlan(trip(2, "enter_travel"), store, ctx, { manualRolls: false, existingResults: taken.results });
+  assert.equal(minute(), 12, "resuming the plan after the trip does not pass its time again");
 });
 
 test("a carried departure takes the time of the plan that declared its own route, not an unused fallback or a sibling route", (t) => {
