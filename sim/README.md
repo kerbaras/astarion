@@ -37,6 +37,8 @@ at most one validation retry under the shared spend cap.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 
+`--long-scene harbor-fair` runs the same checkpoints on an entity-rich harbor fair instead (8 places, 12 NPCs, a five-stop tour before the return), to measure retrieval that depends on how many people and places the table has met.
+
 To have an outside agent (for example a Devin session) play the Brain, add `--external-brain <dir>`
 (and a longer `--timeout-ms`, up to 7,200,000). Each turn-plan request is written to
 `<dir>/<scene>-<play>/NNNN.request.json`; its `system` and `tools` fields name files written once per

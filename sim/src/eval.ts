@@ -22,7 +22,7 @@ async function main() {
     live: { type: "boolean" }, "out-dir": { type: "string" }, "cap-usd": { type: "string", default: "10" },
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
     runtime: { type: "string", default: "2" }, kit: { type: "string" },
-    quality: { type: "boolean" }, "long-horizon": { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
+    quality: { type: "boolean" }, "long-horizon": { type: "boolean" }, "long-scene": { type: "string" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
     sessions: { type: "boolean" }, "long-context-tokens": { type: "string" },
     "local-brain": { type: "string" }, "local-narrator": { type: "string" }, "local-url": { type: "string" },
     "local-brain-completion": { type: "boolean" },
@@ -40,6 +40,7 @@ async function main() {
     const kit = values.kit ?? process.env.ASTARION_KIT_PATH;
     const externalBrain = values["external-brain"];
     if (!live || !dir || (!kit && !values["long-horizon"]) || (values["long-horizon"] && values.kit !== undefined)
+      || (values["long-scene"] !== undefined && !values["long-horizon"])
       || values.runtime !== "2" || values.turns !== undefined
       || values.personas !== undefined || values.seed !== undefined
       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs
@@ -47,22 +48,22 @@ async function main() {
       || (externalBrain !== undefined && values["local-brain"] !== undefined)
       || (values["local-url"] !== undefined && !values["local-brain"] && !values["local-narrator"])
       || (values["local-brain-completion"] && !values["local-brain"])) {
-      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model> [--local-brain-completion]] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1] [--external-brain <dir>]");
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon [--long-scene tide-register|harbor-fair] | --kit <absolute path> or ASTARION_KIT_PATH] [--sessions] [--arm main] [--long-context-tokens N] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10] [--local-brain <model> [--local-brain-completion]] [--local-narrator <model>] [--local-url http://127.0.0.1:11434/v1] [--external-brain <dir>]");
     }
     const local = values["local-brain"] || values["local-narrator"] ? {
       url: values["local-url"] ?? "http://127.0.0.1:11434/v1", brain: values["local-brain"], narrator: values["local-narrator"],
       brainCompletion: values["local-brain-completion"],
     } : undefined;
-    await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
+    await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], longScene: values["long-scene"], plays: Number(values["play-repeats"] ?? "3"),
       judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs, sessions: values.sessions,
       longContextTokens: values["long-context-tokens"] === undefined ? undefined : Number(values["long-context-tokens"]), local, externalBrain });
     return;
   }
-  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]
+  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"] || values["long-scene"] !== undefined
     || values.sessions || values["long-context-tokens"] !== undefined
     || values["local-brain"] !== undefined || values["local-narrator"] !== undefined || values["local-url"] !== undefined
     || values["local-brain-completion"] !== undefined) {
-    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --sessions, --long-context-tokens and --local-* require --quality");
+    throw new Error("--arm, --play-repeats, --judge-repeats, --long-horizon, --long-scene, --sessions, --long-context-tokens and --local-* require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30
