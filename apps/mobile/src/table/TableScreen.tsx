@@ -142,28 +142,32 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   // Rolled from the phone, the dice fly across the screen. A hosted roll is rolled by the table:
   // the dice tumble until this seat's result comes back, then land on it.
   const toss = useDiceThrow();
-  const awaitingRoll = useRef<Set<string> | null>(null);
+  const awaitingRoll = useRef<{ seen: Set<string>; sides: number; count: number } | null>(null);
   useEffect(() => {
-    const seen = awaitingRoll.current;
-    if (!seen) return;
+    const awaiting = awaitingRoll.current;
+    if (!awaiting) return;
     if (!toss.active) {
       awaitingRoll.current = null;
       return;
     }
+    // An attack and its damage can come back together: take the result for the dice that were thrown.
     const result = state.feed.find((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
-      entry.kind === "roll_result" && !seen.has(entry.id) && readRollResult(entry).who === name);
+      entry.kind === "roll_result" && !awaiting.seen.has(entry.id) && readRollResult(entry).who === name
+      && entry.dice[0]?.sides === awaiting.sides && entry.dice[0].count === awaiting.count);
     if (!result) return;
     awaitingRoll.current = null;
     const [group] = result.dice;
-    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    if (group.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
     else toss.cancel();
   }, [state.feed, name, toss]);
 
   const roll = async (answer?: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     if (hostedRoll) {
-      if (!answer && toss.start({ sides: hostedRoll.dice.sides, count: hostedRoll.dice.count })) {
-        awaitingRoll.current = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+      const { sides, count } = hostedRoll.dice;
+      if (!answer && toss.start({ sides, count })) {
+        const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+        awaitingRoll.current = { seen, sides, count };
       }
       const accepted = await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
       if (!accepted && !answer) toss.cancel();

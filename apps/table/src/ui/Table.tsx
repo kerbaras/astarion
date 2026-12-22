@@ -134,24 +134,27 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const request = requests[0];
 
   // A hosted roll is rolled by the table: the dice tumble until this seat's result comes back, then land on it.
-  const awaitingRoll = useRef<Set<string> | null>(null);
+  const awaitingRoll = useRef<{ seen: Set<string>; sides: number; count: number } | null>(null);
   const throwHostedRoll = ({ sides, count }: { sides: number; count: number }) => {
     if (!toss.start({ sides, count })) return;
-    awaitingRoll.current = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+    const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+    awaitingRoll.current = { seen, sides, count };
   };
   useEffect(() => {
-    const seen = awaitingRoll.current;
-    if (!seen) return;
+    const awaiting = awaitingRoll.current;
+    if (!awaiting) return;
     if (!toss.active) {
       awaitingRoll.current = null;
       return;
     }
+    // An attack and its damage can come back together: take the result for the dice that were thrown.
     const result = state.feed.find((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
-      entry.kind === "roll_result" && !seen.has(entry.id) && readRollResult(entry).who === myName);
+      entry.kind === "roll_result" && !awaiting.seen.has(entry.id) && readRollResult(entry).who === myName
+      && entry.dice[0]?.sides === awaiting.sides && entry.dice[0].count === awaiting.count);
     if (!result) return;
     awaitingRoll.current = null;
     const [group] = result.dice;
-    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    if (group.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
     else toss.cancel();
   }, [state.feed, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
