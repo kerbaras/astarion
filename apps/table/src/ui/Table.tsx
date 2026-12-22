@@ -143,20 +143,18 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   useEffect(() => {
     const awaiting = awaitingRoll.current;
     if (!awaiting) return;
-    // The table can ask for the next roll (a hit's damage) before it publishes this one: nothing to land on yet.
-    const asked = hosted?.roll?.rollId;
-    if (!toss.active || (asked && asked !== awaiting.rollId)) {
-      if (toss.active) toss.cancel();
+    if (!toss.active) {
       awaitingRoll.current = null;
       return;
     }
     const fresh = state.feed.filter((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
       entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
     const groups = thrownDice(fresh, myName, awaiting.sides, awaiting.count);
-    if (groups === undefined) return;
+    // The table can ask for the next roll (a hit's damage) before it publishes this one: nothing to land on yet.
+    const asked = hosted?.roll?.rollId;
+    if (groups === undefined && !(asked && asked !== awaiting.rollId)) return;
     awaitingRoll.current = null;
-    const landing = landedGroups(groups ?? []);
-    if (landing.length) toss.land(landing);
+    if (groups) toss.land(landedGroups(groups));
     else toss.cancel();
   }, [state.feed, hosted?.roll?.rollId, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
