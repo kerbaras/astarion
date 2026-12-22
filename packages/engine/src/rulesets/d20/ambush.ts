@@ -4,9 +4,9 @@ import type { DiceSpec } from "./constants.js";
 import type { MonsterSheet } from "./schemas.js";
 
 const averageHit = (dice: DiceSpec, bonus: number) => dice.count * (dice.sides + 1) / 2 + bonus;
-const smallerDie: Record<number, number> = { 12: 10, 10: 8, 8: 6, 6: 4 };
+const smallerDie: Record<number, number> = { 12: 10, 10: 8, 8: 6, 6: 4, 4: 2 };
 
-/** The danger tier a monster's own numbers fight at: the first rank it does not exceed (E is 1, A is 5, S is 6). */
+/** The danger tier a monster's own numbers fight at: the first rank it does not exceed (E is 1, A is 5, S is 6, beyond S 7). */
 export function monsterTier(sheet: MonsterSheet): number {
   const fits = MONSTER_RANK_IDS.findIndex((rank) => {
     const spec = MONSTER_RANKS[rank];
@@ -14,7 +14,7 @@ export function monsterTier(sheet: MonsterSheet): number {
       && sheet.actionsPerRound <= spec.actionsPerRound
       && averageHit(sheet.damageDice, sheet.damageBonus) <= averageHit(spec.damageDice, spec.damageBonus);
   });
-  return fits + 1;
+  return fits === -1 ? MONSTER_RANK_IDS.length + 1 : fits + 1;
 }
 
 /**
@@ -35,11 +35,13 @@ export function sizeAmbusher(sheet: MonsterSheet, { tier, weakestHp }: AmbushBud
     };
   }
   let { actionsPerRound: actions, damageDice: dice, damageBonus: bonus } = sized;
-  while (actions * (2 * dice.count * dice.sides + Math.max(0, bonus)) >= weakestHp) {
+  // A hit always deals at least 1, so only a hero at 1 HP can still fall to the opening round.
+  while (actions * Math.max(1, 2 * dice.count * dice.sides + bonus) >= weakestHp) {
     if (actions > 1) actions--;
     else if (dice.count > 1) dice = { ...dice, count: dice.count - 1 };
     else if (bonus > 0) bonus--;
     else if (smallerDie[dice.sides]) dice = { ...dice, sides: smallerDie[dice.sides] };
+    else if (2 * dice.sides + bonus > 1) bonus--;
     else break;
   }
   return { ...sized, actionsPerRound: actions, damageDice: dice, damageBonus: bonus };
