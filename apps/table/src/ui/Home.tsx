@@ -12,10 +12,11 @@ const SIZES = ["2", "3", "4"] as const;
 
 /**
  * Sign-in on the Entrada: Clerk's form with Google, GitHub and email in place. Its pages, the provider's callback
- * included, live in the URL hash, so any page the host serves can sign in and comes back to itself.
+ * included, live in the URL hash, so any page the host serves can sign in and comes back to itself, with the
+ * `#seat=` or `#recovery=` fragment it was opened with read before Clerk's pages replace it.
  */
 export function SignInEntry({ code, title, lead }: { code: string; title: string; lead: string }) {
-  const here = `${location.origin}${location.pathname}${location.search}`;
+  const [here] = useState(() => (location.hash.startsWith("#/") ? location.href.split("#")[0] : location.href));
   return (
     <Entrada code={code} title={title} lead={lead}>
       <SignIn routing="hash" withSignUp forceRedirectUrl={here} signUpForceRedirectUrl={here}
