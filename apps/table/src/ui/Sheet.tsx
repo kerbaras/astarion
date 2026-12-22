@@ -37,7 +37,8 @@ export function Sheet({ label, title, count, kicker, header, closable = true, to
   useEffect(() => {
     if (docked) return;
     const previous = document.activeElement;
-    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
+    const covered = document.querySelector(".viewer");
+    if (!covered && !ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
   }, [docked]);
   useEffect(() => {
