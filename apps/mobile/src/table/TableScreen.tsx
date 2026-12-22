@@ -4,16 +4,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { useCaption } from "@astarion/table/caption";
 import { rollCheck } from "@astarion/table/dice";
+import { keptIndex } from "@astarion/table/dice-throw";
 import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
-import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
+import { makeRollAnswer, readRollResult, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
 import type { TableSource } from "@astarion/table/sources/source";
 import { Avatar, Button, Label, NarratorMark, Status } from "../design/ui";
 import { color, radius, size, space, type } from "../design/tokens";
 import { CharacterSheet } from "./CharacterSheet";
+import { useDiceThrow } from "./DiceThrow";
 import { Feed } from "./Feed";
 import type { HandoutImage } from "./Feed";
 import { RollCard } from "./RollCard";
 import { inputId, useHostedControls, useTurnClock } from "./useHostedControls";
+import { useShake } from "./useShake";
 import { useTable } from "./useTable";
 import { MicIcon, SpeakerIcon } from "../voice/icons";
 import { Subtitles } from "../voice/Subtitles";
@@ -136,18 +139,46 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   const caption = useCaption(passage ? { id: passage.id, text: passage.text, animate: false, audio: passage.audio } : null,
     narration.playhead);
 
+  // Rolled from the phone, the dice fly across the screen. A hosted roll is rolled by the table:
+  // the dice tumble until this seat's result comes back, then land on it.
+  const toss = useDiceThrow();
+  const awaitingRoll = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const seen = awaitingRoll.current;
+    if (!seen) return;
+    if (!toss.active) {
+      awaitingRoll.current = null;
+      return;
+    }
+    const result = state.feed.find((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
+      entry.kind === "roll_result" && !seen.has(entry.id) && readRollResult(entry).who === name);
+    if (!result) return;
+    awaitingRoll.current = null;
+    const [group] = result.dice;
+    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    else toss.cancel();
+  }, [state.feed, name, toss]);
+
   const roll = async (answer?: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     if (hostedRoll) {
-      await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
+      if (!answer && toss.start({ sides: hostedRoll.dice.sides, count: hostedRoll.dice.count })) {
+        awaitingRoll.current = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+      }
+      const accepted = await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
+      if (!accepted && !answer) toss.cancel();
     } else if (request) {
       const rolled = answer ? { rolls: [Number(answer)] } : rollCheck(request.sides, request.mode, request.modifier);
+      if (!answer) toss.start({ sides: request.sides, count: rolled.rolls.length, faces: rolled.rolls, kept: keptIndex(rolled.rolls, request.mode) });
       await source.send({
         kind: "roll", playerId: seat.id, inputId: inputId(), turn: state.turn, requestId: request.id,
         sides: request.sides, rolls: rolled.rolls, modifier: request.modifier, ...(request.mode && { mode: request.mode }),
       });
     }
   };
+
+  const shakeToRoll = Boolean(hostedRoll || request) && !controls.sending && !toss.active;
+  useShake(shakeToRoll, () => void roll());
 
   const start = async () => {
     if (!source.start || starting) return;
@@ -162,7 +193,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     <RollCard key={hostedRoll.rollId} title={rollTitle(hostedRoll.label)} reason={hostedRoll.roll} terms={hostedRoll.dice.terms}
       formula={`${hostedRoll.dice.count > 1 ? hostedRoll.dice.count : ""}${rollFormula(hostedRoll.dice.sides, hostedRoll.dice.terms, 0)}`}
       single={hostedRoll.dice.count === 1 && !hostedRoll.dice.keep ? { sides: hostedRoll.dice.sides } : undefined}
-      manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} error={receiptError}
+      manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} shake error={receiptError}
       onRoll={() => void roll()}
       onAnswer={(answer) => {
         const { count, keep, terms } = hostedRoll.dice;
@@ -172,7 +203,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     <RollCard key={request.id} title={rollTitle(request.label)} terms={request.terms ?? []}
       reason={request.dc === undefined ? undefined : `Necesitás ${request.dc} o más.`}
       formula={rollFormula(request.sides, request.terms, request.modifier)}
-      single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false}
+      single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false} shake
       onRoll={() => void roll()} onAnswer={(answer) => void roll(answer)} />
   ) : null;
 
@@ -290,6 +321,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       </View>
 
       <CharacterSheet sheet={sheet} visible={sheetOpen} onClose={() => setSheetOpen(false)} />
+      {toss.layer}
     </KeyboardAvoidingView>
   );
 }

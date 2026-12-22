@@ -26,6 +26,8 @@ import { Feed } from "./ChatFeed";
 import { clock, useElapsed } from "./clock";
 import { Composer } from "./Composer";
 import { DiceTray } from "./DiceTray";
+import { useDiceThrow } from "./DiceThrow";
+import { keptIndex } from "../dice/throw";
 import type { RollPreset } from "./DiceTray";
 import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
 import { readDeviceSetting, writeDeviceSetting } from "../sources/device-settings";
@@ -83,6 +85,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const voice = useVoice(source.voice, transcribe);
   const narrationAudio = useNarrationAudio(source, state.feed);
   const motion = useMotion();
+  const toss = useDiceThrow();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
   const layout = useLayout();
   const wide = layout !== "phone";
@@ -129,6 +132,28 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const party = state.seats.flatMap(({ id }) => (state.sheets[id] ? [state.sheets[id]] : []));
   const requests = playing ? state.requests.filter(({ playerId }) => playerId === seat.id) : [];
   const request = requests[0];
+
+  // A hosted roll is rolled by the table: the dice tumble until this seat's result comes back, then land on it.
+  const awaitingRoll = useRef<Set<string> | null>(null);
+  const throwHostedRoll = ({ sides, count }: { sides: number; count: number }) => {
+    if (!toss.start({ sides, count })) return;
+    awaitingRoll.current = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+  };
+  useEffect(() => {
+    const seen = awaitingRoll.current;
+    if (!seen) return;
+    if (!toss.active) {
+      awaitingRoll.current = null;
+      return;
+    }
+    const result = state.feed.find((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
+      entry.kind === "roll_result" && !seen.has(entry.id) && readRollResult(entry).who === myName);
+    if (!result) return;
+    awaitingRoll.current = null;
+    const [group] = result.dice;
+    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    else toss.cancel();
+  }, [state.feed, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
   const draft = offroll ? queryDraft : actionDraft;
   const unsaved = actionDraft.unsaved || queryDraft.unsaved;
@@ -827,9 +852,11 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
         <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
           autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} initialReal={dice.real} sending={hostedInput.sending}
           error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
-          onSubmit={async (rolled) => {
+          onSubmit={async (rolled, thrown) => {
             const commandDraft = rollCommandDraft.current;
+            if (thrown) throwHostedRoll(hostedRoll.dice);
             const accepted = await hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: rolled });
+            if (!accepted && thrown) toss.cancel();
             if (accepted && commandDraft?.rollId === hostedRoll.rollId) {
               if (commandDraft.answer === (rolled ?? "")) actionDraft.clearSent(commandDraft.text);
               rollCommandDraft.current = null;
@@ -843,6 +870,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           preset={dice.preset}
           sheet={sheet}
           motion={motion}
+          toss={toss}
           autoRoll={dice.autoRoll}
           onClose={closeDice}
           onRoll={(roll, _terms, requestId) =>
@@ -871,6 +899,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           )}
         </Sheet>
       )}
+      {toss.layer}
       {ended && !confirmLeave && (
         <Ending recorded={recorded} ending={state.ending} status={status} detail={connection.detail} turns={state.turn}
           onRestart={restart} onLeave={leave} />

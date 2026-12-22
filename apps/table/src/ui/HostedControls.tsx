@@ -155,7 +155,8 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
   /** Opens on the real-die answer instead of the shake. */
   initialReal?: boolean;
   error: string | null;
-  onSubmit: (answer?: string) => Promise<boolean>; onClose: () => void;
+  /** `thrown`: rolled from the phone, so the dice fly while the table rolls. */
+  onSubmit: (answer?: string, thrown?: boolean) => Promise<boolean>; onClose: () => void;
 }) {
   const { dice } = request;
   const modifier = dice.terms.reduce((sum, term) => sum + term.value, 0);
@@ -166,11 +167,11 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
   const [face, setFace] = useState<number | null>(typedFace !== null && typedFace >= 1 && typedFace <= dice.sides ? typedFace : null);
   const [answer, setAnswer] = useState(single ? "" : typed);
   const didAutoRoll = useRef(false);
-  const roll = async (value?: string) => {
+  const roll = async (value?: string, thrown = false) => {
     if (sending) return;
-    if (await onSubmit(value)) onClose();
+    if (await onSubmit(value, thrown)) onClose();
   };
-  const fromPhone = () => void roll(manual ? makeRollAnswer(request) : undefined);
+  const fromPhone = () => void roll(manual ? makeRollAnswer(request) : undefined, true);
   useShake(motion.state === "on" && !sending && !real, fromPhone);
   useEffect(() => {
     if (autoRoll && !didAutoRoll.current) {
