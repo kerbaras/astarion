@@ -32,6 +32,7 @@ export type {
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
+export { spawnBlocker } from "./spawn.js";
 export { availableAssets, shownAssets } from "./assets.js";
 export type { ShownAsset } from "./assets.js";
 export { FleeCarryOutOfRangeError } from "./flee.js";

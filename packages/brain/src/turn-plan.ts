@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { activeEffects, agentEffectSchema, arrivalSceneId, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, openEnding, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
-  tablesInScope, spawnSchema, SPAWN_PRICE_BANDS, npcPurse } from "@astarion/engine";
+  tablesInScope, spawnBlocker, spawnSchema, SPAWN_PRICE_BANDS, npcPurse } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -21,6 +21,7 @@ import { ignoredOpenItem, openItems, settleText } from "./open-items.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { systemTable } from "./system-table.js";
 import { jobRewardQuestId } from "./terminal-reward.js";
+import { lootItemNames } from "./loot.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -199,7 +200,7 @@ export const turnPlanIntentSchema = z.strictObject({
     kind: z.enum(["person", "sought_person", "carried_item", "common_gear"]),
     name: z.string().trim().min(1).max(80),
     id: idSchema.optional(),
-  })).max(6).optional().describe("Solo improvise: cada persona o criatura que la maniobra busca, llama o afecta (con su id de party, scene.npcs, scene.bodies o combat.monsters) y cada objeto propio que el actor usa, muestra o gasta (con su id de weapons, consumables o scene.props que tiene). sought_person solo para la persona que una prueba de Percibir o Investigar sale a buscar. common_gear solo para equipo común sin magia ni peso en la trama: el de cualquier aventurero (soga, antorcha, pedernal) o el de su oficio (hierbas y vendas de un sanador). Omití el id si no figura en el contexto. [] si no involucra ninguno."),
+  })).max(6).optional().describe("Solo improvise: cada persona o criatura que la maniobra busca, llama o afecta (con su id de party, scene.npcs, scene.bodies o combat.monsters) y cada objeto propio que el actor usa, muestra o gasta (con su id de weapons, consumables, items o scene.props que tiene). sought_person solo para la persona que una prueba de Percibir o Investigar sale a buscar. common_gear solo para equipo común sin magia ni peso en la trama: el de cualquier aventurero (soga, antorcha, pedernal) o el de su oficio (hierbas y vendas de un sanador). Omití el id si no figura en el contexto. [] si no involucra ninguno."),
   quickLook: z.literal(true).optional(),
 }).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, stealItemId, ruleAnswer, progressQuery, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, promise, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
   if ((kind === "buy") !== Boolean(wareId) || (kind === "buy" && !npcId) || (quantity !== undefined && kind !== "buy")) {
@@ -957,6 +958,7 @@ export function buildPlanContext(
   const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
+  const itemNames = lootItemNames(state.sceneWorld?.npcs.values() ?? []);
   const party = [...sheets.values()].map((hero) => ({
     id: hero.id,
     name: hero.name,
@@ -979,6 +981,8 @@ export function buildPlanContext(
     coins: (state.party.get(hero.id)?.inventory.get("coins") ?? 0) + ("caido" in hero ? hero.inventory.coins : 0),
     consumables: "caido" in hero ? Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
       .map(([id, qty]) => ({ id, qty })) : [],
+    items: [...state.party.get(hero.id)?.inventory ?? []].flatMap(([id, quantity]) =>
+      id === "coins" || quantity <= 0 ? [] : [{ id, name: itemNames.get(id) ?? id.replaceAll("_", " "), quantity }]),
     trainedSkills: "caido" in hero ? hero.trainedSkills : [],
   }));
 
@@ -2090,7 +2094,7 @@ function improvisedPremiseProblem(intents: readonly TurnPlanIntent[], { scene, p
         return `«${name}» no está en la escena: ${actor} no puede llamarlo ni afectarlo con una improvisación, y el éxito de una prueba no lo hace aparecer. Para buscarlo usá una prueba de Percibir o Investigar con involves kind:"sought_person" y un finding que cuente lo que de verdad hay. ${unknown}${instead}`;
       }
       if (kind === "carried_item" && !(id !== undefined && hero && (hero.weapons.some((weapon) => weapon.id === id)
-        || hero.consumables.some((item) => item.id === id)
+        || hero.consumables.some((item) => item.id === id) || hero.items.some((item) => item.id === id)
         || pickedUp.has(id) || scene?.props.some(({ clueId, holderId }) => clueId === id && holderId === intent.actor)))) {
         return `${actor} no tiene «${name}» entre sus cosas: no lo uses ni lo hagas aparecer con una improvisación. ${unknown}${instead}`;
       }
@@ -2796,6 +2800,7 @@ export async function planTurn(
             : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections, selectedSpan, hasLiteralSource))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? improvisedPremiseProblem(normalizedIntents, context)
+          ?? spawnProblem(parsed.data.spawns, params.state)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
@@ -2947,4 +2952,11 @@ function carriedItems(world: NonNullable<Projection["sceneWorld"]>, sessionId: s
   const carries = npcPurse(world, sessionId, sceneId, npcId).flatMap((entry) =>
     entry.kind === "item" ? [{ id: entry.id, name: entry.name, quantity: entry.quantity }] : []);
   return carries.length ? { carries } : {};
+}
+
+/** The engine's refusal of a proposed spawn, so the Brain fixes it before an NPC quotes goods that never get stocked. */
+function spawnProblem(spawns: TurnPlanDraft["spawns"], state: Projection) {
+  const world = state.sceneWorld;
+  const blocker = world && spawns?.map((spawn) => spawnBlocker(world, spawn)).find(Boolean);
+  return blocker ? `spawns: el motor rechaza ${blocker}. Corregilo o quitá ese spawn y lo que dependa de él.` : undefined;
 }

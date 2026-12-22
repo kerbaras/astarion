@@ -77,6 +77,32 @@ test("a motive question repair names the outcome its dialogue kind accepts", asy
   assert.equal(plan.intents[0]?.questionOutcome?.status, "unknown");
 });
 
+test("a spawn the engine would refuse goes back to the Brain before anyone quotes it", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "¿Qué vende el sereno?";
+  const inputs = [{ id: "ask", seat: "bea", text: span }];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /spawns: el motor rechaza pan costs 900 po, outside the provisiones band of 1-5 po/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["ask"],
+        intents: [{ id: "q", kind: "scene_question", actor: "bea", span, targetId: "guard",
+          questionOutcome: { status: "visible", description: "El sereno ofrece pan de su morral." } }],
+        spawns: [{ kind: "stock", npcId: "guard", reason: "Vende lo que lleva", wares: [
+          { id: "pan", name: "pan", price: attempts === 1 ? 900 : 1, category: "provisiones" }] }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 2);
+  assert.equal(plan.spawns?.[0]?.kind === "stock" && plan.spawns[0].wares[0]?.price, 1);
+});
+
 test("clause bookkeeping preserves both seats without presenting disposition reasons as answers", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -3522,6 +3548,14 @@ test("a hero steals one named object the Game Master put on an NPC, and the rest
   assert.equal(purse.results[0].status, "applied");
   assert.equal(coins(), before + 30);
   assert.equal(state().party.get("bea")?.inventory.get("prototipo"), 1);
+  assert.deepEqual(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "bea")?.items,
+    [{ id: "prototipo", name: "prototipo de resorte", quantity: 1 }], "the stolen object is the thief's to use");
+
+  const later = executeTurnPlan(improvTurn(store, [lift("Le birlo también la llave del taller", "llave_taller")], {
+    spawns: [{ kind: "item", npcId: "harbormaster", reason: "Cuelga de su cinturón", item: { id: "llave_taller", name: "llave del taller", quantity: 1 } }],
+  }), store, ctx);
+  assert.equal(later.results[0].status, "applied", "an object given after the purse was emptied can still be stolen");
+  assert.equal(state().party.get("bea")?.inventory.get("llave_taller"), 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
 });
 
