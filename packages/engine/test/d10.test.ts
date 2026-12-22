@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { attributes, campaign, context, encounter } from "../example/d10-encounter.js";
-import { replay, resumeRule, startRun } from "../src/index.js";
+import { replay, resumeRule, startRun, systemRegistry } from "../src/index.js";
 import type { CheckOptions, RuleRequest } from "../src/index.js";
 import { d10State } from "../src/rulesets/d10/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -162,4 +162,13 @@ test("a scripted d10 encounter records a player's exploding crit and exactly rep
     ? { ...attack, payload: { ...attack.payload, outcome: { amount: 99 } } } : event);
   assert.throws(() => replay(tampered), /Rule replay mismatch/);
   assert.throws(() => startRun({ ...campaign, ruleset: { ...campaign.ruleset, version: "99" } }, 42, context), /Unsupported ruleset/);
+});
+
+test("the d10 sheet names attributes in Spanish, never by engine key", (t) => {
+  const { log, create } = game(t);
+  create("ada");
+  const [sheet] = systemRegistry.get("astarion-d10@1.0.0")!.system!.table!.sheets(log.project());
+  assert.deepEqual(sheet.attributes.map(({ id, label }) => [id, label]),
+    Object.entries({ body: "Cuerpo", reflex: "Reflejos", mind: "Mente", will: "Voluntad", presence: "Presencia" })
+      .filter(([id]) => Object.hasOwn(attributes, id)));
 });

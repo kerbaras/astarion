@@ -17,6 +17,10 @@ type Trait = { skillId?: string; attribute?: Attribute; modifier?: number };
 
 export const WOUNDED_PENALTY = -2;
 
+const ATTRIBUTE_LABELS: Record<Attribute, string> = {
+  body: "Cuerpo", reflex: "Reflejos", mind: "Mente", will: "Voluntad", presence: "Presencia",
+};
+
 const get = <T>(record: Record<string, T>, id: string): T | undefined => Object.hasOwn(record, id) ? record[id] : undefined;
 const freshTurn = (initiative: Turn["initiative"]): Turn => ({ initiative, actor: null, spentAction: false });
 
@@ -216,7 +220,7 @@ export const d10Ruleset = {
         return Object.values(d10State(state.systemState ?? null).actors).map((actor) => ({
           id: actor.id, name: actor.name, kind: actor.kind, job: "Aventurero", level: 1,
           hp: actor.hp, maxHp: actor.maxHp, defense: actor.defense, defenseLabel: "DEF", inspiration: actor.inspiration, dead: actor.dead,
-          attributes: Object.entries(actor.attributes).map(([label, value]) => ({ label, value })),
+          attributes: Object.entries(actor.attributes).map(([id, value]) => ({ id, label: ATTRIBUTE_LABELS[id as Attribute], value })),
           facts: [{ label: "Armadura", value: String(actor.armor) }], resources: [],
           conditions: actor.dead ? ["Muerto"] : wounded(actor) ? ["Herido"] : [], actions: Object.keys(actor.attacks),
         }));
