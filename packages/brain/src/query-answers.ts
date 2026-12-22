@@ -18,6 +18,7 @@ const professions = /\b(?:habilidades(?! entrenad[ao]s?\b)|hechizos|conjuros)\b/
 const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
 const resource = /\b(?:(mis?) (?:puntos de )?)?(?<!\b(?:0|cero|sin) )(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
 const dice = /\b(?:que dado|que (?:tengo que|debo) tirar|dificultad|cd)\b/;
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const checkProcedure = /(?:^|[¿?]\s*)como (?:se )?\p{L}+ (?:una )?(?:prueba|chequeo|tirada)(?: de \p{L}+(?: \p{L}+)?)?(?=\s*\?|$)/u;
 const dying = /\b(?:0|cero|sin) (?:pv|hp|vida|puntos de vida)\b|\b(?:caigo|caid[oa]|muer[oe]|morir|muerte)\b/;
 const experience = /\b(?:xp|experiencia|subo de nivel|subir de nivel|niveles?)\b/;
@@ -113,7 +114,7 @@ function rulesAnswers(question: string) {
   if (asks(/\b(?:ventaja|desventaja)\b/)) {
     answers.push("Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra.");
   }
-  if (asks(dice) || checkProcedure.test(question.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) {
+  if (asks(dice) || checkProcedure.test(fold(question))) {
     answers.push("En una prueba tirás un d20, sumás el modificador del atributo y tu rango si tenés entrenamiento. "
       + "Igualar la dificultad alcanza; un 20 natural siempre acierta y un 1 natural siempre falla.");
     if (asks(/\b(?:dificultad|cd)\b/)) {
@@ -154,6 +155,9 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     .sort((a, b) => Number(b.entry.kind === "spell") - Number(a.entry.kind === "spell") || b.label.length - a.label.length)[0]?.entry;
   const formatRule = ({ title, text }: RuleEntry) => `${title}: ${text}`;
   if (namedRule) return formatRule(namedRule);
+  const searched = () => searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
+    question, { limit: 1 }).map(formatRule).join(" ");
+  if (checkProcedure.test(fold(question))) return searched();
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const own = bare(sheet.name);
@@ -192,6 +196,5 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
     if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   }
-  return asks(labels) ? "" : searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
-    question, { limit: 1 }).map(formatRule).join(" ");
+  return asks(labels) ? "" : searched();
 }
