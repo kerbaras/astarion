@@ -3739,6 +3739,86 @@ test("an ambush beyond what the party can face goes back to the Brain, and so do
   assert.deepEqual(plan.subscriptions?.[0]?.then, [{ do: "ambush", npcId: "rata" }]);
 });
 
+/** A lone level 1 hero of 14 HP who walked off the map into a danger tier 2 wood, with nothing hostile in sight. */
+function loneInTheWood(t: TestContext) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  store.initialize(sluiceKit(), 5, { ...ctx, actor: "setup" });
+  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), hp: 14, maxHp: 14 } }, { ...ctx, actor: "setup" });
+  const span = "Me meto campo traviesa al bosque";
+  const walked = executeTurnPlan({ runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq, inputs: [{ seat: "ana", text: span }],
+    intents: [{ id: "t", kind: "travel", actor: "ana", span, destinationId: "claro" }], places: [darkWood] }, store, ctx);
+  assert.deepEqual(walked.results.map(({ status }) => status), ["applied"]);
+  return { store, ctx, state: () => replay(store.read(), d20Ruleset) };
+}
+
+/** The live draft: the hero's noise is improvised and her attack held for a beast the plan never brings. */
+function nothingComes(span: string, held?: string) {
+  return { consumedInputIds: ["act"], intents: [{ id: "act_1", kind: "improvise", actor: "ana", span, involves: [],
+    improvisation: { id: "maniobra", name: "Maniobra", target: "any", roll: "none" } }],
+    ...held && { dispositions: [{ input: 0, span: held, status: "held", reason: "No hay ninguna bestia a la vista" }] } };
+}
+
+async function planHunt(store: SqliteCanonLog, sessionId: string, text: string, drafts: Record<string, unknown>[]) {
+  const events = store.read();
+  const sent: string[] = [];
+  const critiques: PlanCritique[] = [];
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const last = messages.at(-1)!;
+      sent.push(last.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: drafts[Math.min(sent.length, drafts.length) - 1] }] };
+    },
+  }, { runId: sessionId, turn: 2, sessionId, state: replay(events), events, inputs: [{ id: "act", seat: "ana", text }],
+    onCritique: (critique) => critiques.push(critique) });
+  return { plan, sent, critiques };
+}
+
+test("a lone hero who makes noise to lure a beast in a dangerous wood gets one, sized to her, and survives its opening round", async (t) => {
+  const { store, ctx, state } = loneInTheWood(t);
+  const shout = "Golpeo el mandoble contra una piedra y grito para atraer a cualquier bestia hambrienta;";
+  const draft = nothingComes(shout, "cuando aparezca, la ataco.");
+  const answered = { ...draft,
+    spawns: [{ kind: "monster", sceneId: "claro", rank: "E", npc: wolf, reason: "El grito llega a un lobo hambriento del bosque" }],
+    subscriptions: [{ id: "acude_al_grito", when: { on: "beat", every: 1, locationId: "bosque_negro" }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Oye el grito" }] };
+  const { plan, sent, critiques } = await planHunt(store, ctx.sessionId, `${shout} cuando aparezca, la ataco.`, [draft, {
+    ...answered, dispositions: undefined,
+    intents: [...draft.intents, { id: "golpe", kind: "attack", actor: "ana", span: "cuando aparezca, la ataco.", targetId: "lobo" }],
+  }, answered]);
+  assert.equal(sent.length, 3, "a plan where nothing answers the lure in a danger tier 2 wood goes back to the Brain");
+  assert.match(sent[1], /Ana sale a cazar, acechar o provocar a una criatura .* peligro 2 .*sceneId:"claro", rank:"E".*locationId:"bosque_negro"/su);
+  assert.match(sent[2], /intents: golpe ataca a lobo, que recién llega con este plan/u,
+    "striking the beast before it arrives would open a fight the ambush budget never sizes");
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["unanswered_hunt", true]]);
+
+  executeTurnPlan(plan, store, ctx);
+  assert.ok(state().sessions.get(ctx.sessionId)?.combat?.order.some(({ id }) => id === "lobo"), "the beast's ambush opens the fight");
+  const beast = state().sceneWorld!.actions.get(ctx.sessionId)!.monsters.get("lobo")!;
+  assert.equal(beast.rank, "E");
+  const roundOfCrits = beast.actionsPerRound * (2 * beast.damageDice.count * beast.damageDice.sides + beast.damageBonus);
+  assert.ok(roundOfCrits < 14, `a round of criticals (${roundOfCrits}) cannot drop a 14 HP hero`);
+  const ana = state().party.get("ana")!.sheet as CharacterSheet;
+  assert.ok(ana.hp > 0 && !ana.caido, `Ana is standing when her turn comes (${ana.hp} HP)`);
+});
+
+test("nothing is pushed to spawn where nothing calls for one: a safe place, a hero hiding from beasts, or a beast already there", async (t) => {
+  const town = setupStore(t);
+  const shout = "Grito para atraer a cualquier bestia hambrienta";
+  const safe = await planHunt(town.store, town.ctx.sessionId, shout, [nothingComes(shout)]);
+  assert.deepEqual([safe.sent.length, safe.critiques], [1, []], "the yard is danger tier 1");
+
+  const wood = loneInTheWood(t);
+  const hide = "Me escondo entre los helechos para que no me cace ninguna bestia";
+  const hiding = await planHunt(wood.store, wood.ctx.sessionId, hide, [nothingComes(hide)]);
+  assert.deepEqual([hiding.sent.length, hiding.critiques], [1, []], "hiding from beasts is not hunting them");
+
+  wood.store.record({ type: "spawn", kind: "monster", sceneId: "claro", npc: wolf, rank: "E", reason: "Ronda el claro" }, wood.ctx);
+  const watched = await planHunt(wood.store, wood.ctx.sessionId, shout, [nothingComes(shout)]);
+  assert.deepEqual([watched.sent.length, watched.critiques], [1, []], "a hostile beast is already in the scene");
+});
+
 test("a hero steals one named object the Game Master put on an NPC, and the rest of the purse stays for a later theft", (t) => {
   const kit = economyKit();
   kit.kit.npcs.find(({ id }) => id === "harbormaster")!.loot = [{ kind: "coins", amount: 30 }];
