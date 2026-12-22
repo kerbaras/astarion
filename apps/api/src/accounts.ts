@@ -19,7 +19,8 @@ export function clerkFrontendApi(publishableKey: string) {
 
 /**
  * Verifies Clerk session tokens, networkless with `jwtKey` (the instance's PEM public key) or with the JWKS fetched once
- * with `secretKey`. A browser token must come from one of `authorizedParties`; native apps send no origin, so theirs carry none.
+ * with `secretKey`. A browser token's `azp` must be one of `authorizedParties`; native apps send no origin, so their tokens carry
+ * no `azp` and are accepted (Clerk's own `authorizedParties` check would reject them).
  */
 export function clerkAccounts({ publishableKey, secretKey, jwtKey, authorizedParties }: {
   publishableKey: string; secretKey?: string; jwtKey?: string; authorizedParties?: string[];
@@ -30,7 +31,8 @@ export function clerkAccounts({ publishableKey, secretKey, jwtKey, authorizedPar
     frontendApi: clerkFrontendApi(publishableKey),
     async verify(token) {
       try {
-        const { sub } = await verifyToken(token, { secretKey, jwtKey, authorizedParties });
+        const { sub, azp } = await verifyToken(token, { secretKey, jwtKey });
+        if (azp && authorizedParties && !authorizedParties.includes(azp)) return undefined;
         return { id: sub };
       } catch {
         return undefined;
