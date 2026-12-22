@@ -157,7 +157,10 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   useEffect(() => {
     const was = shownRef.current;
     shownRef.current = dockShown;
-    if (!docked && (was === "personaje" || was === "mapas")) setPanel(was);
+    if (!docked && (was === "personaje" || was === "mapas")) {
+      setPanel(was);
+      setDockTab(null);
+    }
   }, [docked, dockShown]);
 
   // A private consultation lasts while its history is on screen; with only the call left, the mic speaks to the table.
