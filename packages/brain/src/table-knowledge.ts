@@ -105,7 +105,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     const withArticle = (label: string) => gender && !leadingArticle.test(label) ? `${ARTICLES[gender]} ${label}` : label;
     const safe = (label: string) => !unnamed.some((npc) =>
       nameForms(npc.name).some((term) => mentionsTableTerm(label, term))) && !mentionsPrivateNpcTerm(label);
-    if (safe(role)) return withArticle(role.toLowerCase());
+    const label = withArticle(role.toLowerCase());
+    if (safe(label)) return label;
     if (/^(?:bestia|criatura|animal)\b/iu.test(name) && role.toLowerCase().startsWith(name.toLowerCase() + " ")) {
       const descriptor = `la criatura${role.slice(name.length)}`;
       if (safe(descriptor)) return descriptor.toLowerCase();
