@@ -181,7 +181,10 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     }
   };
 
-  const shakeToRoll = Boolean(hostedRoll || request) && !controls.sending && !toss.active;
+  // Typing a real die's face turns shaking off, so the phone never answers for that die.
+  const [realDieFor, setRealDieFor] = useState<string | null>(null);
+  const rollKey = hostedRoll?.rollId ?? request?.id ?? null;
+  const shakeToRoll = rollKey !== null && realDieFor !== rollKey && !controls.sending && !toss.active;
   useShake(shakeToRoll, () => void roll());
 
   const start = async () => {
@@ -198,6 +201,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       formula={`${hostedRoll.dice.count > 1 ? hostedRoll.dice.count : ""}${rollFormula(hostedRoll.dice.sides, hostedRoll.dice.terms, 0)}`}
       single={hostedRoll.dice.count === 1 && !hostedRoll.dice.keep ? { sides: hostedRoll.dice.sides } : undefined}
       manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} shake error={receiptError}
+      onReal={(real) => setRealDieFor(real ? hostedRoll.rollId : null)}
       onRoll={() => void roll()}
       onAnswer={(answer) => {
         const { count, keep, terms } = hostedRoll.dice;
@@ -208,6 +212,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       reason={request.dc === undefined ? undefined : `Necesitás ${request.dc} o más.`}
       formula={rollFormula(request.sides, request.terms, request.modifier)}
       single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false} shake
+      onReal={(real) => setRealDieFor(real ? request.id : null)}
       onRoll={() => void roll()} onAnswer={(answer) => void roll(answer)} />
   ) : null;
 

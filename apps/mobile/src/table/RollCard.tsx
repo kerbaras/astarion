@@ -18,14 +18,20 @@ type Props = {
   sending: boolean;
   /** Shaking the phone rolls too. */
   shake?: boolean;
+  /** The player switched to typing what a real die showed, or back. */
+  onReal?: (real: boolean) => void;
   error?: string | null;
   onRoll: () => void;
   onAnswer: (answer: string) => void;
 };
 
 /** Ciro asks for a roll: the command, why, what gets added, and the way to roll it from the phone or a real die. */
-export function RollCard({ title, reason, formula, terms, single, manual, hint, sending, shake, error, onRoll, onAnswer }: Props) {
-  const [real, setReal] = useState(false);
+export function RollCard({ title, reason, formula, terms, single, manual, hint, sending, shake, onReal, error, onRoll, onAnswer }: Props) {
+  const [real, setRealState] = useState(false);
+  const setReal = (value: boolean) => {
+    setRealState(value);
+    onReal?.(value);
+  };
   const [answer, setAnswer] = useState("");
   const face = single && /^\d+$/.test(answer) ? Number(answer) : null;
   const valid = single ? face !== null && face >= 1 && face <= single.sides : Boolean(answer.trim());
