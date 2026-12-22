@@ -1149,8 +1149,8 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   const current = projectScene(state, sessionId);
   if (!current) return undefined;
   const currentId = current.id;
-  const npc = [...current.npcs.values()].find(({ id }) =>
-    id === targetId || knowledge.mentionsName(id, question) || mentionsTableTerm(question, withoutArticle(knowledge.npcLabel(id) ?? id)));
+  const npc = (targetId ? current.npcs.get(targetId) : undefined) ?? [...current.npcs.values()].find(({ id }) =>
+    knowledge.mentionsName(id, question) || mentionsTableTerm(question, withoutArticle(knowledge.npcLabel(id) ?? id)));
   if (npc && /\b(?:qui[eé]n|nombre|llama|llam[aá]s|sal[ií][oó]|conozco|conocemos)\b/iu.test(question)) {
     const label = knowledge.npcLabel(npc.id);
     return knowledge.knowsName(npc.id) ? `Ya conocen a ${label}` : `${label} todavía no les dijo su nombre`;

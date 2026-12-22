@@ -5862,7 +5862,8 @@ test("a genderless role takes its article from its head noun, and stays bare whe
   assert.equal(withArticle("herbolaria"), "la herbolaria");
   assert.equal(withArticle("tres ladrones"), "los tres ladrones");
   assert.equal(withArticle("dos curanderas"), "las dos curanderas");
-  for (const role of ["guarda del tren", "mecenas del teatro, elegante", "centinela", "guía de montaña", "telegrafista de la estación"]) {
+  assert.equal(withArticle("candidata de la cooperativa"), "la candidata de la cooperativa");
+  for (const role of ["guarda del tren", "mecenas del teatro, elegante", "centinela", "guía de montaña", "telegrafista de la estación", "pirata del río"]) {
     assert.equal(withArticle(role), role);
   }
   assert.equal(withArticle("mecenas del teatro", "femenino"), "la mecenas del teatro");
