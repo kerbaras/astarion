@@ -146,18 +146,22 @@ test("a monster beyond its new place's danger tier goes back to the Brain, check
       if (++attempts > 1) {
         const repair = messages.at(-1);
         assert.ok(repair?.role === "user");
-        assert.match(repair.text, /spawns: el motor rechaza A rank C monster is beyond danger tier 2, which allows rank D at most/u);
+        assert.match(repair.text, attempts === 2
+          ? /spawns: el motor rechaza A rank C monster is beyond danger tier 2, which allows rank D at most/u
+          : /subscriptions: lobo_acecha haría atacar a alguien de otra escena antes de que el grupo llegue/u);
       }
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         consumedInputIds: ["go"],
         intents: [{ id: "t", kind: "travel", actor: "ana", span, destinationId: "claro", sharedDeparture: true }],
         places: [darkWood],
         spawns: [{ kind: "monster", sceneId: "claro", npc: wolf, reason: "Caza en el claro", ...attempts === 1 && { rank: "C" } }],
-        subscriptions: [{ id: "lobo_acecha", when: { on: "scene_entered", sceneId: "claro" }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Los huele" }],
+        subscriptions: [{ id: "lobo_acecha", when: attempts === 2 ? { on: "beat", every: 1 } : { on: "scene_entered", sceneId: "claro" },
+          then: [{ do: "ambush", npcId: "lobo" }], reason: "Los huele" }],
       } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ id: "go", seat: "ana", text: span }] });
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.subscriptions?.[0]?.when, { on: "scene_entered", sceneId: "claro" });
   assert.equal(plan.places?.[0]?.locationId, "bosque_negro");
   assert.deepEqual(plan.spawns?.map((spawn) => spawn.kind === "monster" && spawn.rank), [undefined]);
 });
@@ -172,6 +176,8 @@ test("the party walks off the map into a harder place the Game Master opens, and
   const steep = executeTurnPlan(plan(1, { places: [{ ...darkWood, dangerTier: 3 }] }), store, ctx);
   assert.deepEqual(steep.placeRejections, [{ locationId: "bosque_negro", reason: "A place reached from yard (danger tier 1) can be danger tier 2 at most" }]);
   assert.equal(state().sceneWorld!.atlas.locations.has("bosque_negro"), false);
+  assert.throws(() => sceneEditCommandSchema.parse({ type: "create_location", ...darkWood, connection: "hidden_passage" }),
+    /connection/u, "a hidden passage would have no requirement to find it by");
 
   const walked = executeTurnPlan(plan(2, {
     places: [darkWood],
@@ -1431,11 +1437,12 @@ test("an improvisation cannot call or affect someone who is not in the scene", a
   assert.match(repairs[0], /«Reina Druida» no está en la escena/u);
   assert.deepEqual(plan.intents.map(({ kind }) => kind), ["scene_question"]);
 
-  const draft = (involves: unknown[]) => planTurn({
+  const draft = (involves: unknown[], spawns?: unknown[]) => planTurn({
     async generate() {
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, span: "Busco la trampilla con Lucho", involves,
-        improvisation: { id: "buscar_trampilla", name: "Buscar la trampilla", target: "self", roll: "check", stat: "INT",
-          skill: "investigar", difficulty: "media", finding: "Hay una argolla bajo la paja." } }] } }] };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { ...spawns && { spawns },
+        intents: [{ ...call, span: "Busco la trampilla con Lucho", involves,
+          improvisation: { id: "buscar_trampilla", name: "Buscar la trampilla", target: "self", roll: "check", stat: "INT",
+            skill: "investigar", difficulty: "media", finding: "Hay una argolla bajo la paja." } }] } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
     inputs: [{ seat: "ana", text: "Busco la trampilla con Lucho" }] });
@@ -1443,6 +1450,9 @@ test("an improvisation cannot call or affect someone who is not in the scene", a
     "a search may not lean on an absent helper");
   await assert.rejects(draft([{ kind: "sought_person", name: "Lucho" }, { kind: "person", name: "Lucho" }]),
     /«Lucho» no está en la escena/u);
+  const lucho = { id: "lucho", name: "Lucho", archetype: "Peón", want: "Cobrar", fear: "El sereno", boundary: "No roba", voice: "Lento" };
+  const helped = await draft([{ kind: "person", name: "Lucho", id: "lucho" }], [{ kind: "npc", sceneId: "yard", npc: lucho, reason: "Un peón del patio" }]);
+  assert.deepEqual(helped.spawns?.map((spawn) => spawn.kind === "npc" && spawn.npc.id), ["lucho"], "someone spawned in the scene by the same plan is there");
   await assert.rejects(planTurn({
     async generate() {
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...call, involves: [{ kind: "sought_person", name: "Reina Druida" }] }] } }] };
