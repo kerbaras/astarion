@@ -187,7 +187,10 @@ test("the party walks off the map into a harder place the Game Master opens, and
   assert.equal(walked.placeRejections, undefined);
   assert.deepEqual(walked.spawnRejections, [{ npcId: "oso", reason: "A rank C monster is beyond danger tier 2, which allows rank D at most" }]);
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "claro");
-  assert.deepEqual(context().tables?.place, { locationId: "bosque_negro", sceneId: "claro", dangerTier: 2, monsterRanks: ["E", "D"] });
+  assert.deepEqual(context().tables?.place, {
+    locationId: "bosque_negro", sceneId: "claro", dangerTier: 2,
+    cameFrom: { locationId: "yard", name: "Patio de la compuerta" }, monsterRanks: ["E", "D"],
+  });
   assert.deepEqual(context().scene?.reachableExits.map(({ to }) => to), ["yard"], "the way back is open");
   assert.equal(state().sceneWorld!.npcs.get("lobo")?.rank, "D", "no rank asked for, so the strongest the tier allows");
 
