@@ -42,8 +42,10 @@ export class RoomsApi {
     if (problem) throw new Error(problem);
     return this.request<Room>("/games", { size, kit, ...(password && { password }) });
   }
-  /** Closes a lobby this account opened, which frees one of its open tables. */
-  async close(gameId: string) { await this.request(`/games/${gameId}/close`, {}); }
+  /** Closes a table this account opened, in the lobby or mid-game, which frees one of its open tables. */
+  async close({ gameId, phase }: Pick<Room, "gameId" | "phase">) {
+    await this.request(`/games/${gameId}/close`, phase === "lobby" ? { phase } : {});
+  }
 }
 
 /** Why the host would refuse this password, in the player's words: players send it in a header, which carries Latin-1 without surrounding spaces. */
@@ -57,6 +59,17 @@ export function roomPasswordProblem(password: string) {
 }
 
 /** How a table's state reads in a list: who is seated and whether it started. */
+/** How the owner closes a table: a lobby just closes, a started game asks first since it ends for everyone seated. */
+export function roomClosing({ phase, kit }: Pick<Room, "phase" | "kit">) {
+  return phase === "lobby"
+    ? { action: "Cerrar", confirm: null, failure: "No se pudo cerrar la mesa." }
+    : {
+      action: "Terminar",
+      confirm: { title: `¿Terminar «${kit.title}»?`, message: "La partida queda guardada, pero nadie va a poder seguir jugando." },
+      failure: "No se pudo terminar la partida.",
+    };
+}
+
 export function roomStatus({ phase, taken, size, password }: Pick<Room, "phase" | "taken" | "size" | "password">) {
   const state = phase === "lobby" ? `${taken} de ${size} sentados` : phase === "finished" ? "Cerrada" : "En juego";
   return password ? `${state} · Con contraseña` : state;

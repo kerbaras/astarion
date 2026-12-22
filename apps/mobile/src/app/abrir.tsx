@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import { RoomsApi, roomStatus } from "@astarion/table/sources/rooms";
+import { HostedError } from "@astarion/table/sources/hosted";
+import { RoomsApi, roomClosing, roomStatus } from "@astarion/table/sources/rooms";
 import type { Room, RoomOptions } from "@astarion/table/sources/rooms";
 import { useAccount } from "../account/account";
 import type { Account } from "../account/account";
@@ -13,6 +14,12 @@ import { color, radius, space, type } from "../design/tokens";
 
 const SIZES = [2, 3, 4] as const;
 const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
+const confirmEnd = ({ title, message }: { title: string; message: string }) => new Promise<boolean>((resolve) => {
+  Alert.alert(title, message, [
+    { text: "Seguir jugando", style: "cancel", onPress: () => resolve(false) },
+    { text: "Terminar", style: "destructive", onPress: () => resolve(true) },
+  ], { cancelable: true, onDismiss: () => resolve(false) });
+});
 
 /** Abrir: a signed-in player opens a table on the host, or goes back to one they opened or sit at. */
 export default function Abrir() {
@@ -60,12 +67,17 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
   };
 
   const close = async (room: Room) => {
+    const { confirm, failure } = roomClosing(room);
+    if (confirm && !await confirmEnd(confirm)) return;
     setError("");
     try {
-      await api.close(room.gameId);
+      await api.close(room);
       setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo cerrar la mesa.");
+      if (cause instanceof HostedError && cause.code === "table_started") {
+        setRooms((list) => list.map((listed) => (listed.gameId === room.gameId ? { ...listed, phase: "waiting" } : listed)));
+      }
+      setError(cause instanceof Error ? cause.message : failure);
     }
   };
 

@@ -275,9 +275,12 @@ tiempo. La partida termina en un
 hito terminal, cuando el grupo queda fuera de combate o si se agotan tantos
 turnos de jugador consecutivos en combate como integrantes tiene la mesa.
 Al vencer el plazo de exploración, la mesa nombra los asientos que no respondieron.
-Para cerrar una sala que todavía no comenzó, el anfitrión puede enviar
-`POST /games/<id>/close` con su token. El cierre conserva el registro para
-consultas autenticadas.
+Para cerrar una sala, comenzada o no, el anfitrión (o la cuenta que la abrió)
+envía `POST /games/<id>/close` con su token. Una partida en juego queda
+terminada y deja de ocupar lugar entre las mesas abiertas del servidor. El
+cierre conserva el registro para consultas autenticadas. Mientras el DM narra
+un turno no se puede cerrar: hay que esperar a que termine. Con `{"phase":"lobby"}` solo
+cierra si la sala sigue sin comenzar.
 
 Cada mesa guarda su canon en un archivo `<gameId>.sqlite`. Por defecto se
 guardan en el directorio `<archivo-jsonl>.games` (en el ejemplo,

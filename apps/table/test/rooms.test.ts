@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HostedApi, HostedError } from "../src/sources/hosted";
-import { RoomsApi, roomPasswordProblem, roomStatus } from "../src/sources/rooms";
+import { RoomsApi, roomClosing, roomPasswordProblem, roomStatus } from "../src/sources/rooms";
 
 const game = "game_" + "b".repeat(32);
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -41,6 +41,27 @@ describe("Signed-in tables", () => {
   it("reads a table's state for the lists", () => {
     expect(roomStatus({ phase: "lobby", taken: 1, size: 4, password: false })).toBe("1 de 4 sentados");
     expect(roomStatus({ phase: "waiting", taken: 3, size: 3, password: true })).toBe("En juego · Con contraseña");
+  });
+
+  it("closes a listed lobby only if it is still a lobby, and ends a started game outright", async () => {
+    const fetcher: Fetcher = vi.fn(async () => reply(200, { phase: "finished" }));
+    const api = new RoomsApi(async () => "clerk-session", fetcher as unknown as typeof fetch);
+    await api.close({ gameId: "game_a", phase: "lobby" });
+    await api.close({ gameId: "game_b", phase: "waiting" });
+    expect(fetcher.mock.calls.map(([path, init]) => [path, JSON.parse(String(init.body))])).toEqual([
+      ["/games/game_a/close", { phase: "lobby" }],
+      ["/games/game_b/close", {}],
+    ]);
+  });
+
+  it("closes a lobby outright but asks before ending a started game for everyone", () => {
+    const kit = { id: "lantern_watch", title: "La guardia del farol" };
+    expect(roomClosing({ phase: "lobby", kit })).toEqual({ action: "Cerrar", confirm: null, failure: "No se pudo cerrar la mesa." });
+    expect(roomClosing({ phase: "waiting", kit })).toEqual({
+      action: "Terminar",
+      confirm: { title: "¿Terminar «La guardia del farol»?", message: "La partida queda guardada, pero nadie va a poder seguir jugando." },
+      failure: "No se pudo terminar la partida.",
+    });
   });
 
   it("refuses, in Spanish, a password the host could not take", async () => {

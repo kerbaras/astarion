@@ -4,7 +4,8 @@ import { SignIn } from "@clerk/react";
 import { useAccount } from "../account";
 import type { Account } from "../account";
 import { Button, Icon, Label, ListRow, SlideAction, Tabs } from "../design/astarion";
-import { RoomsApi, roomStatus } from "../sources/rooms";
+import { HostedError } from "../sources/hosted";
+import { RoomsApi, roomClosing, roomStatus } from "../sources/rooms";
 import type { Room, RoomOptions } from "../sources/rooms";
 import { ChoiceGroup, ChoiceRow, Entrada } from "./Entrada";
 
@@ -79,12 +80,17 @@ function Rooms({ account }: { account: Account }) {
   };
 
   const close = async (room: Room) => {
+    const { confirm, failure } = roomClosing(room);
+    if (confirm && !window.confirm(`${confirm.title}\n\n${confirm.message}`)) return;
     setError("");
     try {
-      await api.close(room.gameId);
+      await api.close(room);
       setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo cerrar la mesa.");
+      if (cause instanceof HostedError && cause.code === "table_started") {
+        setRooms((list) => list.map((listed) => (listed.gameId === room.gameId ? { ...listed, phase: "waiting" } : listed)));
+      }
+      setError(cause instanceof Error ? cause.message : failure);
     }
   };
 
@@ -106,11 +112,11 @@ function Rooms({ account }: { account: Account }) {
             {rooms.map((room, index) => {
               const meta = `${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`;
               const divider = index < rooms.length - 1;
-              return room.owner && room.phase === "lobby" ? (
+              return room.owner ? (
                 <ListRow key={room.gameId} strong divider={divider} title={room.kit.title} meta={meta}
                   trailing={(
                     <>
-                      <Button variant="link" onClick={() => void close(room)}>Cerrar</Button>
+                      <Button variant="link" onClick={() => void close(room)}>{roomClosing(room).action}</Button>
                       <Button variant="outline" href={room.link}>Entrar</Button>
                     </>
                   )} />

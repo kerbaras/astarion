@@ -102,6 +102,8 @@ const actionInput = z.strictObject({
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
 const retryInput = z.strictObject({ turn: tableTurn });
+/** `phase: "lobby"` closes the table only if it has not started since the owner saw it. */
+const closeInput = z.strictObject({ phase: z.literal("lobby").optional() });
 /** A table a signed-in account opens: its seats, an optional password and a story kit; the host's models play it. */
 const roomInput = z.strictObject({
   size: z.int().min(2).max(4).default(4),
@@ -193,7 +195,8 @@ function sendWeb(response: ServerResponse, type: string, content: string) {
   response.end(content);
 }
 
-async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
+/** Parses a JSON request body; a route with only optional fields passes `empty` to accept a bodyless POST. */
+async function body<S extends z.ZodType>(request: IncomingMessage, schema: S, empty?: z.input<S>): Promise<z.output<S>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -201,11 +204,14 @@ async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): P
     if (size > 4096) throw new GameError(413, "Request body is too large.");
     chunks.push(chunk);
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw new GameError(400, "Supply a JSON request body.");
+  const text = Buffer.concat(chunks).toString("utf8");
+  let raw: unknown = empty;
+  if (text || empty === undefined) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new GameError(400, "Supply a JSON request body.");
+    }
   }
   const result = schema.safeParse(raw);
   if (!result.success) throw new GameError(400, "Invalid fields; see GET / for the request format.");
@@ -452,6 +458,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     return { gameId, size, runtime };
   }
   const openGames = () => [...games.values()].filter((game) => !game.finished);
+  const gameLimit = () => new GameError(503, "El servidor llegó a su límite de mesas abiertas. Probá de nuevo en un rato.", "game_limit");
   /** A table this account opened or sits at, as its lists show it. */
   const roomSummary = (game: MultiplayerGame, room: Room, account: Account) => ({
     gameId: game.id, link: gameLink(game.id), kit: room.kit, models: room.models, phase: game.lobby().phase, ...game.seats(),
@@ -468,7 +475,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       if (open.filter((game) => game.room?.ownerId === account.id).length >= maxOpenRoomsPerAccount) {
         throw new GameError(429, `Ya tenés ${maxOpenRoomsPerAccount} mesas abiertas. Cerrá una antes de abrir otra.`, "room_limit");
       }
-      if (open.length >= maxOpenGames) throw new GameError(503, "This playtest server has reached its game limit.");
+      if (open.length >= maxOpenGames) throw gameLimit();
     };
     // Checked before hashing, so a refused request costs no scrypt, and again after, since other tables may open meanwhile.
     checkLimits();
@@ -536,9 +543,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
           const { size, runtime, topologyId, open } = await body(request, createInput);
-          if (openGames().length >= maxOpenGames) {
-            throw new GameError(503, "This playtest server has reached its game limit.");
-          }
+          if (openGames().length >= maxOpenGames) throw gameLimit();
           const lobby = createLobby(size, runtime, topologyId, false, open);
           gameId = lobby.gameId;
           return send(response, 201, lobby);
@@ -706,7 +711,9 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const { code } = await body(request, recoveryInput);
           return send(response, 200, seated(game.recover(code)));
         }
-        if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
+        if (route === "close" && method === "POST") {
+          return send(response, 200, game.closeTable((await body(request, closeInput, {})).phase));
+        }
         if ((route === "pause" || route === "resume") && method === "POST") {
           return send(response, 200, game.setPaused(route === "pause"));
         }

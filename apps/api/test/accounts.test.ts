@@ -238,3 +238,36 @@ test("an account's manuals are its own: it or the host imports them, and only th
   assert.deepEqual(manualIds(anaTable), []);
   assert.ok(inits.get(anaTable)!.rulesShelf!(dnd5e)!.sections.some(({ id }) => id === "srd.conditions.prone"));
 });
+
+test("the account that opened a started table ends it, which frees its slot under the server's game limit", async (t) => {
+  const { call } = await setup(t);
+  const ana = sessionToken("user_ana");
+  const leo = sessionToken("user_leo");
+  const opened: string[] = [];
+  for (const as of [ana, ana, ana, leo, leo, leo, sessionToken("user_eve"), sessionToken("user_eve")]) {
+    opened.push((await read(await call("/games", { as, body: {} }), 201)).gameId);
+  }
+  const full = await read(await call("/games", { as: sessionToken("user_sol"), body: {} }), 503);
+  assert.deepEqual(full, { error: "El servidor llegó a su límite de mesas abiertas. Probá de nuevo en un rato.", code: "game_limit" });
+
+  const table = `/games/${opened[0]}`;
+  await read(await call(`${table}/join`, { as: ana, body: { name: "Mira", job: "mago" } }), 201);
+  await read(await call(`${table}/join`, { as: leo, body: { name: "Luz", job: "sanador" } }), 201);
+  assert.deepEqual(await read(await call(`${table}/start`, { as: ana, body: {} }), 200), { phase: "waiting" });
+  assert.equal((await call(`${table}/close`, { as: leo, body: {} })).status, 401, "a seated player cannot end the table");
+  assert.equal((await read(await call(`${table}/close`, { as: ana, body: { phase: "lobby" } }), 409)).code, "table_started",
+    "a Cerrar tapped on a lobby that started meanwhile does not end the game unasked");
+
+  assert.deepEqual(await read(await call(`${table}/close`, { as: ana, body: {} }), 200), { phase: "finished" });
+  const ended = await read(await call(`${table}?after=0`, { as: leo }), 200);
+  assert.equal(ended.phase, "finished");
+  assert.equal(ended.deadline, null);
+  assert.equal(ended.canAct, false);
+  assert.equal(ended.narration.at(-1).text, "El anfitrión terminó la partida.");
+  assert.deepEqual(ended.ending, { outcome: "closed", recap: [] });
+  assert.equal((await read(await call(`${table}/close`, { as: ana, body: {} }), 409)).code, "table_closed");
+  assert.deepEqual((await read(await call("/games", { as: leo }), 200)).rooms.map(({ gameId }: { gameId: string }) => gameId).sort(),
+    opened.slice(3, 6).sort(), "an ended table leaves every list");
+
+  await read(await call("/games", { as: sessionToken("user_sol"), body: {} }), 201);
+});
