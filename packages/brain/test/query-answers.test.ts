@@ -176,3 +176,15 @@ test("a Blades sheet names its actions in Spanish, never by engine id", () => {
   assert.doesNotMatch(answer, /prowl|finesse/);
   assert.equal(answerSystemQuery(blades, "¿Cuánto tengo en Prowl?", [], []), "Ada: Merodear: 2 (Destreza).");
 });
+
+test("a question about how to roll a check answers with the rule, not the sheet score", () => {
+  const sheet: Parameters<typeof answerSystemQuery>[0] = {
+    id: "ada", name: "Ada", kind: "character", job: "Mago", level: 1, hp: 8, maxHp: 8, defense: 12, defenseLabel: "CA",
+    inspiration: 0, dead: false, facts: [], resources: [], conditions: [], actions: [],
+    attributes: [{ id: "str", label: "Fuerza", value: 10, detail: "+0" }],
+  };
+  const rules = [{ id: "5e-check", kind: "rule" as const, title: "Ability checks and saving throws (pruebas de característica y tiradas de salvación)",
+    source: "SRD 5.1", text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." }];
+  assert.match(answerSystemQuery(sheet, "¿Cómo se tira una prueba de Fuerza?", [], rules), /^Ability checks and saving throws/);
+  assert.equal(answerSystemQuery(sheet, "¿Cuánto tengo de Fuerza?", [], rules), "Ada: Fuerza: 10 (+0).");
+});

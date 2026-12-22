@@ -5,7 +5,7 @@ import type { JsonValue, Ruleset, SystemContext } from "../../ruleset.js";
 import { applyDamage, conditionImmune, d20, freshDeath, has, heal, incapacitated, maxHp, modifier, proficiency } from "./mechanics.js";
 import { actions, SKILL_ABILITIES } from "./schemas.js";
 import { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
-import type { Character } from "./schemas.js";
+import type { Ability, Character, Condition } from "./schemas.js";
 
 export { abilityModifier, proficiencyBonus } from "./mechanics.js";
 export { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
@@ -320,6 +320,16 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
   }
 }
 
+const ABILITY_LABELS: Record<Ability, string> = {
+  str: "Fuerza", dex: "Destreza", con: "Constitución", int: "Inteligencia", wis: "Sabiduría", cha: "Carisma",
+};
+
+const CONDITION_LABELS: Record<Condition, string> = {
+  blinded: "Cegado", charmed: "Hechizado", deafened: "Ensordecido", frightened: "Asustado", grappled: "Agarrado",
+  incapacitated: "Incapacitado", invisible: "Invisible", paralyzed: "Paralizado", petrified: "Petrificado",
+  poisoned: "Envenenado", prone: "Derribado", restrained: "Apresado", stunned: "Aturdido", unconscious: "Inconsciente",
+};
+
 const classes = {
   guerrero: { id: "fighter", label: "Guerrero" },
   asesino: { id: "rogue", label: "Pícaro" },
@@ -375,15 +385,15 @@ export const dnd5eRuleset = {
           const death = actor.death;
           return { id: actor.id, name: actor.name, kind: actor.kind, job: classFor(role).label, level: actor.level,
             hp: actor.hp, maxHp: actor.maxHp, defense: actor.ac, defenseLabel: "CA", inspiration: actor.inspiration, dead: death.dead,
-            attributes: Object.entries(actor.abilities).map(([label, value]) => {
+            attributes: Object.entries(actor.abilities).map(([id, value]) => {
               const mod = Math.floor((value - 10) / 2);
-              return { label, value, detail: mod >= 0 ? `+${mod}` : `−${-mod}` };
+              return { id, label: ABILITY_LABELS[id as Ability], value, detail: mod >= 0 ? `+${mod}` : `−${-mod}` };
             }),
             facts: [{ label: "Salvaciones de muerte", value: death.dead ? "Muerto" : death.stable ? "Estable"
               : `${death.successes} éxitos / ${death.failures} fallos` }],
             resources: [...Object.entries(actor.spellSlots).map(([level, pool]) => ({ label: `Conjuro · Nivel ${level}`, ...pool })),
               ...Object.entries(actor.pactSlots).map(([level, pool]) => ({ label: `Pacto · Nivel ${level}`, ...pool }))],
-            conditions: actor.conditions, actions: [...Object.keys(actor.attacks), ...prepared(role)] };
+            conditions: actor.conditions.map((condition) => CONDITION_LABELS[condition]), actions: [...Object.keys(actor.attacks), ...prepared(role)] };
         });
       },
       prepare(state, actorId, action, args) {

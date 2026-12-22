@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { abilities, campaign, context, encounter } from "../example/dnd5e-encounter.js";
-import { replay, resumeRule, startRun } from "../src/index.js";
+import { replay, resumeRule, startRun, systemRegistry } from "../src/index.js";
 import type { CheckOptions, RuleRequest } from "../src/index.js";
 import { abilityModifier, dnd5eCatalog, dnd5eState, fromDnd5eMonster, proficiencyBonus, withDnd5eClass } from "../src/rulesets/dnd5e/index.js";
 import { has } from "../src/rulesets/dnd5e/mechanics.js";
@@ -263,4 +263,13 @@ test("a scripted 5e encounter records a player's crit and exactly replays a mixe
   assert.throws(() => startRun({ ...campaign, ruleset: { ...campaign.ruleset, version: "99" } }, 42, context), /Unsupported ruleset/);
   const implicit = replay(startRun({ ...campaign, ruleset: undefined }, 42, context));
   assert.deepEqual(implicit.run.ruleset, { id: "astarion-d20", version: "0.3.0" });
+});
+
+test("the 5e sheet names abilities and conditions in Spanish, never by engine key", (t) => {
+  const { log, ada } = game(t);
+  ada({ conditions: ["prone", "poisoned"] });
+  const [sheet] = systemRegistry.get("dnd5e@1.0.0")!.system!.table!.sheets(log.project());
+  assert.deepEqual(sheet.attributes.map(({ id, label }) => [id, label]), [["str", "Fuerza"], ["dex", "Destreza"],
+    ["con", "Constitución"], ["int", "Inteligencia"], ["wis", "Sabiduría"], ["cha", "Carisma"]]);
+  assert.deepEqual(sheet.conditions, ["Derribado", "Envenenado"]);
 });

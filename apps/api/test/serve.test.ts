@@ -213,9 +213,10 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   const state = () => request(game, 200, undefined, ada.token);
   const first = await state();
   assert.equal(first.panels.character.systemLabel, "Astarion 1d10");
-  assert.deepEqual(first.panels.character.attributes.find(({ label }: { label: string }) => label === "mind"), { label: "mind", value: 6 });
+  assert.deepEqual(first.panels.character.attributes.find(({ id }: { id: string }) => id === "mind"), { id: "mind", label: "Mente", value: 6 });
   const query = await request(game + "/messages", 200, { kind: "query", turn: first.turn, text: "¿Cuáles son mis atributos?" }, ada.token);
-  assert.match(query.answer, /mind: 6/);
+  assert.match(query.answer, /Mente: 6/);
+  assert.doesNotMatch(query.answer, /body|reflex|mind|will|presence/);
   assert.doesNotMatch(query.answer, /PV|DEF/);
   await request(game + "/messages", 202, { kind: "action", turn: first.turn, text: "Examino los juncos.", inputId: "check" }, ada.token);
   const checked = await poll(state, (view) => view.turn > first.turn && view.phase === "waiting");
