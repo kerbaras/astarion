@@ -167,6 +167,24 @@ export function planSceneRoute(state: Projection, sessionId: string, routeId: st
   return planRoute(state, from, to);
 }
 
+/**
+ * Hours the kit gives a trip through a scene exit: the legs of its committed navigation, or else the fastest way
+ * between the two locations. Legs without `travelHours` add nothing, so a kit that sets no durations leaves the
+ * trip's time to the Game Master's plan.
+ */
+export function tripHours(state: Projection, sessionId: string,
+  { sceneId, routeId, navigation }: { sceneId: string; routeId: string; navigation?: Navigation }): number {
+  const atlas = atlasOf(state);
+  const route = state.sceneWorld?.topology.routes.find(({ id }) => id === routeId);
+  const from = atlas?.sceneLocation.get(sceneId);
+  const to = route && atlas?.sceneLocation.get(route.to);
+  if (!atlas || !from || !to || from === to) return 0;
+  const legs = navigation ? traveledLegs(atlas.connections, from, to, navigation)
+    : (findRoute(state, from, to, { openOnly: true, sessionId }) ?? findRoute(state, from, to, { openOnly: false }))?.legs ?? [];
+  return legs.reduce((hours, { connectionId }) =>
+    hours + (atlas.connections.find(({ id }) => id === connectionId)?.travelHours ?? 0), 0);
+}
+
 /** Brain-only map: where the party and every roaming entity stand, the exits from here, and every place's current scene. */
 export function mapOverview(state: Projection, sessionId: string) {
   const atlas = atlasOf(state);

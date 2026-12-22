@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { Navigation } from "@astarion/engine";
+import type { CanonEvent, Navigation } from "@astarion/engine";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -437,4 +437,43 @@ test("navigate rejects unknown and unreachable destinations and never exposes an
   const arrival = buildSceneOutcome({ sessionId, state: state(), events: store.read(), execution: applied, delivered: [] });
   assert.match(JSON.stringify(arrival), /llega a vault/);
   assert.doesNotMatch(JSON.stringify(arrival), /secret_stair|shade/iu);
+});
+
+const travelPlan = (store: SqliteCanonLog, turn: number, routeId: string, passTime?: { minutes: number; reason: string }) =>
+  turnPlanSchema.parse({ runId: sessionId, turn, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Nos ponemos en camino" }],
+    intents: [{ id: `go-${turn}`, kind: "travel", actor: "ana", span: "Nos ponemos en camino", routeId }],
+    ...(passTime && { tableActions: { passTime } }) });
+
+test("a long trip passes the kit's travel hours even when the plan sets no time, and a dawn on the road rolls the day's table", (t) => {
+  const adventure = kit();
+  const [topology] = adventure.kit.topologies;
+  topology.connections![0].travelHours = 26;
+  topology.tables = [{ id: "dragon_day", name: "Dragon's day", die: 2, scope: { kind: "global" }, triggers: [{ on: "new_day" }],
+    entries: [
+      { range: [1, 1], kind: "move_entity", entityId: "dragon", toLocationId: "temple" },
+      { range: [2, 2], kind: "move_entity", entityId: "dragon", toLocationId: "crypt" },
+    ] }];
+  const { store, state } = table(t, adventure);
+  const execution = executeTurnPlan(travelPlan(store, 1, "walk_out"), store, { sessionId, actor: "dm" });
+  assert.equal(execution.results[0]?.status, "applied");
+  assert.equal(partyLocationId(state(), sessionId), "road");
+  assert.equal(state().sceneWorld!.tables.minute, 26 * 60);
+  const committed = store.read().filter(({ seq }) => execution.committedSeqs.includes(seq));
+  const types = committed.map(({ type }) => type);
+  assert.ok(types.indexOf("time_passed") < types.indexOf("scene_traveled"), "the trip's time passes as the party sets out");
+  const dawn = committed.filter((event): event is Extract<CanonEvent, { type: "kit_table_rolled" }> => event.type === "kit_table_rolled");
+  assert.deepEqual(dawn.map(({ payload }) => [payload.tableId, payload.cause.kind === "trigger" && payload.cause.on]), [["dragon_day", "new_day"]]);
+  t.diagnostic(committed.map(({ seq, type }) => `#${seq} ${type}`).join("; "));
+});
+
+test("a plan's own trip time counts only when it is longer than the route's travel hours", (t) => {
+  const { store, state } = table(t);
+  const context = { sessionId, actor: "dm" };
+  const minute = () => state().sceneWorld!.tables.minute;
+  executeTurnPlan(travelPlan(store, 1, "walk_out", { minutes: 30, reason: "El camino" }), store, context);
+  assert.equal(minute(), 2 * 60, "the road takes its two hours, not the plan's half hour");
+  executeTurnPlan(travelPlan(store, 2, "walk_back", { minutes: 5 * 60, reason: "Vuelven despacio, con barro" }), store, context);
+  assert.equal(minute(), 7 * 60, "a slower trip than the road's hours keeps the plan's time");
+  assert.equal(store.read().filter(({ type }) => type === "time_passed").length, 2, "each trip passes its time once");
 });

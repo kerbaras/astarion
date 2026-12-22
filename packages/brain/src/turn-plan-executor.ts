@@ -30,6 +30,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, rende
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { claimJobReward, recordTravel } from "./terminal-reward.js";
+import { tripHours } from "./cartographer.js";
 import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, npcLeads, openTravelRoute, openWayAround, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
@@ -522,6 +523,16 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   return evidence;
 }
 
+type TripTime = NonNullable<TableActions["passTime"]>;
+
+/** The time a trip takes: the kit's travel hours for its route, or the plan's own time for it when that is longer. */
+function tripTime(state: Projection, sessionId: string, travel: Extract<Command, { type: "travel" }>,
+  planned: TripTime | undefined): TripTime | undefined {
+  const minutes = Math.round(tripHours(state, sessionId, travel) * 60);
+  if (planned && planned.minutes >= minutes) return planned;
+  return minutes > 0 ? { minutes, reason: `El viaje por ${travel.routeId}` } : undefined;
+}
+
 /** The trip time a plan held back because nobody set out (nor rested), owed when the party does leave. */
 export function withheldTripTime({ intents, tableActions }: TurnPlan, results: readonly IntentResult[]) {
   const passTime = tableActions?.passTime;
@@ -822,15 +833,18 @@ export function executeTurnPlan(
   for (const [index, effect] of applyEffects.entries()) {
     tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
-  // A plan with a trip passes its time as the party sets out: a party that never leaves spends no time travelling.
+  // A trip passes its time as the party sets out: a party that never leaves spends no time travelling.
   const trips = plan.intents.some(({ kind }) => kind === "travel");
   if (passTime && !trips) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
-  const tripTime = passTime ?? options.carriedTripTime;
+  let plannedTripTime = passTime ?? options.carriedTripTime;
   let tripTimePassed = false;
+  let timedTrips = 0;
   const recordTrip: IntentRecorder = Object.assign((command: Command, intentId: string, subKey: string, actorOverride?: string) => {
-    if (command.type === "travel" && tripTime && !tripTimePassed) {
+    if (command.type === "travel") {
+      const time = tripTime(read(), context.sessionId, command, plannedTripTime);
+      plannedTripTime = undefined;
       tripTimePassed = true;
-      tableAction("passTime", { type: "pass_time", ...tripTime }, "time");
+      if (time) tableAction("passTime", { type: "pass_time", ...time }, timedTrips++ ? `time:${timedTrips}` : "time");
     }
     return recordIdempotent(command, intentId, subKey, actorOverride);
   }, { previous: recordIdempotent.previous });
