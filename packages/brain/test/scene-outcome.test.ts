@@ -18,7 +18,7 @@ import { renderSceneOutcomeSpeech } from "@astarion/narrator/scene-outcome";
 import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
-import { tableKnowledge } from "../src/table-knowledge.js";
+import { tableKnowledge, withArticle } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, turnReplyLedger, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
@@ -125,7 +125,7 @@ test("structured NPC questions seal partial canon and in-character welfare repli
     ["partially_answered", "social", "unknown"]);
   assert.match(outcome.beats.find(({ questionOutcome }) => questionOutcome?.status === "partially_answered")?.quote ?? "",
     /No hay una firma en la puerta que diga quién la hizo/);
-  assert.match(renderSceneOutcome(outcome), /le dice herbolaria a Bea/iu);
+  assert.match(renderSceneOutcome(outcome), /le dice la herbolaria a Bea/iu);
   assert.doesNotMatch(renderSceneOutcome(outcome), /(?:Ana|Bea|Caio):|Herbolaria, a Bea:/u);
   assert.doesNotMatch(renderSceneOutcome(outcome), /Ilse/u);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
@@ -254,7 +254,7 @@ test("an NPC asked where someone is points to them here or to the open route tha
   assert.deepEqual(execution.results.map(({ status, guidancePersonId }) => ({ status, guidancePersonId })),
     [{ status: "applied", guidancePersonId: "herbalist" }, { status: "applied", guidancePersonId: "herbalist" }]);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /«Está acá mismo: es herbolaria\.» —les dice centinela a Ana y Bea\./u);
+  assert.match(text, /«Está acá mismo: es la herbolaria\.» —les dice centinela a Ana y Bea\./u);
   assert.doesNotMatch(text, /ruta abierta|no tiene con qué/u);
   assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["where", "where_too"]);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
@@ -1324,7 +1324,7 @@ test("the narrator reads each sealed line and its speaker's voice so it can cue 
   await narrateSceneOutcome(model, outcome, []);
   const facts = JSON.parse((seen[0].messages[0] as { text: string }).text) as { beats: Record<string, unknown>[] };
   assert.deepEqual(facts.beats.filter(({ replyId }) => replyId).map(({ speaker, voice, quote }) => ({ speaker, voice, quote })), [
-    { speaker: "Herbolaria", voice: "Serena y susurrada; imágenes de savia.", quote: "Bajo el musgo hay un pestillo, tocalo despacio." },
+    { speaker: "La herbolaria", voice: "Serena y susurrada; imágenes de savia.", quote: "Bajo el musgo hay un pestillo, tocalo despacio." },
     { speaker: "Centinela", voice: "Seco y cortante; voseo breve.", quote: "En eso no puedo ceder." },
   ]);
 });
@@ -1351,9 +1351,9 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   assert.doesNotMatch(wire, /Reina Ceniza|Grave\./);
 
   const fallback = renderSceneOutcome(outcome);
-  assert.match(fallback, /Herbolaria: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.match(fallback, /La herbolaria: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.match(fallback, /Centinela: «En eso no puedo ceder\.»/);
-  assert.ok(fallback.indexOf("encender el farol") < fallback.indexOf("Herbolaria") && fallback.indexOf("Herbolaria") < fallback.indexOf("Centinela"));
+  assert.ok(fallback.indexOf("encender el farol") < fallback.indexOf("La herbolaria") && fallback.indexOf("La herbolaria") < fallback.indexOf("Centinela"));
   assert.match(fallback, /¿Qué hacen ahora\?$/u);
 });
 
@@ -1615,7 +1615,7 @@ test("delivered motifs and callbacks are not repeated, and callbacks recall earl
   ], ["lluvia#0"]);
   assert.equal(second.outcome.beats[0].frame, "Cadenas húmedas cuelgan sobre el canal negro.");
   assert.deepEqual(second.outcome.motifs.map(({ id }) => id), ["ceniza#0", "lluvia#1", "ceniza#1"]);
-  assert.ok(second.outcome.callbacks.some(({ ref, fact }) => ref === `callback:${utterance}` && /Herbolaria/.test(fact)));
+  assert.ok(second.outcome.callbacks.some(({ ref, fact }) => ref === `callback:${utterance}` && /herbolaria/iu.test(fact)));
   const third = play(store, ctx, 3, [
     { id: "w2", kind: "travel", actor: "ana", span: "Salimos", routeId: "finish" },
   ], ["lluvia#0", "ceniza#0", `callback:${utterance}`]);
@@ -1984,7 +1984,7 @@ test("the Queen answers the state of the portal without repeating a generic refu
   assert.match(rendered, /la runa partida.*brecha/i);
   assert.doesNotMatch(rendered, /no sé|no aclara|deja la pregunta sin respuesta/i);
   assert.deepEqual(outcome.motifs, []);
-  assert.match(rendered, /^Soberana del calabozo del sur:/u);
+  assert.match(rendered, /^La soberana del calabozo del sur:/u);
 });
 
 test("stabilizing the seal opens a finale handoff and changes the Queen's answers", (t) => {
@@ -2312,11 +2312,11 @@ test("returning from a partial retreat and asking for help never sound like a fr
   const answer = play(store, ctx, 4, [ask]);
   assert.equal(answer.execution.results[0].status, "applied");
   assert.deepEqual(answer.outcome.motifs, []);
-  assert.match(renderSceneOutcome(answer.outcome), /^Soberana del calabozo del sur.*sin tregua/u);
+  assert.match(renderSceneOutcome(answer.outcome), /^La soberana del calabozo del sur.*sin tregua/u);
   assert.match(answer.outcome.beats.find(({ quote }) => quote)?.npc?.voice ?? "", /no promete cooperación/u);
   const repeated = play(store, ctx, 5, [ask]);
   assert.ok(repeated.execution.results[0].repeatOf);
-  assert.match(renderSceneOutcome(repeated.outcome), /^Soberana del calabozo del sur.*sin tregua/u);
+  assert.match(renderSceneOutcome(repeated.outcome), /^La soberana del calabozo del sur.*sin tregua/u);
   play(store, ctx, 6, [
     { id: "pact", kind: "talk", actor: "bea", span: "Acepto el trato", npcId: "queen", dialogueKind: "deal", offerId: "tregua_del_sello" },
   ]);
@@ -2351,7 +2351,7 @@ test("the Queen stays distrustful on return and during questions after the whole
     { id: "runas", kind: "talk", actor: "bea", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
   ]);
   assert.equal(answer.execution.results[0].status, "applied");
-  assert.match(renderSceneOutcome(answer.outcome), /^(Reina Druida|Soberana).*sin tregua/u);
+  assert.match(renderSceneOutcome(answer.outcome), /^(Reina Druida|La soberana).*sin tregua/u);
 });
 
 test("first Vault arrival and its fallback and recap use only public details and an open question", async (t) => {
@@ -2554,7 +2554,7 @@ test("an authored prop changes custody and the public outcome must show each han
   assert.equal(hand(1, "herbalist", "ana", true).execution.results[0].status, "rejected", "a solid prop cannot open");
   const first = hand(2, "herbalist", "ana");
   assert.equal(first.execution.results[0].status, "applied");
-  assert.equal(first.outcome.beats[0].confirmedResult, "Herbolaria le entrega la llave de hierro a Ana.");
+  assert.equal(first.outcome.beats[0].confirmedResult, "La herbolaria le entrega la llave de hierro a Ana.");
   assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), segments: [{ kind: "narration", text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
   assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
   assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
@@ -2684,7 +2684,7 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
   ]);
   assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied", "applied"]);
   assert.ok(!outcome.beats.some(({ fact }) => /Ya está acordado/u.test(fact)));
-  assert.equal(outcome.beats[0].confirmedResult, "Herbolaria abre el estuche de hierro y se lo entrega a Ana.");
+  assert.equal(outcome.beats[0].confirmedResult, "La herbolaria abre el estuche de hierro y se lo entrega a Ana.");
   assert.deepEqual(outcome.beats[1].disclosures, ["Un pestillo oculto abre la reja"]);
   assert.equal(outcome.beats[1].quote, "Un pestillo oculto abre la reja");
 });
@@ -4058,7 +4058,7 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
   assert.ok(offTurn, "at least one off-turn support is rejected");
   assert.equal(offTurn?.rejection?.code, "invalid_timing");
   assert.doesNotMatch(renderSceneOutcome(outcome), /cuerpo.*no.*responde/iu);
-  assert.match(renderSceneOutcome(outcome), /Soberana del calabozo del sur se pone en guardia ante el ataque del grupo/u);
+  assert.match(renderSceneOutcome(outcome), /La soberana del calabozo del sur se pone en guardia ante el ataque del grupo/u);
 
   const combat = replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat;
   assert.ok(combat?.actor);
@@ -4151,7 +4151,7 @@ test("combat banter spends the active hero's action and hands off initiative", (
   assert.equal(execution.results[0].status, "applied");
   assert.equal(execution.results[0].spentAction, true);
   assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat?.actor, "bea");
-  assert.match(renderSceneOutcome(outcome), /«Me alegra poder ayudar\.» —le dice herbolaria a Ana/iu);
+  assert.match(renderSceneOutcome(outcome), /«Me alegra poder ayudar\.» —le dice la herbolaria a Ana/iu);
   assert.doesNotMatch(renderSceneOutcome(outcome), /Prefiero guardarme eso/iu);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
 });
@@ -5015,7 +5015,7 @@ for (const { openRoute, obstacle } of [
     assert.equal(outcome.beats.find(({ ref }) => ref === "r:go_bea")?.requiredText, obstacle);
     assert.deepEqual(outcome.invitation?.choices, []);
     const text = renderSceneOutcome(outcome);
-    assert.ok(text.includes("Herbolaria le entrega el estuche de hierro a centinela"));
+    assert.ok(text.includes("La herbolaria le entrega el estuche de hierro a centinela"));
     assert.ok(text.includes(obstacle));
     assert.doesNotMatch(text, /queda en el aire/u);
   });
@@ -5855,4 +5855,23 @@ test("a quoted word inside a player's question keeps the whole question", (t) =>
     "Ana le grita a centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
     "Bea le grita a centinela: «¿Qué significa esa palabra, 'paz'?»",
   ]);
+});
+
+test("a genderless role takes its article from its head noun, and stays bare when the noun goes either way", () => {
+  assert.equal(withArticle("almacenero que hace cuentas en el mostrador"), "el almacenero que hace cuentas en el mostrador");
+  assert.equal(withArticle("herbolaria"), "la herbolaria");
+  assert.equal(withArticle("tres ladrones"), "los tres ladrones");
+  assert.equal(withArticle("dos curanderas"), "las dos curanderas");
+  assert.equal(withArticle("candidata de la cooperativa"), "la candidata de la cooperativa");
+  for (const role of ["guarda del tren", "mecenas del teatro, elegante", "centinela", "guía de montaña", "telegrafista de la estación", "pirata del río", "dos piratas", "tres guías"]) {
+    assert.equal(withArticle(role), role);
+  }
+  assert.equal(withArticle("mecenas del teatro", "femenino"), "la mecenas del teatro");
+});
+
+test("redacting an unrevealed name keeps a single article in front of its role", (t) => {
+  const { store, ctx } = setup(t);
+  const knowledge = tableKnowledge(replay(store.read(), d20Ruleset), ctx.sessionId);
+  assert.equal(knowledge.authoredText("El Ilse calla. Le grito a la Ilse, al Ilse y a el Ilse."),
+    "La herbolaria calla. Le grito a la herbolaria, a la herbolaria y a la herbolaria.");
 });

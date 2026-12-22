@@ -3651,7 +3651,7 @@ test("the Game Master hides the mimic in the barrel a hero kicks, and closing th
     then: [{ do: "ambush", npcId: "mimic" }], reason: "El tonel que patea Ana es el mímico" }] }), store, ctx);
   assert.equal(sprung.subscriptionRejections, undefined);
   assert.ok(combat()?.order.some(({ id }) => id === "mimic"), "the engine opened the fight against the mimic");
-  assert.match(outcomeText(store, ctx, sprung), /^Ana logra patear el tonel\. Acechador sale de su escondite y ataca\. Comienza el combate\./u);
+  assert.match(outcomeText(store, ctx, sprung), /^Ana logra patear el tonel\. El acechador sale de su escondite y ataca\. Comienza el combate\./u);
   assert.deepEqual(context().tables?.triggers, [], "spent once it went off");
   assert.equal(context().tables?.beat, 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
@@ -3884,6 +3884,26 @@ test("a hero lifts only an NPC's purse by id, and the theft line names her with 
   assert.match(outcomeText(store, ctx, key), /Bea le quita a la encargada del almacén: Llave del depósito\./);
   assert.equal(carries(), undefined);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("buy and theft lines give an NPC's role its article even when the kit sets no gender", (t) => {
+  const kit = economyKit();
+  const keeper = kit.kit.npcs.find(({ id }) => id === "harbormaster")!;
+  keeper.archetype = "Almacenero del puerto";
+  keeper.loot = [{ kind: "item", id: "llavero", name: "Llavero del almacén", quantity: 1 }];
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 5 }, ctx);
+
+  const bought = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "soga" }, "Le compro una soga");
+  assert.equal(bought.results[0].status, "applied", JSON.stringify(bought.results[0].rejection));
+  const stolen = executeTurnPlan(improvTurn(store, [{ id: "i1", actor: "bea", span: "Le birlo el llavero", kind: "improvise",
+    targetId: "harbormaster", steal: true, stealItemId: "llavero", improvisation: { id: "birlar", name: "Birlar", target: "any", roll: "none" } }]), store, ctx);
+  assert.equal(stolen.results[0].status, "applied", JSON.stringify(stolen.results[0].rejection));
+
+  const lines = `${outcomeText(store, ctx, bought)}\n${outcomeText(store, ctx, stolen)}`;
+  assert.match(lines, /Ana le compra soga de cáñamo al almacenero del puerto y paga 1 po\./);
+  assert.match(lines, /Bea intenta birlar con el almacenero del puerto y lo consigue\. Bea le quita al almacenero del puerto: Llavero del almacén\./);
+  assert.doesNotMatch(lines, /Capitana/, "the unrevealed name stays hidden");
 });
 
 test("a hero's character-sheet coins count toward a purchase and are spent with it", (t) => {
