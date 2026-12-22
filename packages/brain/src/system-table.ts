@@ -1,9 +1,15 @@
 import { presentHeroes, projectScene, rulesetFor } from "@astarion/engine";
-import type { CanonEvent, Command, Projection } from "@astarion/engine";
+import type { CanonEvent, Command, Projection, RollRequest } from "@astarion/engine";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { CombatRecorder } from "./combat-driver.js";
 
 export const systemTable = (ref: Projection["run"]["ruleset"]) => rulesetFor(ref)?.system?.table;
+
+/** A roll's bonus terms named the way the table says them, such as the 5e "modificador". */
+export function publicRollTerms(state: Projection, terms: RollRequest["terms"]): RollRequest["terms"] {
+  const table = systemTable(state.run.ruleset);
+  return terms.map((term) => ({ ...term, label: table?.rollLabel?.(term.label) ?? term.label }));
+}
 
 export function openSystemEncounter(read: () => Projection, sessionId: string, targetId: string, record: CombatRecorder) {
   const state = read();

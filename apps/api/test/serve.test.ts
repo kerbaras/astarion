@@ -418,6 +418,7 @@ test("dnd5e asks for a manual check by its Spanish skill name", (t) => {
   assert.equal(execution.pendingRoll?.label, "Juego de manos");
   assert.match(execution.pendingRoll.prompt, /tirá Juego de manos\.$/);
   assert.doesNotMatch(execution.pendingRoll.prompt, /sleight_of_hand/);
+  assert.match(execution.pendingRoll.roll, /^1d20 \+ \d+ \(modificador\)$/);
 });
 
 for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {

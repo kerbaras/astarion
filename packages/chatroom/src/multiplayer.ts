@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION, shownAssets } from "@astarion/engine";
 import type { CanonEvent, Command, Projection, RollAnswer, SceneEditCommand, ShownAsset, SystemSheet } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
-import { advanceSystemCombat, systemTable } from "@astarion/brain/system-table";
+import { advanceSystemCombat, publicRollTerms, systemTable } from "@astarion/brain/system-table";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -597,12 +597,14 @@ export class MultiplayerGame {
       factions: [...state.world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
       travel: state.run.travel,
       sceneId,
-      pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
-        rollId, playerId: request.roller, label: knowledge?.publicRollLabel(request.label) ?? request.label,
-        roll: formatRoll(request), instructions: rollInstructions(request),
-        dice: { count: request.count, sides: request.sides, keep: request.keep, terms: request.terms.map((term) =>
-          ({ ...term, label: systemTable(state.run.ruleset)?.rollLabel?.(term.label) ?? term.label })) },
-      })),
+      pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => {
+        const terms = publicRollTerms(state, request.terms);
+        return {
+          rollId, playerId: request.roller, label: knowledge?.publicRollLabel(request.label) ?? request.label,
+          roll: formatRoll({ ...request, terms }), instructions: rollInstructions(request),
+          dice: { count: request.count, sides: request.sides, keep: request.keep, terms },
+        };
+      }),
     };
   }
 

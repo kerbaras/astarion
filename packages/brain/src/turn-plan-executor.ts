@@ -8,7 +8,7 @@ import {
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
-import { advanceSystemCombat, openSystemEncounter, systemTable } from "./system-table.js";
+import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemTable } from "./system-table.js";
 import { rulesetFor } from "@astarion/engine";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
@@ -623,7 +623,7 @@ export function pendingRollFor(
   const stake = visible && knowledge.isPublicTranscriptText(visible) ? contracted(visible) : undefined;
   const name = projectPartyCharacters(state).find(({ id }) => id === request.roller)?.name ?? request.roller;
   return {
-    rollId, playerId: request.roller, label, roll: formatRoll(request), instructions: rollInstructions(request), intentId,
+    rollId, playerId: request.roller, label, roll: formatRoll({ ...request, terms: publicRollTerms(state, request.terms) }), instructions: rollInstructions(request), intentId,
     prompt: rollRequestLine(name, request, label, stake), fact: pendingRollFact(name, request, label, stake),
   };
 }
