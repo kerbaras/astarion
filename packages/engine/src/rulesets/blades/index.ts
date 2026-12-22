@@ -20,6 +20,22 @@ const RESULT_TICKS: Record<PoolRoll["result"], number> = { failure: 1, partial: 
 
 const get = <T>(record: Record<string, T>, id: string): T | undefined => Object.hasOwn(record, id) ? record[id] : undefined;
 
+const ACTION_LABELS: Record<ActionRating, string> = {
+  hunt: "Rastrear", study: "Estudiar", survey: "Inspeccionar", tinker: "Manipular",
+  finesse: "Maniobrar", prowl: "Merodear", skirmish: "Pelear", wreck: "Destrozar",
+  attune: "Sintonizar", command: "Mandar", consort: "Socializar", sway: "Convencer",
+};
+const ATTRIBUTE_LABELS: Record<Attribute, string> = { insight: "Perspicacia", prowess: "Destreza", resolve: "Determinación" };
+const ROLL_LABELS: Record<string, string> = { resistance_roll: "Resistencia", indulge_vice: "Vicio", recover: "Recuperación" };
+const POOL_LABELS: Record<string, string> = { vice: "Vicio", recovery: "Recuperación" };
+
+/** Names a pool rolled under an engine label: an action id, "<attribute> resistance", "vice" or "recovery". */
+function rollLabel(label: string): string | undefined {
+  const attribute = /^(\w+) resistance$/u.exec(label)?.[1];
+  const resisted = attribute && get(ATTRIBUTE_LABELS, attribute);
+  return resisted ? `Resistencia con ${resisted}` : get<string>(ACTION_LABELS, label) ?? get(POOL_LABELS, label);
+}
+
 export function bladesState(value: JsonValue): BladesState {
   return value === null ? { scoundrels: {}, clocks: {} } : value as BladesState;
 }
@@ -247,11 +263,13 @@ export const bladesRuleset = {
       prepare(_state, _actorId, _action, { targetId: _targetId, ...args }) {
         return args;
       },
+      rollLabel,
       describeRoll(action, outcome) {
-        const roll = (outcome as { roll?: PoolRoll }).roll;
+        const { roll, action: rated, label } = outcome as { roll?: PoolRoll; action?: string; label?: string };
         if (!roll) return;
         const results = { critical: "crítico", success: "éxito", partial: "éxito con complicación", failure: "fallo" };
-        return { label: action, faces: roll.faces, kept: roll.highest, result: results[roll.result] };
+        const name = (rated && rollLabel(rated)) ?? label ?? get(ROLL_LABELS, action) ?? "Tirada";
+        return { label: name, faces: roll.faces, kept: roll.highest, result: results[roll.result] };
       },
       actionSucceeded(action, outcome) {
         if (action !== "action_roll") return;

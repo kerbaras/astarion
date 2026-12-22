@@ -363,6 +363,14 @@ describe("Hosted Mesa", () => {
     expect(readRollResult(resultEvents[1])).toMatchObject({ who: "Ana", what: "Daño", value: "10", word: "PV" });
   });
 
+  it("reads a Blades result as its action, highest die and outcome", () => {
+    const pool = (text: string) => readRollResult({ kind: "roll_result", id: "blades", text,
+      dice: [{ count: 2, sides: 6, faces: [3, 1], total: 1 }] });
+    expect(pool("Brisa · Merodear: 1 → fallo")).toMatchObject({ who: "Brisa", what: "Merodear", value: "1", word: "Falla" });
+    expect(pool("Brisa · Merodear: 5 → éxito con complicación")).toMatchObject({ value: "5", word: "Con costo" });
+    expect(pool("Brisa · Merodear: 6 → crítico")).toMatchObject({ value: "6", word: "Crítico" });
+  });
+
   it("does not invent faces for a sum-only result", () => {
     const entry = { kind: "roll_result" as const, id: "manual-sum", text: "Ana · Daño: 2d6: 7 + 3 → 10 PV",
       dice: [{ count: 2, sides: 6, faces: null, total: 7 }] };

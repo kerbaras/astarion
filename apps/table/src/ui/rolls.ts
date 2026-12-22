@@ -45,16 +45,18 @@ export function outcomeWord(entry: RollEntry) {
 }
 
 /** Reads a host's roll line ("Ana · Prueba: 1d20: 20 + 3 = 23 (20 natural) vs CD 12 → éxito") as who, what, total and outcome. */
+const OUTCOME_WORDS: Record<string, string> = { "crítico": "Crítico", "éxito": "Logra", "éxito con complicación": "Con costo" };
+
 export function readRollResult(entry: ResultEntry) {
   const [head, ...rest] = entry.text.split(":");
   const body = rest.join(":");
   const [who, ...what] = head.split(" · ");
   const natural = entry.dice.find((group) => group.natural)?.natural;
-  const outcome = /→\s*(éxito|fallo|falla|fracaso)/i.exec(body)?.[1]?.toLowerCase();
-  const total = /=\s*(-?\d+)(?![\s\S]*=)/.exec(body)?.[1];
+  const outcome = /→\s*(crítico|éxito con complicación|éxito|fallo|falla|fracaso)/iu.exec(body)?.[1]?.toLowerCase();
+  const total = /=\s*(-?\d+)(?![\s\S]*=)/.exec(body)?.[1] ?? /^\s*(\d+)\s*→/u.exec(body)?.[1];
   const effect = /→\s*(\d+)\s*(\p{L}+)?/u.exec(body);
   const word = natural === 20 ? "Natural" : natural === 1 ? "Pifia"
-    : outcome ? (outcome === "éxito" ? "Logra" : "Falla") : effect?.[2];
+    : outcome ? OUTCOME_WORDS[outcome] ?? "Falla" : effect?.[2];
   const value = outcome || natural ? total : effect?.[1] ?? total;
   return { who: who.trim(), what: what.join(" · ").trim() || undefined, value, word, natural };
 }

@@ -296,7 +296,7 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
   assert.equal(after.phase, "waiting");
   assert.deepEqual(after.panels.character.resources[0], { label: "Estrés", remaining: 2, max: 9 });
   assert.ok(after.rollResults.some(({ text, dice }: { text: string; dice?: { sides: number; count: number; total: number }[] }) =>
-    /^Ada · action_roll: [1-6] → (crítico|éxito|éxito con complicación|fallo)$/.test(text)
+    /^Ada · Merodear: [1-6] → (crítico|éxito|éxito con complicación|fallo)$/.test(text)
     && dice?.some(({ sides, count, total }) => sides === 6 && count === 3 && total >= 1 && total <= 6)));
   await request(game + "/messages", 202,
     { kind: "action", turn: after.turn, text: "Acepto la herida sin resistir.", inputId: "accept_harm" }, ada.token);
@@ -394,6 +394,9 @@ for (const manualRolls of [false, true]) {
     let execution = executeTurnPlan(turn, store, ctx, { manualRolls });
     if (manualRolls) {
       assert.equal(execution.pendingRoll?.playerId, "hero_1");
+      assert.equal(execution.pendingRoll.label, "Merodear");
+      assert.match(execution.pendingRoll.prompt, /tirá Merodear\.$/);
+      assert.doesNotMatch(execution.pendingRoll.prompt, /prowl|ventaja/);
       execution = executeTurnPlan(turn, store, ctx, { manualRolls, existingResults: execution.results,
         resumedRoll: { rollId: execution.pendingRoll.rollId, answer: { faces: [5, 1] } } });
     }

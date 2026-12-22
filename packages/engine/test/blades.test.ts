@@ -169,3 +169,16 @@ test("a scripted Blades score records player dice and exactly replays a mixed di
     ? { ...crack, payload: { ...crack.payload, outcome: { ...crack.payload.outcome as object, ticks: 6 } } } : event);
   assert.throws(() => replay(tampered), /Rule replay mismatch/);
 });
+
+test("names Blades rolls for the table in Spanish, never by action id", () => {
+  const table = systemRegistry.get("blades-in-the-dark@1.0.0")!.system!.table!;
+  assert.equal(table.rollLabel?.("prowl"), "Merodear");
+  assert.equal(table.rollLabel?.("prowess resistance"), "Resistencia con Destreza");
+  assert.equal(table.rollLabel?.("Ronda de la guardia"), undefined);
+  const roll = { dice: 0, faces: [3, 1], highest: 1, result: "failure" };
+  assert.deepEqual(table.describeRoll?.("action_roll", { kind: "action_roll", action: "prowl", roll }),
+    { label: "Merodear", faces: [3, 1], kept: 1, result: "fallo" });
+  assert.equal(table.describeRoll?.("resistance_roll", { kind: "resistance_roll", roll })?.label, "Resistencia");
+  assert.equal(table.describeRoll?.("fortune_roll", { kind: "fortune_roll", label: "Ronda de la guardia", roll })?.label,
+    "Ronda de la guardia");
+});

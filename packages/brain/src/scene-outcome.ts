@@ -337,7 +337,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "roll_cancelled": {
       const request = state.rolls.get(event.payload.rollId)?.request;
       if (mode === "recall" || !request) return undefined;
-      const fact = `La tirada de ${nameOf(request.roller)} (${request.label}) quedó sin respuesta; el intento no se resolvió.`;
+      const label = (knowledge ??= tableKnowledge(state, sessionId)).publicRollLabel(request.label);
+      const fact = `La tirada de ${nameOf(request.roller)} (${label}) quedó sin respuesta; el intento no se resolvió.`;
       return beat(fact, { confirmedResult: fact });
     }
     case "scene_traveled":

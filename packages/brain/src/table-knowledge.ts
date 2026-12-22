@@ -1,6 +1,7 @@
 import { partyPlace, presentHeroes, projectScene } from "@astarion/engine";
 import type { ActiveEffect, Projection } from "@astarion/engine";
 import { identifiedNpc } from "./findings.js";
+import { systemTable } from "./system-table.js";
 import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { mentionsTableTerm, tableTermPattern } from "@astarion/narrator/table-terms";
@@ -225,7 +226,7 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     isPublicTranscriptText: (text: string) => isPublicFactText(text) && !mentionsPrivateNpcTerm(text)
       && !privateEffectRelatedTerms.some((term) => mentionsTableTerm(text, term)),
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
-      ? "examinar el lugar" : authoredText(label),
+      ? "examinar el lugar" : authoredText(systemTable(state.run.ruleset)?.rollLabel?.(label) ?? label),
     authoredText,
     visibleText,
   };
