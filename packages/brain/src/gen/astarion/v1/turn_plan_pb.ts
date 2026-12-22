@@ -11,7 +11,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file astarion/v1/turn_plan.proto.
  */
 export const file_astarion_v1_turn_plan: GenFile = /*@__PURE__*/
-  fileDesc("Chthc3Rhcmlvbi92MS90dXJuX3BsYW4ucHJvdG8SC2FzdGFyaW9uLnYxIoIGCg1UdXJuUGxhbkRyYWZ0EiwKB2ludGVudHMYASADKAsyGy5hc3Rhcmlvbi52MS5UdXJuUGxhbkludGVudBIzCgxkaXNwb3NpdGlvbnMYAiADKAsyHS5hc3Rhcmlvbi52MS5EcmFmdERpc3Bvc2l0aW9uEjQKDXJlcGx5X2Fuc3dlcnMYAyADKAsyHS5hc3Rhcmlvbi52MS5EcmFmdFJlcGx5QW5zd2VyEi4KDGRlY2xhcmF0aW9ucxgEIAMoCzIYLmFzdGFyaW9uLnYxLkRlY2xhcmF0aW9uEjsKDWNsYXJpZmljYXRpb24YBSABKAsyHy5hc3Rhcmlvbi52MS5DbGFyaWZpY2F0aW9uRHJhZnRIAIgBARIVCghkZWNpc2lvbhgGIAEoCUgBiAEBEhoKEmNvbnN1bWVkX2lucHV0X2lkcxgHIAMoCRIXCgpmcnVzdHJhdGVkGAggASgISAKIAQESLwoNc2NlbmVfY2hhbmdlcxgJIAMoCzIYLmFzdGFyaW9uLnYxLlNjZW5lQ2hhbmdlEi0KDGVudGl0eV9tb3ZlcxgKIAMoCzIXLmFzdGFyaW9uLnYxLkVudGl0eU1vdmUSNQoNdGFibGVfYWN0aW9ucxgLIAEoCzIZLmFzdGFyaW9uLnYxLlRhYmxlQWN0aW9uc0gDiAEBEhoKDXNob3dfYXNzZXRfaWQYDCABKAlIBIgBARIzCgxuYXJyYXRvcl9jdWUYDSABKAsyGC5hc3Rhcmlvbi52MS5OYXJyYXRvckN1ZUgFiAEBEiIKBnNwYXducxgOIAMoCzISLmFzdGFyaW9uLnYxLlNwYXduEjAKDXN1YnNjcmlwdGlvbnMYDyADKAsyGS5hc3Rhcmlvbi52MS5TdWJzY3JpcHRpb25CEAoOX2NsYXJpZmljYXRpb25CCwoJX2RlY2lzaW9uQg0KC19mcnVzdHJhdGVkQhAKDl90YWJsZV9hY3Rpb25zQhAKDl9zaG93X2Fzc2V0X2lkQg8KDV9uYXJyYXRvcl9jdWUivQcKCFR1cm5QbGFuEg4KBnJ1bl9pZBgBIAEoCRIMCgR0dXJuGAIgASgFEhUKCHNlcXVlbmNlGAMgASgFSACIAQESJgoGaW5wdXRzGAQgAygLMhYuYXN0YXJpb24udjEuUGxhbklucHV0EiwKB2ludGVudHMYBSADKAsyGy5hc3Rhcmlvbi52MS5UdXJuUGxhbkludGVudBIuCgxkaXNwb3NpdGlvbnMYBiADKAsyGC5hc3Rhcmlvbi52MS5EaXNwb3NpdGlvbhIyCg9tZXNzYWdlX3JlcGxpZXMYByADKAsyGS5hc3Rhcmlvbi52MS5NZXNzYWdlUmVwbHkSLwoNcmVwbHlfYW5zd2VycxgIIAMoCzIYLmFzdGFyaW9uLnYxLlJlcGx5QW5zd2VyEjMKD2hlbGRfZGVwYXJ0dXJlcxgJIAMoCzIaLmFzdGFyaW9uLnYxLkhlbGREZXBhcnR1cmUSKgoLc3RheV92ZXRvZXMYCiADKAsyFS5hc3Rhcmlvbi52MS5TdGF5VmV0bxI2Cg1jbGFyaWZpY2F0aW9uGAsgASgLMhouYXN0YXJpb24udjEuQ2xhcmlmaWNhdGlvbkgBiAEBEhUKCGRlY2lzaW9uGAwgASgJSAKIAQESGgoSY29uc3VtZWRfaW5wdXRfaWRzGA0gAygJEhcKCmZydXN0cmF0ZWQYDiABKAhIA4gBARIvCg1zY2VuZV9jaGFuZ2VzGA8gAygLMhguYXN0YXJpb24udjEuU2NlbmVDaGFuZ2USLQoMZW50aXR5X21vdmVzGBAgAygLMhcuYXN0YXJpb24udjEuRW50aXR5TW92ZRI1Cg10YWJsZV9hY3Rpb25zGBEgASgLMhkuYXN0YXJpb24udjEuVGFibGVBY3Rpb25zSASIAQESGgoNc2hvd19hc3NldF9pZBgSIAEoCUgFiAEBEjMKDG5hcnJhdG9yX2N1ZRgTIAEoCzIYLmFzdGFyaW9uLnYxLk5hcnJhdG9yQ3VlSAaIAQESIgoGc3Bhd25zGBQgAygLMhIuYXN0YXJpb24udjEuU3Bhd24SMAoNc3Vic2NyaXB0aW9ucxgVIAMoCzIZLmFzdGFyaW9uLnYxLlN1YnNjcmlwdGlvbkILCglfc2VxdWVuY2VCEAoOX2NsYXJpZmljYXRpb25CCwoJX2RlY2lzaW9uQg0KC19mcnVzdHJhdGVkQhAKDl90YWJsZV9hY3Rpb25zQhAKDl9zaG93X2Fzc2V0X2lkQg8KDV9uYXJyYXRvcl9jdWUi9xQKDlR1cm5QbGFuSW50ZW50EgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFYWN0b3IYAyABKAkSDAoEc3BhbhgEIAEoCRISCgpkZXBlbmRzX29uGAUgAygJEjQKDGZhbGxiYWNrX2ZvchgGIAEoCzIZLmFzdGFyaW9uLnYxLkZhbGxiYWNrUnVsZUgAiAEBEhYKCXRhcmdldF9pZBgHIAEoCUgBiAEBEhcKCmFiaWxpdHlfaWQYCCABKAlIAogBARIUCgdpdGVtX2lkGAkgASgJSAOIAQESFAoHd2FyZV9pZBgKIAEoCUgEiAEBEhUKCHF1YW50aXR5GAsgASgFSAWIAQESEwoGam9iX2lkGAwgASgJSAaIAQESEgoFc3RlYWwYDSABKAhIB4gBARIXCgpmZWF0dXJlX2lkGA4gASgJSAiIAQESHwoSb2JzZXJ2YXRpb25fcmVzdWx0GA8gASgJSAmIAQESHQoQcmVhY2hfZmVhdHVyZV9pZBgQIAEoCUgKiAEBEhsKDnJlYWNoX3F1ZXN0aW9uGBEgASgISAuIAQESGgoNdHJhbnNpdGlvbl9pZBgSIAEoCUgMiAEBEhUKCGNoZWNrX2lkGBMgASgJSA2IAQESNQoNc3lzdGVtX2FjdGlvbhgUIAEoCzIZLmFzdGFyaW9uLnYxLlN5c3RlbUFjdGlvbkgOiAEBEhYKCXJlY2FsbF9pZBgVIAEoCUgPiAEBEhgKC2ZpbmRpbmdfcmVmGBYgASgJSBCIAQESIwoWZmluZGluZ19mcm9tX2ludGVudF9pZBgXIAEoCUgRiAEBEhgKC2luc3BpcmF0aW9uGBggASgISBKIAQESFgoJc2hpZWxkX3VwGBkgASgISBOIAQESGgoNcGFydGljaXBhdGlvbhgaIAEoCUgUiAEBEhsKDnN1cHBvcnRfYWN0aW9uGBsgASgJSBWIAQESHQoQaGVscGVkX3BsYXllcl9pZBgcIAEoCUgWiAEBEhMKBm5wY19pZBgdIAEoCUgXiAEBEhgKC2JvZHlfYWN0aW9uGB4gASgJSBiIAQESFgoJaXRlbV9zcGFuGB8gASgJSBmIAQESGgoNZGlhbG9ndWVfa2luZBggIAEoCUgaiAEBEhkKDGNhbGxvdXRfbW9kZRghIAEoCUgbiAEBEhYKCWFuc3dlcl9pZBgiIAEoCUgciAEBEhQKB2NsdWVfaWQYIyABKAlIHYgBARIUCgdmcm9tX2lkGCQgASgJSB6IAQESFgoJb3Blbl9wcm9wGCUgASgISB+IAQESFQoIb2ZmZXJfaWQYJiABKAlIIIgBARITCgZlc2NvcnQYJyABKAhIIYgBARIVCghyb3V0ZV9pZBgoIAEoCUgiiAEBEjAKCm5hdmlnYXRpb24YKSABKAsyFy5hc3Rhcmlvbi52MS5OYXZpZ2F0aW9uSCOIAQESHgoRaW50ZXJtZWRpYXRlX3N0b3AYKiABKAhIJIgBARIdChBzaGFyZWRfZGVwYXJ0dXJlGCsgASgISCWIAQESPAoTZGVwYXJ0dXJlX2NvbmRpdGlvbhgsIAMoCzIfLmFzdGFyaW9uLnYxLkRlcGFydHVyZUNvbmRpdGlvbhIUCgdleGl0X2lkGC0gASgJSCaIAQESFQoIY2FycnlfaWQYLiABKAlIJ4gBARIbCg5kZXN0aW5hdGlvbl9pZBgvIAEoCUgoiAEBEhEKBHpvbmUYMCABKAlIKYgBARIYCgttb3ZlX2FjdGlvbhgxIAEoCUgqiAEBEhkKDGdlc3R1cmVfc3BhbhgyIAEoCUgriAEBEhYKCXJlc3Rfa2luZBgzIAEoCUgsiAEBEhEKBHN0YXQYNCABKAlILYgBARIVCghxdWVzdGlvbhg1IAEoCUguiAEBEjEKC3J1bGVfYW5zd2VyGDYgASgLMhcuYXN0YXJpb24udjEuUnVsZUFuc3dlckgviAEBEjsKEHF1ZXN0aW9uX291dGNvbWUYNyABKAsyHC5hc3Rhcmlvbi52MS5RdWVzdGlvbk91dGNvbWVIMIgBARIzCgxzdHVudF9zb3VyY2UYOCABKAsyGC5hc3Rhcmlvbi52MS5TdHVudFNvdXJjZUgxiAEBEjsKDWltcHJvdmlzYXRpb24YOSABKAsyHy5hc3Rhcmlvbi52MS5TY2VuZUltcHJvdmlzYXRpb25IMogBARIqCghpbnZvbHZlcxg6IAMoCzIYLmFzdGFyaW9uLnYxLkludm9sdmVtZW50EhcKCnF1aWNrX2xvb2sYOyABKAhIM4gBARItCgdwcm9taXNlGDwgASgLMhcuYXN0YXJpb24udjEuTnBjUHJvbWlzZUg0iAEBEhsKDnByb2dyZXNzX3F1ZXJ5GD0gASgISDWIAQESGgoNc3RlYWxfaXRlbV9pZBg+IAEoCUg2iAEBQg8KDV9mYWxsYmFja19mb3JCDAoKX3RhcmdldF9pZEINCgtfYWJpbGl0eV9pZEIKCghfaXRlbV9pZEIKCghfd2FyZV9pZEILCglfcXVhbnRpdHlCCQoHX2pvYl9pZEIICgZfc3RlYWxCDQoLX2ZlYXR1cmVfaWRCFQoTX29ic2VydmF0aW9uX3Jlc3VsdEITChFfcmVhY2hfZmVhdHVyZV9pZEIRCg9fcmVhY2hfcXVlc3Rpb25CEAoOX3RyYW5zaXRpb25faWRCCwoJX2NoZWNrX2lkQhAKDl9zeXN0ZW1fYWN0aW9uQgwKCl9yZWNhbGxfaWRCDgoMX2ZpbmRpbmdfcmVmQhkKF19maW5kaW5nX2Zyb21faW50ZW50X2lkQg4KDF9pbnNwaXJhdGlvbkIMCgpfc2hpZWxkX3VwQhAKDl9wYXJ0aWNpcGF0aW9uQhEKD19zdXBwb3J0X2FjdGlvbkITChFfaGVscGVkX3BsYXllcl9pZEIJCgdfbnBjX2lkQg4KDF9ib2R5X2FjdGlvbkIMCgpfaXRlbV9zcGFuQhAKDl9kaWFsb2d1ZV9raW5kQg8KDV9jYWxsb3V0X21vZGVCDAoKX2Fuc3dlcl9pZEIKCghfY2x1ZV9pZEIKCghfZnJvbV9pZEIMCgpfb3Blbl9wcm9wQgsKCV9vZmZlcl9pZEIJCgdfZXNjb3J0QgsKCV9yb3V0ZV9pZEINCgtfbmF2aWdhdGlvbkIUChJfaW50ZXJtZWRpYXRlX3N0b3BCEwoRX3NoYXJlZF9kZXBhcnR1cmVCCgoIX2V4aXRfaWRCCwoJX2NhcnJ5X2lkQhEKD19kZXN0aW5hdGlvbl9pZEIHCgVfem9uZUIOCgxfbW92ZV9hY3Rpb25CDwoNX2dlc3R1cmVfc3BhbkIMCgpfcmVzdF9raW5kQgcKBV9zdGF0QgsKCV9xdWVzdGlvbkIOCgxfcnVsZV9hbnN3ZXJCEwoRX3F1ZXN0aW9uX291dGNvbWVCDwoNX3N0dW50X3NvdXJjZUIQCg5faW1wcm92aXNhdGlvbkINCgtfcXVpY2tfbG9va0IKCghfcHJvbWlzZUIRCg9fcHJvZ3Jlc3NfcXVlcnlCEAoOX3N0ZWFsX2l0ZW1faWQiZAoKTnBjUHJvbWlzZRIMCgR3aGF0GAEgASgJEhQKB2NsdWVfaWQYAiABKAlIAIgBARIXCgpmZWF0dXJlX2lkGAMgASgJSAGIAQFCCgoIX2NsdWVfaWRCDQoLX2ZlYXR1cmVfaWQiNwoMRmFsbGJhY2tSdWxlEhEKCWludGVudF9pZBgBIAEoCRIUCgxvbl9yZWplY3Rpb24YAiADKAkiRQoMU3lzdGVtQWN0aW9uEg4KBmFjdGlvbhgBIAEoCRIlCgRhcmdzGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCI+CgpOYXZpZ2F0aW9uEhgKEGZyb21fbG9jYXRpb25faWQYASABKAkSFgoOY29ubmVjdGlvbl9pZHMYAiADKAkimgIKEkRlcGFydHVyZUNvbmRpdGlvbhIMCgRraW5kGAEgASgJEhQKB2NsdWVfaWQYAiABKAlIAIgBARITCgZucGNfaWQYAyABKAlIAYgBARIWCglhbnN3ZXJfaWQYBCABKAlIAogBARIVCghvZmZlcl9pZBgFIAEoCUgDiAEBEhYKCWludGVudF9pZBgGIAEoCUgEiAEBEhcKCmZlYXR1cmVfaWQYByABKAlIBYgBARISCgVzdGF0ZRgIIAEoCUgGiAEBQgoKCF9jbHVlX2lkQgkKB19ucGNfaWRCDAoKX2Fuc3dlcl9pZEILCglfb2ZmZXJfaWRCDAoKX2ludGVudF9pZEINCgtfZmVhdHVyZV9pZEIICgZfc3RhdGUiLQoKUnVsZUFuc3dlchIMCgR0ZXh0GAEgASgJEhEKCWNpdGF0aW9ucxgCIAMoCSL1AQoPUXVlc3Rpb25PdXRjb21lEg4KBnN0YXR1cxgBIAEoCRIWCgljb25maXJtZWQYAiABKAlIAIgBARIXCgp1bnJlc29sdmVkGAMgASgJSAGIAQESEwoGcmVhc29uGAQgASgJSAKIAQESEgoFdm9pY2UYBSABKAlIA4gBARISCgVyZXBseRgGIAEoCUgEiAEBEhgKC2Rlc2NyaXB0aW9uGAcgASgJSAWIAQFCDAoKX2NvbmZpcm1lZEINCgtfdW5yZXNvbHZlZEIJCgdfcmVhc29uQggKBl92b2ljZUIICgZfcmVwbHlCDgoMX2Rlc2NyaXB0aW9uIlUKC1N0dW50U291cmNlEgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSGgoNdHJhbnNpdGlvbl9pZBgDIAEoCUgAiAEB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djEuVHVyblBsYW5JbnRlbnQidgoNQ2xhcmlmaWNhdGlvbhIMCgRzZWF0GAEgASgJEhAKCHF1ZXN0aW9uGAIgASgJEhAKCHJlYWRpbmdzGAMgAygJEjMKDm9wdGlvbl9pbnRlbnRzGAQgAygLMhsuYXN0YXJpb24udjEuVHVyblBsYW5JbnRlbnQiRAoLU2NlbmVDaGFuZ2USEwoLbG9jYXRpb25faWQYASABKAkSEAoIc2NlbmVfaWQYAiABKAkSDgoGcmVhc29uGAMgASgJInEKCkVudGl0eU1vdmUSEQoJZW50aXR5X2lkGAEgASgJEhMKC2xvY2F0aW9uX2lkGAIgASgJEisKCm5hdmlnYXRpb24YAyABKAsyFy5hc3Rhcmlvbi52MS5OYXZpZ2F0aW9uEg4KBnJlYXNvbhgEIAEoCSKUAQoFU3Bhd24SDAoEa2luZBgBIAEoCRIOCgZucGNfaWQYAiABKAkSDgoGcmVhc29uGAMgASgJEicKBXdhcmVzGAQgAygLMhguYXN0YXJpb24udjEuU3Bhd25lZFdhcmUSKwoEaXRlbRgFIAEoCzIYLmFzdGFyaW9uLnYxLlNwYXduZWRJdGVtSACIAQFCBwoFX2l0ZW0ivAEKDFN1YnNjcmlwdGlvbhIKCgJpZBgBIAEoCRImCgR3aGVuGAIgASgLMhguYXN0YXJpb24udjEuVHJpZ2dlcldoZW4SKAoEdGhlbhgDIAMoCzIaLmFzdGFyaW9uLnYxLlRyaWdnZXJBY3Rpb24SEwoGY2hhbmNlGAQgASgFSACIAQESEwoGcmVwZWF0GAUgASgISAGIAQESDgoGcmVhc29uGAYgASgJQgkKB19jaGFuY2VCCQoHX3JlcGVhdCLRAQoLVHJpZ2dlcldoZW4SCgoCb24YASABKAkSEgoFZXZlcnkYAiABKAVIAIgBARIYCgtsb2NhdGlvbl9pZBgDIAEoCUgBiAEBEhUKCHNjZW5lX2lkGAQgASgJSAKIAQESFwoKZmVhdHVyZV9pZBgFIAEoCUgDiAEBEhUKCHRhYmxlX2lkGAYgASgJSASIAQFCCAoGX2V2ZXJ5Qg4KDF9sb2NhdGlvbl9pZEILCglfc2NlbmVfaWRCDQoLX2ZlYXR1cmVfaWRCCwoJX3RhYmxlX2lkIl8KDVRyaWdnZXJBY3Rpb24SCgoCZG8YASABKAkSFQoIdGFibGVfaWQYAiABKAlIAIgBARITCgZucGNfaWQYAyABKAlIAYgBAUILCglfdGFibGVfaWRCCQoHX25wY19pZCJICgtTcGF3bmVkV2FyZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXByaWNlGAMgASgFEhAKCGNhdGVnb3J5GAQgASgJIjkKC1NwYXduZWRJdGVtEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcXVhbnRpdHkYAyABKAUirAIKDFRhYmxlQWN0aW9ucxIlCgVyb2xscxgBIAMoCzIWLmFzdGFyaW9uLnYxLlRhYmxlUm9sbBIpCgdyZXZlYWxzGAIgAygLMhguYXN0YXJpb24udjEuVGFibGVSZXZlYWwSLwoKaW52ZW50aW9ucxgDIAMoCzIbLmFzdGFyaW9uLnYxLlRhYmxlSW52ZW50aW9uEi8KDWFwcGx5X2VmZmVjdHMYBCADKAsyGC5hc3Rhcmlvbi52MS5BZ2VudEVmZmVjdBIrCgtlbmRfZWZmZWN0cxgFIAMoCzIWLmFzdGFyaW9uLnYxLkVuZEVmZmVjdBItCglwYXNzX3RpbWUYBiABKAsyFS5hc3Rhcmlvbi52MS5QYXNzVGltZUgAiAEBQgwKCl9wYXNzX3RpbWUiowEKCVRhYmxlUm9sbBIVCgh0YWJsZV9pZBgBIAEoCUgAiAEBEhMKBnJ1bW9ycxgCIAEoCEgBiAEBEhUKCGFjdG9yX2lkGAMgASgJSAKIAQESEwoGcmV2ZWFsGAQgASgISAOIAQESDgoGcmVhc29uGAUgASgJQgsKCV90YWJsZV9pZEIJCgdfcnVtb3JzQgsKCV9hY3Rvcl9pZEIJCgdfcmV2ZWFsIh8KC1RhYmxlUmV2ZWFsEhAKCHJvbGxfc2VxGAEgASgFIkwKDlRhYmxlSW52ZW50aW9uEhAKCHJvbGxfc2VxGAEgASgFEigKBmVmZmVjdBgCIAEoCzIYLmFzdGFyaW9uLnYxLlRhYmxlRWZmZWN0IpMBCgtUYWJsZUVmZmVjdBIMCgRuYW1lGAEgASgJEgwKBHRleHQYAiABKAkSDgoGdGFyZ2V0GAMgASgJEh0KEGR1cmF0aW9uX21pbnV0ZXMYBCABKAVIAIgBARIWCgllbmRzX3doZW4YBSABKAlIAYgBAUITChFfZHVyYXRpb25fbWludXRlc0IMCgpfZW5kc193aGVuIpQBCgtBZ2VudEVmZmVjdBIMCgRuYW1lGAEgASgJEgwKBHRleHQYAiABKAkSKQoGdGFyZ2V0GAMgASgLMhkuYXN0YXJpb24udjEuRWZmZWN0VGFyZ2V0EhgKEGR1cmF0aW9uX21pbnV0ZXMYBCABKAUSFgoJZW5kc193aGVuGAUgASgJSACIAQFCDAoKX2VuZHNfd2hlbiI0CgxFZmZlY3RUYXJnZXQSDAoEa2luZBgBIAEoCRIPCgJpZBgCIAEoCUgAiAEBQgUKA19pZCIuCglFbmRFZmZlY3QSEQoJZWZmZWN0X2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSIrCghQYXNzVGltZRIPCgdtaW51dGVzGAEgASgFEg4KBnJlYXNvbhgCIAEoCSJwCgtOYXJyYXRvckN1ZRISCgVmb2N1cxgBIAEoCUgAiAEBEhEKCXNwb3RsaWdodBgCIAMoCRITCgZwYWNpbmcYAyABKAlIAYgBARIQCghhbWJpZW5jZRgEIAMoCUIICgZfZm9jdXNCCQoHX3BhY2luZ2IGcHJvdG8z", [file_google_protobuf_struct]);
+  fileDesc("Chthc3Rhcmlvbi92MS90dXJuX3BsYW4ucHJvdG8SC2FzdGFyaW9uLnYxIqYGCg1UdXJuUGxhbkRyYWZ0EiwKB2ludGVudHMYASADKAsyGy5hc3Rhcmlvbi52MS5UdXJuUGxhbkludGVudBIzCgxkaXNwb3NpdGlvbnMYAiADKAsyHS5hc3Rhcmlvbi52MS5EcmFmdERpc3Bvc2l0aW9uEjQKDXJlcGx5X2Fuc3dlcnMYAyADKAsyHS5hc3Rhcmlvbi52MS5EcmFmdFJlcGx5QW5zd2VyEi4KDGRlY2xhcmF0aW9ucxgEIAMoCzIYLmFzdGFyaW9uLnYxLkRlY2xhcmF0aW9uEjsKDWNsYXJpZmljYXRpb24YBSABKAsyHy5hc3Rhcmlvbi52MS5DbGFyaWZpY2F0aW9uRHJhZnRIAIgBARIVCghkZWNpc2lvbhgGIAEoCUgBiAEBEhoKEmNvbnN1bWVkX2lucHV0X2lkcxgHIAMoCRIXCgpmcnVzdHJhdGVkGAggASgISAKIAQESLwoNc2NlbmVfY2hhbmdlcxgJIAMoCzIYLmFzdGFyaW9uLnYxLlNjZW5lQ2hhbmdlEi0KDGVudGl0eV9tb3ZlcxgKIAMoCzIXLmFzdGFyaW9uLnYxLkVudGl0eU1vdmUSNQoNdGFibGVfYWN0aW9ucxgLIAEoCzIZLmFzdGFyaW9uLnYxLlRhYmxlQWN0aW9uc0gDiAEBEhoKDXNob3dfYXNzZXRfaWQYDCABKAlIBIgBARIzCgxuYXJyYXRvcl9jdWUYDSABKAsyGC5hc3Rhcmlvbi52MS5OYXJyYXRvckN1ZUgFiAEBEiIKBnNwYXducxgOIAMoCzISLmFzdGFyaW9uLnYxLlNwYXduEjAKDXN1YnNjcmlwdGlvbnMYDyADKAsyGS5hc3Rhcmlvbi52MS5TdWJzY3JpcHRpb24SIgoGcGxhY2VzGBAgAygLMhIuYXN0YXJpb24udjEuUGxhY2VCEAoOX2NsYXJpZmljYXRpb25CCwoJX2RlY2lzaW9uQg0KC19mcnVzdHJhdGVkQhAKDl90YWJsZV9hY3Rpb25zQhAKDl9zaG93X2Fzc2V0X2lkQg8KDV9uYXJyYXRvcl9jdWUi4QcKCFR1cm5QbGFuEg4KBnJ1bl9pZBgBIAEoCRIMCgR0dXJuGAIgASgFEhUKCHNlcXVlbmNlGAMgASgFSACIAQESJgoGaW5wdXRzGAQgAygLMhYuYXN0YXJpb24udjEuUGxhbklucHV0EiwKB2ludGVudHMYBSADKAsyGy5hc3Rhcmlvbi52MS5UdXJuUGxhbkludGVudBIuCgxkaXNwb3NpdGlvbnMYBiADKAsyGC5hc3Rhcmlvbi52MS5EaXNwb3NpdGlvbhIyCg9tZXNzYWdlX3JlcGxpZXMYByADKAsyGS5hc3Rhcmlvbi52MS5NZXNzYWdlUmVwbHkSLwoNcmVwbHlfYW5zd2VycxgIIAMoCzIYLmFzdGFyaW9uLnYxLlJlcGx5QW5zd2VyEjMKD2hlbGRfZGVwYXJ0dXJlcxgJIAMoCzIaLmFzdGFyaW9uLnYxLkhlbGREZXBhcnR1cmUSKgoLc3RheV92ZXRvZXMYCiADKAsyFS5hc3Rhcmlvbi52MS5TdGF5VmV0bxI2Cg1jbGFyaWZpY2F0aW9uGAsgASgLMhouYXN0YXJpb24udjEuQ2xhcmlmaWNhdGlvbkgBiAEBEhUKCGRlY2lzaW9uGAwgASgJSAKIAQESGgoSY29uc3VtZWRfaW5wdXRfaWRzGA0gAygJEhcKCmZydXN0cmF0ZWQYDiABKAhIA4gBARIvCg1zY2VuZV9jaGFuZ2VzGA8gAygLMhguYXN0YXJpb24udjEuU2NlbmVDaGFuZ2USLQoMZW50aXR5X21vdmVzGBAgAygLMhcuYXN0YXJpb24udjEuRW50aXR5TW92ZRI1Cg10YWJsZV9hY3Rpb25zGBEgASgLMhkuYXN0YXJpb24udjEuVGFibGVBY3Rpb25zSASIAQESGgoNc2hvd19hc3NldF9pZBgSIAEoCUgFiAEBEjMKDG5hcnJhdG9yX2N1ZRgTIAEoCzIYLmFzdGFyaW9uLnYxLk5hcnJhdG9yQ3VlSAaIAQESIgoGc3Bhd25zGBQgAygLMhIuYXN0YXJpb24udjEuU3Bhd24SMAoNc3Vic2NyaXB0aW9ucxgVIAMoCzIZLmFzdGFyaW9uLnYxLlN1YnNjcmlwdGlvbhIiCgZwbGFjZXMYFiADKAsyEi5hc3Rhcmlvbi52MS5QbGFjZUILCglfc2VxdWVuY2VCEAoOX2NsYXJpZmljYXRpb25CCwoJX2RlY2lzaW9uQg0KC19mcnVzdHJhdGVkQhAKDl90YWJsZV9hY3Rpb25zQhAKDl9zaG93X2Fzc2V0X2lkQg8KDV9uYXJyYXRvcl9jdWUi9xQKDlR1cm5QbGFuSW50ZW50EgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFYWN0b3IYAyABKAkSDAoEc3BhbhgEIAEoCRISCgpkZXBlbmRzX29uGAUgAygJEjQKDGZhbGxiYWNrX2ZvchgGIAEoCzIZLmFzdGFyaW9uLnYxLkZhbGxiYWNrUnVsZUgAiAEBEhYKCXRhcmdldF9pZBgHIAEoCUgBiAEBEhcKCmFiaWxpdHlfaWQYCCABKAlIAogBARIUCgdpdGVtX2lkGAkgASgJSAOIAQESFAoHd2FyZV9pZBgKIAEoCUgEiAEBEhUKCHF1YW50aXR5GAsgASgFSAWIAQESEwoGam9iX2lkGAwgASgJSAaIAQESEgoFc3RlYWwYDSABKAhIB4gBARIXCgpmZWF0dXJlX2lkGA4gASgJSAiIAQESHwoSb2JzZXJ2YXRpb25fcmVzdWx0GA8gASgJSAmIAQESHQoQcmVhY2hfZmVhdHVyZV9pZBgQIAEoCUgKiAEBEhsKDnJlYWNoX3F1ZXN0aW9uGBEgASgISAuIAQESGgoNdHJhbnNpdGlvbl9pZBgSIAEoCUgMiAEBEhUKCGNoZWNrX2lkGBMgASgJSA2IAQESNQoNc3lzdGVtX2FjdGlvbhgUIAEoCzIZLmFzdGFyaW9uLnYxLlN5c3RlbUFjdGlvbkgOiAEBEhYKCXJlY2FsbF9pZBgVIAEoCUgPiAEBEhgKC2ZpbmRpbmdfcmVmGBYgASgJSBCIAQESIwoWZmluZGluZ19mcm9tX2ludGVudF9pZBgXIAEoCUgRiAEBEhgKC2luc3BpcmF0aW9uGBggASgISBKIAQESFgoJc2hpZWxkX3VwGBkgASgISBOIAQESGgoNcGFydGljaXBhdGlvbhgaIAEoCUgUiAEBEhsKDnN1cHBvcnRfYWN0aW9uGBsgASgJSBWIAQESHQoQaGVscGVkX3BsYXllcl9pZBgcIAEoCUgWiAEBEhMKBm5wY19pZBgdIAEoCUgXiAEBEhgKC2JvZHlfYWN0aW9uGB4gASgJSBiIAQESFgoJaXRlbV9zcGFuGB8gASgJSBmIAQESGgoNZGlhbG9ndWVfa2luZBggIAEoCUgaiAEBEhkKDGNhbGxvdXRfbW9kZRghIAEoCUgbiAEBEhYKCWFuc3dlcl9pZBgiIAEoCUgciAEBEhQKB2NsdWVfaWQYIyABKAlIHYgBARIUCgdmcm9tX2lkGCQgASgJSB6IAQESFgoJb3Blbl9wcm9wGCUgASgISB+IAQESFQoIb2ZmZXJfaWQYJiABKAlIIIgBARITCgZlc2NvcnQYJyABKAhIIYgBARIVCghyb3V0ZV9pZBgoIAEoCUgiiAEBEjAKCm5hdmlnYXRpb24YKSABKAsyFy5hc3Rhcmlvbi52MS5OYXZpZ2F0aW9uSCOIAQESHgoRaW50ZXJtZWRpYXRlX3N0b3AYKiABKAhIJIgBARIdChBzaGFyZWRfZGVwYXJ0dXJlGCsgASgISCWIAQESPAoTZGVwYXJ0dXJlX2NvbmRpdGlvbhgsIAMoCzIfLmFzdGFyaW9uLnYxLkRlcGFydHVyZUNvbmRpdGlvbhIUCgdleGl0X2lkGC0gASgJSCaIAQESFQoIY2FycnlfaWQYLiABKAlIJ4gBARIbCg5kZXN0aW5hdGlvbl9pZBgvIAEoCUgoiAEBEhEKBHpvbmUYMCABKAlIKYgBARIYCgttb3ZlX2FjdGlvbhgxIAEoCUgqiAEBEhkKDGdlc3R1cmVfc3BhbhgyIAEoCUgriAEBEhYKCXJlc3Rfa2luZBgzIAEoCUgsiAEBEhEKBHN0YXQYNCABKAlILYgBARIVCghxdWVzdGlvbhg1IAEoCUguiAEBEjEKC3J1bGVfYW5zd2VyGDYgASgLMhcuYXN0YXJpb24udjEuUnVsZUFuc3dlckgviAEBEjsKEHF1ZXN0aW9uX291dGNvbWUYNyABKAsyHC5hc3Rhcmlvbi52MS5RdWVzdGlvbk91dGNvbWVIMIgBARIzCgxzdHVudF9zb3VyY2UYOCABKAsyGC5hc3Rhcmlvbi52MS5TdHVudFNvdXJjZUgxiAEBEjsKDWltcHJvdmlzYXRpb24YOSABKAsyHy5hc3Rhcmlvbi52MS5TY2VuZUltcHJvdmlzYXRpb25IMogBARIqCghpbnZvbHZlcxg6IAMoCzIYLmFzdGFyaW9uLnYxLkludm9sdmVtZW50EhcKCnF1aWNrX2xvb2sYOyABKAhIM4gBARItCgdwcm9taXNlGDwgASgLMhcuYXN0YXJpb24udjEuTnBjUHJvbWlzZUg0iAEBEhsKDnByb2dyZXNzX3F1ZXJ5GD0gASgISDWIAQESGgoNc3RlYWxfaXRlbV9pZBg+IAEoCUg2iAEBQg8KDV9mYWxsYmFja19mb3JCDAoKX3RhcmdldF9pZEINCgtfYWJpbGl0eV9pZEIKCghfaXRlbV9pZEIKCghfd2FyZV9pZEILCglfcXVhbnRpdHlCCQoHX2pvYl9pZEIICgZfc3RlYWxCDQoLX2ZlYXR1cmVfaWRCFQoTX29ic2VydmF0aW9uX3Jlc3VsdEITChFfcmVhY2hfZmVhdHVyZV9pZEIRCg9fcmVhY2hfcXVlc3Rpb25CEAoOX3RyYW5zaXRpb25faWRCCwoJX2NoZWNrX2lkQhAKDl9zeXN0ZW1fYWN0aW9uQgwKCl9yZWNhbGxfaWRCDgoMX2ZpbmRpbmdfcmVmQhkKF19maW5kaW5nX2Zyb21faW50ZW50X2lkQg4KDF9pbnNwaXJhdGlvbkIMCgpfc2hpZWxkX3VwQhAKDl9wYXJ0aWNpcGF0aW9uQhEKD19zdXBwb3J0X2FjdGlvbkITChFfaGVscGVkX3BsYXllcl9pZEIJCgdfbnBjX2lkQg4KDF9ib2R5X2FjdGlvbkIMCgpfaXRlbV9zcGFuQhAKDl9kaWFsb2d1ZV9raW5kQg8KDV9jYWxsb3V0X21vZGVCDAoKX2Fuc3dlcl9pZEIKCghfY2x1ZV9pZEIKCghfZnJvbV9pZEIMCgpfb3Blbl9wcm9wQgsKCV9vZmZlcl9pZEIJCgdfZXNjb3J0QgsKCV9yb3V0ZV9pZEINCgtfbmF2aWdhdGlvbkIUChJfaW50ZXJtZWRpYXRlX3N0b3BCEwoRX3NoYXJlZF9kZXBhcnR1cmVCCgoIX2V4aXRfaWRCCwoJX2NhcnJ5X2lkQhEKD19kZXN0aW5hdGlvbl9pZEIHCgVfem9uZUIOCgxfbW92ZV9hY3Rpb25CDwoNX2dlc3R1cmVfc3BhbkIMCgpfcmVzdF9raW5kQgcKBV9zdGF0QgsKCV9xdWVzdGlvbkIOCgxfcnVsZV9hbnN3ZXJCEwoRX3F1ZXN0aW9uX291dGNvbWVCDwoNX3N0dW50X3NvdXJjZUIQCg5faW1wcm92aXNhdGlvbkINCgtfcXVpY2tfbG9va0IKCghfcHJvbWlzZUIRCg9fcHJvZ3Jlc3NfcXVlcnlCEAoOX3N0ZWFsX2l0ZW1faWQiZAoKTnBjUHJvbWlzZRIMCgR3aGF0GAEgASgJEhQKB2NsdWVfaWQYAiABKAlIAIgBARIXCgpmZWF0dXJlX2lkGAMgASgJSAGIAQFCCgoIX2NsdWVfaWRCDQoLX2ZlYXR1cmVfaWQiNwoMRmFsbGJhY2tSdWxlEhEKCWludGVudF9pZBgBIAEoCRIUCgxvbl9yZWplY3Rpb24YAiADKAkiRQoMU3lzdGVtQWN0aW9uEg4KBmFjdGlvbhgBIAEoCRIlCgRhcmdzGAIgASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdCI+CgpOYXZpZ2F0aW9uEhgKEGZyb21fbG9jYXRpb25faWQYASABKAkSFgoOY29ubmVjdGlvbl9pZHMYAiADKAkimgIKEkRlcGFydHVyZUNvbmRpdGlvbhIMCgRraW5kGAEgASgJEhQKB2NsdWVfaWQYAiABKAlIAIgBARITCgZucGNfaWQYAyABKAlIAYgBARIWCglhbnN3ZXJfaWQYBCABKAlIAogBARIVCghvZmZlcl9pZBgFIAEoCUgDiAEBEhYKCWludGVudF9pZBgGIAEoCUgEiAEBEhcKCmZlYXR1cmVfaWQYByABKAlIBYgBARISCgVzdGF0ZRgIIAEoCUgGiAEBQgoKCF9jbHVlX2lkQgkKB19ucGNfaWRCDAoKX2Fuc3dlcl9pZEILCglfb2ZmZXJfaWRCDAoKX2ludGVudF9pZEINCgtfZmVhdHVyZV9pZEIICgZfc3RhdGUiLQoKUnVsZUFuc3dlchIMCgR0ZXh0GAEgASgJEhEKCWNpdGF0aW9ucxgCIAMoCSL1AQoPUXVlc3Rpb25PdXRjb21lEg4KBnN0YXR1cxgBIAEoCRIWCgljb25maXJtZWQYAiABKAlIAIgBARIXCgp1bnJlc29sdmVkGAMgASgJSAGIAQESEwoGcmVhc29uGAQgASgJSAKIAQESEgoFdm9pY2UYBSABKAlIA4gBARISCgVyZXBseRgGIAEoCUgEiAEBEhgKC2Rlc2NyaXB0aW9uGAcgASgJSAWIAQFCDAoKX2NvbmZpcm1lZEINCgtfdW5yZXNvbHZlZEIJCgdfcmVhc29uQggKBl92b2ljZUIICgZfcmVwbHlCDgoMX2Rlc2NyaXB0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BV9zcGFuIlEKE0NsYXJpZmljYXRpb25PcHRpb24SDQoFbGFiZWwYASABKAkSKwoGaW50ZW50GAIgASgLMhsuYXN0YXJpb24udjEuVHVyblBsYW5JbnRlbnQidgoNQ2xhcmlmaWNhdGlvbhIMCgRzZWF0GAEgASgJEhAKCHF1ZXN0aW9uGAIgASgJEhAKCHJlYWRpbmdzGAMgAygJEjMKDm9wdGlvbl9pbnRlbnRzGAQgAygLMhsuYXN0YXJpb24udjEuVHVyblBsYW5JbnRlbnQiRAoLU2NlbmVDaGFuZ2USEwoLbG9jYXRpb25faWQYASABKAkSEAoIc2NlbmVfaWQYAiABKAkSDgoGcmVhc29uGAMgASgJInEKCkVudGl0eU1vdmUSEQoJZW50aXR5X2lkGAEgASgJEhMKC2xvY2F0aW9uX2lkGAIgASgJEisKCm5hdmlnYXRpb24YAyABKAsyFy5hc3Rhcmlvbi52MS5OYXZpZ2F0aW9uEg4KBnJlYXNvbhgEIAEoCSK/AgoFU3Bhd24SDAoEa2luZBgBIAEoCRITCgZucGNfaWQYAiABKAlIAIgBARIOCgZyZWFzb24YAyABKAkSJwoFd2FyZXMYBCADKAsyGC5hc3Rhcmlvbi52MS5TcGF3bmVkV2FyZRIrCgRpdGVtGAUgASgLMhguYXN0YXJpb24udjEuU3Bhd25lZEl0ZW1IAYgBARIVCghzY2VuZV9pZBgGIAEoCUgCiAEBEikKA25wYxgHIAEoCzIXLmFzdGFyaW9uLnYxLlNwYXduZWROcGNIA4gBARIRCgRyYW5rGAggASgJSASIAQESFwoKbW9uc3Rlcl9pZBgJIAEoCUgFiAEBQgkKB19ucGNfaWRCBwoFX2l0ZW1CCwoJX3NjZW5lX2lkQgYKBF9ucGNCBwoFX3JhbmtCDQoLX21vbnN0ZXJfaWQidgoKU3Bhd25lZE5wYxIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCWFyY2hldHlwZRgDIAEoCRIMCgR3YW50GAQgASgJEgwKBGZlYXIYBSABKAkSEAoIYm91bmRhcnkYBiABKAkSDQoFdm9pY2UYByABKAki0QEKBVBsYWNlEhMKC2xvY2F0aW9uX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSGAoQZnJvbV9sb2NhdGlvbl9pZBgDIAEoCRISCgpjb25uZWN0aW9uGAQgASgJEhkKDHRyYXZlbF9ob3VycxgFIAEoAUgAiAEBEhMKC2Rhbmdlcl90aWVyGAYgASgFEiYKBXNjZW5lGAcgASgLMhcuYXN0YXJpb24udjEuUGxhY2VTY2VuZRIOCgZyZWFzb24YCCABKAlCDwoNX3RyYXZlbF9ob3VycyLWAQoKUGxhY2VTY2VuZRIQCghzY2VuZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCHF1ZXN0aW9uGAMgASgJEhoKDXNlbnNvcnlfZnJhbWUYBCABKAlIAIgBARIYCgtkZXNjcmlwdGlvbhgFIAEoCUgBiAEBEhEKBG1vb2QYBiABKAlIAogBARIVCghnbV9ub3RlcxgHIAEoCUgDiAEBQhAKDl9zZW5zb3J5X2ZyYW1lQg4KDF9kZXNjcmlwdGlvbkIHCgVfbW9vZEILCglfZ21fbm90ZXMivAEKDFN1YnNjcmlwdGlvbhIKCgJpZBgBIAEoCRImCgR3aGVuGAIgASgLMhguYXN0YXJpb24udjEuVHJpZ2dlcldoZW4SKAoEdGhlbhgDIAMoCzIaLmFzdGFyaW9uLnYxLlRyaWdnZXJBY3Rpb24SEwoGY2hhbmNlGAQgASgFSACIAQESEwoGcmVwZWF0GAUgASgISAGIAQESDgoGcmVhc29uGAYgASgJQgkKB19jaGFuY2VCCQoHX3JlcGVhdCLRAQoLVHJpZ2dlcldoZW4SCgoCb24YASABKAkSEgoFZXZlcnkYAiABKAVIAIgBARIYCgtsb2NhdGlvbl9pZBgDIAEoCUgBiAEBEhUKCHNjZW5lX2lkGAQgASgJSAKIAQESFwoKZmVhdHVyZV9pZBgFIAEoCUgDiAEBEhUKCHRhYmxlX2lkGAYgASgJSASIAQFCCAoGX2V2ZXJ5Qg4KDF9sb2NhdGlvbl9pZEILCglfc2NlbmVfaWRCDQoLX2ZlYXR1cmVfaWRCCwoJX3RhYmxlX2lkIl8KDVRyaWdnZXJBY3Rpb24SCgoCZG8YASABKAkSFQoIdGFibGVfaWQYAiABKAlIAIgBARITCgZucGNfaWQYAyABKAlIAYgBAUILCglfdGFibGVfaWRCCQoHX25wY19pZCJICgtTcGF3bmVkV2FyZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXByaWNlGAMgASgFEhAKCGNhdGVnb3J5GAQgASgJIjkKC1NwYXduZWRJdGVtEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIcXVhbnRpdHkYAyABKAUirAIKDFRhYmxlQWN0aW9ucxIlCgVyb2xscxgBIAMoCzIWLmFzdGFyaW9uLnYxLlRhYmxlUm9sbBIpCgdyZXZlYWxzGAIgAygLMhguYXN0YXJpb24udjEuVGFibGVSZXZlYWwSLwoKaW52ZW50aW9ucxgDIAMoCzIbLmFzdGFyaW9uLnYxLlRhYmxlSW52ZW50aW9uEi8KDWFwcGx5X2VmZmVjdHMYBCADKAsyGC5hc3Rhcmlvbi52MS5BZ2VudEVmZmVjdBIrCgtlbmRfZWZmZWN0cxgFIAMoCzIWLmFzdGFyaW9uLnYxLkVuZEVmZmVjdBItCglwYXNzX3RpbWUYBiABKAsyFS5hc3Rhcmlvbi52MS5QYXNzVGltZUgAiAEBQgwKCl9wYXNzX3RpbWUiowEKCVRhYmxlUm9sbBIVCgh0YWJsZV9pZBgBIAEoCUgAiAEBEhMKBnJ1bW9ycxgCIAEoCEgBiAEBEhUKCGFjdG9yX2lkGAMgASgJSAKIAQESEwoGcmV2ZWFsGAQgASgISAOIAQESDgoGcmVhc29uGAUgASgJQgsKCV90YWJsZV9pZEIJCgdfcnVtb3JzQgsKCV9hY3Rvcl9pZEIJCgdfcmV2ZWFsIh8KC1RhYmxlUmV2ZWFsEhAKCHJvbGxfc2VxGAEgASgFIkwKDlRhYmxlSW52ZW50aW9uEhAKCHJvbGxfc2VxGAEgASgFEigKBmVmZmVjdBgCIAEoCzIYLmFzdGFyaW9uLnYxLlRhYmxlRWZmZWN0IpMBCgtUYWJsZUVmZmVjdBIMCgRuYW1lGAEgASgJEgwKBHRleHQYAiABKAkSDgoGdGFyZ2V0GAMgASgJEh0KEGR1cmF0aW9uX21pbnV0ZXMYBCABKAVIAIgBARIWCgllbmRzX3doZW4YBSABKAlIAYgBAUITChFfZHVyYXRpb25fbWludXRlc0IMCgpfZW5kc193aGVuIpQBCgtBZ2VudEVmZmVjdBIMCgRuYW1lGAEgASgJEgwKBHRleHQYAiABKAkSKQoGdGFyZ2V0GAMgASgLMhkuYXN0YXJpb24udjEuRWZmZWN0VGFyZ2V0EhgKEGR1cmF0aW9uX21pbnV0ZXMYBCABKAUSFgoJZW5kc193aGVuGAUgASgJSACIAQFCDAoKX2VuZHNfd2hlbiI0CgxFZmZlY3RUYXJnZXQSDAoEa2luZBgBIAEoCRIPCgJpZBgCIAEoCUgAiAEBQgUKA19pZCIuCglFbmRFZmZlY3QSEQoJZWZmZWN0X2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSIrCghQYXNzVGltZRIPCgdtaW51dGVzGAEgASgFEg4KBnJlYXNvbhgCIAEoCSJwCgtOYXJyYXRvckN1ZRISCgVmb2N1cxgBIAEoCUgAiAEBEhEKCXNwb3RsaWdodBgCIAMoCRITCgZwYWNpbmcYAyABKAlIAYgBARIQCghhbWJpZW5jZRgEIAMoCUIICgZfZm9jdXNCCQoHX3BhY2luZ2IGcHJvdG8z", [file_google_protobuf_struct]);
 
 /**
  * What the Brain submits through `submit_turn_plan`: the model's output and the training target.
@@ -95,6 +95,11 @@ export type TurnPlanDraft = Message<"astarion.v1.TurnPlanDraft"> & {
    * @generated from field: repeated astarion.v1.Subscription subscriptions = 15;
    */
   subscriptions: Subscription[];
+
+  /**
+   * @generated from field: repeated astarion.v1.Place places = 16;
+   */
+  places: Place[];
 };
 
 /**
@@ -218,6 +223,11 @@ export type TurnPlan = Message<"astarion.v1.TurnPlan"> & {
    * @generated from field: repeated astarion.v1.Subscription subscriptions = 21;
    */
   subscriptions: Subscription[];
+
+  /**
+   * @generated from field: repeated astarion.v1.Place places = 22;
+   */
+  places: Place[];
 };
 
 /**
@@ -1449,16 +1459,18 @@ export const EntityMoveSchema: GenMessage<EntityMove> = /*@__PURE__*/
  */
 export type Spawn = Message<"astarion.v1.Spawn"> & {
   /**
-   * stock | item
+   * stock | item | npc | monster
    *
    * @generated from field: string kind = 1;
    */
   kind: string;
 
   /**
-   * @generated from field: string npc_id = 2;
+   * stock and item: the NPC who sells or carries it
+   *
+   * @generated from field: optional string npc_id = 2;
    */
-  npcId: string;
+  npcId?: string | undefined;
 
   /**
    * @generated from field: string reason = 3;
@@ -1474,6 +1486,32 @@ export type Spawn = Message<"astarion.v1.Spawn"> & {
    * @generated from field: optional astarion.v1.SpawnedItem item = 5;
    */
   item?: SpawnedItem | undefined;
+
+  /**
+   * npc and monster: the scene they appear in
+   *
+   * @generated from field: optional string scene_id = 6;
+   */
+  sceneId?: string | undefined;
+
+  /**
+   * @generated from field: optional astarion.v1.SpawnedNpc npc = 7;
+   */
+  npc?: SpawnedNpc | undefined;
+
+  /**
+   * monster on the d20 table: E | D | C | B | A | S
+   *
+   * @generated from field: optional string rank = 8;
+   */
+  rank?: string | undefined;
+
+  /**
+   * monster on a table with a bestiary
+   *
+   * @generated from field: optional string monster_id = 9;
+   */
+  monsterId?: string | undefined;
 };
 
 /**
@@ -1482,6 +1520,156 @@ export type Spawn = Message<"astarion.v1.Spawn"> & {
  */
 export const SpawnSchema: GenMessage<Spawn> = /*@__PURE__*/
   messageDesc(file_astarion_v1_turn_plan, 28);
+
+/**
+ * @generated from message astarion.v1.SpawnedNpc
+ */
+export type SpawnedNpc = Message<"astarion.v1.SpawnedNpc"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string archetype = 3;
+   */
+  archetype: string;
+
+  /**
+   * @generated from field: string want = 4;
+   */
+  want: string;
+
+  /**
+   * @generated from field: string fear = 5;
+   */
+  fear: string;
+
+  /**
+   * @generated from field: string boundary = 6;
+   */
+  boundary: string;
+
+  /**
+   * @generated from field: string voice = 7;
+   */
+  voice: string;
+};
+
+/**
+ * Describes the message astarion.v1.SpawnedNpc.
+ * Use `create(SpawnedNpcSchema)` to create a new message.
+ */
+export const SpawnedNpcSchema: GenMessage<SpawnedNpc> = /*@__PURE__*/
+  messageDesc(file_astarion_v1_turn_plan, 29);
+
+/**
+ * A place off the authored map the party wanders into, at most one danger tier harder than where it is reached from.
+ *
+ * @generated from message astarion.v1.Place
+ */
+export type Place = Message<"astarion.v1.Place"> & {
+  /**
+   * @generated from field: string location_id = 1;
+   */
+  locationId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string from_location_id = 3;
+   */
+  fromLocationId: string;
+
+  /**
+   * road | trail | door | stairs | river | hidden_passage
+   *
+   * @generated from field: string connection = 4;
+   */
+  connection: string;
+
+  /**
+   * @generated from field: optional double travel_hours = 5;
+   */
+  travelHours?: number | undefined;
+
+  /**
+   * @generated from field: int32 danger_tier = 6;
+   */
+  dangerTier: number;
+
+  /**
+   * @generated from field: astarion.v1.PlaceScene scene = 7;
+   */
+  scene?: PlaceScene | undefined;
+
+  /**
+   * @generated from field: string reason = 8;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message astarion.v1.Place.
+ * Use `create(PlaceSchema)` to create a new message.
+ */
+export const PlaceSchema: GenMessage<Place> = /*@__PURE__*/
+  messageDesc(file_astarion_v1_turn_plan, 30);
+
+/**
+ * @generated from message astarion.v1.PlaceScene
+ */
+export type PlaceScene = Message<"astarion.v1.PlaceScene"> & {
+  /**
+   * @generated from field: string scene_id = 1;
+   */
+  sceneId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string question = 3;
+   */
+  question: string;
+
+  /**
+   * @generated from field: optional string sensory_frame = 4;
+   */
+  sensoryFrame?: string | undefined;
+
+  /**
+   * @generated from field: optional string description = 5;
+   */
+  description?: string | undefined;
+
+  /**
+   * @generated from field: optional string mood = 6;
+   */
+  mood?: string | undefined;
+
+  /**
+   * @generated from field: optional string gm_notes = 7;
+   */
+  gmNotes?: string | undefined;
+};
+
+/**
+ * Describes the message astarion.v1.PlaceScene.
+ * Use `create(PlaceSceneSchema)` to create a new message.
+ */
+export const PlaceSceneSchema: GenMessage<PlaceScene> = /*@__PURE__*/
+  messageDesc(file_astarion_v1_turn_plan, 31);
 
 /**
  * A rule the engine runs on its own from now on: when something happens, it rolls a table or springs an ambush.
@@ -1525,7 +1713,7 @@ export type Subscription = Message<"astarion.v1.Subscription"> & {
  * Use `create(SubscriptionSchema)` to create a new message.
  */
 export const SubscriptionSchema: GenMessage<Subscription> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 29);
+  messageDesc(file_astarion_v1_turn_plan, 32);
 
 /**
  * @generated from message astarion.v1.TriggerWhen
@@ -1569,7 +1757,7 @@ export type TriggerWhen = Message<"astarion.v1.TriggerWhen"> & {
  * Use `create(TriggerWhenSchema)` to create a new message.
  */
 export const TriggerWhenSchema: GenMessage<TriggerWhen> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 30);
+  messageDesc(file_astarion_v1_turn_plan, 33);
 
 /**
  * @generated from message astarion.v1.TriggerAction
@@ -1598,7 +1786,7 @@ export type TriggerAction = Message<"astarion.v1.TriggerAction"> & {
  * Use `create(TriggerActionSchema)` to create a new message.
  */
 export const TriggerActionSchema: GenMessage<TriggerAction> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 31);
+  messageDesc(file_astarion_v1_turn_plan, 34);
 
 /**
  * @generated from message astarion.v1.SpawnedWare
@@ -1632,7 +1820,7 @@ export type SpawnedWare = Message<"astarion.v1.SpawnedWare"> & {
  * Use `create(SpawnedWareSchema)` to create a new message.
  */
 export const SpawnedWareSchema: GenMessage<SpawnedWare> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 32);
+  messageDesc(file_astarion_v1_turn_plan, 35);
 
 /**
  * @generated from message astarion.v1.SpawnedItem
@@ -1659,7 +1847,7 @@ export type SpawnedItem = Message<"astarion.v1.SpawnedItem"> & {
  * Use `create(SpawnedItemSchema)` to create a new message.
  */
 export const SpawnedItemSchema: GenMessage<SpawnedItem> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 33);
+  messageDesc(file_astarion_v1_turn_plan, 36);
 
 /**
  * @generated from message astarion.v1.TableActions
@@ -1701,7 +1889,7 @@ export type TableActions = Message<"astarion.v1.TableActions"> & {
  * Use `create(TableActionsSchema)` to create a new message.
  */
 export const TableActionsSchema: GenMessage<TableActions> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 34);
+  messageDesc(file_astarion_v1_turn_plan, 37);
 
 /**
  * @generated from message astarion.v1.TableRoll
@@ -1738,7 +1926,7 @@ export type TableRoll = Message<"astarion.v1.TableRoll"> & {
  * Use `create(TableRollSchema)` to create a new message.
  */
 export const TableRollSchema: GenMessage<TableRoll> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 35);
+  messageDesc(file_astarion_v1_turn_plan, 38);
 
 /**
  * @generated from message astarion.v1.TableReveal
@@ -1755,7 +1943,7 @@ export type TableReveal = Message<"astarion.v1.TableReveal"> & {
  * Use `create(TableRevealSchema)` to create a new message.
  */
 export const TableRevealSchema: GenMessage<TableReveal> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 36);
+  messageDesc(file_astarion_v1_turn_plan, 39);
 
 /**
  * @generated from message astarion.v1.TableInvention
@@ -1777,7 +1965,7 @@ export type TableInvention = Message<"astarion.v1.TableInvention"> & {
  * Use `create(TableInventionSchema)` to create a new message.
  */
 export const TableInventionSchema: GenMessage<TableInvention> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 37);
+  messageDesc(file_astarion_v1_turn_plan, 40);
 
 /**
  * @generated from message astarion.v1.TableEffect
@@ -1816,7 +2004,7 @@ export type TableEffect = Message<"astarion.v1.TableEffect"> & {
  * Use `create(TableEffectSchema)` to create a new message.
  */
 export const TableEffectSchema: GenMessage<TableEffect> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 38);
+  messageDesc(file_astarion_v1_turn_plan, 41);
 
 /**
  * @generated from message astarion.v1.AgentEffect
@@ -1853,7 +2041,7 @@ export type AgentEffect = Message<"astarion.v1.AgentEffect"> & {
  * Use `create(AgentEffectSchema)` to create a new message.
  */
 export const AgentEffectSchema: GenMessage<AgentEffect> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 39);
+  messageDesc(file_astarion_v1_turn_plan, 42);
 
 /**
  * kind: party, or hero | npc | entity | location with id.
@@ -1877,7 +2065,7 @@ export type EffectTarget = Message<"astarion.v1.EffectTarget"> & {
  * Use `create(EffectTargetSchema)` to create a new message.
  */
 export const EffectTargetSchema: GenMessage<EffectTarget> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 40);
+  messageDesc(file_astarion_v1_turn_plan, 43);
 
 /**
  * @generated from message astarion.v1.EndEffect
@@ -1899,7 +2087,7 @@ export type EndEffect = Message<"astarion.v1.EndEffect"> & {
  * Use `create(EndEffectSchema)` to create a new message.
  */
 export const EndEffectSchema: GenMessage<EndEffect> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 41);
+  messageDesc(file_astarion_v1_turn_plan, 44);
 
 /**
  * @generated from message astarion.v1.PassTime
@@ -1921,7 +2109,7 @@ export type PassTime = Message<"astarion.v1.PassTime"> & {
  * Use `create(PassTimeSchema)` to create a new message.
  */
 export const PassTimeSchema: GenMessage<PassTime> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 42);
+  messageDesc(file_astarion_v1_turn_plan, 45);
 
 /**
  * The Game Master's public note to the Narrator.
@@ -1957,5 +2145,5 @@ export type NarratorCue = Message<"astarion.v1.NarratorCue"> & {
  * Use `create(NarratorCueSchema)` to create a new message.
  */
 export const NarratorCueSchema: GenMessage<NarratorCue> = /*@__PURE__*/
-  messageDesc(file_astarion_v1_turn_plan, 43);
+  messageDesc(file_astarion_v1_turn_plan, 46);
 

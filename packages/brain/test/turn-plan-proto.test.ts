@@ -16,7 +16,7 @@ type JsonSchema = {
   const?: unknown; enum?: unknown[]; minimum?: number; exclusiveMinimum?: number; minLength?: number; pattern?: string;
 };
 
-const scalars: Record<string, ScalarType> = { string: ScalarType.STRING, integer: ScalarType.INT32, boolean: ScalarType.BOOL };
+const scalars: Record<string, ScalarType> = { string: ScalarType.STRING, integer: ScalarType.INT32, number: ScalarType.DOUBLE, boolean: ScalarType.BOOL };
 
 /** The object's fields; a union of objects (a discriminated union in Zod) is one message holding every variant's fields. */
 function objectFields(node: JsonSchema) {

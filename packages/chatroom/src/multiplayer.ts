@@ -1876,7 +1876,7 @@ export class MultiplayerGame {
   #commitSceneEdits() {
     if (this.#released || this.#pausedAt !== undefined || this.#phase !== "waiting" || this.#journal) return;
     for (const command of this.#sceneEdits.splice(0)) {
-      const edit = { gameId: this.id, type: command.type, sceneId: command.sceneId };
+      const edit = { gameId: this.id, type: command.type, sceneId: command.type === "create_location" ? command.scene.sceneId : command.sceneId };
       try {
         this.#store.record(command, { sessionId: this.id, actor: "storyteller" });
         this.audit({ event: "scene_edit_committed", ...edit });

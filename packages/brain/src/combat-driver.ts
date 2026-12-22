@@ -35,9 +35,14 @@ export function hostileTargets(state: Projection, sessionId: string): Map<string
     .map(({ id, name }) => [id, name]));
 }
 
-/** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
-export function kitMonster(id: string, name: string, boss?: CampaignPackageV2["kit"]["bosses"][number]): MonsterSheet {
-  const { rank = "E", hp: maxHp, ...stats } = boss?.stats ?? {};
+/**
+ * Kit NPCs fight with the same rank-E stat blocks the legacy demo used, a monster the Game Master spawned at the rank the
+ * engine gave it, and authored bosses get the boss template.
+ */
+export function kitMonster(
+  id: string, name: string, boss?: CampaignPackageV2["kit"]["bosses"][number], spawnedRank: MonsterSheet["rank"] = "E",
+): MonsterSheet {
+  const { rank = spawnedRank, hp: maxHp, ...stats } = boss?.stats ?? {};
   return createMonster(rank, { ...stats, maxHp, id, name, isBoss: boss !== undefined, zone: "cuerpo_a_cuerpo" });
 }
 
@@ -56,7 +61,7 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
   const monsters = npcIds.map((id) => {
     const name = present.get(id);
     if (!name) throw new Error(`Ese PNJ no está presente para pelear: ${id}`);
-    return kitMonster(id, name, kitBossForNpc(bosses, id, state.generatedWorld?.bossId));
+    return kitMonster(id, name, kitBossForNpc(bosses, id, state.generatedWorld?.bossId), state.sceneWorld?.npcs.get(id)?.rank);
   });
   const withTable = new Set(presentHeroes(state, sessionId));
   const heroes = [...projectCharacterSheets(state).values()].filter(({ id, hp, caido }) => withTable.has(id) && hp > 0 && !caido);

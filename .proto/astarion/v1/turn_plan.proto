@@ -29,6 +29,7 @@ message TurnPlanDraft {
   optional NarratorCue narrator_cue = 13;
   repeated Spawn spawns = 14;
   repeated Subscription subscriptions = 15;
+  repeated Place places = 16;
 }
 
 // A draft the engine accepted, bound to its run, turn, canon sequence and the table's inputs.
@@ -56,6 +57,7 @@ message TurnPlan {
   optional NarratorCue narrator_cue = 19;
   repeated Spawn spawns = 20;
   repeated Subscription subscriptions = 21;
+  repeated Place places = 22;
 }
 
 message TurnPlanIntent {
@@ -335,12 +337,53 @@ message EntityMove {
 
 // Lasting content the Game Master invents mid-game; the engine bounds and records it.
 message Spawn {
-  // stock | item
+  // stock | item | npc | monster
   string kind = 1;
-  string npc_id = 2;
+  // stock and item: the NPC who sells or carries it
+  optional string npc_id = 2;
   string reason = 3;
   repeated SpawnedWare wares = 4;
   optional SpawnedItem item = 5;
+  // npc and monster: the scene they appear in
+  optional string scene_id = 6;
+  optional SpawnedNpc npc = 7;
+  // monster on the d20 table: E | D | C | B | A | S
+  optional string rank = 8;
+  // monster on a table with a bestiary
+  optional string monster_id = 9;
+}
+
+message SpawnedNpc {
+  string id = 1;
+  string name = 2;
+  string archetype = 3;
+  string want = 4;
+  string fear = 5;
+  string boundary = 6;
+  string voice = 7;
+}
+
+// A place off the authored map the party wanders into, at most one danger tier harder than where it is reached from.
+message Place {
+  string location_id = 1;
+  string name = 2;
+  string from_location_id = 3;
+  // road | trail | door | stairs | river | hidden_passage
+  string connection = 4;
+  optional double travel_hours = 5;
+  int32 danger_tier = 6;
+  PlaceScene scene = 7;
+  string reason = 8;
+}
+
+message PlaceScene {
+  string scene_id = 1;
+  string name = 2;
+  string question = 3;
+  optional string sensory_frame = 4;
+  optional string description = 5;
+  optional string mood = 6;
+  optional string gm_notes = 7;
 }
 
 // A rule the engine runs on its own from now on: when something happens, it rolls a table or springs an ambush.

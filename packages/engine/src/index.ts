@@ -24,15 +24,15 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
-export { agentEffectSchema, sceneEditCommandSchema, spawnSchema, SPAWN_PRICE_BANDS, subscriptionSchema } from "./events.js";
+export { agentEffectSchema, createLocationSchema, sceneEditCommandSchema, spawnSchema, SPAWN_PRICE_BANDS, subscriptionSchema } from "./events.js";
 export type { SceneEditCommand } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EntityMoveCause, Spawn, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, CreateLocation, EntityMoveCause, Spawn, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
-export { spawnBlocker } from "./spawn.js";
+export { dangerTier, spawnableMonsters, spawnBlocker, withPlannedContent } from "./spawn.js";
 export { triggerProblem } from "./triggers.js";
 export type { ActiveTrigger } from "./triggers.js";
 export { availableAssets, shownAssets } from "./assets.js";
@@ -202,6 +202,7 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "create_scene": return { ...envelope, type: "scene_created", payload };
       case "revise_scene": return { ...envelope, type: "scene_revised", payload };
       case "spawn": return { ...envelope, type: "content_spawned", payload };
+      case "create_location": return { ...envelope, type: "location_created", payload };
       case "subscribe": return { ...envelope, type: "trigger_subscribed", payload };
       case "close_beat": return { ...envelope, type: "beat_closed", payload: { beat: (state.sceneWorld?.triggers.beat ?? 0) + 1 } };
       case "move_entity": return {

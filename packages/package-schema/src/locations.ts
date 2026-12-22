@@ -41,10 +41,15 @@ export const sceneConditionSchema = z.discriminatedUnion("type", [
 ]);
 export type SceneCondition = z.infer<typeof sceneConditionSchema>;
 
+/** How dangerous a place is, from 1 (a village road) to 5 (a dragon's lair); a place without one is tier 1. */
+export const MAX_DANGER_TIER = 5;
+export const dangerTierSchema = z.int().min(1).max(MAX_DANGER_TIER);
+
 /** A stable place on the map. What is happening there right now is its current scene, which canon can change. */
 export const kitLocationSchema = z.strictObject({
   id: idSchema, name: text, regionId: idSchema, x: z.number(), y: z.number(),
   initialSceneId: idSchema,
+  dangerTier: dangerTierSchema.optional(),
   tags: z.array(idSchema).optional(),
   ...placeContentShape,
 });

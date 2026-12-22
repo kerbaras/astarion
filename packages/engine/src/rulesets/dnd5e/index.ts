@@ -7,6 +7,9 @@ import { actions, SKILL_ABILITIES } from "./schemas.js";
 import { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
 import type { Ability, Character, Condition, DamageType } from "./schemas.js";
 
+/** The danger tier a place needs to hold a creature of this challenge rating: up to CR 1/2, 1, 2 and 5, then anything. */
+const challengeTier = (cr: number) => [0.5, 1, 2, 5].findIndex((most) => cr <= most) + 1 || 5;
+
 export { abilityModifier, proficiencyBonus } from "./mechanics.js";
 export { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
 export { ABILITIES, characterSchema, CONDITIONS, DAMAGE_TYPES, SKILL_ABILITIES } from "./schemas.js";
@@ -440,6 +443,7 @@ export const dnd5eRuleset = {
         const entry = dnd5eCatalog.monsters.find((monster) => monster.id === catalogId);
         return entry && { character: fromDnd5eMonster(entry, id, name) };
       },
+      bestiary: dnd5eCatalog.monsters.map(({ id, name, cr }) => ({ id, name, tier: challengeTier(cr) })),
       sheets(state) {
         return Object.values(dnd5eState(state.systemState ?? null).actors).map((actor) => {
           const role = roleOf(state.party.get(actor.id)?.sheet);

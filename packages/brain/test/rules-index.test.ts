@@ -162,6 +162,22 @@ test("on 5e an ambush opens the fight with its first turn started, and a foe wit
   assert.ok(combat?.actor, "the first turn is under way");
 });
 
+test("on 5e the Game Master spawns monsters from the bestiary up to its place's danger tier, and they fight with that stat block", (t) => {
+  const { store, ctx } = table5e(t);
+  const spawn = (id: string, monsterId?: string) => ({ type: "spawn" as const, kind: "monster" as const, sceneId: "yard", reason: "Sale del molino",
+    npc: { id, name: "Bestia", archetype: "Alimaña", want: "Comer", fear: "El fuego", boundary: "Huye herida", voice: "Chilla" },
+    ...(monsterId && { monsterId }) });
+  assert.throws(() => store.record(spawn("oso", "brown-bear"), ctx), /brown-bear is not in the bestiary up to danger tier 1/u);
+  assert.throws(() => store.record(spawn("bestia"), ctx), /A monster needs a monsterId from the bestiary/u);
+  store.record(spawn("rata_gigante", "giant-rat"), ctx);
+  assert.equal(store.project().sceneWorld!.npcs.get("rata_gigante")?.disposition, "hostile");
+  executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [], intents: [],
+    subscriptions: [{ id: "rata_ataca", when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId: "rata_gigante" }], reason: "Hambre" }] }, store, ctx);
+  assert.ok(store.project().sessions.get("table")?.combat?.order.some(({ id }) => id === "rata_gigante"));
+  const rat = systemTable(dnd5e)!.sheets(store.project()).find(({ id }) => id === "rata_gigante");
+  assert.equal(rat?.hp, 7, "the Giant Rat's own stat block");
+});
+
 test("citations are public rules of the run's own system", () => {
   assert.equal(citesPublicRules(["srd.conditions.prone", "5e-check"], dnd5e), true);
   const creature = systemTable(dnd5e)!.rules!.find(({ kind }) => kind === "creature")!;

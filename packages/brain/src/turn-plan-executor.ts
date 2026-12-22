@@ -58,7 +58,9 @@ export type PlanExecutionResult = {
   entityMoveRejections?: { entityId: string; reason: string }[];
   /** Table rolls, reveals, effect proposals, effect ends or time the engine refused, with its reason. */
   tableRejections?: TableActionRejection[];
-  /** Goods or objects the Game Master spawned that the engine refused, with its reason. */
+  /** Off-map places the Game Master created that the engine refused, with its reason. */
+  placeRejections?: { locationId: string; reason: string }[];
+  /** Goods, objects, people or monsters the Game Master spawned that the engine refused, with its reason. */
   spawnRejections?: { npcId: string; reason: string }[];
   /** Triggers the Game Master added that the engine refused, with its reason. */
   subscriptionRejections?: { triggerId: string; reason: string }[];
@@ -657,6 +659,7 @@ export function executeTurnPlan(
   const sceneChangeRejections: SceneChangeRejection[] = [];
   const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
+  const placeRejections: NonNullable<PlanExecutionResult["placeRejections"]> = [];
   const spawnRejections: NonNullable<PlanExecutionResult["spawnRejections"]> = [];
   const subscriptionRejections: NonNullable<PlanExecutionResult["subscriptionRejections"]> = [];
 
@@ -812,12 +815,20 @@ export function executeTurnPlan(
 
   const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
 
+  for (const [index, place] of (plan.places ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "create_location", ...place }, `place:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      placeRejections.push({ locationId: place.locationId, reason: error.message });
+    }
+  }
   for (const [index, spawn] of (plan.spawns ?? []).entries()) {
     try {
       recordIdempotent({ type: "spawn", ...spawn }, `spawn:${index}`, "commit");
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      spawnRejections.push({ npcId: spawn.npcId, reason: error.message });
+      spawnRejections.push({ npcId: spawn.kind === "npc" || spawn.kind === "monster" ? spawn.npc.id : spawn.npcId, reason: error.message });
     }
   }
   for (const [index, subscription] of (plan.subscriptions ?? []).entries()) {
@@ -1216,7 +1227,7 @@ export function executeTurnPlan(
   if (state.sceneWorld) combatSeqs.push(...closeBeat(read, store, context.sessionId, recordIdempotent, committedSeqs, planStartSeq));
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
     ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
-    ...(tableRejections.length && { tableRejections }), ...(spawnRejections.length && { spawnRejections }),
+    ...(tableRejections.length && { tableRejections }), ...(placeRejections.length && { placeRejections }), ...(spawnRejections.length && { spawnRejections }),
     ...(subscriptionRejections.length && { subscriptionRejections }) };
 }
 

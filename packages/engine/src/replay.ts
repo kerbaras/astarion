@@ -9,7 +9,7 @@ import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
 import { applyEntityMove, applyLocationSceneChange } from "./locations.js";
-import { applySceneCreated, applySceneRevised } from "./scene-authoring.js";
+import { applyLocationCreated, applySceneCreated, applySceneRevised } from "./scene-authoring.js";
 import { applyContentSpawned } from "./spawn.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -73,6 +73,8 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return applySceneRevised(state, event);
     case "content_spawned":
       return applyContentSpawned(state, event);
+    case "location_created":
+      return applyLocationCreated(state, event);
     case "trigger_subscribed":
       return applyTriggerSubscribed(state, event);
     case "beat_closed":

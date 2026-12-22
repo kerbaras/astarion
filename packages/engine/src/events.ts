@@ -1,11 +1,12 @@
 import {
-  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcLootSchema, npcSchema,
+  CONNECTION_KINDS, TABLE_TRIGGERS, consequenceSchema, dangerTierSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcLootSchema, npcSchema,
   rulesetRefSchema,
   slotSchema, tableEffectSchema, tableSchema, kitTriggerSchema } from "@astarion/package-schema";
 import { z } from "zod";
 import { checkOptionsSchema } from "./check-options.js";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
 import { drawSchema, seedSchema } from "./rng.js";
+import { MONSTER_RANK_IDS } from "./rulesets/d20/constants.js";
 import { zoneIdSchema } from "./rulesets/d20/schemas.js";
 import {
   endCombatSchema, joinCombatSchema, leaveCombatSchema, nextTurnSchema, startCombatSchema, turnStartedSchema,
@@ -207,8 +208,6 @@ const spawnItem = z.strictObject({
   kind: z.literal("item"), npcId: idSchema, reason,
   item: z.strictObject({ id: spawnedId, name: spawnedName, quantity: z.int().positive().max(20) }),
 });
-/** Lasting content the Game Master invents mid-game: goods a merchant stocks, or an object an NPC carries. */
-export const spawnSchema = z.discriminatedUnion("kind", [spawnStock, spawnItem]);
 const changeLocationScene = z.strictObject({ locationId: idSchema, sceneId: idSchema, reason });
 const sceneText = z.string().trim().min(1).max(400);
 const authoredFeature = z.strictObject({
@@ -229,6 +228,32 @@ const createScene = z.strictObject({
   npcIds: z.array(idSchema).max(6).optional(),
   features: z.array(authoredFeature).max(6).optional(),
   pressureCues: z.array(sceneText).max(3).optional(),
+  reason,
+});
+/** Someone the Game Master puts in a scene: everything the table needs to play them, so replay never asks a model. */
+const spawnedNpc = z.strictObject({
+  id: spawnedId, name: spawnedName, archetype: spawnedName, want: sceneText, fear: sceneText, boundary: sceneText, voice: sceneText,
+});
+const spawnNpc = z.strictObject({ kind: z.literal("npc"), sceneId: idSchema, reason, npc: spawnedNpc });
+/**
+ * A hostile creature the Game Master puts in a scene, no stronger than its place's danger tier allows: a stat block from
+ * the rules' bestiary (`monsterId`), or on the d20 table a rank, which the engine sets to the place's tier when left out.
+ */
+const spawnMonster = z.strictObject({
+  kind: z.literal("monster"), sceneId: idSchema, reason, npc: spawnedNpc,
+  rank: z.enum(MONSTER_RANK_IDS).optional(), monsterId: idSchema.optional(),
+});
+/** Lasting content the Game Master invents mid-game: goods, an object an NPC carries, a new NPC or a monster. */
+export const spawnSchema = z.discriminatedUnion("kind", [spawnStock, spawnItem, spawnNpc, spawnMonster]);
+/**
+ * A place off the authored map that the party can wander into, joined both ways to the place it is reached from and at
+ * most one danger tier harder than it. Its opening scene comes with it.
+ */
+export const createLocationSchema = z.strictObject({
+  locationId: idSchema, name: spawnedName, fromLocationId: idSchema,
+  connection: z.enum(CONNECTION_KINDS), travelHours: z.number().positive().max(240).optional(),
+  dangerTier: dangerTierSchema,
+  scene: createScene.omit({ locationId: true, reason: true }),
   reason,
 });
 /** Changes to an existing scene: replaced text, and NPCs, features and pressure cues added to what is already there. */
@@ -307,7 +332,11 @@ export const commandSchema = z.discriminatedUnion("type", [
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
   createScene.extend({ type: z.literal("create_scene") }),
   reviseScene.extend({ type: z.literal("revise_scene") }),
-  z.discriminatedUnion("kind", [spawnStock.extend({ type: z.literal("spawn") }), spawnItem.extend({ type: z.literal("spawn") })]),
+  z.discriminatedUnion("kind", [
+    spawnStock.extend({ type: z.literal("spawn") }), spawnItem.extend({ type: z.literal("spawn") }),
+    spawnNpc.extend({ type: z.literal("spawn") }), spawnMonster.extend({ type: z.literal("spawn") }),
+  ]),
+  createLocationSchema.extend({ type: z.literal("create_location") }),
   subscriptionSchema.extend({ type: z.literal("subscribe") }),
   z.strictObject({ type: z.literal("close_beat") }),
   moveEntity.extend({ type: z.literal("move_entity") }),
@@ -420,6 +449,7 @@ const sceneAuthoringEvents = [
   z.strictObject({ ...envelope, type: z.literal("scene_created"), payload: createScene }),
   z.strictObject({ ...envelope, type: z.literal("scene_revised"), payload: reviseScene }),
   z.strictObject({ ...envelope, type: z.literal("content_spawned"), payload: spawnSchema }),
+  z.strictObject({ ...envelope, type: z.literal("location_created"), payload: createLocationSchema }),
   z.strictObject({ ...envelope, type: z.literal("trigger_subscribed"), payload: subscriptionSchema }),
   z.strictObject({ ...envelope, type: z.literal("beat_closed"), payload: z.strictObject({ beat: z.int().positive() }) }),
   z.strictObject({
@@ -436,6 +466,8 @@ export const sceneEditCommandSchema = z.discriminatedUnion("type", [
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
   createScene.extend({ type: z.literal("create_scene") }),
   reviseScene.extend({ type: z.literal("revise_scene") }),
+  createLocationSchema.extend({ type: z.literal("create_location") }),
+  z.discriminatedUnion("kind", [spawnNpc.extend({ type: z.literal("spawn") }), spawnMonster.extend({ type: z.literal("spawn") })]),
 ]);
 export type SceneEditCommand = z.infer<typeof sceneEditCommandSchema>;
 const entityMovedEvent = z.strictObject({
@@ -507,6 +539,7 @@ export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type Spawn = z.infer<typeof spawnSchema>;
+export type CreateLocation = z.infer<typeof createLocationSchema>;
 export type Subscription = z.infer<typeof subscriptionSchema>;
 export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
 export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;

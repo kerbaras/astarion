@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { inspirationBalance, projectScene, replay, resumeRule } from "@astarion/engine";
+import { inspirationBalance, projectScene, replay, resumeRule, sceneEditCommandSchema } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
@@ -128,6 +128,80 @@ test("a trigger the engine would refuse goes back to the Brain to fix", async (t
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ id: "ask", seat: "bea", text: span }] });
   assert.equal(attempts, 2);
   assert.deepEqual(plan.subscriptions?.[0]?.then, [{ do: "ambush", npcId: "guard" }]);
+});
+
+const wolf = { id: "lobo", name: "Lobo huargo", archetype: "Depredador", want: "Cazar", fear: "El fuego", boundary: "Huye si queda solo", voice: "Gruñe" };
+const darkWood = {
+  locationId: "bosque_negro", name: "Bosque Negro", fromLocationId: "yard", connection: "trail" as const, travelHours: 2, dangerTier: 2,
+  scene: { sceneId: "claro", name: "Claro del bosque", question: "¿Qué acecha entre los árboles?" }, reason: "El grupo se mete campo traviesa",
+};
+
+test("a monster beyond its new place's danger tier goes back to the Brain, checked against the place the same plan opens", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "Nos metemos campo traviesa hacia el bosque";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts > 1) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /spawns: el motor rechaza A rank C monster is beyond danger tier 2, which allows rank D at most/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["go"],
+        intents: [{ id: "t", kind: "travel", actor: "ana", span, destinationId: "claro", sharedDeparture: true }],
+        places: [darkWood],
+        spawns: [{ kind: "monster", sceneId: "claro", npc: wolf, reason: "Caza en el claro", ...attempts === 1 && { rank: "C" } }],
+        subscriptions: [{ id: "lobo_acecha", when: { on: "scene_entered", sceneId: "claro" }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Los huele" }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ id: "go", seat: "ana", text: span }] });
+  assert.equal(attempts, 2);
+  assert.equal(plan.places?.[0]?.locationId, "bosque_negro");
+  assert.deepEqual(plan.spawns?.map((spawn) => spawn.kind === "monster" && spawn.rank), [undefined]);
+});
+
+test("the party walks off the map into a harder place the Game Master opens, and the engine sizes its monster to that danger", (t) => {
+  const { store, ctx, state, combat } = combatTable(t);
+  const context = () => buildPlanContext(state(), store.read(), ctx.sessionId, []);
+  assert.deepEqual(context().tables?.place, { locationId: "yard", sceneId: "yard", dangerTier: 1, monsterRanks: ["E"] });
+  const plan = (turn: number, extra: Partial<TurnPlan>, intents: TurnPlanIntent[] = []): TurnPlan => ({
+    runId: "run_1", turn, sequence: store.read().at(-1)!.seq, inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents, ...extra });
+
+  const steep = executeTurnPlan(plan(1, { places: [{ ...darkWood, dangerTier: 3 }] }), store, ctx);
+  assert.deepEqual(steep.placeRejections, [{ locationId: "bosque_negro", reason: "A place reached from yard (danger tier 1) can be danger tier 2 at most" }]);
+  assert.equal(state().sceneWorld!.atlas.locations.has("bosque_negro"), false);
+
+  const walked = executeTurnPlan(plan(2, {
+    places: [darkWood],
+    spawns: [
+      { kind: "monster", sceneId: "claro", npc: wolf, reason: "Caza en el claro" },
+      { kind: "monster", sceneId: "claro", npc: { ...wolf, id: "oso", name: "Oso cavernario" }, rank: "C", reason: "Duerme cerca" },
+    ],
+  }, [
+    { id: "t1", kind: "travel", actor: "ana", span: "Vamos campo traviesa al bosque", destinationId: "claro" },
+    { id: "t2", kind: "travel", actor: "bea", span: "Voy con Ana", destinationId: "claro" },
+  ]), store, ctx);
+  assert.deepEqual(walked.results.map(({ status }) => status), ["applied", "applied"], JSON.stringify(walked.results.map(({ rejection }) => rejection)));
+  assert.equal(walked.placeRejections, undefined);
+  assert.deepEqual(walked.spawnRejections, [{ npcId: "oso", reason: "A rank C monster is beyond danger tier 2, which allows rank D at most" }]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "claro");
+  assert.deepEqual(context().tables?.place, { locationId: "bosque_negro", sceneId: "claro", dangerTier: 2, monsterRanks: ["E", "D"] });
+  assert.deepEqual(context().scene?.reachableExits.map(({ to }) => to), ["yard"], "the way back is open");
+  assert.equal(state().sceneWorld!.npcs.get("lobo")?.rank, "D", "no rank asked for, so the strongest the tier allows");
+
+  executeTurnPlan(plan(3, { subscriptions: [{ id: "lobo_ataca", when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Hambre" }] }), store, ctx);
+  assert.ok(combat()?.order.some(({ id }) => id === "lobo"));
+  const sheet = state().sceneWorld!.actions.get(ctx.sessionId)!.monsters.get("lobo");
+  assert.equal(sheet?.rank, "D");
+  assert.equal(sheet?.maxHp, createMonster("D", { id: "lobo", name: "Lobo huargo" }).maxHp);
+
+  const stranger = sceneEditCommandSchema.parse({ type: "spawn", kind: "npc", sceneId: "yard", reason: "Llega un viajero mientras no están",
+    npc: { id: "viajero", name: "Viajero", archetype: "Buhonero", want: "Vender", fear: "Los lobos", boundary: "No cruza el bosque", voice: "Charlatán" } });
+  store.record(stranger, { ...ctx, actor: "storyteller" });
+  assert.ok(state().sceneWorld!.scenes.get("yard")!.definition.npcIds.includes("viajero"), "the Storyteller spawns through the same engine command");
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
 });
 
 test("clause bookkeeping preserves both seats without presenting disposition reasons as answers", async (t) => {
