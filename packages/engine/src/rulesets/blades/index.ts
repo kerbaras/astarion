@@ -26,6 +26,9 @@ const ACTION_LABELS: Record<ActionRating, string> = {
   attune: "Sintonizar", command: "Mandar", consort: "Socializar", sway: "Convencer",
 };
 const ATTRIBUTE_LABELS: Record<Attribute, string> = { insight: "Perspicacia", prowess: "Destreza", resolve: "Determinación" };
+const PLAYBOOK_LABELS: Record<string, string> = {
+  Cutter: "Matón", Hound: "Sabueso", Leech: "Sanguijuela", Lurk: "Acechador", Slide: "Embaucador", Spider: "Araña", Whisper: "Susurro",
+};
 const ROLL_LABELS: Record<string, string> = { resistance_roll: "Resistencia", indulge_vice: "Vicio", recover: "Recuperación" };
 const POOL_LABELS: Record<string, string> = { vice: "Vicio", recovery: "Recuperación" };
 
@@ -227,10 +230,12 @@ const actionRatings = Object.keys(ACTION_ATTRIBUTES) as ActionRating[];
 function hostedSheet(scoundrel: Scoundrel): SystemSheet {
   const inactive = scoundrel.dead || scoundrel.retired;
   return {
-    id: scoundrel.id, name: scoundrel.name, kind: "character", job: scoundrel.playbook ?? "Canalla", level: 0,
+    id: scoundrel.id, name: scoundrel.name, kind: "character", job: scoundrel.playbook ? get(PLAYBOOK_LABELS, scoundrel.playbook) ?? scoundrel.playbook : "Canalla", level: 0,
     hp: inactive ? 0 : 1, maxHp: 1, defense: 0, defenseLabel: "", inspiration: 0, dead: scoundrel.dead,
     showVitals: false,
-    attributes: actionRatings.map((label) => ({ label, value: scoundrel.actions[label] ?? 0, detail: ACTION_ATTRIBUTES[label] })),
+    attributes: actionRatings.map((id) => ({
+      id, label: ACTION_LABELS[id], value: scoundrel.actions[id] ?? 0, detail: ATTRIBUTE_LABELS[ACTION_ATTRIBUTES[id]],
+    })),
     facts: HARM_LEVELS.map((level) => ({ label: harmLabels[level], value: scoundrel.harm[level].join(", ") || "—" })),
     resources: [
       { label: "Estrés", remaining: scoundrel.stress, max: scoundrel.stressMax },
