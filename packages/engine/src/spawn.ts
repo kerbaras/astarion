@@ -32,7 +32,10 @@ export function spawnableMonsters(state: Projection, sceneId: string) {
 function creatureBlocker(state: Projection, world: SceneWorld, spawn: CreatureSpawn): string | undefined {
   if (!world.scenes.has(spawn.sceneId)) return `Unknown scene: ${spawn.sceneId}`;
   if (world.npcs.has(spawn.npc.id) || state.party.has(spawn.npc.id)) return `${spawn.npc.id} already exists`;
-  if (spawn.kind === "npc") return;
+  if (spawn.kind === "npc") {
+    return rulesetFor(state.run.ruleset)?.system?.table?.bestiary?.some(({ id }) => id === spawn.npc.id)
+      ? `${spawn.npc.id} is a bestiary creature, so it spawns as a monster within its place's danger tier` : undefined;
+  }
   const { tier, ranks, monsters, generic } = spawnableMonsters(state, spawn.sceneId);
   if (ranks) {
     if (spawn.monsterId) return `This table fights by rank, not with a bestiary entry like ${spawn.monsterId}`;

@@ -169,6 +169,8 @@ test("on 5e the Game Master spawns monsters from the bestiary up to its place's 
     ...(monsterId && { monsterId }) });
   assert.throws(() => store.record(spawn("oso", "brown-bear"), ctx), /brown-bear is not in the bestiary up to danger tier 1/u);
   assert.throws(() => store.record(spawn("bestia"), ctx), /A monster needs a monsterId from the bestiary/u);
+  assert.throws(() => store.record({ ...spawn("brown-bear"), kind: "npc" }, ctx), /brown-bear is a bestiary creature, so it spawns as a monster/u,
+    "a person with a bestiary id would otherwise fight with that creature's stat block");
   store.record(spawn("rata_gigante", "giant-rat"), ctx);
   assert.equal(store.project().sceneWorld!.npcs.get("rata_gigante")?.disposition, "hostile");
   executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [], intents: [],
