@@ -174,4 +174,5 @@ test("a Blades sheet names its actions in Spanish, never by engine id", () => {
   const answer = answerSystemQuery(blades, "¿Qué acciones tengo?", [], []);
   assert.match(answer, /Acciones: Merodear y Maniobrar\./);
   assert.doesNotMatch(answer, /prowl|finesse/);
+  assert.equal(answerSystemQuery(blades, "¿Cuánto tengo en Prowl?", [], []), "Ada: Merodear: 2 (Destreza).");
 });

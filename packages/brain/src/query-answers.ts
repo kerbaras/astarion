@@ -166,7 +166,8 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   const resourceLabels = ["recursos", "espacios", "slots"];
   const actionLabels = ["acciones", "habilidades"];
   const labels = [...statusLabels, ...healthLabels, ...defenseLabels, ...attributeLabels, ...resourceLabels, ...actionLabels,
-    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
+    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label),
+    ...sheet.attributes.flatMap(({ id }) => id ?? [])];
   if (!namesAnotherSubject) {
     const answers: string[] = [];
     const status = asks(statusLabels);
@@ -177,8 +178,8 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
       answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
     }
     const attributes = asks(attributeLabels);
-    for (const { label, value, detail } of sheet.attributes) {
-      if (attributes || asks([label])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+    for (const { id, label, value, detail } of sheet.attributes) {
+      if (attributes || asks([label, id ?? ""])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
     }
     for (const { label, value } of sheet.facts) {
       if (asks([label])) answers.push(`${label}: ${value}.`);
