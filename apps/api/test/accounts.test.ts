@@ -20,7 +20,7 @@ const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const model: DmModel = { async generate() { throw new Error("Opening a table must not call the model."); } };
 
 /** A Clerk session token as the Frontend API issues it: RS256 with Clerk's session category, `sub` the user, `azp` the page's origin. */
-function sessionToken(sub: string, { key = clerk.privateKey, azp = origin as string | undefined, expiresIn = 60 } = {}) {
+function sessionToken(sub: string, { key = clerk.privateKey, azp = origin as string | null, expiresIn = 60 } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const unsigned = `${part({ alg: "RS256", typ: "JWT", kid: "ins_test", cat: "cl_B7d4PD111AAA" })}.${part({
@@ -140,7 +140,7 @@ test("only current Clerk session tokens from the table's origin sign in", async 
   assert.equal((await open(sessionToken("user_ana", { expiresIn: -60 }))).status, 401, "expired");
   assert.equal((await open(sessionToken("user_ana", { key: stranger.privateKey }))).status, 401, "another instance's key");
   assert.equal((await open(sessionToken("user_ana", { azp: "https://evil.example" }))).status, 401, "another site");
-  assert.equal((await open(sessionToken("user_ana", { azp: undefined }))).status, 200, "the mobile app sends no origin");
+  assert.equal((await open(sessionToken("user_ana", { azp: null }))).status, 200, "the mobile app sends no origin");
   assert.equal((await open(hostToken)).status, 401);
   assert.equal((await open("a.b.c")).status, 401);
 });
