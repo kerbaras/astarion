@@ -77,15 +77,13 @@ export function storyGraph(state: Projection, sessionId: string, knowledge: Tabl
       }
     }
   }
-  const shownProps = new Set([...world.npcs.values()].flatMap(({ utterances }) =>
-    utterances.flatMap((entry) => entry.sessionId === sessionId ? entry.propIds ?? [] : [])));
   for (const [id, { definition, handoffs }] of world.clues) {
     const revealed = knowledge.isPublicFactText(definition.fact);
     nodes.push({ id: `clue:${id}`, entity: "clue", name: definition.fact, tags: {}, revealed });
     if (definition.prop) {
       const passed = handoffs?.filter((entry) => entry.sessionId === sessionId) ?? [];
       const holder = passed.at(-1)?.toId ?? definition.prop.holderNpcId;
-      const seen = revealed || shownProps.has(id) || passed.length > 0;
+      const seen = revealed || passed.length > 0;
       nodes.push({ id: `object:${id}`, entity: "object", name: definition.prop.name, tags: {}, revealed: seen });
       edges.push({ from: `${world.npcs.has(holder) ? "npc" : "hero"}:${holder}`, relation: "carries", to: `object:${id}`, revealed: seen });
     }
