@@ -2865,7 +2865,7 @@ export async function planTurn(
               + `Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
             continue;
           }
-          if (fallbackPlan) return fallbackPlan;
+          if (fallbackPlan && refusedSeats(fallbackPlan).every((seat) => refused.includes(seat))) return fallbackPlan;
         }
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
