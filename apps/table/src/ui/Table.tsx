@@ -153,15 +153,12 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   }, [docked, wide, panel]);
 
   // And one that shrinks out of the desktop takes the side panel's Personaje or maps back to a sheet.
-  const shownRef = useRef(dockShown);
   useEffect(() => {
-    const was = shownRef.current;
-    shownRef.current = dockShown;
-    if (!docked && (was === "personaje" || was === "mapas")) {
-      setPanel(was);
+    if (!docked && (dockTab === "personaje" || dockTab === "mapas")) {
+      setPanel(dockTab);
       setDockTab(null);
     }
-  }, [docked, dockShown]);
+  }, [docked, dockTab]);
 
   // A private consultation lasts while its history is on screen; with only the call left, the mic speaks to the table.
   useEffect(() => {
