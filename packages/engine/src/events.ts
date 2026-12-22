@@ -251,7 +251,8 @@ export const spawnSchema = z.discriminatedUnion("kind", [spawnStock, spawnItem, 
  */
 export const createLocationSchema = z.strictObject({
   locationId: idSchema, name: spawnedName, fromLocationId: idSchema,
-  connection: z.enum(CONNECTION_KINDS), travelHours: z.number().positive().max(240).optional(),
+  /** Not a hidden passage: those open only on a requirement, which a place the Game Master opens never has. */
+  connection: z.enum(CONNECTION_KINDS).exclude(["hidden_passage"]), travelHours: z.number().positive().max(240).optional(),
   dangerTier: dangerTierSchema,
   scene: createScene.omit({ locationId: true, reason: true }),
   reason,
