@@ -54,10 +54,23 @@
             "usesCleartextTraffic": false
           }
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "720ebb01-bea2-4ffc-b9b3-68c1de3ce32a"
+      }
+    },
+    "owner": "matias-pierobon",
+    "updates": {
+      "url": "https://u.expo.dev/720ebb01-bea2-4ffc-b9b3-68c1de3ce32a"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

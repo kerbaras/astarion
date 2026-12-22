@@ -19,6 +19,15 @@ Scan the QR code with Expo Go (App Store / Play Store) or press `a` for a runnin
 
 The seat and the table password are kept in the OS keychain (`expo-secure-store`), so reopening the link sits back down.
 
+## Share with testers (Expo Go, no Apple account)
+
+The app is published as an EAS Update on the `preview` channel of the `@matias-pierobon/astarion` Expo project, built against the production host. Testers install Expo Go and open `exp://u.expo.dev/720ebb01-bea2-4ffc-b9b3-68c1de3ce32a?channel-name=preview&runtime-version=1.0.0` (or its QR code; without `runtime-version` Expo Go asks for `exposdk:58.0.0` and finds no update); each publish replaces what the link serves. To publish, with `EXPO_TOKEN` set:
+
+```sh
+cd apps/mobile && EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=<key> EXPO_PUBLIC_ASTARION_HOST=https://api-production-4e177af8.up.railway.app \
+  npx eas-cli update --branch preview --environment preview --platform ios --message "<what changed>"
+```
+
 ## Checks
 
 ```sh
