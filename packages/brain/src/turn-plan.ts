@@ -2184,7 +2184,8 @@ export function tableMemory(
 }
 
 export interface PlanCritique {
-  kind: "repeated_npc_reply" | "contradicted_npc_reply" | "empty_observe" | "costless_failure" | "empty_information_check" | "ignored_open_item";
+  kind: "repeated_npc_reply" | "contradicted_npc_reply" | "empty_observe" | "costless_failure" | "empty_information_check" | "ignored_open_item"
+    | "redeferred_owed_reply";
   intentId: string;
   detail: string;
   nudged: boolean;
@@ -2746,11 +2747,12 @@ export async function planTurn(
     const selections = bindClarificationSelections(consumedInputs, normalizedIntents, params.clarification);
     const selectedSpan = (intent: TurnPlanIntent) => [...selections.values()].find((selection) => selection.intent === intent)?.option.span;
     let problem: string | undefined;
+    let redeferred: OwedReply | undefined;
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
       const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
-      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, context.scene?.npcs ?? [], [...replyAnswers ?? [],
+      redeferred = redeferredOwedReply(normalizedIntents, owedReplies, context.scene?.npcs ?? [], [...replyAnswers ?? [],
         ...openedReplyAnswers(owedReplies, context.scene?.npcs ?? [], knowledge.isPublicTranscriptText, replyAnswers)]);
       if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
         problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
@@ -2761,8 +2763,6 @@ export async function planTurn(
       } else if (replyAnswers && (replyAnswers.some(({ id, span }) => owedReplies.get(id)?.span !== span)
         || new Set(replyAnswers.map(({ id }) => id)).size !== replyAnswers.length)) {
         problem = "replyAnswers debe referir a cada pendiente una sola vez, con su id y span exactos de openItems.";
-      } else if (redeferred) {
-        problem = `${redeferred.npcId} ya dejó pendiente ${redeferred.id} («${redeferred.span}») y este plan lo hace diferir otra vez. Saldala en replyAnswers con su respuesta final, que la mesa todavía no escuchó: el dato si lo sabe o, si no, que no lo tiene o no lo sabe, sin prometer revisarlo ni retomarlo.`;
       } else if (dispositions?.some(({ input, span }) => {
         const source = params.inputs[input];
         return !source?.text.includes(span)
@@ -2852,6 +2852,19 @@ export async function planTurn(
         const refused = refusedSeats(candidatePlan);
         const retried = refusalRetry;
         if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
+        if (redeferred && !nudgedCritiques.has(`owed-reply:${redeferred.id}`)) {
+          const shouldNudge = attempt < PLAN_DRAFTS - 1;
+          params.onCritique?.({ kind: "redeferred_owed_reply", intentId: redeferred.id, detail: redeferred.span, nudged: shouldNudge });
+          if (shouldNudge) {
+            fallbackPlan = candidatePlan;
+            nudgedCritiques.add(`owed-reply:${redeferred.id}`);
+            messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${redeferred.npcId} ya dejó pendiente `
+              + `${redeferred.id} («${redeferred.span}») y este plan lo hace diferir otra vez. Saldala en replyAnswers con su respuesta final, `
+              + "que la mesa todavía no escuchó: el dato si lo sabe o, si no, que no lo tiene o no lo sabe, sin prometer revisarlo ni retomarlo. "
+              + `Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
+            continue;
+          }
+        }
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
           const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < PLAN_DRAFTS - 1;
