@@ -58,6 +58,8 @@ export type PlanExecutionResult = {
   entityMoveRejections?: { entityId: string; reason: string }[];
   /** Table rolls, reveals, effect proposals, effect ends or time the engine refused, with its reason. */
   tableRejections?: TableActionRejection[];
+  /** Goods or objects the Game Master spawned that the engine refused, with its reason. */
+  spawnRejections?: { npcId: string; reason: string }[];
 };
 
 export type TableActionRejection = { action: keyof TableActions; reason: string };
@@ -652,6 +654,7 @@ export function executeTurnPlan(
   const sceneChangeRejections: SceneChangeRejection[] = [];
   const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
+  const spawnRejections: NonNullable<PlanExecutionResult["spawnRejections"]> = [];
 
   const commandId = (intentId: string, subKey: string) => JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]);
   const recordIdempotent: IntentRecorder = Object.assign((
@@ -805,6 +808,14 @@ export function executeTurnPlan(
 
   const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
 
+  for (const [index, spawn] of (plan.spawns ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "spawn", ...spawn }, `spawn:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      spawnRejections.push({ npcId: spawn.npcId, reason: error.message });
+    }
+  }
   for (const [index, { locationId, sceneId, reason }] of (plan.sceneChanges ?? []).entries()) {
     try {
       recordIdempotent({ type: "change_location_scene", locationId, sceneId, reason }, `scene-change:${index}`, "commit");
@@ -1192,7 +1203,7 @@ export function executeTurnPlan(
   }
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
     ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
-    ...(tableRejections.length && { tableRejections }) };
+    ...(tableRejections.length && { tableRejections }), ...(spawnRejections.length && { spawnRejections }) };
 }
 
 /** Commits the promise a talk declares when its NPC is here and can still keep it: a prop it holds, or a feature with a change left. */
@@ -2627,11 +2638,11 @@ function theftAfter(intent: TurnPlanIntent, result: IntentResult, event: CanonEv
   const session = state.sessions.get(event.sessionId);
   if (session?.combat || session?.escapePositions?.has(intent.actor) || session?.leftBehind?.has(intent.actor)) return result;
   const scene = projectScene(state, event.sessionId);
-  if (!scene || !state.sceneWorld || !npcPurse(state.sceneWorld, event.sessionId, scene.id, intent.targetId).length) {
+  if (!scene || !state.sceneWorld || !npcPurse(state.sceneWorld, event.sessionId, scene.id, intent.targetId, intent.stealItemId).length) {
     return { ...result, stoleNothingFrom: intent.targetId };
   }
   const robbed = record({ type: "steal_from_npc", sceneId: scene.id, npcId: intent.targetId, playerId: intent.actor,
-    cause: { sourceId: intent.actor } }, intent.id, "steal");
+    ...(intent.stealItemId && { itemId: intent.stealItemId }), cause: { sourceId: intent.actor } }, intent.id, "steal");
   return { ...result, eventSeqs: [...result.eventSeqs, robbed.seq] };
 }
 

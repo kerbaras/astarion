@@ -77,6 +77,34 @@ test("a motive question repair names the outcome its dialogue kind accepts", asy
   assert.equal(plan.intents[0]?.questionOutcome?.status, "unknown");
 });
 
+test("a spawn the engine would refuse goes back to the Brain before anyone quotes it", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "¿Qué vende el sereno?";
+  const inputs = [{ id: "ask", seat: "bea", text: span }];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts > 1) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, attempts === 2 ? /spawns: el id pan se repite/u
+          : /spawns: el motor rechaza pan costs 900 po, outside the provisiones band of 1-5 po/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["ask"],
+        intents: [{ id: "q", kind: "scene_question", actor: "bea", span, targetId: "guard",
+          questionOutcome: { status: "visible", description: "El sereno ofrece pan de su morral." } }],
+        spawns: [{ kind: "stock", npcId: "guard", reason: "Vende lo que lleva", wares: [
+          { id: "pan", name: "pan", price: attempts === 3 ? 1 : 900, category: "provisiones" }] },
+          ...attempts === 1 ? [{ kind: "item", npcId: "guard", reason: "Lleva su almuerzo", item: { id: "pan", name: "pan", quantity: 1 } }] : []],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.equal(plan.spawns?.[0]?.kind === "stock" && plan.spawns[0].wares[0]?.price, 1);
+});
+
 test("clause bookkeeping preserves both seats without presenting disposition reasons as answers", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -3451,6 +3479,86 @@ test("a theft that succeeds on an NPC carrying nothing tells the table so", (t) 
   assert.equal(robbed.results[0].stoleNothingFrom, "harbormaster");
   assert.equal(store.read().some(({ type }) => type === "npc_robbed"), false);
   assert.match(outcomeText(store, ctx, robbed), /Ana no encuentra monedas ni nada de valor encima de mercader\./);
+});
+
+const improvTurn = (store: SqliteCanonLog, intents: TurnPlanIntent[], extra: Partial<TurnPlan> = {}): TurnPlan => ({
+  runId: "run_1", turn: store.read().length, sequence: store.read().at(-1)!.seq,
+  inputs: [{ seat: intents[0].actor, text: intents[0].span }], intents, ...extra,
+});
+
+test("the Game Master stocks a merchant on the spot within its price band, and the stock lasts for later turns", (t) => {
+  const { store, ctx, state } = combatTable(t, 12, economyKit());
+  const sheet = makeSheet("ana", "Ana");
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet, inventory: { ...sheet.inventory, coins: 0 } } }, ctx);
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 40 }, ctx);
+  const buy = (wareId: string, span: string): TurnPlanIntent => ({ id: "i1", actor: "ana", span, kind: "buy", npcId: "harbormaster", wareId });
+
+  const stocked = executeTurnPlan(improvTurn(store, [buy("ballesta_ligera", "Le compro una ballesta ligera")], {
+    spawns: [{ kind: "stock", npcId: "harbormaster", reason: "Una mercader de puerto vende armas de caza", wares: [
+      { id: "ballesta_ligera", name: "ballesta ligera", price: 25, category: "arma" },
+      { id: "virotes", name: "virotes (20)", price: 1, category: "equipo" },
+    ] }],
+  }), store, ctx);
+  assert.equal(stocked.results[0].status, "applied", JSON.stringify(stocked.results[0].rejection));
+  assert.equal(stocked.spawnRejections, undefined);
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 15);
+  assert.equal(state().party.get("ana")?.inventory.get("ballesta_ligera"), 1);
+  assert.match(outcomeText(store, ctx, stocked), /Ana le compra ballesta ligera a mercader y paga 25 po\./);
+  const merchant = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).scene?.npcs.find(({ id }) => id === "harbormaster");
+  assert.deepEqual(merchant()?.wares?.map(({ id, price }) => `${id}:${price}`), ["racion:2", "soga:1", "ballesta_ligera:25", "virotes:1"]);
+
+  const refused = executeTurnPlan(improvTurn(store, [buy("virotes", "Y los virotes")], {
+    spawns: [
+      { kind: "stock", npcId: "harbormaster", reason: "Una espada mágica", wares: [{ id: "espada_runica", name: "espada rúnica", price: 900, category: "arma" }] },
+      { kind: "stock", npcId: "harbormaster", reason: "Más virotes", wares: [{ id: "virotes", name: "virotes", price: 2, category: "equipo" }] },
+    ],
+  }), store, ctx);
+  assert.deepEqual(refused.spawnRejections, [
+    { npcId: "harbormaster", reason: "espada_runica costs 900 po, outside the arma band of 1-50 po" },
+    { npcId: "harbormaster", reason: "Item id virotes already exists" },
+  ]);
+  assert.equal(refused.results[0].status, "applied", "the stock spawned last turn is still for sale");
+  assert.equal(state().party.get("ana")?.inventory.get("virotes"), 1);
+  assert.equal(store.read().filter(({ type }) => type === "content_spawned").length, 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("a hero steals one named object the Game Master put on an NPC, and the rest of the purse stays for a later theft", (t) => {
+  const kit = economyKit();
+  kit.kit.npcs.find(({ id }) => id === "harbormaster")!.loot = [{ kind: "coins", amount: 30 }];
+  const { store, ctx, state } = combatTable(t, 12, kit);
+  const coins = () => state().party.get("bea")?.inventory.get("coins") ?? 0;
+  const before = coins();
+  const merchant = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).scene?.npcs.find(({ id }) => id === "harbormaster");
+  const lift = (span: string, stealItemId?: string): TurnPlanIntent => ({ id: "i1", actor: "bea", span, kind: "improvise",
+    targetId: "harbormaster", steal: true, ...(stealItemId && { stealItemId }),
+    improvisation: { id: "birlar", name: "Birlar", target: "any", roll: "none" } });
+
+  const stolen = executeTurnPlan(improvTurn(store, [lift("Le birlo el prototipo mientras lo muestra", "prototipo")], {
+    spawns: [{ kind: "item", npcId: "harbormaster", reason: "Lo mostró al hablar de su invento",
+      item: { id: "prototipo", name: "prototipo de resorte", quantity: 1 } }],
+  }), store, ctx);
+  assert.equal(stolen.results[0].status, "applied", JSON.stringify(stolen.results[0].rejection));
+  assert.equal(state().party.get("bea")?.inventory.get("prototipo"), 1);
+  assert.equal(coins(), before, "only the named object changes hands");
+  assert.match(outcomeText(store, ctx, stolen), /Bea le quita a mercader prototipo de resorte\./);
+  assert.equal(merchant()?.carries, undefined);
+
+  const again = executeTurnPlan(improvTurn(store, [lift("Le birlo otro prototipo", "prototipo")]), store, ctx);
+  assert.equal(again.results[0].stoleNothingFrom, "harbormaster");
+  const purse = executeTurnPlan(improvTurn(store, [lift("Ahora le arranco la bolsa")]), store, ctx);
+  assert.equal(purse.results[0].status, "applied");
+  assert.equal(coins(), before + 30);
+  assert.equal(state().party.get("bea")?.inventory.get("prototipo"), 1);
+  assert.deepEqual(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "bea")?.items,
+    [{ id: "prototipo", name: "prototipo de resorte", quantity: 1 }], "the stolen object is the thief's to use");
+
+  const later = executeTurnPlan(improvTurn(store, [lift("Le birlo también la llave del taller", "llave_taller")], {
+    spawns: [{ kind: "item", npcId: "harbormaster", reason: "Cuelga de su cinturón", item: { id: "llave_taller", name: "llave del taller", quantity: 1 } }],
+  }), store, ctx);
+  assert.equal(later.results[0].status, "applied", "an object given after the purse was emptied can still be stolen");
+  assert.equal(state().party.get("bea")?.inventory.get("llave_taller"), 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
 });
 
 test("a hero's character-sheet coins count toward a purchase and are spent with it", (t) => {

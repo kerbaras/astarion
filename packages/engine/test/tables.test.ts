@@ -229,6 +229,17 @@ test("the Game Master rolls only tables valid where the party is, and the result
   assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
 });
 
+test("a table that rolls itself on a trigger is the engine's to roll, so a request for it is refused", (t) => {
+  const { log, record, travel } = session(t, [tales, wildMagic, dragon]);
+  travel("to_temple");
+  const before = log.read();
+  assert.throws(() => record({ type: "roll_kit_table", tableId: "wild_magic", reason: "A spell went off" }),
+    /Table wild_magic rolls itself on spell_cast/u);
+  assert.throws(() => record({ type: "roll_kit_table", tableId: "dragon_location", reason: "Where is the dragon?" }),
+    /Table dragon_location rolls itself on new_day/u);
+  assert.deepEqual(log.read(), before);
+});
+
 test("asking for rumors never repeats one the party already heard, and runs dry when all are heard", (t) => {
   const { log, record } = session(t, [tales]);
   const heard: number[] = [];
