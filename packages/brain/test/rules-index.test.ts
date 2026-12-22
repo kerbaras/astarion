@@ -180,10 +180,11 @@ test("a manual splits by heading like the SRD, or by page and paragraph when it 
   assert.deepEqual(manualSections("m", "Book", `${"a".repeat(1_500)}\n\n${"b".repeat(1_500)}`, "plain").map(({ id, title }) => [id, title]),
     [["manual.m.1", "§1"], ["manual.m.2", "§2"]]);
   assert.deepEqual(manualSections("m", "Book", " \n\f\n", "plain"), []);
+  assert.deepEqual(manualSections("m", "Book", "No headings here.\n\nJust **Markdown** prose.", "markdown").map(({ id }) => id), ["manual.m.1"]);
   // A long section is cited in parts, so its later rules are not cut off by rules_search's per-section limit.
   const long = manualSections("m", "Book", `# Magic\n## Wands\n${"word ".repeat(900)}\n\nThe last rule.`, "markdown");
-  assert.deepEqual(long.map(({ id, title }) => [id, title]), [["manual.m.magic.wands", "Wands"], ["manual.m.magic.wands-part2", "Wands (2)"],
-    ["manual.m.magic.wands-part3", "Wands (3)"]]);
+  assert.deepEqual(long.map(({ id, title }) => [id, title]), [["manual.m.magic.wands", "Wands"], ["manual.m.magic.wands~2", "Wands (2)"],
+    ["manual.m.magic.wands~3", "Wands (3)"]]);
   assert.ok(long.every(({ text }) => text.length <= 2_000));
   assert.match(long.at(-1)!.text, /The last rule\.$/u);
   assert.equal(manualSections("m", "Book", "# A\nx\n".repeat(50_000), "markdown").at(-1)!.id, "manual.m.a-50000");

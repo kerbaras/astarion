@@ -29,17 +29,17 @@ function chunked(text: string): string[] {
 
 /**
  * Splits a manual into citable sections of about 2,000 characters at most, with ids under `manual.<id>`: Markdown by
- * heading like the SRD, a longer section in numbered parts; plain text by page (form feeds, as `pdftotext` writes
- * them) and paragraph.
+ * heading like the SRD, a longer section in parts `~2`, `~3`… (a character no heading id has); plain text, and
+ * Markdown without headings, by page (form feeds, as `pdftotext` writes them) and paragraph.
  */
 export function manualSections(id: string, title: string, text: string, format: "markdown" | "plain"): RuleEntry[] {
   const prefix = `manual.${id}`;
   const normalized = text.replace(/\r\n?/gu, "\n");
-  if (format === "markdown") {
+  if (format === "markdown" && /^#{1,4} \S/mu.test(normalized)) {
     return parseRulesText(normalized, title, { idPrefix: prefix, numberDuplicates: true }).flatMap((entry) => {
       const parts = entry.text.length > chunkLength ? chunked(entry.text) : [entry.text];
       return parts.length < 2 ? [entry] : parts.map((part, n) => n ? {
-        ...entry, id: `${entry.id}-part${n + 1}`, title: `${entry.title} (${n + 1})`, text: part, source: `${entry.source} (${n + 1})`,
+        ...entry, id: `${entry.id}~${n + 1}`, title: `${entry.title} (${n + 1})`, text: part, source: `${entry.source} (${n + 1})`,
       } : { ...entry, text: part });
     });
   }
