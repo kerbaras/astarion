@@ -123,7 +123,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
     .addNode("storyteller", node("storyteller", "game-master.storyteller", async ({ request }: BrainState) =>
       ({ story: await storyteller.buildBrainContext(request) })))
     .addNode("rulekeeper", node("rulekeeper", "game-master.rulekeeper", ({ request }: BrainState) =>
-      ({ rules: [...rulekeeperTools(init.model, request, init.rulesSearch).filter(({ tool }) => tool.name !== "rules_ruling" && tool.name !== "rules_preview"), actTool(init.model, request)] })))
+      ({ rules: [...rulekeeperTools(init.model, request, init.rulesSearch, init.rulesShelf).filter(({ tool }) => tool.name !== "rules_ruling" && tool.name !== "rules_preview"), actTool(init.model, request)] })))
     .addNode("cartographer", node("cartographer", "game-master.cartographer", ({ request }: BrainState) => {
       if (!request.state.sceneWorld?.atlas) return { map: undefined };
       const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
@@ -139,7 +139,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
         : "";
       return { bundle: {
         ...story,
-        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}${rulesTextAddendum(request.state)}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
+        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}${rulesTextAddendum(request.state, init.rulesShelf)}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, openItemsBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, investigateTool(request, gatedCuesFor(request)), ...map?.tools ?? [], detectTool(request)],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,

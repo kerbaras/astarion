@@ -25,6 +25,7 @@ import { contentWords, contracted } from "@astarion/narrator/scene-outcome";
 import { queryAnswers } from "./query-answers.js";
 import { pendingRollFact, rollInstructions, rollRequestLine } from "./roll-input.js";
 import { citesPublicRules } from "./rules-manual.js";
+import type { RulesShelf } from "./rules-index.js";
 import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
@@ -83,6 +84,8 @@ type ExecutionOptions = {
   pendingDepartures?: readonly DeparturePlan[];
   /** Trip time an earlier plan held back for a departure carried into this one; passed only if the party sets out. */
   carriedTripTime?: NonNullable<TurnPlan["tableActions"]>["passTime"];
+  /** The rules text a ruleAnswer may cite besides the system's rules; the system's public text when absent. */
+  rulesShelf?: RulesShelf;
 };
 
 const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos"> = {
@@ -1040,6 +1043,7 @@ export function executeTurnPlan(
       read,
       combatSeqs,
       heard,
+      options.rulesShelf,
     );
     if (outcome.result.status === "applied") {
       const promised = recordPromise(intent, read(), context.sessionId, recordIdempotent);
@@ -1132,7 +1136,7 @@ export function executeTurnPlan(
         ? { result: reject(intent, "action_budget_exhausted", "Ya usaste tu acción en este turno.", state, context.sessionId) }
         : rejectedHelp ? { result: rejectedHelp }
         : adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
-          syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
+          syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard, options.rulesShelf);
     outcome.result.heldIntent = intent;
     if (outcome.result.status === "applied") {
       const promised = recordPromise(intent, read(), context.sessionId, recordIdempotent);
@@ -1345,6 +1349,7 @@ function adjudicateIntent(
   read: () => Projection,
   combatSeqs: number[],
   heard: (seq: number) => boolean,
+  rulesShelf?: RulesShelf,
 ): { result: IntentResult; pendingRollEvent?: Extract<CanonEvent, { type: "roll_requested" }> } {
   const sheets = projectCharacterSheets(state);
   const scene = projectScene(state, sessionId);
@@ -1455,7 +1460,7 @@ function adjudicateIntent(
         const { sheet: own, rules, answersQuestion: answeredBySheet } = hero
           ? queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames)
           : { sheet: [], rules: [], answersQuestion: false };
-        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations, state.run.ruleset)
+        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations, state.run.ruleset, rulesShelf)
           ? intent.ruleAnswer.text : undefined;
         const answersQuestion = answeredBySheet || ruleAnswer !== undefined;
         const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${intent.actor}:${line}`, line])
@@ -1952,6 +1957,7 @@ function adjudicateIntent(
               read,
               combatSeqs,
               heard,
+              rulesShelf,
             );
           }
         }
@@ -2495,6 +2501,7 @@ function adjudicateIntent(
             read,
             combatSeqs,
             heard,
+            rulesShelf,
           );
         }
         if (source.kind === "skill") {
@@ -2511,6 +2518,7 @@ function adjudicateIntent(
             read,
             combatSeqs,
             heard,
+            rulesShelf,
           );
         }
         return adjudicateIntent(
@@ -2526,6 +2534,7 @@ function adjudicateIntent(
           read,
           combatSeqs,
           heard,
+          rulesShelf,
         );
       }
     }

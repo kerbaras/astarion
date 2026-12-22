@@ -10,6 +10,8 @@ import { RULEKEEPER_LOOKUP_ADDENDUM, rulekeeperTools, rulesTextAddendum } from "
 import { createRulesSearch, keywordRulesSearch, parseRulesText, rulesTerms, rulesTextFor } from "../src/rules-index.js";
 import type { RulesText } from "../src/rules-index.js";
 import { citesPublicRules, loadRulesManual } from "../src/rules-manual.js";
+import { manualSections, shelfWith } from "../src/manuals.js";
+import type { PrivateManual } from "../src/manuals.js";
 import { systemTable } from "../src/system-table.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 
@@ -160,4 +162,72 @@ test("d20 games keep the manual lookup and get no rules_search", () => {
   const tools = rulekeeperTools({ async generate(): Promise<never> { throw new Error("Unexpected model call"); } },
     { state: { run: { ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } } } } as BrainContextRequest);
   assert.deepEqual(tools.map(({ tool }) => tool.name), ["apply", "rules_lookup", "rules_ruling", "rules_preview"]);
+});
+
+const homebrew = "# Glimmerstone Rules\n## Glimmerstone\nA glimmerstone sheds bright light in a 20-foot radius and hums whenever a lie is spoken within 30 feet.";
+const anaManual: PrivateManual = { id: "glimmer", system: "dnd5e", title: "Ana's Homebrew", importedAt: "2026-12-22T00:00:00.000Z",
+  sections: manualSections("glimmer", "Ana's Homebrew", homebrew, "markdown") };
+const glimmerstone = "manual.glimmer.glimmerstone-rules.glimmerstone";
+
+test("a manual splits by heading like the SRD, or by page and paragraph when it has none", () => {
+  assert.deepEqual(manualSections("m", "Book", "# A\n## B\nx\n## B\ny\n## B\nz", "markdown").map(({ id }) => id),
+    ["manual.m.a.b", "manual.m.a.b-2", "manual.m.a.b-3"]);
+  assert.throws(() => parseRulesText("# A\n## B\nx\n## B\ny", "SRD 5.1"), /Duplicate rules section srd\.a\.b/u);
+  assert.deepEqual(manualSections("m", "Book", "First page.\r\n\r\nSame page.\f# Not a heading in plain text.", "plain").map(({ id, title, source, text }) => [id, title, source, text]), [
+    ["manual.m.p1-1", "p. 1", "Book › p. 1", "First page.\n\nSame page."],
+    ["manual.m.p2-1", "p. 2", "Book › p. 2", "# Not a heading in plain text."],
+  ]);
+  assert.deepEqual(manualSections("m", "Book", `${"a".repeat(1_500)}\n\n${"b".repeat(1_500)}`, "plain").map(({ id, title }) => [id, title]),
+    [["manual.m.1", "§1"], ["manual.m.2", "§2"]]);
+  assert.deepEqual(manualSections("m", "Book", " \n\f\n", "plain"), []);
+  assert.deepEqual(manualSections("m", "Book", "No headings here.\n\nJust **Markdown** prose.", "markdown").map(({ id }) => id), ["manual.m.1"]);
+  assert.deepEqual(manualSections("m", "Book", "#   Magic\n##  Wands\nA wand.", "markdown").map(({ id }) => id), ["manual.m.magic.wands"]);
+  // A long section is cited in parts, so its later rules are not cut off by rules_search's per-section limit.
+  const long = manualSections("m", "Book", `# Magic\n## Wands\n${"word ".repeat(900)}\n\nThe last rule.`, "markdown");
+  assert.deepEqual(long.map(({ id, title }) => [id, title]), [["manual.m.magic.wands", "Wands"], ["manual.m.magic.wands~2", "Wands (2)"],
+    ["manual.m.magic.wands~3", "Wands (3)"]]);
+  assert.ok(long.every(({ text }) => text.length <= 2_000));
+  assert.match(long.at(-1)!.text, /The last rule\.$/u);
+  assert.equal(manualSections("m", "Book", "# A\nx\n".repeat(50_000), "markdown").at(-1)!.id, "manual.m.a-50000");
+});
+
+test("an owner's manual is searched and cited only at that owner's tables on keyword search", async (t) => {
+  const { store, ctx, request } = table5e(t);
+  const model = { async generate(): Promise<never> { throw new Error("Unexpected model call"); } };
+  const ana = shelfWith("user_ana", [anaManual]);
+  const leo = shelfWith("user_leo", []);
+  const searchAt = async (shelf: typeof ana) => (await rulekeeperTools(model, request, undefined, shelf)
+    .find(({ tool }) => tool.name === "rules_search")!.execute({ query: "glimmerstone lie" }) as { sections: { id: string }[] }).sections;
+  assert.equal((await searchAt(ana))[0].id, glimmerstone);
+  assert.ok(!(await searchAt(leo)).some(({ id }) => id.startsWith("manual.")));
+  assert.equal(ana(dnd5e)!.owner, "user_ana");
+  assert.equal(leo(dnd5e), srd());
+  assert.equal(ana(d20Ruleset), undefined);
+  assert.match(rulesTextAddendum(request.state, ana), /SRD 5\.1 \+ Ana's Homebrew/u);
+
+  const ruleAnswer = { text: "La piedra zumba cuando alguien miente cerca.", citations: [glimmerstone] };
+  const ask = (id: string, shelf: typeof ana) => executeTurnPlan({ runId: "table", turn: 1, sequence: store.project().seq, inputs: [],
+    intents: [{ id, kind: "query", actor: "hero_1", span: "¿Qué hace la piedra?", question: "¿Qué hace la piedra?", ruleAnswer }] },
+  store, ctx, { rulesShelf: shelf }).results[0].queryAnswer;
+  assert.equal(ask("ask-leo", leo), undefined);
+  assert.equal(ask("ask-public", rulesTextFor), undefined);
+  assert.equal(ask("ask-ana", ana), ruleAnswer.text);
+});
+
+test("on Qdrant each owner's manuals get a collection named after the owner, so no other table's query reaches them", async (t) => {
+  const calls = fakeQdrant(t);
+  const search = createRulesSearch({ url: undefined, embed: async (texts) => texts.map(() => [1]) });
+  const owned = (owner: string): RulesText => ({ ...tiny, owner, source: "SRD 5.1 + Ana's Homebrew", sections: [...tiny.sections, ...anaManual.sections] });
+  // The same manual imported by two accounts still lands in two collections.
+  for (const text of [tiny, owned("user_ana"), owned("user_leo")]) await search(text, "glimmerstone", 1);
+  const created = calls.filter(({ method, path }) => method === "PUT" && !path.includes("/points")).map(({ path }) => path);
+  assert.equal(new Set(created).size, 3);
+  assert.match(created[0], /^\/collections\/astarion_rules_dnd5e_[0-9a-f]{16}$/u);
+  for (const path of created.slice(1)) assert.match(path, /^\/collections\/astarion_rules_dnd5e_owner_[0-9a-f]{16}_[0-9a-f]{16}$/u);
+  const stored = (collection: string) => calls.filter(({ path }) => path === `${collection}/points`)
+    .flatMap(({ body }) => (body!.points as { payload: { id: string } }[]).map(({ payload }) => payload.id));
+  assert.deepEqual(stored(created[0]), ["srd.c.prone", "srd.c.cover"]);
+  assert.ok(stored(created[1]).includes(glimmerstone));
+  const queried = calls.filter(({ path }) => path.endsWith("/points/query")).map(({ path }) => path.replace("/points/query", ""));
+  assert.deepEqual(queried, created);
 });

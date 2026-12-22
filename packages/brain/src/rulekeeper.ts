@@ -13,6 +13,7 @@ import { observeTool, withModelRole } from "./observability.js";
 import { currentScene, RULES_SOURCE, ruleEntries, sceneRuleEntries, searchRules } from "./rules-manual.js";
 import type { RuleEntry } from "./rules-manual.js";
 import { keywordSearch, rulesTextFor } from "./rules-index.js";
+import type { RulesShelf } from "./rules-index.js";
 import type { RulesSearch } from "./rules-index.js";
 import { executeTurnPlan } from "./turn-plan-executor.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -133,9 +134,9 @@ ${RULEKEEPER_APPLY_ADDENDUM}`;
 export const RULEKEEPER_ADDENDUM = `${RULEKEEPER_CONSULT_ADDENDUM}
 - rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
 
-/** The rules-text line of the Rulekeeper brief, for systems that ship an openly licensed rules text. */
-export function rulesTextAddendum(state: Projection) {
-  const text = rulesTextFor(state.run.ruleset);
+/** The rules-text line of the Rulekeeper brief, for tables with a rules text to search. */
+export function rulesTextAddendum(state: Projection, shelf: RulesShelf = rulesTextFor) {
+  const text = shelf(state.run.ruleset);
   return text ? `\n- rules_search busca en el texto de reglas del ${text.source} (en inglés), una sección por resultado, por significado y por palabra exacta (Prone, Grappled, Opportunity Attack). Ante un caso borde que rules_lookup no cubre, consultalo; respondé solo con lo que dice la sección y poné su id en citations. El texto aclara la regla; tiradas, daño y estados los decide el motor.` : "";
 }
 
@@ -174,7 +175,7 @@ export async function requestRuling(
   return settled.ok ? { actor, ruling: settled.ruling, intent: settled.intent } : { error: settled.error };
 }
 
-function rulesSearchTool(text: ReturnType<typeof rulesTextFor>, search: RulesSearch,
+function rulesSearchTool(text: ReturnType<RulesShelf>, search: RulesSearch,
   traced: (name: string, args: unknown, run: () => Promise<object> | object) => Promise<object> | object,
   invalid: (error: z.ZodError) => object): ContextTool[] {
   if (!text) return [];
@@ -190,8 +191,9 @@ function rulesSearchTool(text: ReturnType<typeof rulesTextFor>, search: RulesSea
   }];
 }
 
-/** The Rulekeeper's Brain tools for one planning request. */
-export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest, search: RulesSearch = keywordSearch): ContextTool[] {
+/** The Rulekeeper's Brain tools for one planning request; `shelf` is the rules text this table may search. */
+export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest, search: RulesSearch = keywordSearch,
+  shelf: RulesShelf = rulesTextFor): ContextTool[] {
   const { state, sessionId } = request;
   let entries: readonly RuleEntry[] | undefined;
   const entriesForTurn = () => entries ??= ruleEntries(state, sessionId);
@@ -221,7 +223,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
         return { matches: searchRules(entriesForTurn(), parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
       }),
     },
-    ...rulesSearchTool(rulesTextFor(state.run.ruleset), search, traced, invalid),
+    ...rulesSearchTool(shelf(state.run.ruleset), search, traced, invalid),
     {
       tool: { name: "rules_ruling", description: "Pide al Rulekeeper qué tirada exige una acción y el intent que la expresa.", parameters: jsonSchema(rulingArgs) },
       execute: (args) => traced("ruling", args, async () => {
@@ -341,8 +343,8 @@ export function withRulekeeper(createBase: DmContextSystemFactory): DmContextSys
         const bundle = await base.buildBrainContext(request);
         return {
           ...bundle,
-          systemAddendum: [bundle.systemAddendum, RULEKEEPER_ADDENDUM + rulesTextAddendum(request.state)].filter(Boolean).join("\n\n"),
-          tools: [...bundle.tools ?? [], ...rulekeeperTools(init.model, request, init.rulesSearch)],
+          systemAddendum: [bundle.systemAddendum, RULEKEEPER_ADDENDUM + rulesTextAddendum(request.state, init.rulesShelf)].filter(Boolean).join("\n\n"),
+          tools: [...bundle.tools ?? [], ...rulekeeperTools(init.model, request, init.rulesSearch, init.rulesShelf)],
           maxToolRounds: Math.max(bundle.maxToolRounds ?? 0, 3),
         };
       },

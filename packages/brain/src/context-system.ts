@@ -5,7 +5,7 @@ import type { NarrationContext, NarrationTranscript, SceneCompaction } from "@as
 import type { ContextBundle } from "@astarion/sdk/context";
 import type { NarratorContextResult } from "@astarion/narrator/narration-context";
 import type { DmModel } from "./model.js";
-import type { RulesSearch } from "./rules-index.js";
+import type { RulesSearch, RulesShelf } from "./rules-index.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import { gmNotesLookupTool } from "./world-lore.js";
@@ -139,6 +139,8 @@ export type DmContextSystemInit = {
   savedState?: unknown;
   /** How the Rulekeeper searches a system's rules text; keywords only when absent. */
   rulesSearch?: RulesSearch;
+  /** The rules text this table searches: its system's public text, plus its owner's manuals; the public text when absent. */
+  rulesShelf?: RulesShelf;
 };
 
 export type DmContextSystemFactory = (init: DmContextSystemInit) => DmContextSystem;

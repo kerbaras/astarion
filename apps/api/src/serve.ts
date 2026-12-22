@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -32,6 +32,8 @@ import { EvalStop } from "@astarion/brain/request-budget";
 import { audioExtension, maxAudioBytes } from "@astarion/voices/speech";
 import type { Transcriber } from "@astarion/voices/speech";
 import type { TerminalReward } from "@astarion/brain/terminal-reward";
+import { manualSections } from "@astarion/brain/manuals";
+import { ManualLibrary } from "./manuals.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -114,6 +116,7 @@ const activityInput = z.union([
 ]);
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
+const manualPath = /^\/manuals(?:\/([a-z0-9][a-z0-9-]{0,47}))?$/;
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|me|start|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -209,6 +212,35 @@ async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): P
   return result.data;
 }
 
+/** Where an imported manual belongs: its system, a title for citations and, for the host, the account it is for. */
+const manualQuery = z.strictObject({
+  system: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).default("dnd5e"),
+  title: z.string().trim().min(1).max(120),
+  owner: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+});
+const maxManualBytes = 8 * 1024 * 1024;
+const maxManualSections = 20_000;
+const maxManualsPerAccount = 20;
+
+/** A manual's UTF-8 text, as Markdown or as plain text (`pdftotext` output keeps its pages). */
+async function manualBody(request: IncomingMessage) {
+  const type = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  if (type !== "text/markdown" && type !== "text/plain") throw new GameError(415, "Send the manual as text/markdown or text/plain.");
+  const format = type === "text/markdown" ? "markdown" : "plain";
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxManualBytes) throw new GameError(413, "The manual is larger than 8 MB.");
+    chunks.push(chunk);
+  }
+  try {
+    return { format, text: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)) } as const;
+  } catch {
+    throw new GameError(400, "The manual must be UTF-8 text.");
+  }
+}
+
 async function audioBody(request: IncomingMessage) {
   const type = request.headers["content-type"];
   if (!audioExtension(type)) throw new GameError(415, "Send the recording as audio/webm, ogg, mp4, mpeg or wav.");
@@ -280,6 +312,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   kits?: CampaignPackageV2[];
   /** The director and narrator every table plays with, as the host labels them. */
   models?: Room["models"];
+  /** Manuals accounts import for their own tables; with the host token, for an account named by `?owner=`. */
+  manuals?: ManualLibrary;
 }) {
   const web = options.web ?? false;
   const { accounts } = options;
@@ -312,6 +346,42 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   };
   const hostDigest = digest(options.hostToken);
   const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
+  /** The account whose manuals a request reads or writes: the signed-in one, or for the host the one it names. */
+  const manualOwner = async (request: IncomingMessage, owner: string | undefined) => {
+    if (!isHost(bearer(request))) return (await signedIn(request)).id;
+    if (owner === undefined) throw new GameError(400, "Name the account with ?owner=.");
+    return owner;
+  };
+  async function manualRoute(request: IncomingMessage, url: URL, id: string | undefined, method: string | undefined, library: ManualLibrary) {
+    const query = manualQuery.partial({ title: true }).safeParse(Object.fromEntries(url.searchParams));
+    if (!query.success) throw new GameError(400, "Invalid manual fields: system, title, owner.");
+    const owner = await manualOwner(request, query.data.owner);
+    if (id === undefined) {
+      if (method === "GET") return { status: 200, data: { manuals: library.list(owner) } };
+      return undefined;
+    }
+    if (method === "PUT") {
+      const { system, title } = query.data;
+      if (title === undefined) throw new GameError(400, "Name the manual with ?title=.");
+      const shelved = library.list(owner);
+      if (shelved.length >= maxManualsPerAccount && !shelved.some((manual) => manual.id === id)) {
+        throw new GameError(409, `An account keeps at most ${maxManualsPerAccount} manuals; remove one first.`);
+      }
+      const { format, text } = await manualBody(request);
+      const sections = manualSections(id, title, text, format);
+      if (!sections.length) throw new GameError(400, "The manual has no text.");
+      if (sections.length > maxManualSections) throw new GameError(413, `The manual has more than ${maxManualSections} sections.`);
+      const manual = library.put(owner, { id, system, title, importedAt: new Date().toISOString(), sections });
+      audit({ event: "manual_imported", manual: id, system, sections: sections.length });
+      return { status: 200, data: manual };
+    }
+    if (method === "DELETE") {
+      if (!library.remove(owner, id)) throw new GameError(404, "No manual with that id.");
+      audit({ event: "manual_removed", manual: id });
+      return { status: 200, data: { removed: id } };
+    }
+    return undefined;
+  }
   const games = new Map<string, MultiplayerGame>();
   let auditWarning = false;
   const audit: Audit = (event) => {
@@ -433,6 +503,12 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         if (mesa?.(url.pathname, response)) return;
         if (play) return sendWeb(response, "text/html", gamePage);
         if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
+      }
+      const manual = options.manuals && manualPath.exec(url.pathname);
+      if (manual) {
+        route = "manuals";
+        const answer = await manualRoute(request, url, manual[1], method, options.manuals!);
+        if (answer) return send(response, answer.status, answer.data);
       }
       if (!web && url.pathname === "/") {
         route = "help";
@@ -726,6 +802,12 @@ export async function serve(
   // Checking out games replaces the working copy, so the data directory is locked first.
   const dataDirLock = databaseUrl ? lockDataDir(dataDir) : undefined;
   const gamesDir = databaseUrl ? join(dataDir, "postgres-working-copy") : dataDir;
+  const manualsDir = process.env.ASTARION_MANUALS_DIR;
+  if (manualsDir && !accounts) throw new Error("ASTARION_MANUALS_DIR necesita cuentas (Clerk): cada manual es de una cuenta.");
+  if (manualsDir && databaseUrl && !relative(gamesDir, resolve(manualsDir)).startsWith("..")) {
+    throw new Error(`ASTARION_MANUALS_DIR no puede estar dentro de ${gamesDir}: se vacía al arrancar.`);
+  }
+  const manuals = manualsDir ? new ManualLibrary(manualsDir) : undefined;
   let storage: PostgresGameStore | undefined;
   let game: ReturnType<typeof createGameServer>;
   try {
@@ -744,7 +826,7 @@ export async function serve(
     game = createGameServer(model, {
       audit, dataDir: gamesDir, storage, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime, web: Boolean(web),
       mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...(narratorVoiceId && { narratorVoiceId }), ...runOptions,
-      accounts, kits, models: web?.models,
+      accounts, kits, models: web?.models, manuals,
       narrationAudio: web && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
     });
   } catch (error) {
