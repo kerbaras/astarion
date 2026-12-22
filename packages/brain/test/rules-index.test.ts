@@ -181,6 +181,7 @@ test("a manual splits by heading like the SRD, or by page and paragraph when it 
     [["manual.m.1", "§1"], ["manual.m.2", "§2"]]);
   assert.deepEqual(manualSections("m", "Book", " \n\f\n", "plain"), []);
   assert.deepEqual(manualSections("m", "Book", "No headings here.\n\nJust **Markdown** prose.", "markdown").map(({ id }) => id), ["manual.m.1"]);
+  assert.deepEqual(manualSections("m", "Book", "#   Magic\n##  Wands\nA wand.", "markdown").map(({ id }) => id), ["manual.m.magic.wands"]);
   // A long section is cited in parts, so its later rules are not cut off by rules_search's per-section limit.
   const long = manualSections("m", "Book", `# Magic\n## Wands\n${"word ".repeat(900)}\n\nThe last rule.`, "markdown");
   assert.deepEqual(long.map(({ id, title }) => [id, title]), [["manual.m.magic.wands", "Wands"], ["manual.m.magic.wands~2", "Wands (2)"],

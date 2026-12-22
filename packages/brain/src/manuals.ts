@@ -35,8 +35,9 @@ function chunked(text: string): string[] {
 export function manualSections(id: string, title: string, text: string, format: "markdown" | "plain"): RuleEntry[] {
   const prefix = `manual.${id}`;
   const normalized = text.replace(/\r\n?/gu, "\n");
-  if (format === "markdown" && /^#{1,4} \S/mu.test(normalized)) {
-    return parseRulesText(normalized, title, { idPrefix: prefix, numberDuplicates: true }).flatMap((entry) => {
+  const headed = format === "markdown" ? parseRulesText(normalized, title, { idPrefix: prefix, numberDuplicates: true }) : [];
+  if (headed.length) {
+    return headed.flatMap((entry) => {
       const parts = entry.text.length > chunkLength ? chunked(entry.text) : [entry.text];
       return parts.length < 2 ? [entry] : parts.map((part, n) => n ? {
         ...entry, id: `${entry.id}~${n + 1}`, title: `${entry.title} (${n + 1})`, text: part, source: `${entry.source} (${n + 1})`,
