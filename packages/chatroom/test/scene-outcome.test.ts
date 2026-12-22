@@ -565,7 +565,7 @@ test("hosted runtime 2 narrates a committed handoff once when a later manual rol
     canon.close();
   }
   const narration = state.narration.filter(({ turn, kind }) => turn === 1 && kind === "dm");
-  assert.equal(narration.filter(({ text }) => text.includes("Herbolaria le entrega la llave de hierro a Ana.")).length, 1);
+  assert.equal(narration.filter(({ text }) => text.includes("La herbolaria le entrega la llave de hierro a Ana.")).length, 1);
   assert.ok(narration.every(({ text }) => !text.includes("Una carta sellada explica cómo contener la crecida")));
 });
 
@@ -617,7 +617,7 @@ test("a numbered clarification reply uses that player's previous options after a
   await untilTurn(2);
   const clarification = game.playerState(0, 0, 0, ana.token).narration.filter(({ text }) => text.includes(question));
   assert.deepEqual(clarification.map(({ kind, text }) => ({ kind, text })), [
-    { kind: "table", text: `Ana, ${question} 1) A herbolaria 2) Al centinela` },
+    { kind: "table", text: `Ana, ${question} 1) A la herbolaria 2) Al centinela` },
   ]);
   await game.close();
   game = new MultiplayerGame(model, "reply", path, () => {});
@@ -627,7 +627,7 @@ test("a numbered clarification reply uses that player's previous options after a
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
     { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse",
-      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A herbolaria", "Al centinela"][i] })) } },
+      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A la herbolaria", "Al centinela"][i] })) } },
     { id: "m3", seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;
@@ -2294,7 +2294,7 @@ test("copying the displayed clarification label resolves the action without a ho
   table.action(ana, "ask", originalText);
   await table.until(({ turn }) => turn === 2);
   const label = table.player(ana).narration.map(({ text }) => text.match(/1\) (.+?) 2\)/u)?.[1]).find(Boolean);
-  assert.equal(label, "A herbolaria");
+  assert.equal(label, "A la herbolaria");
   await table.restart();
   table.action(ana, "choice", label);
   await table.until(({ turn }) => turn === 3);

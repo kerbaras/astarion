@@ -10,7 +10,7 @@ import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js"
 import { combatPlaceholder } from "@astarion/narrator/prose-gate";
 import { lootLabel } from "./loot.js";
 import { systemTable } from "./system-table.js";
-import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern, withArticle, withoutArticle } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, openWayAround, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -497,6 +497,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       } else if (outcome.kind === "acted") {
         const { action, args } = event.payload;
         const targetId = action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined;
+        const targetNpc = targetId ? world?.npcs.get(targetId) : undefined;
         const acted = outcome as unknown as ActedOutcome;
         const failureCost = action === "improvise" && acted.check?.success === false && typeof args.failureCost === "string"
           ? publicFinding(args.failureCost, knowledge ??= tableKnowledge(state, sessionId))?.replace(/[\s.]+$/u, "") : undefined;
@@ -510,7 +511,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         fact = acted.attack && (world?.npcs.has(acted.actor.sheet.id) || world?.npcs.has(acted.target.sheet.id))
           ? describeCombatStrike(acted, nameOf)
           : describeAct(outcome, nameOf, Boolean(event.payload.inspiration), targetId,
-            targetId ? world?.npcs.get(targetId)?.archetype : undefined, failureCost, Boolean(finding));
+            targetNpc && withArticle(targetNpc.archetype.toLowerCase(), targetNpc.gender), failureCost, Boolean(finding));
         if (mode === "live" && action === "improvise" && !acted.attack && !acted.check && !acted.effects.length
           && !Object.keys((outcome as ActOutcome).itemsSpent ?? {}).length) {
           const visit = targetId && world?.visits.get(sessionId)?.filter(({ entered }) => entered.seq <= event.seq).at(-1);
@@ -1148,8 +1149,8 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   const current = projectScene(state, sessionId);
   if (!current) return undefined;
   const currentId = current.id;
-  const npc = [...current.npcs.values()].find(({ id }) =>
-    id === targetId || knowledge.mentionsName(id, question) || mentionsTableTerm(question, knowledge.npcLabel(id) ?? id));
+  const npc = (targetId ? current.npcs.get(targetId) : undefined) ?? [...current.npcs.values()].find(({ id }) =>
+    knowledge.mentionsName(id, question) || mentionsTableTerm(question, withoutArticle(knowledge.npcLabel(id) ?? id)));
   if (npc && /\b(?:qui[eé]n|nombre|llama|llam[aá]s|sal[ií][oó]|conozco|conocemos)\b/iu.test(question)) {
     const label = knowledge.npcLabel(npc.id);
     return knowledge.knowsName(npc.id) ? `Ya conocen a ${label}` : `${label} todavía no les dijo su nombre`;
