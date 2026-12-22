@@ -76,7 +76,11 @@ function DiceLayer({ run, onThrow, onSettled, onDone }: {
 
     let frame = 0, last = performance.now(), lastBuzz = 0;
     let fade: number | undefined;
-    const giveUp = window.setTimeout(() => setLeaving(true), WAIT_MS);
+    // Frames can stop (a hidden tab) while timers still run: give up, and let a roll already made show.
+    const giveUp = window.setTimeout(() => {
+      onSettled();
+      setLeaving(true);
+    }, WAIT_MS);
     const draw = (now: number) => {
       const bounces = throwing.step((now - last) / 1000);
       last = now;
