@@ -353,6 +353,63 @@ test("an NPC who left a reply owed settles it instead of deferring it again", as
   assert.equal(repairs.filter((repair) => repair.includes("diferir otra vez")).length, 1);
 });
 
+test("an NPC who keeps deferring an owed reply does not cost the table its whole beat", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-owed-stubborn-"));
+  const path = join(dir, "game.sqlite");
+  const ask = "¿Te quedan antorchas para vender?";
+  const request = "¿Me alumbrás la compuerta con tu farol?";
+  const greeting = "Buenas, ¿todo tranquilo por acá?";
+  const reply = "Tranquilo, viajero. Por ahora.";
+  const repairs: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        if (messages.length > 1) repairs.push((messages.at(-1) as { text: string }).text);
+        const inputs = payload.inputs as { seat: string; text: string }[];
+        const intents = inputs.map(({ seat, text }, i) => {
+          const talk = { id: `t${i}`, kind: "talk", actor: seat, span: text, npcId: "vigia" };
+          if (text === ask) return { ...talk, dialogueKind: "known", answerId: "buscar_a_tomas",
+            questionOutcome: { status: "partially_answered", unresolved: "No sé si me quedan antorchas." } };
+          if (text === request) return { ...talk, dialogueKind: "refusal_unknown",
+            questionOutcome: { status: "unknown", reason: "Tengo que revisar qué me queda." } };
+          return { ...talk, dialogueKind: "banter", questionOutcome: { status: "social", reply } };
+        });
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+      }
+      const segments = (payload.beats ?? []).map(({ ref, confirmedResult, requiredText }: {
+        ref: string; confirmedResult?: string; requiredText?: string;
+      }) => ({ kind: "narration", ref, text: requiredText ?? confirmedResult ?? "La escena responde." }));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: null, segments }) };
+    },
+  };
+  const game = new MultiplayerGame(model, "owed-stubborn", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "mago", "femenino");
+  const bruno = game.join("Bruno", "guerrero", "masculino");
+  const play = async (turn: number, lines: [string, string]) => {
+    game.submit(ana.token, turn, lines[0]);
+    game.submit(bruno.token, turn, lines[1]);
+    for (let i = 0; i < 400; i++) {
+      const state = game.state(0, 0, 0, null);
+      if (state.phase === "waiting" && state.turn === turn + 1) return state.narration.map(({ text }) => text).join(" ");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return assert.fail(`Turn ${turn} did not finish`);
+  };
+  const before = await play(1, [ask, greeting]);
+  const beat = (await play(2, [request, greeting])).slice(before.length);
+  assert.doesNotMatch(beat, /de otra forma/u);
+  assert.match(beat, /Tengo que revisar qué me queda/u);
+  assert.match(beat, /Tranquilo, viajero/u);
+  assert.equal(repairs.filter((repair) => repair.includes("diferir otra vez")).length, 1);
+});
+
 test("a rejected plan gets its correction round when a reply brought no plan (playtest turns 2 and 8)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-repair-"));
   const path = join(dir, "game.sqlite");
