@@ -10,7 +10,7 @@ import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js"
 import { combatPlaceholder } from "@astarion/narrator/prose-gate";
 import { lootLabel } from "./loot.js";
 import { systemTable } from "./system-table.js";
-import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern, withArticle } from "./table-knowledge.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern, withArticle, withoutArticle } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, openWayAround, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -1150,7 +1150,7 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   if (!current) return undefined;
   const currentId = current.id;
   const npc = [...current.npcs.values()].find(({ id }) =>
-    id === targetId || knowledge.mentionsName(id, question) || mentionsTableTerm(question, knowledge.npcLabel(id) ?? id));
+    id === targetId || knowledge.mentionsName(id, question) || mentionsTableTerm(question, withoutArticle(knowledge.npcLabel(id) ?? id)));
   if (npc && /\b(?:qui[eé]n|nombre|llama|llam[aá]s|sal[ií][oó]|conozco|conocemos)\b/iu.test(question)) {
     const label = knowledge.npcLabel(npc.id);
     return knowledge.knowsName(npc.id) ? `Ya conocen a ${label}` : `${label} todavía no les dijo su nombre`;

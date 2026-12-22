@@ -4,7 +4,7 @@ import { z } from "zod";
 import { partyLocationId } from "./cartographer.js";
 import { sanitizePublicValue } from "./context-system.js";
 import type { ContextTool, NarratorContextRequest, TableKnowledge } from "./context-system.js";
-import { hiddenFeature } from "./table-knowledge.js";
+import { hiddenFeature, withoutArticle } from "./table-knowledge.js";
 import { projectPartyCharacters } from "./turn-plan.js";
 
 export const DESCRIBE_ADDENDUM = `## describe
@@ -79,7 +79,7 @@ function describeNpc(state: Projection, sessionId: string, knowledge: TableKnowl
   const scene = projectScene(state, sessionId);
   for (const [id, npc] of scene?.npcs ?? []) {
     const label = knowledge.npcLabel(id) ?? "la persona";
-    const names = [id, label, ...knowledge.knowsName(id) ? [npc.name, npc.name.split(", ")[0]] : []];
+    const names = [id, label, withoutArticle(label), ...knowledge.knowsName(id) ? [npc.name, npc.name.split(", ")[0]] : []];
     if (!names.some((name) => fold(name) === target)) continue;
     return {
       kind: "npc", label, disposition: npc.disposition, ...npc.escorting && { escortingParty: true },

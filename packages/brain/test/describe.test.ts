@@ -106,6 +106,7 @@ test("describe paints the scene, a visible feature, someone present and a hero f
 
   assert.deepEqual(await look("pozo"), { found: true, kind: "feature", name: "Pozo", state: "tapado", zone: "cerca", approach: "acercarse al brocal", leadsTo: undefined });
   assert.deepEqual(await look("la guardiana"), { found: true, kind: "npc", label: "la guardiana", disposition: "neutral", saidHere: [] });
+  assert.deepEqual(await look("guardiana"), await look("la guardiana"), "the bare role finds them too");
   assert.deepEqual(await look("Ana"), { found: true, kind: "hero", name: "Ana", job: "mago", weapon: "baston", armor: "ninguna", health: "malherido", conditions: [] });
   assert.deepEqual(await look("venomfang"), { found: true, kind: "entity", name: "Venomfang", description: "Un dragón verde planea sobre los tejados." });
   assert.deepEqual(await look("Phandalin"), { found: true, kind: "place", name: "Phandalin", visited: true, description: "Tejados bajos alrededor de una plaza embarrada.", mood: "Recelo" });

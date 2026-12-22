@@ -84,7 +84,7 @@ test("hosted scene compaction runs in the background, persists across resume and
     canon.close();
   }
   const publicInitiative = game.playerState(0, 0, 0, ana.token).rollResults
-    .find(({ text }) => /Iniciativa · la centinela:/i.test(text));
+    .find(({ text }) => /Iniciativa · centinela:/i.test(text));
   assert.ok(publicInitiative);
   const beat = async (turn: number, first: string, second: string) => {
     game.submit(ana.token, turn, first);
@@ -617,7 +617,7 @@ test("a numbered clarification reply uses that player's previous options after a
   await untilTurn(2);
   const clarification = game.playerState(0, 0, 0, ana.token).narration.filter(({ text }) => text.includes(question));
   assert.deepEqual(clarification.map(({ kind, text }) => ({ kind, text })), [
-    { kind: "table", text: `Ana, ${question} 1) A la herbolaria 2) A la centinela` },
+    { kind: "table", text: `Ana, ${question} 1) A la herbolaria 2) Al centinela` },
   ]);
   await game.close();
   game = new MultiplayerGame(model, "reply", path, () => {});
@@ -627,7 +627,7 @@ test("a numbered clarification reply uses that player's previous options after a
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
     { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse",
-      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A la herbolaria", "A la centinela"][i] })) } },
+      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A la herbolaria", "Al centinela"][i] })) } },
     { id: "m3", seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;

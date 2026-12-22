@@ -18,7 +18,7 @@ import { renderSceneOutcomeSpeech } from "@astarion/narrator/scene-outcome";
 import { narrateSceneOutcome } from "@astarion/narrator/narrator";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
-import { tableKnowledge } from "../src/table-knowledge.js";
+import { tableKnowledge, withArticle } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, turnReplyLedger, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
@@ -254,13 +254,13 @@ test("an NPC asked where someone is points to them here or to the open route tha
   assert.deepEqual(execution.results.map(({ status, guidancePersonId }) => ({ status, guidancePersonId })),
     [{ status: "applied", guidancePersonId: "herbalist" }, { status: "applied", guidancePersonId: "herbalist" }]);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /«Está acá mismo: es la herbolaria\.» —les dice la centinela a Ana y Bea\./u);
+  assert.match(text, /«Está acá mismo: es la herbolaria\.» —les dice centinela a Ana y Bea\./u);
   assert.doesNotMatch(text, /ruta abierta|no tiene con qué/u);
   assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["where", "where_too"]);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
   play(store, ctx, 2, [{ id: "name", kind: "talk", actor: "cai", span: "¿Cómo te llamás?", npcId: "herbalist", dialogueKind: "identity" }]);
   const { outcome: named } = play(store, ctx, 3, [{ ...where, id: "named" }]);
-  assert.match(renderSceneOutcome(named), /«Ilse está acá mismo\.» —le dice la centinela a Ana\./u);
+  assert.match(renderSceneOutcome(named), /«Ilse está acá mismo\.» —le dice centinela a Ana\./u);
   const { outcome: self } = play(store, ctx, 4, [{ ...where, id: "self", npcId: "herbalist" }]);
   assert.match(renderSceneOutcome(self), /«Soy yo\.» —le dice Ilse a Ana\./u);
   const { execution: away, outcome: elsewhere } = play(store, ctx, 5, [{ ...where, id: "queen", targetId: "queen",
@@ -479,7 +479,7 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   assert.equal(message.role, "user");
   const facts = JSON.parse(message.text);
   assert.deepEqual(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout"),
-    { replyId: "r:shout", speaker: "Ana", quote: shout, addressees: ["La centinela"], playerCallout: true });
+    { replyId: "r:shout", speaker: "Ana", quote: shout, addressees: ["Centinela"], playerCallout: true });
   assert.equal(narrated.text.split(shout).length, 2);
 });
 
@@ -581,7 +581,7 @@ test("a reply owed from an earlier turn is told before this turn's later actions
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
-  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a la centinela/u);
+  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
 });
 
 test("an NPC's owed answer reaches the table as that NPC's attributed line", async (t) => {
@@ -1238,7 +1238,7 @@ test("a hero sharing an undisclosed NPC's name keeps it in action narration", (t
   ]);
   const state = replay(store.read(), d20Ruleset);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /Sereno se acerca a la centinela/iu);
+  assert.match(text, /Sereno se acerca a centinela/iu);
   assert.equal(text.match(/\bSereno\b/giu)?.length, 1);
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome), withheldNames(state, ctx.sessionId)), []);
 });
@@ -1325,7 +1325,7 @@ test("the narrator reads each sealed line and its speaker's voice so it can cue 
   const facts = JSON.parse((seen[0].messages[0] as { text: string }).text) as { beats: Record<string, unknown>[] };
   assert.deepEqual(facts.beats.filter(({ replyId }) => replyId).map(({ speaker, voice, quote }) => ({ speaker, voice, quote })), [
     { speaker: "La herbolaria", voice: "Serena y susurrada; imágenes de savia.", quote: "Bajo el musgo hay un pestillo, tocalo despacio." },
-    { speaker: "La centinela", voice: "Seco y cortante; voseo breve.", quote: "En eso no puedo ceder." },
+    { speaker: "Centinela", voice: "Seco y cortante; voseo breve.", quote: "En eso no puedo ceder." },
   ]);
 });
 
@@ -1352,8 +1352,8 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
 
   const fallback = renderSceneOutcome(outcome);
   assert.match(fallback, /La herbolaria: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
-  assert.match(fallback, /La centinela: «En eso no puedo ceder\.»/);
-  assert.ok(fallback.indexOf("encender el farol") < fallback.indexOf("La herbolaria") && fallback.indexOf("La herbolaria") < fallback.indexOf("La centinela"));
+  assert.match(fallback, /Centinela: «En eso no puedo ceder\.»/);
+  assert.ok(fallback.indexOf("encender el farol") < fallback.indexOf("La herbolaria") && fallback.indexOf("La herbolaria") < fallback.indexOf("Centinela"));
   assert.match(fallback, /¿Qué hacen ahora\?$/u);
 });
 
@@ -1867,12 +1867,12 @@ test("an indirect question yields an audible NPC non-answer without pasting the 
   const draft = goodDraft(outcome);
   const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(narrated.fallback, false);
-  assert.match(narrated.text, /La centinela admite que no lo sabe/);
+  assert.match(narrated.text, /Centinela admite que no lo sabe/);
   assert.equal(outcome.beats[0].disclosures, undefined);
   assert.doesNotMatch(JSON.stringify(outcome.beats), /le pregunto/i);
   const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
   assert.equal(recap.fallback, true);
-  assert.match(recap.text, /La centinela admite que no lo sabe/);
+  assert.match(recap.text, /Centinela admite que no lo sabe/);
   assert.doesNotMatch(recap.text, /le pregunto/i);
 });
 
@@ -1947,7 +1947,7 @@ test("an unknown answer stays audible now but is not offered as a callback", (t)
   const first = play(store, ctx, 1, [
     { id: "q", kind: "talk", actor: "ana", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
   ]);
-  assert.match(first.outcome.beats[0].fact, /La centinela admite que no lo sabe/i);
+  assert.match(first.outcome.beats[0].fact, /Centinela admite que no lo sabe/i);
   assert.doesNotMatch(renderSceneOutcome(first.outcome), /No sé/);
   const { outcome } = play(store, ctx, 2, [
     { id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
@@ -1964,7 +1964,7 @@ test("a grounded NPC answer suppresses a generic refusal but keeps a separate un
       { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
     ]);
     assert.deepEqual(outcome.beats.map(({ quote }) => quote), [undefined, "Me llamo Sereno."]);
-    assert.match(outcome.beats[0].fact, /La centinela admite que no lo sabe/i);
+    assert.match(outcome.beats[0].fact, /Centinela admite que no lo sabe/i);
     const draft = goodDraft(outcome);
     assert.deepEqual(checkNarration(outcome, draft), []);
     draft.segments[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
@@ -2557,7 +2557,7 @@ test("an authored prop changes custody and the public outcome must show each han
   assert.equal(first.outcome.beats[0].confirmedResult, "La herbolaria le entrega la llave de hierro a Ana.");
   assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), segments: [{ kind: "narration", text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
   assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
-  assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a la centinela.");
+  assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
 });
 
 test("a promise voiced as banter stays an open item, due once the party comes back, until its prop changes hands", async (t) => {
@@ -4316,8 +4316,8 @@ test("a budget refusal anchors what the hero actually did", (t) => {
     { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
   ]);
   assert.equal(dialogue.execution.results[1].rejection?.code, "action_budget_exhausted");
-  assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con la centinela.");
-  assert.equal(dialogue.outcome.beats[1].npc?.name, "La centinela");
+  assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con centinela.");
+  assert.equal(dialogue.outcome.beats[1].npc?.name, "Centinela");
   const separate = setup(t);
   const cover = play(separate.store, separate.ctx, 1, [
     { id: "plea", kind: "talk", actor: "bea", span: "Te suplico que nos dejes pasar", npcId: "guard", dialogueKind: "plea" },
@@ -4993,8 +4993,8 @@ test("a terminal reward consumes the narrative proof once and credits the presen
 });
 
 for (const { openRoute, obstacle } of [
-  { openRoute: false, obstacle: "falta acordar el salvoconducto con la centinela para llegar a Sala de cadenas" },
-  { openRoute: true, obstacle: "falta acordar el salvoconducto con la centinela para cruzar con su escolta" },
+  { openRoute: false, obstacle: "falta acordar el salvoconducto con centinela para llegar a Sala de cadenas" },
+  { openRoute: true, obstacle: "falta acordar el salvoconducto con centinela para cruzar con su escolta" },
 ]) {
   test(`a handed-off prop does not hide the missing safe conduct (${openRoute ? "open alternate route" : "no open route"})`, (t) => {
     const campaign = kit();
@@ -5015,7 +5015,7 @@ for (const { openRoute, obstacle } of [
     assert.equal(outcome.beats.find(({ ref }) => ref === "r:go_bea")?.requiredText, obstacle);
     assert.deepEqual(outcome.invitation?.choices, []);
     const text = renderSceneOutcome(outcome);
-    assert.ok(text.includes("La herbolaria le entrega el estuche de hierro a la centinela"));
+    assert.ok(text.includes("La herbolaria le entrega el estuche de hierro a centinela"));
     assert.ok(text.includes(obstacle));
     assert.doesNotMatch(text, /queda en el aire/u);
   });
@@ -5839,9 +5839,9 @@ test("a player's shout is quoted once, without the table framing or its own quot
     { id: "call", kind: "talk", actor: "cai", span: "Grito con todas mis fuerzas, '¡Somos amigos!'", npcId: "guard", dialogueKind: "callout" },
   ]);
   assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
-    "Ana le grita a la centinela: «¡Abran, que venimos en paz!»",
-    "Bea le grita a la centinela: «Dale, Ana.»",
-    "Caio le grita a la centinela: «¡Somos amigos!»",
+    "Ana le grita a centinela: «¡Abran, que venimos en paz!»",
+    "Bea le grita a centinela: «Dale, Ana.»",
+    "Caio le grita a centinela: «¡Somos amigos!»",
   ]);
 });
 
@@ -5852,7 +5852,25 @@ test("a quoted word inside a player's question keeps the whole question", (t) =>
     { id: "word", kind: "talk", actor: "bea", span: "¿Qué significa esa palabra, 'paz'?", npcId: "guard", dialogueKind: "callout" },
   ]);
   assert.deepEqual(outcome.beats.filter(({ playerCallout }) => playerCallout).map(({ fact }) => fact), [
-    "Ana le grita a la centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
-    "Bea le grita a la centinela: «¿Qué significa esa palabra, 'paz'?»",
+    "Ana le grita a centinela: «¿Qué quiere decir 'paz' en tu idioma?»",
+    "Bea le grita a centinela: «¿Qué significa esa palabra, 'paz'?»",
   ]);
+});
+
+test("a genderless role takes its article from its head noun, and stays bare when the noun goes either way", () => {
+  assert.equal(withArticle("almacenero que hace cuentas en el mostrador"), "el almacenero que hace cuentas en el mostrador");
+  assert.equal(withArticle("herbolaria"), "la herbolaria");
+  assert.equal(withArticle("tres ladrones"), "los tres ladrones");
+  assert.equal(withArticle("dos curanderas"), "las dos curanderas");
+  for (const role of ["guarda del tren", "mecenas del teatro, elegante", "centinela", "guía de montaña", "telegrafista de la estación"]) {
+    assert.equal(withArticle(role), role);
+  }
+  assert.equal(withArticle("mecenas del teatro", "femenino"), "la mecenas del teatro");
+});
+
+test("redacting an unrevealed name keeps a single article in front of its role", (t) => {
+  const { store, ctx } = setup(t);
+  const knowledge = tableKnowledge(replay(store.read(), d20Ruleset), ctx.sessionId);
+  assert.equal(knowledge.authoredText("El Ilse calla. Le grito a la Ilse, al Ilse y a el Ilse."),
+    "La herbolaria calla. Le grito a la herbolaria, a la herbolaria y a la herbolaria.");
 });

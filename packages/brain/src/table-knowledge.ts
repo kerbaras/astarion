@@ -15,13 +15,14 @@ const ARTICLES = { femenino: ["la", "las"], masculino: ["el", "los"] } as const;
 const leadingArticle = /^(?:el|la|los|las|un|una|unos|unas)\s/iu;
 const cardinal = /^(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\s+/u;
 const NOUN_GENDERS: Record<string, Gender> = { mujer: "femenino", mujeres: "femenino", hombre: "masculino", hombres: "masculino" };
+const COMMON_GENDER = new Set(["guarda", "guía", "centinela", "colega", "recluta", "camarada", "testigo", "mecenas"]);
 
-/** The grammatical gender of a role's head noun from its ending, when the ending settles it (-ista, -eta and -ía nouns go either way). */
-function nounGender(noun: string): Gender | undefined {
+/** The grammatical gender of a role's head noun from its ending, when the ending settles it; nouns used for either gender stay undecided. */
+function nounGender(noun: string, plural: boolean): Gender | undefined {
   if (NOUN_GENDERS[noun]) return NOUN_GENDERS[noun];
-  if (/(?:ista|eta|ía)s?$/u.test(noun)) return undefined;
-  if (/(?:a|ción|sión|dad|tud)s?$|(?:ciones|siones|dades|tudes)$/u.test(noun)) return "femenino";
-  if (/(?:o|or|ón)s?$|(?:ores|ones)$/u.test(noun)) return "masculino";
+  if (COMMON_GENDER.has(noun) || /(?:ista|eta|ota|ata|ía|cida|crata)s?$/u.test(noun)) return undefined;
+  if ((plural ? /(?:as|ciones|siones|dades|tudes)$/u : /(?:a|ción|sión|dad|tud)$/u).test(noun)) return "femenino";
+  if ((plural ? /(?:os|ores|ones)$/u : /(?:o|or|ón)$/u).test(noun)) return "masculino";
   return undefined;
 }
 
@@ -30,9 +31,22 @@ export function withArticle(label: string, gender?: Gender) {
   if (leadingArticle.test(label)) return label;
   const counted = cardinal.test(label);
   const head = label.replace(cardinal, "").split(/\s/u, 1)[0];
-  const article = gender ?? nounGender(head);
-  return article ? `${ARTICLES[article][counted || head.endsWith("s") ? 1 : 0]} ${label}` : label;
+  const article = gender ?? nounGender(head, counted);
+  return article ? `${ARTICLES[article][counted ? 1 : 0]} ${label}` : label;
 }
+
+/** A role label without its leading article, for matching what a player or the narrator calls the NPC. */
+export const withoutArticle = (label: string) => label.replace(leadingArticle, "");
+
+/** Merges the article a role label brings with the one already in front of the name it replaced: "la la", "el la" and "al la" read "la", "a la". */
+function withSingleArticles(text: string) {
+  return contracted(text)
+    .replace(/(?<![\p{L}\p{M}\p{N}])(?:el|la|los|las) (el|la|los|las) /giu, (whole, second: string) =>
+      (/^\p{Lu}/u.test(whole) ? second.charAt(0).toUpperCase() : second.charAt(0).toLowerCase()) + second.slice(1).toLowerCase() + " ")
+    .replace(/(?<![\p{L}\p{M}\p{N}])([Aa]|[Dd]e)l el /gu, "$1l ")
+    .replace(/(?<![\p{L}\p{M}\p{N}])([Aa]|[Dd]e)l (la|las|los) /gu, "$1 $2 ");
+}
+
 export type HeardLine = { text: string; kind?: "dm" | "table"; recipients?: readonly string[] };
 
 function nameForms(name: string) {
@@ -175,17 +189,13 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     if (!authoredTerms.length) return text;
     let articled = false;
     const redacted = text.replace(pattern, (match, offset: number) => {
-      let replacement = replacementFor(match, preserveHeroes);
+      const replacement = replacementFor(match, preserveHeroes);
       if (!replacement) return match;
-      const article = /^(?:el|la|los|las) /u.exec(replacement)?.[0];
-      const before = text.slice(0, offset);
-      const doubled = article && (new RegExp(`\\b${article}\\s*$`, "iu").test(before) || article === "el " && /\b(?:a|de)l\s+$/iu.test(before));
-      if (doubled) replacement = replacement.slice(article.length);
-      else articled ||= Boolean(article);
+      articled ||= /^(?:el|la|los|las) /u.test(replacement);
       return offset === 0 && /^[\p{Lu}]/u.test(match)
         ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
     });
-    return articled ? contracted(redacted).replace(/\b([Aa]|[Dd]e)l (la|las|los) /gu, "$1 $2 ") : redacted;
+    return articled ? withSingleArticles(redacted) : redacted;
   };
   const privateNpcPattern = tableTermPattern(privateNpcTerms);
   const publicNpcText = (text: string) => privateNpcTerms.length ? text.replace(privateNpcPattern, "ese asunto") : text;
