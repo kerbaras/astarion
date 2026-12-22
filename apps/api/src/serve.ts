@@ -102,6 +102,8 @@ const actionInput = z.strictObject({
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
 const retryInput = z.strictObject({ turn: tableTurn });
+/** `phase: "lobby"` closes the table only if it has not started since the owner saw it. */
+const closeInput = z.strictObject({ phase: z.literal("lobby").optional() });
 /** A table a signed-in account opens: its seats, an optional password and a story kit; the host's models play it. */
 const roomInput = z.strictObject({
   size: z.int().min(2).max(4).default(4),
@@ -705,7 +707,9 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const { code } = await body(request, recoveryInput);
           return send(response, 200, seated(game.recover(code)));
         }
-        if (route === "close" && method === "POST") return send(response, 200, game.closeTable());
+        if (route === "close" && method === "POST") {
+          return send(response, 200, game.closeTable((await body(request, closeInput)).phase));
+        }
         if ((route === "pause" || route === "resume") && method === "POST") {
           return send(response, 200, game.setPaused(route === "pause"));
         }

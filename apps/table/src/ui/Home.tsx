@@ -4,6 +4,7 @@ import { SignIn } from "@clerk/react";
 import { useAccount } from "../account";
 import type { Account } from "../account";
 import { Button, Icon, Label, ListRow, SlideAction, Tabs } from "../design/astarion";
+import { HostedError } from "../sources/hosted";
 import { RoomsApi, roomClosing, roomStatus } from "../sources/rooms";
 import type { Room, RoomOptions } from "../sources/rooms";
 import { ChoiceGroup, ChoiceRow, Entrada } from "./Entrada";
@@ -83,9 +84,12 @@ function Rooms({ account }: { account: Account }) {
     if (confirm && !window.confirm(`${confirm.title}\n\n${confirm.message}`)) return;
     setError("");
     try {
-      await api.close(room.gameId);
+      await api.close(room);
       setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
     } catch (cause) {
+      if (cause instanceof HostedError && cause.code === "table_started") {
+        setRooms((list) => list.map((listed) => (listed.gameId === room.gameId ? { ...listed, phase: "waiting" } : listed)));
+      }
       setError(cause instanceof Error ? cause.message : failure);
     }
   };

@@ -43,7 +43,9 @@ export class RoomsApi {
     return this.request<Room>("/games", { size, kit, ...(password && { password }) });
   }
   /** Closes a table this account opened, in the lobby or mid-game, which frees one of its open tables. */
-  async close(gameId: string) { await this.request(`/games/${gameId}/close`, {}); }
+  async close({ gameId, phase }: Pick<Room, "gameId" | "phase">) {
+    await this.request(`/games/${gameId}/close`, phase === "lobby" ? { phase } : {});
+  }
 }
 
 /** Why the host would refuse this password, in the player's words: players send it in a header, which carries Latin-1 without surrounding spaces. */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
+import { HostedError } from "@astarion/table/sources/hosted";
 import { RoomsApi, roomClosing, roomStatus } from "@astarion/table/sources/rooms";
 import type { Room, RoomOptions } from "@astarion/table/sources/rooms";
 import { useAccount } from "../account/account";
@@ -70,9 +71,12 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
     if (confirm && !await confirmEnd(confirm)) return;
     setError("");
     try {
-      await api.close(room.gameId);
+      await api.close(room);
       setRooms((list) => list.filter(({ gameId }) => gameId !== room.gameId));
     } catch (cause) {
+      if (cause instanceof HostedError && cause.code === "table_started") {
+        setRooms((list) => list.map((listed) => (listed.gameId === room.gameId ? { ...listed, phase: "waiting" } : listed)));
+      }
       setError(cause instanceof Error ? cause.message : failure);
     }
   };

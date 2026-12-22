@@ -67,7 +67,7 @@ const presenceLifetime = 5_000;
 const lateCombatMove = "That turn's deadline has passed.";
 
 export type GameErrorCode = "invalid_password" | "invalid_seat" | "seat_taken" | "already_seated" | "sign_in" | "sign_in_table"
-  | "unknown_kit" | "room_limit" | "game_limit" | "table_closed";
+  | "unknown_kit" | "room_limit" | "game_limit" | "table_closed" | "table_started";
 
 export class GameError extends Error {
   constructor(readonly status: number, message: string, readonly code?: GameErrorCode) { super(message); }
@@ -1242,8 +1242,11 @@ export class MultiplayerGame {
   }
 
   /** Ends the table for good, in the lobby or mid-game; its canon and receipts stay for replay. */
-  closeTable() {
+  closeTable(expected?: "lobby") {
     if (this.#phase === "finished") throw new GameError(409, "La mesa ya está cerrada.", "table_closed");
+    if (expected === "lobby" && this.#phase !== "lobby") {
+      throw new GameError(409, "La partida ya empezó. Si querés cortarla para todos, usá Terminar.", "table_started");
+    }
     if (this.#phase === "resolving") {
       throw new GameError(409, "El DM está narrando. Terminá la partida cuando cierre el turno.");
     }

@@ -43,6 +43,17 @@ describe("Signed-in tables", () => {
     expect(roomStatus({ phase: "waiting", taken: 3, size: 3, password: true })).toBe("En juego · Con contraseña");
   });
 
+  it("closes a listed lobby only if it is still a lobby, and ends a started game outright", async () => {
+    const fetcher: Fetcher = vi.fn(async () => reply(200, { phase: "finished" }));
+    const api = new RoomsApi(async () => "clerk-session", fetcher as unknown as typeof fetch);
+    await api.close({ gameId: "game_a", phase: "lobby" });
+    await api.close({ gameId: "game_b", phase: "waiting" });
+    expect(fetcher.mock.calls.map(([path, init]) => [path, JSON.parse(String(init.body))])).toEqual([
+      ["/games/game_a/close", { phase: "lobby" }],
+      ["/games/game_b/close", {}],
+    ]);
+  });
+
   it("closes a lobby outright but asks before ending a started game for everyone", () => {
     const kit = { id: "lantern_watch", title: "La guardia del farol" };
     expect(roomClosing({ phase: "lobby", kit })).toEqual({ action: "Cerrar", confirm: null, failure: "No se pudo cerrar la mesa." });

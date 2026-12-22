@@ -255,6 +255,8 @@ test("the account that opened a started table ends it, which frees its slot unde
   await read(await call(`${table}/join`, { as: leo, body: { name: "Luz", job: "sanador" } }), 201);
   assert.deepEqual(await read(await call(`${table}/start`, { as: ana, body: {} }), 200), { phase: "waiting" });
   assert.equal((await call(`${table}/close`, { as: leo, body: {} })).status, 401, "a seated player cannot end the table");
+  assert.equal((await read(await call(`${table}/close`, { as: ana, body: { phase: "lobby" } }), 409)).code, "table_started",
+    "a Cerrar tapped on a lobby that started meanwhile does not end the game unasked");
 
   assert.deepEqual(await read(await call(`${table}/close`, { as: ana, body: {} }), 200), { phase: "finished" });
   const ended = await read(await call(`${table}?after=0`, { as: leo }), 200);
