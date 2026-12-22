@@ -31,7 +31,9 @@ export function rollCheckName(label: string) {
 }
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
-const edge = ({ keep }: RollRequest) => keep === "highest" ? " con ventaja" : keep === "lowest" ? " con desventaja" : "";
+/** Advantage is a d20 idea: a d6 pool keeping its highest (or, at zero dice, lowest) die is just the roll. */
+const edge = ({ keep, sides }: RollRequest) =>
+  sides !== 20 ? "" : keep === "highest" ? " con ventaja" : keep === "lowest" ? " con desventaja" : "";
 
 /**
  * The Narrator asking a hero to roll: the check and what rides on it, in plain words.
