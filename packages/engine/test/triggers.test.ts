@@ -164,6 +164,17 @@ test("reactions run breadth-first and stop at depth 3 in one beat", (t) => {
   replays();
 });
 
+test("reactions stop rolling a table once the party has heard all of it", (t) => {
+  const rumors: KitTable = { ...cue("rumors"), reveal: "on_roll", skipHeard: true,
+    entries: [{ range: [1, 1], kind: "cue", cue: "One." }, { range: [2, 2], kind: "cue", cue: "Two." }] };
+  const triggers = ["a", "b", "c"].map((id): KitTrigger => ({ id, when: { on: "beat", every: 1 }, then: [{ do: "roll_table", tableId: "rumors" }] }));
+  const { events, beats, replays } = session(t, [rumors], triggers);
+  beats(1);
+  assert.equal(events("trigger_fired").length, 3, "all three fire before any rolls");
+  assert.equal(events("kit_table_rolled").length, 2, "the third roll is dropped: nothing is left unheard");
+  replays();
+});
+
 test("arriving at a Known place catches up its beat clock with one roll for the periods missed", (t) => {
   const watch: KitTrigger = { id: "temple_rats", when: { on: "beat", every: 2, locationId: "temple" }, chance: 40,
     then: [{ do: "roll_table", tableId: "rats" }], repeat: true };

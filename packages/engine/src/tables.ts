@@ -286,12 +286,12 @@ export function applyTableRoll(state: Projection, event: Event<"kit_table_rolled
   state.seq = event.seq;
 }
 
-/** A rumor table that runs dry mid-queue (several dawns in one jump) owes no further rolls. */
+/** A rumor table that runs dry mid-queue (several dawns in one jump, or reactions in one beat) owes no further rolls. */
 function dropExhaustedRolls(state: Projection, tableId: string) {
   const tables = book(state);
   const rolled = table(state, tableId);
   if (!rolled.skipHeard || rollableFaces(state, rolled).length) return;
-  tables.owed = tables.owed.filter((work) => work.kind !== "roll" || work.tableId !== tableId);
+  tables.owed = tables.owed.filter((work) => (work.kind !== "roll" && work.kind !== "reaction_roll") || work.tableId !== tableId);
 }
 
 /** Validates the table half of a table-caused entity move; the atlas reducer applies the move itself. */
