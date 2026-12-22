@@ -101,7 +101,7 @@ export function createQdrantMemory(options: QdrantOptions) {
     let nextId = 0;
     let created = false;
     const storyQdrant = client(`/collections/astarion_story_${randomUUID()}`);
-    const storyPoints = new Map<string, { id: number; text: string }>();
+    const storyPoints = new Map<string, { id: number; text: string; revealed: boolean }>();
     let nextStoryId = 0;
     let storyCreated = false;
     async function retrieve(role: MemoryRole, history: readonly PublicHistoryLine[], query: string): Promise<ContextBundle> {
@@ -154,7 +154,10 @@ export function createQdrantMemory(options: QdrantOptions) {
         for (const [id] of stale) storyPoints.delete(id);
       }
       const revealed = new Set(known.nodes.map(({ id }) => id));
-      const changed = [...lines].filter(([id, text]) => storyPoints.get(id)?.text !== text);
+      const changed = [...lines].filter(([id, text]) => {
+        const point = storyPoints.get(id);
+        return point?.text !== text || point.revealed !== revealed.has(id);
+      });
       for (let i = 0; i < changed.length; i += batchSize) {
         const entries = changed.slice(i, i + batchSize);
         const vectors = await embed(entries.map(([, text]) => text));
@@ -162,7 +165,7 @@ export function createQdrantMemory(options: QdrantOptions) {
           id: storyPoints.get(node)?.id ?? nextStoryId++, vector: vectors[j], payload: { revealed: revealed.has(node) },
         }));
         await storyQdrant("PUT", "/points?wait=true", { points });
-        for (const [j, [node, text]] of entries.entries()) storyPoints.set(node, { id: points[j].id, text });
+        for (const [j, [node, text]] of entries.entries()) storyPoints.set(node, { id: points[j].id, text, revealed: revealed.has(node) });
       }
       const byPoint = new Map([...storyPoints].map(([node, { id }]) => [id, node]));
       const [vector] = await embed([query.slice(0, maxLineLength)]);
