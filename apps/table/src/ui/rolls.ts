@@ -45,7 +45,7 @@ export function outcomeWord(entry: RollEntry) {
 }
 
 /** Reads a host's roll line ("Ana · Prueba: 1d20: 20 + 3 = 23 (20 natural) vs CD 12 → éxito") as who, what, total and outcome. */
-const OUTCOME_WORDS: Record<string, string> = { "crítico": "Crítico", "éxito": "Logra", "éxito con complicación": "Con costo" };
+const OUTCOME_WORDS: Record<string, string> = { "crítico": "Crítico", "éxito": "Logra", "éxito con complicación": "Logra" };
 
 export function readRollResult(entry: ResultEntry) {
   const [head, ...rest] = entry.text.split(":");

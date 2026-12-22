@@ -367,7 +367,7 @@ describe("Hosted Mesa", () => {
     const pool = (text: string) => readRollResult({ kind: "roll_result", id: "blades", text,
       dice: [{ count: 2, sides: 6, faces: [3, 1], total: 1 }] });
     expect(pool("Brisa · Merodear: 1 → fallo")).toMatchObject({ who: "Brisa", what: "Merodear", value: "1", word: "Falla" });
-    expect(pool("Brisa · Merodear: 5 → éxito con complicación")).toMatchObject({ value: "5", word: "Con costo" });
+    expect(pool("Brisa · Merodear: 5 → éxito con complicación")).toMatchObject({ value: "5", word: "Logra" });
     expect(pool("Brisa · Merodear: 6 → crítico")).toMatchObject({ value: "6", word: "Crítico" });
   });
 
