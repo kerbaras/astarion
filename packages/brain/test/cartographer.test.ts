@@ -477,3 +477,19 @@ test("a plan's own trip time counts only when it is longer than the route's trav
   assert.equal(minute(), 7 * 60, "a slower trip than the road's hours keeps the plan's time");
   assert.equal(store.read().filter(({ type }) => type === "time_passed").length, 2, "each trip passes its time once");
 });
+
+test("a trip longer than a week passes all of its hours, a week at a time, and rolls every dawn on the road", (t) => {
+  const adventure = kit();
+  const [topology] = adventure.kit.topologies;
+  topology.connections![0].travelHours = 9 * 24;
+  topology.tables = [{ id: "dawn", name: "Dawn", die: 2, scope: { kind: "global" }, triggers: [{ on: "new_day" }],
+    entries: [{ range: [1, 2], kind: "cue", cue: "The sun rises over the road." }] }];
+  const { store, state } = table(t, adventure);
+  const execution = executeTurnPlan(travelPlan(store, 1, "walk_out"), store, { sessionId, actor: "dm" });
+  assert.equal(execution.results[0]?.status, "applied");
+  assert.equal(execution.tableRejections, undefined);
+  assert.equal(state().sceneWorld!.tables.minute, 9 * 24 * 60);
+  const committed = store.read().filter(({ seq }) => execution.committedSeqs.includes(seq));
+  assert.deepEqual(committed.flatMap((event) => event.type === "time_passed" ? [event.payload.minutes] : []), [7 * 24 * 60, 2 * 24 * 60]);
+  assert.equal(committed.filter(({ type }) => type === "kit_table_rolled").length, 9);
+});

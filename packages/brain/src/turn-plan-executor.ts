@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "@astarion/narrator/spoken-segments";
 import { isDeepStrictEqual } from "node:util";
-import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, objectiveOutcome, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, npcPurse, dealStruck, ENGINE_ACTOR, MINUTES_PER_DAY, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, objectiveOutcome, openEnding, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, SKILL_LABELS, STATS, WEAPONS, ZONE_ORDER, ZONES,
@@ -525,6 +525,8 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
 
 type TripTime = NonNullable<TableActions["passTime"]>;
 
+const MAX_PASS_MINUTES = 7 * MINUTES_PER_DAY;
+
 /** The time a trip takes: the kit's travel hours for its route, or the plan's own time for it when that is longer. */
 function tripTime(state: Projection, sessionId: string, travel: Extract<Command, { type: "travel" }>,
   planned: TripTime | undefined): TripTime | undefined {
@@ -838,13 +840,16 @@ export function executeTurnPlan(
   if (passTime && !trips) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   let plannedTripTime = passTime ?? options.carriedTripTime;
   let tripTimePassed = false;
-  let timedTrips = 0;
   const recordTrip: IntentRecorder = Object.assign((command: Command, intentId: string, subKey: string, actorOverride?: string) => {
     if (command.type === "travel") {
       const time = tripTime(read(), context.sessionId, command, plannedTripTime);
       plannedTripTime = undefined;
       tripTimePassed = true;
-      if (time) tableAction("passTime", { type: "pass_time", ...time }, timedTrips++ ? `time:${timedTrips}` : "time");
+      // One pass_time spans at most a week, so a longer trip passes its time a week at a time.
+      for (let left = time?.minutes ?? 0, part = 0; left > 0; left -= MAX_PASS_MINUTES, part++) {
+        tableAction("passTime", { type: "pass_time", minutes: Math.min(left, MAX_PASS_MINUTES), reason: time!.reason },
+          `time:${intentId}${part ? `:${part}` : ""}`);
+      }
     }
     return recordIdempotent(command, intentId, subKey, actorOverride);
   }, { previous: recordIdempotent.previous });
