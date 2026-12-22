@@ -120,6 +120,185 @@ ol {
   text-overflow: ellipsis;
 }
 
+/* ---------- Tablet and desktop: sidebar, stage, side panel ----------
+   The phone's single column becomes the stage. The sidebar takes the roster sheet's place and the side panel takes
+   the history, Personaje and the maps, so nothing that was a tap away on a phone hides behind a sheet. */
+.table--wide {
+  --rail-w: clamp(248px, 22vw, 296px);
+  --stage-left: var(--rail-w);
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.table--docked {
+  --dock-w: clamp(360px, 28vw, 420px);
+  --stage-right: var(--dock-w);
+  grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--dock-w);
+}
+
+.table--wide .table-call,
+.table--wide .table-chat {
+  max-width: none;
+  min-width: 0;
+  padding: 0 var(--inset-x) var(--space-5);
+}
+
+/* The stage reads at a phone's measure; the call is centred in the room it has. */
+.table--wide :is(.table-call, .table-chat) > :not(.table-toolbar, .table-edge) {
+  width: 100%;
+  max-width: var(--stage-measure);
+  margin-inline: auto;
+}
+
+.table--wide .table-call {
+  --stage-measure: 560px;
+}
+
+.table--wide .table-chat {
+  --stage-measure: 720px;
+}
+
+.table--wide .table-aura {
+  margin-top: auto;
+}
+
+.table--wide .table-call .as-controls {
+  margin-top: var(--space-6);
+}
+
+.table--wide .table-swipe {
+  width: auto;
+}
+
+.table-toolbar {
+  height: 48px;
+  flex-shrink: 0;
+  margin: 0 calc(-1 * var(--inset-x));
+  padding: 0 var(--inset-x);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--edge);
+}
+
+.table-toolbar__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--text-bar-title);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.table-toolbar__tabs {
+  height: 100%;
+  flex-shrink: 0;
+  display: flex;
+  margin-right: calc(-1 * var(--space-3));
+}
+
+.table-toolbar__tab {
+  display: flex;
+  align-items: center;
+}
+
+.table-toolbar__tab.is-open {
+  box-shadow: var(--underline-tab);
+}
+
+.table-rail {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--inset-x) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--edge);
+}
+
+.table-rail__top {
+  height: 48px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.table-rail .as-avatar--speaking {
+  box-shadow: var(--ring-speaking-raised);
+}
+
+/* The place you are in: La mesa or Historia, on a `surface-2` pill. */
+.table-rail .rail-place {
+  flex-shrink: 0;
+  width: auto;
+  margin: var(--space-3) calc(-1 * var(--space-3)) 0;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.table-rail .rail-place[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+
+.table-rail .rail-place .as-row__trail {
+  font-family: var(--font-mono);
+  color: var(--ink-2);
+}
+
+.table-rail__actions {
+  margin: var(--space-3) 0 var(--space-5);
+}
+
+.table-rail__account {
+  margin: auto calc(-1 * var(--inset-x)) 0;
+  padding: var(--space-3) var(--inset-x) 0;
+  border-top: 1px solid var(--edge);
+}
+
+.table-rail__account:empty {
+  display: none;
+}
+
+.table-dock {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--edge);
+}
+
+.table-dock__head {
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0 var(--inset-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--edge);
+}
+
+.table-dock__title {
+  font: var(--text-bar-title);
+}
+
+.table-dock__chat,
+.dock-sheet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--inset-x) var(--space-5);
+}
+
+.dock-sheet .sheet-body {
+  flex: 1;
+}
+
+.dock-sheet:focus {
+  outline: none;
+}
+
 /* ---------- Mesa: top bar, aura, Ciro, caption, tray, controls ---------- */
 .table-call {
   overflow-y: auto;
@@ -287,8 +466,8 @@ ol {
   position: absolute;
   z-index: 30;
   top: calc(env(safe-area-inset-top) + var(--space-10px));
-  left: 0;
-  right: 0;
+  left: var(--stage-left, 0px);
+  right: var(--stage-right, 0px);
   padding: 0 var(--inset-x);
   display: flex;
   justify-content: center;
@@ -512,9 +691,11 @@ button.as-toast {
   background: transparent;
 }
 
+/* A sheet rises over the stage, at a phone's width, wherever the stage sits between the sidebar and the side panel. */
 .sheet-layer .as-sheet {
-  left: max(0px, calc(50% - 240px));
-  right: max(0px, calc(50% - 240px));
+  --sheet-gutter: max(0px, (100% - var(--stage-left, 0px) - var(--stage-right, 0px) - 480px) / 2);
+  left: calc(var(--stage-left, 0px) + var(--sheet-gutter));
+  right: calc(var(--stage-right, 0px) + var(--sheet-gutter));
   max-height: calc(100% - var(--space-6));
   padding-bottom: calc(env(safe-area-inset-bottom) + var(--space-5));
   outline: none;
@@ -895,6 +1076,12 @@ button.as-toast {
   justify-content: space-between;
 }
 
+.entrada-top__end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .entrada-wordmark {
   font: var(--text-wordmark);
   letter-spacing: -0.01em;
@@ -1012,4 +1199,67 @@ button.as-toast {
 
 .entrada-foot .as-btn--link {
   align-self: center;
+}
+
+/* A tablet: the same column, centred in the height instead of stretched down to the way in. */
+@media (min-width: 768px) and (min-height: 560px) {
+  .entrada-intro {
+    margin-top: auto;
+  }
+
+  .entrada-body {
+    flex: none;
+  }
+
+  .entrada-foot {
+    margin-bottom: auto;
+  }
+}
+
+/* A wide window: the big line beside Ciro's aura on the left, the choices and the way in on the right. */
+@media (min-width: 960px) and (min-height: 560px) {
+  .entrada {
+    padding: 0 var(--space-12);
+  }
+
+  .entrada-form {
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+    grid-template-rows: auto minmax(var(--space-6), 1fr) auto auto minmax(var(--space-6), 1fr);
+    grid-template-areas: "top top" "intro ." "intro body" "intro foot" "intro .";
+    column-gap: clamp(var(--space-12), 8vw, 128px);
+  }
+
+  .entrada-top {
+    grid-area: top;
+  }
+
+  .entrada-intro {
+    grid-area: intro;
+    align-self: center;
+    margin-top: 0;
+  }
+
+  .entrada-body {
+    grid-area: body;
+  }
+
+  .entrada-body > :first-child {
+    margin-top: 0;
+  }
+
+  .entrada-foot {
+    grid-area: foot;
+    margin-bottom: 0;
+  }
+
+  .entrada-aura {
+    justify-content: flex-start;
+    margin-left: calc(-1 * var(--space-6));
+  }
+
+  .entrada-lead {
+    max-width: 440px;
+  }
 }

@@ -17,32 +17,41 @@ type Props = {
   children: ReactNode;
 };
 
+type RowsProps = Pick<Props, "seats" | "sheets" | "me" | "ciroState" | "seatState">;
+
 /** La mesa: Ciro, then every seat with what it is doing, then what you can do at the table. */
-export function Roster({ seats, sheets, me, ciroState, seatState, onClose, children }: Props) {
+export function Roster({ onClose, children, ...rows }: Props) {
   return (
-    <Sheet label="La mesa" count={seats.length + 1} className="roster" onClose={onClose}>
-      <div className="rows">
-        <ListRow strong leading={<NarratorMark />} title="Ciro" meta="Narrador" trailing={<Status>{ciroState}</Status>} />
-        {seats.map((seat) => {
-          const mine = seat.id === me;
-          const state = seatState(seat.id);
-          const sheet = sheets[seat.id];
-          const doing = state.talking ? "hablando" : state.typing ? "escribiendo" : state.turn ? "su turno"
-            : state.offroll ? "fuera de personaje"
-            : mine ? (state.open ? "micrófono abierto" : state.muted ? "silenciado" : null) : null;
-          const who = mine ? "Vos" : jobLabel(sheet?.job ?? seat.job, sheet?.gender);
-          return (
-            <ListRow key={seat.id} leading={<Avatar initial={seat.name.charAt(0).toUpperCase()} speaking={state.talking} />} title={seat.name}
-              meta={[who, sheet?.down ? "caído" : null, doing].filter(Boolean).join(" · ")}
-              trailing={state.talking ? <VoiceBars />
-                : state.offroll ? <Label as="span">Offroll</Label>
-                : mine && state.muted ? <span className="roster-muted"><Icon name="mic-off" size={18} title="Micrófono silenciado" /></span>
-                : mine && state.open ? <Icon name="mic" size={18} title="Micrófono abierto" /> : null} />
-          );
-        })}
-      </div>
+    <Sheet label="La mesa" count={rows.seats.length + 1} className="roster" onClose={onClose}>
+      <RosterRows {...rows} />
       {children}
     </Sheet>
+  );
+}
+
+/** Ciro and every seat with what it is doing: the roster sheet on a phone, the sidebar on a wider screen. */
+export function RosterRows({ seats, sheets, me, ciroState, seatState }: RowsProps) {
+  return (
+    <div className="rows">
+      <ListRow strong leading={<NarratorMark />} title="Ciro" meta="Narrador" trailing={<Status>{ciroState}</Status>} />
+      {seats.map((seat) => {
+        const mine = seat.id === me;
+        const state = seatState(seat.id);
+        const sheet = sheets[seat.id];
+        const doing = state.talking ? "hablando" : state.typing ? "escribiendo" : state.turn ? "su turno"
+          : state.offroll ? "fuera de personaje"
+          : mine ? (state.open ? "micrófono abierto" : state.muted ? "silenciado" : null) : null;
+        const who = mine ? "Vos" : jobLabel(sheet?.job ?? seat.job, sheet?.gender);
+        return (
+          <ListRow key={seat.id} leading={<Avatar initial={seat.name.charAt(0).toUpperCase()} speaking={state.talking} />} title={seat.name}
+            meta={[who, sheet?.down ? "caído" : null, doing].filter(Boolean).join(" · ")}
+            trailing={state.talking ? <VoiceBars />
+              : state.offroll ? <Label as="span">Offroll</Label>
+              : mine && state.muted ? <span className="roster-muted"><Icon name="mic-off" size={18} title="Micrófono silenciado" /></span>
+              : mine && state.open ? <Icon name="mic" size={18} title="Micrófono abierto" /> : null} />
+        );
+      })}
+    </div>
   );
 }
 

@@ -7,7 +7,7 @@ import { STAT_IDS } from "../protocol/table";
 import { signed } from "../dice/dice";
 import type { RollPreset } from "./DiceTray";
 import { STAT_INFO, TERMS, conditionInfo } from "./glossary";
-import { Sheet as Layer, SheetSection } from "./Sheet";
+import { Sheet as Layer, SheetSection, useDocked } from "./Sheet";
 import type { Info } from "./Sheet";
 import { STAT_NAMES, jobLabel } from "./seats";
 
@@ -235,6 +235,7 @@ type PersonajeProps = Actions & {
 export function PersonajeSheet({ sheet, name, party, seats, tab, onTab, onClose, ...actions }: PersonajeProps) {
   const tabs = sheet?.system ? TABS.filter(({ id }) => id === "ficha") : TABS;
   const shown = sheet?.name ?? name;
+  const docked = useDocked();
   return (
     <Layer label="Personaje" className="personaje" top={101} onClose={onClose}
       header={
@@ -244,7 +245,7 @@ export function PersonajeSheet({ sheet, name, party, seats, tab, onTab, onClose,
             <h1 className="personaje-head__name">{shown}</h1>
             {sheet && <span className="personaje-head__meta">{sheetCaption(sheet)}</span>}
           </div>
-          <IconButton icon="x" align="end" label="Cerrar" onClick={onClose} />
+          {!docked && <IconButton icon="x" align="end" label="Cerrar" onClick={onClose} />}
         </header>
       }>
       {sheet ? (

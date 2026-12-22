@@ -99,12 +99,7 @@ function Rooms({ account }: { account: Account }) {
   return (
     <Entrada code="Mesas" title="Abrí una mesa" busy={!options || busy} onSubmit={() => void open()}
       lead="Elegí la historia y cuántos se sientan. Después pasás el enlace a tu grupo."
-      foot={(
-        <>
-          <SlideAction type="submit" disabled={!options || busy || !kit}>Abrir la mesa</SlideAction>
-          <Button variant="link" type="button" onClick={() => void account.signOut()}>Cerrar sesión</Button>
-        </>
-      )}>
+      foot={<SlideAction type="submit" disabled={!options || busy || !kit}>Abrir la mesa</SlideAction>}>
       {rooms.length > 0 && (
         <section className="entrada-group" aria-label="Tus mesas">
           <Label as="h2">Tus mesas</Label>

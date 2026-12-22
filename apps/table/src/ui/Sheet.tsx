@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { Button, Label, Sheet as Panel } from "../design/astarion";
 
@@ -24,22 +24,42 @@ type Props = {
   footer?: ReactNode;
 };
 
+const Docked = createContext(false);
+
+/** Sheets inside it are docked in the desktop side panel: in place, with no scrim, and the panel's header for a title. */
+export const DockedSheets = Docked.Provider;
+export const useDocked = () => useContext(Docked);
+
 /** A temporary layer from the bottom over a scrim. Escape and the back gesture close the one on top. */
 export function Sheet({ label, title, count, kicker, header, closable = true, top, className, nested, onClose, children, footer }: Props) {
   const ref = useRef<HTMLElement>(null);
+  const docked = useDocked();
   useEffect(() => {
+    if (docked) return;
     const previous = document.activeElement;
-    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
+    const covered = document.querySelector(".viewer");
+    if (!covered && !ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
-  }, []);
+  }, [docked]);
   useEffect(() => {
+    if (docked) return;
     const onKey = (event: KeyboardEvent) => {
       const layer = ref.current?.parentElement;
       if (event.key === "Escape" && layer && [...document.querySelectorAll(".sheet-layer, .viewer")].at(-1) === layer) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [docked, onClose]);
+
+  if (docked) {
+    return (
+      <section ref={ref} className={`dock-sheet${className ? ` ${className}` : ""}`} aria-label={label}>
+        {header}
+        <div className="sheet-body">{children}</div>
+        {footer && <div className="sheet-foot">{footer}</div>}
+      </section>
+    );
+  }
 
   const standard = closable && !kicker && !header;
   return (
