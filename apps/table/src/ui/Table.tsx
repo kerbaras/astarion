@@ -3,7 +3,7 @@ import type { PointerEvent, ReactNode, TouchEvent } from "react";
 import { Aura, Button, Caption, Icon, IconButton, Label, ListRow, NarratorMark, PrivateAnswer, SeatTray, Status, SwipeHandle, TopBar } from "../design/astarion";
 import type { IconName } from "../design/astarion";
 import type { NarratorState } from "../design/astarion";
-import type { Handout, Seat, TableEnding } from "../protocol/table";
+import type { Handout, HostedRoll, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
 import type { TableSource } from "../sources/source";
 import { feedId } from "../state/table";
@@ -134,16 +134,19 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   const request = requests[0];
 
   // A hosted roll is rolled by the table: the dice tumble until this seat's result comes back, then land on it.
-  const awaitingRoll = useRef<{ seen: Set<string>; sides: number; count: number } | null>(null);
-  const throwHostedRoll = ({ sides, count }: { sides: number; count: number }) => {
+  const awaitingRoll = useRef<{ rollId: string; seen: Set<string>; sides: number; count: number } | null>(null);
+  const throwHostedRoll = ({ rollId, dice: { sides, count } }: HostedRoll) => {
     if (!toss.start({ groups: [{ sides, count }] })) return;
     const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
-    awaitingRoll.current = { seen, sides, count };
+    awaitingRoll.current = { rollId, seen, sides, count };
   };
   useEffect(() => {
     const awaiting = awaitingRoll.current;
     if (!awaiting) return;
-    if (!toss.active) {
+    // The table can ask for the next roll (a hit's damage) before it publishes this one: nothing to land on yet.
+    const asked = hosted?.roll?.rollId;
+    if (!toss.active || (asked && asked !== awaiting.rollId)) {
+      if (toss.active) toss.cancel();
       awaitingRoll.current = null;
       return;
     }
@@ -155,7 +158,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     const landing = landedGroups(groups ?? []);
     if (landing.length) toss.land(landing);
     else toss.cancel();
-  }, [state.feed, myName, toss]);
+  }, [state.feed, hosted?.roll?.rollId, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
   const draft = offroll ? queryDraft : actionDraft;
   const unsaved = actionDraft.unsaved || queryDraft.unsaved;
@@ -856,7 +859,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
           error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
           onSubmit={async (rolled, thrown) => {
             const commandDraft = rollCommandDraft.current;
-            if (thrown) throwHostedRoll(hostedRoll.dice);
+            if (thrown) throwHostedRoll(hostedRoll);
             const accepted = await hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: rolled });
             if (!accepted && thrown) toss.cancel();
             if (accepted && commandDraft?.rollId === hostedRoll.rollId) {

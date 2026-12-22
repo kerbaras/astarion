@@ -142,11 +142,14 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   // Rolled from the phone, the dice fly across the screen. A hosted roll is rolled by the table:
   // the dice tumble until this seat's result comes back, then land on it.
   const toss = useDiceThrow();
-  const awaitingRoll = useRef<{ seen: Set<string>; sides: number; count: number } | null>(null);
+  const awaitingRoll = useRef<{ rollId: string; seen: Set<string>; sides: number; count: number } | null>(null);
   useEffect(() => {
     const awaiting = awaitingRoll.current;
     if (!awaiting) return;
-    if (!toss.active) {
+    // The table can ask for the next roll (a hit's damage) before it publishes this one: nothing to land on yet.
+    const asked = hosted?.roll?.rollId;
+    if (!toss.active || (asked && asked !== awaiting.rollId)) {
+      if (toss.active) toss.cancel();
       awaitingRoll.current = null;
       return;
     }
@@ -158,15 +161,15 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     const landing = landedGroups(groups ?? []);
     if (landing.length) toss.land(landing);
     else toss.cancel();
-  }, [state.feed, name, toss]);
+  }, [state.feed, hosted?.roll?.rollId, name, toss]);
 
   const roll = async (answer?: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     if (hostedRoll) {
-      const { sides, count } = hostedRoll.dice;
+      const { rollId, dice: { sides, count } } = hostedRoll;
       if (!answer && toss.start({ groups: [{ sides, count }] })) {
         const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
-        awaitingRoll.current = { seen, sides, count };
+        awaitingRoll.current = { rollId, seen, sides, count };
       }
       const accepted = await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
       if (!accepted && !answer) toss.cancel();
