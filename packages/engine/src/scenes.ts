@@ -37,7 +37,7 @@ type NpcState = Kit["npcs"][number] & {
   disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
   promises?: NpcPromise[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
-  lootedBy?: (Provenance & { playerId: string })[];
+  lootedBy?: (Provenance & { playerId: string; itemId?: string })[];
 };
 type Consequence = Kit["complications"][number] & { clockId: string; triggeredBy: Provenance };
 type SceneState = {
@@ -262,17 +262,26 @@ export function defeatedNpcInScene(world: SceneWorld, sessionId: string, sceneId
     && npc.changedBy.sceneId === sceneId ? npc : undefined;
 }
 
-/** The authored loot a living NPC present in this scene still carries; empty once anyone in the session has taken it. */
-export function npcPurse(world: SceneWorld, sessionId: string, sceneId: string, npcId: string): NpcLoot | [] {
-  const npc = npcInScene(world, sessionId, sceneId, npcId);
-  return npc?.loot && npc.disposition !== DEFEATED_DISPOSITION && !npc.lootedBy?.some((entry) => entry.sessionId === sessionId)
-    ? npc.loot : [];
+/** What an NPC still carries in this session: nothing once someone took it all, minus each object taken alone. */
+function untakenLoot(npc: NpcState, sessionId: string): NpcLoot | [] {
+  const taken = npc.lootedBy?.filter((entry) => entry.sessionId === sessionId) ?? [];
+  if (!npc.loot || taken.some(({ itemId }) => !itemId)) return [];
+  const items = new Set(taken.map(({ itemId }) => itemId));
+  return npc.loot.filter((entry) => entry.kind !== "item" || !items.has(entry.id));
 }
 
-/** The authored loot still on a body defeated in this scene; empty once anyone in the session has taken it. */
+/** The loot a living NPC present in this scene still carries, or only the object itemId when one is named. */
+export function npcPurse(world: SceneWorld, sessionId: string, sceneId: string, npcId: string, itemId?: string): NpcLoot | [] {
+  const npc = npcInScene(world, sessionId, sceneId, npcId);
+  if (!npc || npc.disposition === DEFEATED_DISPOSITION) return [];
+  const loot = untakenLoot(npc, sessionId);
+  return itemId ? loot.filter((entry) => entry.kind === "item" && entry.id === itemId) : loot;
+}
+
+/** The loot still on a body defeated in this scene. */
 export function bodyLoot(world: SceneWorld, sessionId: string, sceneId: string, npcId: string): NpcLoot | [] {
   const npc = defeatedNpcInScene(world, sessionId, sceneId, npcId);
-  return npc?.loot && !npc.lootedBy?.some((entry) => entry.sessionId === sessionId) ? npc.loot : [];
+  return npc ? untakenLoot(npc, sessionId) : [];
 }
 
 export function effectiveNpcWant(world: SceneWorld, sessionId: string, npc: NpcState): string {
@@ -609,13 +618,14 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "body_looted":
     case "npc_robbed": {
       const { npcId, playerId, loot } = event.payload;
+      const itemId = event.type === "npc_robbed" ? event.payload.itemId : undefined;
       const player = state.party.get(playerId);
-      const carried = event.type === "body_looted" ? bodyLoot(world, sessionId, sceneId, npcId) : npcPurse(world, sessionId, sceneId, npcId);
+      const carried = event.type === "body_looted" ? bodyLoot(world, sessionId, sceneId, npcId) : npcPurse(world, sessionId, sceneId, npcId, itemId);
       if (!player || session.combat || session.escapePositions?.has(playerId) || session.leftBehind?.has(playerId)
         || !isDeepStrictEqual(loot, carried)) {
         throw new Error(`Invalid ${event.type === "body_looted" ? "loot of body" : "theft from"} ${npcId}`);
       }
-      (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId });
+      (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId, ...(itemId && { itemId }) });
       for (const entry of loot) {
         const [itemId, quantity] = entry.kind === "coins" ? ["coins", entry.amount] : [entry.id, entry.quantity];
         player.inventory.set(itemId, (player.inventory.get(itemId) ?? 0) + quantity);

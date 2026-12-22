@@ -10,6 +10,7 @@ import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
 import { applyEntityMove, applyLocationSceneChange } from "./locations.js";
 import { applySceneCreated, applySceneRevised } from "./scene-authoring.js";
+import { applyContentSpawned } from "./spawn.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
@@ -67,6 +68,8 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return applySceneCreated(state, event);
     case "scene_revised":
       return applySceneRevised(state, event);
+    case "content_spawned":
+      return applyContentSpawned(state, event);
     case "entity_moved":
       acceptTableMove(state, event);
       return applyEntityMove(state, event);

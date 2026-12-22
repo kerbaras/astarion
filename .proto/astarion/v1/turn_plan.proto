@@ -27,6 +27,7 @@ message TurnPlanDraft {
   optional TableActions table_actions = 11;
   optional string show_asset_id = 12;
   optional NarratorCue narrator_cue = 13;
+  repeated Spawn spawns = 14;
 }
 
 // A draft the engine accepted, bound to its run, turn, canon sequence and the table's inputs.
@@ -52,6 +53,7 @@ message TurnPlan {
   optional TableActions table_actions = 17;
   optional string show_asset_id = 18;
   optional NarratorCue narrator_cue = 19;
+  repeated Spawn spawns = 20;
 }
 
 message TurnPlanIntent {
@@ -126,6 +128,7 @@ message TurnPlanIntent {
   optional bool quick_look = 59;
   optional NpcPromise promise = 60;
   optional bool progress_query = 61;
+  optional string steal_item_id = 62;
 }
 
 message NpcPromise {
@@ -326,6 +329,30 @@ message EntityMove {
   string location_id = 2;
   Navigation navigation = 3;
   string reason = 4;
+}
+
+// Lasting content the Game Master invents mid-game; the engine bounds and records it.
+message Spawn {
+  // stock | item
+  string kind = 1;
+  string npc_id = 2;
+  string reason = 3;
+  repeated SpawnedWare wares = 4;
+  optional SpawnedItem item = 5;
+}
+
+message SpawnedWare {
+  string id = 1;
+  string name = 2;
+  int32 price = 3;
+  // provisiones | equipo | herramienta | arma | armadura | curiosidad
+  string category = 4;
+}
+
+message SpawnedItem {
+  string id = 1;
+  string name = 2;
+  int32 quantity = 3;
 }
 
 message TableActions {

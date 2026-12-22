@@ -134,7 +134,7 @@ const handoffClue = z.strictObject({
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
 const lootBody = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
-const stealFromNpc = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
+const stealFromNpc = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema, itemId: idSchema.optional() });
 const buyWare = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema, wareId: idSchema, quantity: z.int().positive().max(99) });
 const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
@@ -191,6 +191,25 @@ const completeExplorationTurn = z.strictObject({
 const setPressurePaused = z.strictObject({ paused: z.boolean() });
 const declineSpotlight = z.strictObject({ sceneId: idSchema, playerId: idSchema });
 const reason = z.string().trim().min(1).max(300);
+/** Price bands in po that bound the goods the Game Master stocks on the spot, by kind of goods. */
+export const SPAWN_PRICE_BANDS = {
+  provisiones: [1, 5], equipo: [1, 50], herramienta: [1, 50], arma: [1, 50], armadura: [5, 1500], curiosidad: [1, 25],
+} as const satisfies Record<string, readonly [number, number]>;
+const spawnedId = idSchema.refine((id) => id !== "coins", "Use coins only for money");
+const spawnedName = z.string().trim().min(1).max(80);
+const spawnStock = z.strictObject({
+  kind: z.literal("stock"), npcId: idSchema, reason,
+  wares: z.array(z.strictObject({
+    id: spawnedId, name: spawnedName, price: z.int().positive(),
+    category: z.enum(Object.keys(SPAWN_PRICE_BANDS) as [keyof typeof SPAWN_PRICE_BANDS]),
+  })).min(1).max(6),
+});
+const spawnItem = z.strictObject({
+  kind: z.literal("item"), npcId: idSchema, reason,
+  item: z.strictObject({ id: spawnedId, name: spawnedName, quantity: z.int().positive().max(20) }),
+});
+/** Lasting content the Game Master invents mid-game: goods a merchant stocks, or an object an NPC carries. */
+export const spawnSchema = z.discriminatedUnion("kind", [spawnStock, spawnItem]);
 const changeLocationScene = z.strictObject({ locationId: idSchema, sceneId: idSchema, reason });
 const sceneText = z.string().trim().min(1).max(400);
 const authoredFeature = z.strictObject({
@@ -286,6 +305,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
   createScene.extend({ type: z.literal("create_scene") }),
   reviseScene.extend({ type: z.literal("revise_scene") }),
+  z.discriminatedUnion("kind", [spawnStock.extend({ type: z.literal("spawn") }), spawnItem.extend({ type: z.literal("spawn") })]),
   moveEntity.extend({ type: z.literal("move_entity") }),
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
   showAsset.extend({ type: z.literal("show_asset") }),
@@ -395,6 +415,7 @@ const locationSceneChangedEvent = z.strictObject({
 const sceneAuthoringEvents = [
   z.strictObject({ ...envelope, type: z.literal("scene_created"), payload: createScene }),
   z.strictObject({ ...envelope, type: z.literal("scene_revised"), payload: reviseScene }),
+  z.strictObject({ ...envelope, type: z.literal("content_spawned"), payload: spawnSchema }),
 ] as const;
 /** The commands that change the scene map: what an agent may propose to create, revise or switch scenes. */
 export const sceneEditCommandSchema = z.discriminatedUnion("type", [
@@ -471,6 +492,7 @@ export type Command = z.infer<typeof commandSchema>;
 export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
+export type Spawn = z.infer<typeof spawnSchema>;
 export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
 export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;
 export type Navigation = z.infer<typeof navigationSchema>;

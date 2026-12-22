@@ -22,6 +22,7 @@ class TurnPlanDraft(_message.Message):
     TABLE_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     SHOW_ASSET_ID_FIELD_NUMBER: _ClassVar[int]
     NARRATOR_CUE_FIELD_NUMBER: _ClassVar[int]
+    SPAWNS_FIELD_NUMBER: _ClassVar[int]
     intents: _containers.RepeatedCompositeFieldContainer[TurnPlanIntent]
     dispositions: _containers.RepeatedCompositeFieldContainer[DraftDisposition]
     reply_answers: _containers.RepeatedCompositeFieldContainer[DraftReplyAnswer]
@@ -35,7 +36,8 @@ class TurnPlanDraft(_message.Message):
     table_actions: TableActions
     show_asset_id: str
     narrator_cue: NarratorCue
-    def __init__(self, intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[DraftDisposition, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[DraftReplyAnswer, _Mapping]]] = ..., declarations: _Optional[_Iterable[_Union[Declaration, _Mapping]]] = ..., clarification: _Optional[_Union[ClarificationDraft, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ...) -> None: ...
+    spawns: _containers.RepeatedCompositeFieldContainer[Spawn]
+    def __init__(self, intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[DraftDisposition, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[DraftReplyAnswer, _Mapping]]] = ..., declarations: _Optional[_Iterable[_Union[Declaration, _Mapping]]] = ..., clarification: _Optional[_Union[ClarificationDraft, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ...) -> None: ...
 
 class TurnPlan(_message.Message):
     __slots__ = ()
@@ -58,6 +60,7 @@ class TurnPlan(_message.Message):
     TABLE_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     SHOW_ASSET_ID_FIELD_NUMBER: _ClassVar[int]
     NARRATOR_CUE_FIELD_NUMBER: _ClassVar[int]
+    SPAWNS_FIELD_NUMBER: _ClassVar[int]
     run_id: str
     turn: int
     sequence: int
@@ -77,7 +80,8 @@ class TurnPlan(_message.Message):
     table_actions: TableActions
     show_asset_id: str
     narrator_cue: NarratorCue
-    def __init__(self, run_id: _Optional[str] = ..., turn: _Optional[int] = ..., sequence: _Optional[int] = ..., inputs: _Optional[_Iterable[_Union[PlanInput, _Mapping]]] = ..., intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[Disposition, _Mapping]]] = ..., message_replies: _Optional[_Iterable[_Union[MessageReply, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[ReplyAnswer, _Mapping]]] = ..., held_departures: _Optional[_Iterable[_Union[HeldDeparture, _Mapping]]] = ..., stay_vetoes: _Optional[_Iterable[_Union[StayVeto, _Mapping]]] = ..., clarification: _Optional[_Union[Clarification, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ...) -> None: ...
+    spawns: _containers.RepeatedCompositeFieldContainer[Spawn]
+    def __init__(self, run_id: _Optional[str] = ..., turn: _Optional[int] = ..., sequence: _Optional[int] = ..., inputs: _Optional[_Iterable[_Union[PlanInput, _Mapping]]] = ..., intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[Disposition, _Mapping]]] = ..., message_replies: _Optional[_Iterable[_Union[MessageReply, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[ReplyAnswer, _Mapping]]] = ..., held_departures: _Optional[_Iterable[_Union[HeldDeparture, _Mapping]]] = ..., stay_vetoes: _Optional[_Iterable[_Union[StayVeto, _Mapping]]] = ..., clarification: _Optional[_Union[Clarification, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ...) -> None: ...
 
 class TurnPlanIntent(_message.Message):
     __slots__ = ()
@@ -142,6 +146,7 @@ class TurnPlanIntent(_message.Message):
     QUICK_LOOK_FIELD_NUMBER: _ClassVar[int]
     PROMISE_FIELD_NUMBER: _ClassVar[int]
     PROGRESS_QUERY_FIELD_NUMBER: _ClassVar[int]
+    STEAL_ITEM_ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     actor: str
@@ -203,7 +208,8 @@ class TurnPlanIntent(_message.Message):
     quick_look: bool
     promise: NpcPromise
     progress_query: bool
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., actor: _Optional[str] = ..., span: _Optional[str] = ..., depends_on: _Optional[_Iterable[str]] = ..., fallback_for: _Optional[_Union[FallbackRule, _Mapping]] = ..., target_id: _Optional[str] = ..., ability_id: _Optional[str] = ..., item_id: _Optional[str] = ..., ware_id: _Optional[str] = ..., quantity: _Optional[int] = ..., job_id: _Optional[str] = ..., steal: _Optional[bool] = ..., feature_id: _Optional[str] = ..., observation_result: _Optional[str] = ..., reach_feature_id: _Optional[str] = ..., reach_question: _Optional[bool] = ..., transition_id: _Optional[str] = ..., check_id: _Optional[str] = ..., system_action: _Optional[_Union[SystemAction, _Mapping]] = ..., recall_id: _Optional[str] = ..., finding_ref: _Optional[str] = ..., finding_from_intent_id: _Optional[str] = ..., inspiration: _Optional[bool] = ..., shield_up: _Optional[bool] = ..., participation: _Optional[str] = ..., support_action: _Optional[str] = ..., helped_player_id: _Optional[str] = ..., npc_id: _Optional[str] = ..., body_action: _Optional[str] = ..., item_span: _Optional[str] = ..., dialogue_kind: _Optional[str] = ..., callout_mode: _Optional[str] = ..., answer_id: _Optional[str] = ..., clue_id: _Optional[str] = ..., from_id: _Optional[str] = ..., open_prop: _Optional[bool] = ..., offer_id: _Optional[str] = ..., escort: _Optional[bool] = ..., route_id: _Optional[str] = ..., navigation: _Optional[_Union[Navigation, _Mapping]] = ..., intermediate_stop: _Optional[bool] = ..., shared_departure: _Optional[bool] = ..., departure_condition: _Optional[_Iterable[_Union[DepartureCondition, _Mapping]]] = ..., exit_id: _Optional[str] = ..., carry_id: _Optional[str] = ..., destination_id: _Optional[str] = ..., zone: _Optional[str] = ..., move_action: _Optional[str] = ..., gesture_span: _Optional[str] = ..., rest_kind: _Optional[str] = ..., stat: _Optional[str] = ..., question: _Optional[str] = ..., rule_answer: _Optional[_Union[RuleAnswer, _Mapping]] = ..., question_outcome: _Optional[_Union[QuestionOutcome, _Mapping]] = ..., stunt_source: _Optional[_Union[StuntSource, _Mapping]] = ..., improvisation: _Optional[_Union[SceneImprovisation, _Mapping]] = ..., involves: _Optional[_Iterable[_Union[Involvement, _Mapping]]] = ..., quick_look: _Optional[bool] = ..., promise: _Optional[_Union[NpcPromise, _Mapping]] = ..., progress_query: _Optional[bool] = ...) -> None: ...
+    steal_item_id: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., actor: _Optional[str] = ..., span: _Optional[str] = ..., depends_on: _Optional[_Iterable[str]] = ..., fallback_for: _Optional[_Union[FallbackRule, _Mapping]] = ..., target_id: _Optional[str] = ..., ability_id: _Optional[str] = ..., item_id: _Optional[str] = ..., ware_id: _Optional[str] = ..., quantity: _Optional[int] = ..., job_id: _Optional[str] = ..., steal: _Optional[bool] = ..., feature_id: _Optional[str] = ..., observation_result: _Optional[str] = ..., reach_feature_id: _Optional[str] = ..., reach_question: _Optional[bool] = ..., transition_id: _Optional[str] = ..., check_id: _Optional[str] = ..., system_action: _Optional[_Union[SystemAction, _Mapping]] = ..., recall_id: _Optional[str] = ..., finding_ref: _Optional[str] = ..., finding_from_intent_id: _Optional[str] = ..., inspiration: _Optional[bool] = ..., shield_up: _Optional[bool] = ..., participation: _Optional[str] = ..., support_action: _Optional[str] = ..., helped_player_id: _Optional[str] = ..., npc_id: _Optional[str] = ..., body_action: _Optional[str] = ..., item_span: _Optional[str] = ..., dialogue_kind: _Optional[str] = ..., callout_mode: _Optional[str] = ..., answer_id: _Optional[str] = ..., clue_id: _Optional[str] = ..., from_id: _Optional[str] = ..., open_prop: _Optional[bool] = ..., offer_id: _Optional[str] = ..., escort: _Optional[bool] = ..., route_id: _Optional[str] = ..., navigation: _Optional[_Union[Navigation, _Mapping]] = ..., intermediate_stop: _Optional[bool] = ..., shared_departure: _Optional[bool] = ..., departure_condition: _Optional[_Iterable[_Union[DepartureCondition, _Mapping]]] = ..., exit_id: _Optional[str] = ..., carry_id: _Optional[str] = ..., destination_id: _Optional[str] = ..., zone: _Optional[str] = ..., move_action: _Optional[str] = ..., gesture_span: _Optional[str] = ..., rest_kind: _Optional[str] = ..., stat: _Optional[str] = ..., question: _Optional[str] = ..., rule_answer: _Optional[_Union[RuleAnswer, _Mapping]] = ..., question_outcome: _Optional[_Union[QuestionOutcome, _Mapping]] = ..., stunt_source: _Optional[_Union[StuntSource, _Mapping]] = ..., improvisation: _Optional[_Union[SceneImprovisation, _Mapping]] = ..., involves: _Optional[_Iterable[_Union[Involvement, _Mapping]]] = ..., quick_look: _Optional[bool] = ..., promise: _Optional[_Union[NpcPromise, _Mapping]] = ..., progress_query: _Optional[bool] = ..., steal_item_id: _Optional[str] = ...) -> None: ...
 
 class NpcPromise(_message.Message):
     __slots__ = ()
@@ -522,6 +528,42 @@ class EntityMove(_message.Message):
     navigation: Navigation
     reason: str
     def __init__(self, entity_id: _Optional[str] = ..., location_id: _Optional[str] = ..., navigation: _Optional[_Union[Navigation, _Mapping]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class Spawn(_message.Message):
+    __slots__ = ()
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NPC_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    WARES_FIELD_NUMBER: _ClassVar[int]
+    ITEM_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    npc_id: str
+    reason: str
+    wares: _containers.RepeatedCompositeFieldContainer[SpawnedWare]
+    item: SpawnedItem
+    def __init__(self, kind: _Optional[str] = ..., npc_id: _Optional[str] = ..., reason: _Optional[str] = ..., wares: _Optional[_Iterable[_Union[SpawnedWare, _Mapping]]] = ..., item: _Optional[_Union[SpawnedItem, _Mapping]] = ...) -> None: ...
+
+class SpawnedWare(_message.Message):
+    __slots__ = ()
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    PRICE_FIELD_NUMBER: _ClassVar[int]
+    CATEGORY_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    price: int
+    category: str
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., price: _Optional[int] = ..., category: _Optional[str] = ...) -> None: ...
+
+class SpawnedItem(_message.Message):
+    __slots__ = ()
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    QUANTITY_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    quantity: int
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., quantity: _Optional[int] = ...) -> None: ...
 
 class TableActions(_message.Message):
     __slots__ = ()

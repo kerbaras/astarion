@@ -317,9 +317,13 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return beat(confirmedResult, { confirmedResult });
     }
     case "npc_robbed": {
-      const { npcId, playerId, loot } = event.payload;
-      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} le quitó a ${nameOf(npcId)} lo que llevaba`);
-      const confirmedResult = sentence(`${nameOf(playerId)} le quita a ${nameOf(npcId)} lo que lleva encima: ${listed(loot.map(lootLabel))}`);
+      const { npcId, playerId, loot, itemId } = event.payload;
+      if (mode === "recall") {
+        return beat(`Recuerdan cuando ${nameOf(playerId)} le quitó a ${nameOf(npcId)} ${itemId ? listed(loot.map(lootLabel)) : "lo que llevaba"}`);
+      }
+      const confirmedResult = sentence(itemId
+        ? `${nameOf(playerId)} le quita a ${nameOf(npcId)} ${listed(loot.map(lootLabel))}`
+        : `${nameOf(playerId)} le quita a ${nameOf(npcId)} lo que lleva encima: ${listed(loot.map(lootLabel))}`);
       return beat(confirmedResult, { confirmedResult });
     }
     case "ware_bought": {

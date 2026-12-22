@@ -24,11 +24,11 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
-export { agentEffectSchema, sceneEditCommandSchema } from "./events.js";
+export { agentEffectSchema, sceneEditCommandSchema, spawnSchema, SPAWN_PRICE_BANDS } from "./events.js";
 export type { SceneEditCommand } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, EntityMoveCause, Spawn, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
@@ -198,6 +198,7 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       };
       case "create_scene": return { ...envelope, type: "scene_created", payload };
       case "revise_scene": return { ...envelope, type: "scene_revised", payload };
+      case "spawn": return { ...envelope, type: "content_spawned", payload };
       case "move_entity": return {
         ...envelope, type: "entity_moved",
         payload: entityMove(state, command.entityId, command.locationId, {
@@ -208,8 +209,10 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         const { tableId, occasion, actorId, reason } = command;
         if (Boolean(tableId) === Boolean(occasion)) throw new Error("Roll a table by tableId or by occasion, not both");
         if (actorId && !state.party.has(actorId)) throw new Error(`Unknown hero: ${actorId}`);
-        return proposeTableRoll(state, { ...context, seq: envelope.seq }, requestedTable(state, context.sessionId, command),
-          { kind: "request", reason, ...(occasion && { occasion }) }, actorId);
+        const table = requestedTable(state, context.sessionId, command);
+        const own = tableId && table.triggers?.find(({ on }) => on !== "gather_rumors");
+        if (own) throw new Error(`Table ${tableId} rolls itself on ${own.on}; the engine rolls it when that happens`);
+        return proposeTableRoll(state, { ...context, seq: envelope.seq }, table, { kind: "request", reason, ...(occasion && { occasion }) }, actorId);
       }
       case "reveal_table_result": return { ...envelope, type: "table_result_revealed", payload };
       case "show_asset": return { ...envelope, type: "asset_shown", payload };
@@ -247,8 +250,10 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         return { ...envelope, type: "body_looted", payload: { ...payload, loot } };
       }
       case "steal_from_npc": {
-        const loot = state.sceneWorld ? npcPurse(state.sceneWorld, context.sessionId, command.sceneId, command.npcId) : [];
-        if (!loot.length) throw new Error(`NPC ${command.npcId} carries nothing to take`);
+        const loot = state.sceneWorld ? npcPurse(state.sceneWorld, context.sessionId, command.sceneId, command.npcId, command.itemId) : [];
+        if (!loot.length) {
+          throw new Error(command.itemId ? `NPC ${command.npcId} does not carry ${command.itemId}` : `NPC ${command.npcId} carries nothing to take`);
+        }
         return { ...envelope, type: "npc_robbed", payload: { ...payload, loot } };
       }
       case "buy_ware": {
