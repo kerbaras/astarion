@@ -251,10 +251,7 @@ test("long Qdrant memory augments the Game Master, narrator and Storyteller with
   assert.ok(payloads(planContext).some((payload) => payload.storytellerBrief));
   assert.match(planContext.systemAddendum!, /owed-lantern/u);
   assert.equal(payloads(voice).some((payload) => payload.gameMasterCue), true);
-  const canon = payloads(voice).find((payload) => payload.grafoHistoria).grafoHistoria;
-  assert.ok(canon.nodos.length && canon.nodos.every(({ revealed, secrets }: { revealed: boolean; secrets?: unknown }) => revealed && !secrets),
-    "the narrator reads only story entries the players have learned");
-  assert.ok(!JSON.stringify(canon).includes(hidden));
+  assert.ok(!payloads(voice).some((payload) => payload.grafoHistoria), "only the Storyteller reads the story graph");
   assert.doesNotMatch(JSON.stringify(voice.messages), /lluvia/u);
   for (const bundle of [planContext, voice]) {
     const quotes = payloads(bundle).find((payload) => payload.memoriaPublica).memoriaPublica;
@@ -266,8 +263,8 @@ test("long Qdrant memory augments the Game Master, narrator and Storyteller with
   await planContext.tools?.find(({ tool }) => tool.name === "consult_storyteller")?.execute({ question: "¿Cómo retomar el farol?" });
   await system.onTurnEnd?.({ ...brain, model, transcript });
   assert.equal(prompts.filter((prompt) => prompt.includes("publicTableHistory") && prompt.includes("memoriaPublica")).length, 2);
-  assert.deepEqual(retrievals.sort(), ["brain", "narrator", "narrator", "storyteller", "storyteller", "storyteller", "storyteller"],
-    "history and the story graph each answer the narrator and both Storyteller calls");
+  assert.deepEqual(retrievals.sort(), ["brain", "narrator", "storyteller", "storyteller", "storyteller", "storyteller"],
+    "history answers the narrator; history and the story graph answer both Storyteller calls");
   assert.ok(!embedded.some((input) => input.includes(hidden) || /Mensaje privado|Diagnóstico interno/u.test(input)));
   assert.equal(embedded.filter((input) => input.includes("El farol de mica quedó en el muelle.")).length, 1);
   assert.equal(collections.size, 1);

@@ -190,7 +190,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
       const { bundle } = await narratorGraph.invoke({ request: safeRequest });
       if (!memory) return bundle;
       const extra = await memory.context("narrator", safeRequest.transcript, safeRequest.knowledge, undefined,
-        safeRequest.isPublicText, safeRequest);
+        safeRequest.isPublicText);
       return {
         ...bundle, messages: [...extra.messages ?? [], ...bundle.messages ?? []],
         systemAddendum: [bundle.systemAddendum, extra.systemAddendum].filter(Boolean).join("\n\n"),
