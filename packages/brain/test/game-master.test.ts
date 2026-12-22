@@ -163,10 +163,21 @@ test("investigate gets the saved Storyteller gate only on the Brain side", async
 test("long Qdrant memory augments the Game Master, narrator and Storyteller without indexing private text", async (t) => {
   const { brainRequest, narratorRequest, hidden } = setup(t);
   const collections = new Map<string, number[]>();
+  const stories: { id: number; revealed: boolean }[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
     const path = new URL(url).pathname;
     const [, collection, points] = path.match(/^(\/collections\/astarion_[\w-]+)(\/points(?:\/search)?)?$/u)!;
     const body = request.body ? JSON.parse(String(request.body)) : undefined;
+    if (collection.startsWith("/collections/astarion_story_")) {
+      if (points === "/points" && request.method === "PUT") {
+        stories.push(...body.points.map(({ id, payload }: { id: number; payload: { revealed: boolean } }) => ({ id, ...payload })));
+      } else if (points === "/points/search") {
+        const narrator = body.filter?.must?.[0]?.key === "revealed";
+        return Response.json({ result: stories.filter(({ revealed }) => !narrator || revealed).slice(0, body.limit) });
+      }
+      if (request.method === "DELETE") stories.length = 0;
+      return Response.json({ result: true });
+    }
     if (!points && request.method === "PUT") {
       assert.deepEqual(body, { vectors: { size: 1536, distance: "Cosine" } });
       assert.ok(!collections.has(collection));
@@ -240,6 +251,10 @@ test("long Qdrant memory augments the Game Master, narrator and Storyteller with
   assert.ok(payloads(planContext).some((payload) => payload.storytellerBrief));
   assert.match(planContext.systemAddendum!, /owed-lantern/u);
   assert.equal(payloads(voice).some((payload) => payload.gameMasterCue), true);
+  const canon = payloads(voice).find((payload) => payload.grafoHistoria).grafoHistoria;
+  assert.ok(canon.nodos.length && canon.nodos.every(({ revealed, secrets }: { revealed: boolean; secrets?: unknown }) => revealed && !secrets),
+    "the narrator reads only story entries the players have learned");
+  assert.ok(!JSON.stringify(canon).includes(hidden));
   assert.doesNotMatch(JSON.stringify(voice.messages), /lluvia/u);
   for (const bundle of [planContext, voice]) {
     const quotes = payloads(bundle).find((payload) => payload.memoriaPublica).memoriaPublica;
@@ -251,11 +266,14 @@ test("long Qdrant memory augments the Game Master, narrator and Storyteller with
   await planContext.tools?.find(({ tool }) => tool.name === "consult_storyteller")?.execute({ question: "¿Cómo retomar el farol?" });
   await system.onTurnEnd?.({ ...brain, model, transcript });
   assert.equal(prompts.filter((prompt) => prompt.includes("publicTableHistory") && prompt.includes("memoriaPublica")).length, 2);
-  assert.deepEqual(retrievals.sort(), ["brain", "narrator", "storyteller", "storyteller"]);
+  assert.deepEqual(retrievals.sort(), ["brain", "narrator", "narrator", "storyteller", "storyteller", "storyteller", "storyteller"],
+    "history and the story graph each answer the narrator and both Storyteller calls");
   assert.ok(!embedded.some((input) => input.includes(hidden) || /Mensaje privado|Diagnóstico interno/u.test(input)));
   assert.equal(embedded.filter((input) => input.includes("El farol de mica quedó en el muelle.")).length, 1);
   assert.equal(collections.size, 1);
+  assert.ok(stories.length);
   await system.close?.();
+  assert.equal(stories.length, 0);
   assert.equal(collections.size, 0);
 });
 

@@ -714,7 +714,7 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit, memo
           const storytellerModel: Pick<DmModel, "generate"> = init.model.narrator ?? init.model;
           const recent = collectPublicTranscriptEntries(request.transcript, isPublic).slice(-10);
           const world = buildStorytellerWorldSnapshot(request.state, request.sessionId, request.knowledge);
-          const extra = await memory?.context("storyteller", request.transcript, request.knowledge);
+          const extra = await memory?.context("storyteller", request.transcript, request.knowledge, undefined, undefined, request);
           const reply = await withModelRole("storyteller", () =>
             storytellerModel.generate([CONSULT_STORYTELLER_SYSTEM, extra?.systemAddendum].filter(Boolean).join("\n\n"), [
               ...extra?.messages ?? [],
@@ -839,7 +839,8 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit, memo
         const world = buildStorytellerWorldSnapshot(snapshot.state, request.sessionId, snapshot.knowledge);
         const storytellerModel: Pick<DmModel, "generate"> = request.model.narrator ?? request.model;
         const rawSummary = snapshot.transcript.publishedSummary ?? compactedSummaryText();
-        const extra = await memory?.context("storyteller", snapshot.transcript, snapshot.knowledge);
+        const extra = await memory?.context("storyteller", snapshot.transcript, snapshot.knowledge, undefined, undefined,
+          { state: snapshot.state, sessionId: request.sessionId });
         const reply = await withModelRole("storyteller", () =>
           storytellerModel.generate([STORYTELLER_UPDATE_SYSTEM, extra?.systemAddendum].filter(Boolean).join("\n\n"), [
             ...extra?.messages ?? [],
