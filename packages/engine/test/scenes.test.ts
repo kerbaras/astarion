@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { CampaignPackageV2 } from "@astarion/package-schema";
+import type { CampaignPackageV2, KitTrigger } from "@astarion/package-schema";
 import { openAction, projectDirector, projectScene, propose, routeBlocker, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import { clueProp, DEFAULT_CHECK_OPTIONS, inspirationBalance, pinnedCheckOptions } from "../src/index.js";
 import type { CanonEvent, CheckOptions, Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
@@ -65,7 +65,7 @@ function kit(): CampaignPackageV2 {
 
 function stakesFixture(t: TestContext, dc = 30,
   options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean },
-  run: { secondCheck?: boolean; checks?: Partial<CheckOptions>; prop?: true } = {}) {
+  run: { secondCheck?: boolean; checks?: Partial<CheckOptions>; prop?: true; triggers?: KitTrigger[] } = {}) {
   const sideEffect = typeof options === "string" ? options : undefined;
   const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
@@ -74,6 +74,7 @@ function stakesFixture(t: TestContext, dc = 30,
   const forceDoor = { ...door, transitionId: "force" };
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
+  if (run.triggers) authored.kit.topologies[0].triggers = run.triggers;
   if (run.prop) authored.kit.clues[0].prop = {
     name: "the latch", holderNpcId: "guard", releases: [{ topologyId: "sluice", sceneId: "yard" }],
   };
@@ -153,6 +154,16 @@ test("a check-gated Feature transition cannot be committed directly", (t) => {
   assert.throws(() => record({ ...scope, type: "stunt", actorId: "ana", source: { kind: "feature", id: "door" } }),
     /requires authored check force_door/);
   assert.throws(() => check(), /already succeeded/);
+});
+
+test("a kit trigger watching a Feature fires when an authored check moves it", (t) => {
+  const { log, record, check, reply, scene } = stakesFixture(t, 30, undefined, { triggers: [{ id: "door_alarm",
+    when: { on: "feature_transitioned", sceneId: "yard", featureId: "door" }, then: [{ do: "ambush", npcId: "guard" }] }] });
+  record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" });
+  const resolved = reply(check(), [20]);
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.deepEqual(log.read().filter(({ seq }) => seq > resolved.seq).map(({ type }) => type), ["trigger_fired", "npc_ambushed"]);
+  assert.deepEqual(replay(log.read()), log.project());
 });
 
 test("a Feature transition that is an exploration check side effect remains a combat stunt", (t) => {

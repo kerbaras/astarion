@@ -5,6 +5,8 @@ import type { CanonEvent, EventContext } from "./events.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import { DEFEATED_DISPOSITION, npcInScene } from "./scenes.js";
+import { STAKES_CHECK } from "./stakes-checks.js";
+import type { StakesCheckOutcome } from "./stakes-checks.js";
 import { canRollTable, partyPlace, takeOwed } from "./tables.js";
 import type { OwedTableWork } from "./tables.js";
 
@@ -70,6 +72,15 @@ export function reactionDepth(state: Projection): number {
   return work && "depth" in work ? work.depth : 0;
 }
 
+/** The features an event changed: a transition of its own, or the ones an authored check's outcome moved. */
+function transitionedFeatures(event: CanonEvent): { sceneId: string; featureId: string }[] {
+  if (event.type === "feature_transitioned") return [event.payload];
+  if (event.type !== "rule_resolved" || event.payload.action !== STAKES_CHECK) return [];
+  const { sceneId } = event.payload.args as { sceneId: string };
+  const { effects } = event.payload.outcome as StakesCheckOutcome;
+  return effects.flatMap((effect) => effect.type === "feature" ? [{ sceneId, featureId: effect.featureId }] : []);
+}
+
 /** How many periods a trigger owes for this event: one when it matches, more for a beat count catching up on arrival. */
 function periodsDue(trigger: ActiveTrigger, event: CanonEvent, beat: number, place: ReturnType<typeof partyPlace>,
   before: { locationId?: string; sceneId?: string | null }): number {
@@ -87,8 +98,7 @@ function periodsDue(trigger: ActiveTrigger, event: CanonEvent, beat: number, pla
     case "scene_entered":
       return place.sceneId === when.sceneId && before.sceneId !== when.sceneId ? 1 : 0;
     case "feature_transitioned":
-      return event.type === "feature_transitioned" && event.payload.sceneId === when.sceneId
-        && event.payload.featureId === when.featureId ? 1 : 0;
+      return transitionedFeatures(event).some(({ sceneId, featureId }) => sceneId === when.sceneId && featureId === when.featureId) ? 1 : 0;
     case "table_rolled":
       return event.type === "kit_table_rolled" && event.payload.tableId === when.tableId ? 1 : 0;
   }
