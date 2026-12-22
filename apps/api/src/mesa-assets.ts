@@ -20,14 +20,17 @@ const publicFile = /^\/(?:assets\/[\w.-]+|(?:recordings|handouts)\/[\w.-]+|icon(
 export const playerPage = /^\/(?:p\/[A-Za-z0-9_-]{22}|play\/game_[a-f0-9]{32})\/?$/;
 const manifestPath = "/manifest.webmanifest";
 
-/** Clerk's script and API live on the instance's Frontend API host; its bot check runs in a Cloudflare frame. */
+/**
+ * Clerk's script and API live on the instance's Frontend API host; its bot checks are a Cloudflare frame and
+ * Clerk Protect, whose scripts and probes come from per-instance hosts under protect.clerk.com, on several ports.
+ */
 function contentSecurityPolicy(clerk?: string) {
   const challenges = "https://challenges.cloudflare.com";
   return [
     "default-src 'none'",
-    `script-src 'self'${clerk ? ` https://${clerk} ${challenges}` : ""}`,
+    `script-src 'self'${clerk ? ` https://${clerk} ${challenges} https://*.protect.clerk.com` : ""}`,
     "style-src 'self' 'unsafe-inline'",
-    `connect-src 'self'${clerk ? ` https://${clerk}` : ""}`,
+    `connect-src 'self'${clerk ? ` https://${clerk} https://*.protect.clerk.com:*` : ""}`,
     `img-src 'self' data:${clerk ? " https://img.clerk.com" : ""}`,
     "font-src 'self'",
     "manifest-src 'self'",

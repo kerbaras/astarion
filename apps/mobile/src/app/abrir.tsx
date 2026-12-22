@@ -6,14 +6,13 @@ import type { Room, RoomOptions } from "@astarion/table/sources/rooms";
 import { useAccount } from "../account/account";
 import type { Account } from "../account/account";
 import { hostOrigin } from "../account/config";
-import { SignInEntry } from "../account/SignInEntry";
+import { enterTable, RoomList } from "../table/RoomList";
 import { ChoiceGroup, ChoiceRow, Entrada } from "../design/Entrada";
 import { Button, Field, Label } from "../design/ui";
 import { color, radius, space, type } from "../design/tokens";
 
 const SIZES = [2, 3, 4] as const;
 const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
-const enter = (link: string) => router.push({ pathname: "/mesa", params: { link } });
 
 /** Abrir: a signed-in player opens a table on the host, or goes back to one they opened or sit at. */
 export default function Abrir() {
@@ -21,11 +20,6 @@ export default function Abrir() {
   if (!hostOrigin || !account.configured) {
     return <Entrada code="Mesas" title="Sin servidor" lead="Esta versión de la app no tiene un servidor para abrir mesas."
       foot={<Button large onPress={leave}>Volver</Button>} />;
-  }
-  if (!account.loaded) return <Entrada code="Mesas" title="Entrando…" />;
-  if (!account.signedIn) {
-    return <SignInEntry code="Mesas" title="Abrí tu mesa" lead="Iniciá sesión con tu mail para abrir una mesa o volver a las tuyas."
-      onBack={leave} />;
   }
   return <Rooms account={account} origin={hostOrigin} />;
 }
@@ -82,7 +76,7 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
         lead={`Pasale este enlace a tu grupo: entran con su cuenta${opened.password ? " y la contraseña, que mandás aparte" : ""}.`}
         foot={(
           <>
-            <Button large onPress={() => enter(link)}>Entrar a la mesa</Button>
+            <Button large onPress={() => enterTable(link)}>Entrar a la mesa</Button>
             <Button variant="link" onPress={() => { setRooms((list) => [opened, ...list]); setOpened(null); }}>Volver a tus mesas</Button>
           </>
         )}>
@@ -105,23 +99,7 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
           <Button variant="link" onPress={() => void account.signOut()}>Cerrar sesión</Button>
         </>
       )}>
-      {rooms.length > 0 && (
-        <View style={{ gap: space[2] }}>
-          <Label>Tus mesas</Label>
-          {rooms.map((room, index) => (
-            <View key={room.gameId} style={[styles.room, index < rooms.length - 1 && styles.divider]}>
-              <Pressable accessibilityRole="link" onPress={() => enter(`${origin}${room.link}`)}
-                style={({ pressed }) => [styles.row, pressed && { opacity: 0.8 }]}>
-                <Text style={[type.rowTitleStrong, { color: color.ink }]}>{room.kit.title}</Text>
-                <Text style={[type.meta, { color: color.ink2 }]}>{`${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`}</Text>
-              </Pressable>
-              {room.owner && room.phase === "lobby" && (
-                <Button variant="link" accessibilityLabel={`Cerrar ${room.kit.title}`} onPress={() => void close(room)}>Cerrar</Button>
-              )}
-            </View>
-          ))}
-        </View>
-      )}
+      <RoomList rooms={rooms} origin={origin} onClose={(room) => void close(room)} />
       {options && (
         <>
           <ChoiceGroup label="Historia">
@@ -155,9 +133,6 @@ function Rooms({ account, origin }: { account: Account; origin: string }) {
 
 const styles = StyleSheet.create({
   link: { flexDirection: "row", alignItems: "center", gap: space[3], padding: space[4], borderRadius: radius.sm, backgroundColor: color.surface },
-  room: { flexDirection: "row", alignItems: "center", gap: space[3] },
-  row: { flex: 1, minHeight: 58, justifyContent: "center", gap: 2 },
-  divider: { borderBottomWidth: 1, borderBottomColor: color.rule },
   sizes: { flexDirection: "row", gap: space[2] },
   size: { minWidth: 56, height: 40, borderRadius: radius.full, borderWidth: 1, borderColor: color.edge, alignItems: "center", justifyContent: "center" },
   sizeOn: { backgroundColor: color.ink, borderColor: color.ink },

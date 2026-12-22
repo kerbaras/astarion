@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
-import { ClerkProvider, useAuth, useClerk } from "@clerk/react";
+import { ClerkProvider, useAuth } from "@clerk/react";
 import { esUY } from "@clerk/localizations";
 
 /** The signed-in account on this device; `configured` is false on a host without Clerk, where tables open by link only. */
@@ -10,13 +10,10 @@ export type Account = {
   signedIn: boolean;
   /** A fresh Clerk session token for the host, or null when signed out. */
   token: () => Promise<string | null>;
-  /** Opens Clerk's sign-in over the page; the account comes back to the page it was on. */
-  signIn: () => void;
   signOut: () => Promise<void>;
 };
 
-const linkOnly: Account = { configured: false, loaded: true, signedIn: false, token: async () => null, signIn: () => {},
-  signOut: async () => {} };
+const linkOnly: Account = { configured: false, loaded: true, signedIn: false, token: async () => null, signOut: async () => {} };
 const AccountContext = createContext<Account>(linkOnly);
 
 export const useAccount = () => useContext(AccountContext);
@@ -24,8 +21,9 @@ export const useAccount = () => useContext(AccountContext);
 /** The publishable key the host writes into the page, so one build serves any Clerk instance. */
 export const clerkKey = () => document.querySelector<HTMLMetaElement>('meta[name="astarion-clerk-key"]')?.content || undefined;
 
-/** Clerk's components in the Mesa's colours and type: dark ground, ink primary, round fields. */
+/** Clerk's components in the Mesa's colours and type: dark ground, ink primary, round fields, named social buttons. */
 export const clerkAppearance = {
+  options: { socialButtonsVariant: "blockButton" as const },
   variables: {
     colorPrimary: "#e6edf3",
     colorPrimaryForeground: "#0d1117",
@@ -41,18 +39,20 @@ export const clerkAppearance = {
     fontFamily: '"Mona Sans", "Helvetica Neue", Arial, sans-serif',
     borderRadius: "14px",
   },
-  elements: { cardBox: { boxShadow: "none", border: "1px solid #30363d", width: "100%" }, rootBox: { width: "100%" } },
+  elements: {
+    cardBox: { boxShadow: "none", border: "1px solid #30363d", width: "100%" }, rootBox: { width: "100%" },
+    dividerLine: { background: "#30363d" },
+    otpCodeFieldInput: { background: "#0d1117", "&:not(:focus)": { boxShadow: "0 0 0 1px #30363d" } },
+  },
 };
 
 function ClerkAccount({ children }: { children: ReactNode }) {
   const { isLoaded, isSignedIn, getToken, signOut } = useAuth();
-  const clerk = useClerk();
   const account = useMemo<Account>(() => ({
     configured: true, loaded: isLoaded, signedIn: Boolean(isSignedIn),
     token: () => getToken(),
-    signIn: () => clerk.openSignIn({ withSignUp: true, forceRedirectUrl: location.href, signUpForceRedirectUrl: location.href }),
     signOut: () => signOut(),
-  }), [isLoaded, isSignedIn, getToken, signOut, clerk]);
+  }), [isLoaded, isSignedIn, getToken, signOut]);
   return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>;
 }
 
@@ -61,7 +61,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const publishableKey = clerkKey();
   if (!publishableKey) return children;
   return (
-    <ClerkProvider publishableKey={publishableKey} appearance={clerkAppearance} localization={esUY}>
+    <ClerkProvider publishableKey={publishableKey} appearance={clerkAppearance} localization={esUY} telemetry={false}>
       <ClerkAccount>{children}</ClerkAccount>
     </ClerkProvider>
   );

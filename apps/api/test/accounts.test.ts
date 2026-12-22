@@ -99,8 +99,8 @@ test("a signed-in account opens a table with a password and a story kit; another
   assert.equal(page.status, 200);
   assert.match(await page.text(), new RegExp(`<meta name="astarion-clerk-key" content="${publishableKey}" />`));
   const policy = page.headers.get("content-security-policy")!;
-  assert.match(policy, new RegExp(`script-src 'self' https://${frontendApi} https://challenges.cloudflare.com;`));
-  assert.match(policy, new RegExp(`connect-src 'self' https://${frontendApi};`));
+  assert.ok(policy.includes(`script-src 'self' https://${frontendApi} https://challenges.cloudflare.com https://*.protect.clerk.com;`));
+  assert.ok(policy.includes(`connect-src 'self' https://${frontendApi} https://*.protect.clerk.com:*;`));
 
   const table = `/games/${room.gameId}`;
   assert.equal((await read(await call(`${table}/lobby`), 401)).code, "sign_in", "the link alone does not open an account's table");

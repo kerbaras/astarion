@@ -7,6 +7,7 @@ import { ChoiceGroup, ChoiceRow, Entrada, EntradaCiro } from "../design/Entrada"
 import { Button, Field, Status } from "../design/ui";
 import { tableCode } from "./link";
 import type { TableLink } from "./link";
+import { lastTable } from "./last-table";
 import { seatStore } from "./seat-store";
 import { TableScreen } from "./TableScreen";
 import { useAccount } from "../account/account";
@@ -45,9 +46,13 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
 
   const sit = (api: HostedApi, seat: HostedSeat) => {
     void seatStore.save(link.gameId, { ...seat, password: api.password, origin: link.origin });
+    void lastTable.save(link);
     setApi(api);
     setInvite(null);
-    setSession({ seat, source: new HostedSource(api, seat, () => void seatStore.forget(link.gameId)) });
+    setSession({ seat, source: new HostedSource(api, seat, () => {
+      void seatStore.forget(link.gameId);
+      void lastTable.forget(link.gameId);
+    }) });
   };
 
   const enter = async (secret: string, signedTable = signed): Promise<void> => {
@@ -126,6 +131,12 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
     void enter(password);
   };
 
+  // Leaving the table, by Salir or Android Back, means the next launch opens home rather than this table.
+  useEffect(() => {
+    lastTable.entered();
+    return () => void lastTable.forget(link.gameId);
+  }, [link.gameId]);
+
   const enterOnOpen = useEffectEvent(() => void enter(""));
   // Wait for Clerk to restore a saved session, so a returning player is not asked to sign in again.
   useEffect(() => {
@@ -147,7 +158,10 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   if (session && api) {
     const { seat, source } = session;
     return (
-      <TableScreen source={source} seat={{ id: seat.playerId, name: seat.name }} onLeave={() => { source.disconnect(); onLeave(); }}
+      <TableScreen source={source} seat={{ id: seat.playerId, name: seat.name }} onLeave={() => {
+        source.disconnect();
+        onLeave();
+      }}
         asset={(src) => (/^https?:\/\//.test(src) ? { uri: src } : src.startsWith("/") ? { uri: `${link.origin}${src}` } : null)} />
     );
   }
