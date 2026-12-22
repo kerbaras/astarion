@@ -3,9 +3,9 @@ import { AccessibilityInfo, Animated, StyleSheet, Text, useWindowDimensions } fr
 import Svg, { Path } from "react-native-svg";
 import * as Haptics from "expo-haptics";
 import { DiceThrow, dieShape } from "@astarion/table/dice-throw";
+import type { DiceGroup, LandedGroup } from "@astarion/table/dice-throw";
 import { color, font } from "../design/tokens";
 
-const DIE_PX = 76;
 /** How long the landed dice stay on screen before they fade. */
 const SHOW_MS = 1600;
 const FADE_MS = 300;
@@ -14,15 +14,12 @@ const WAIT_MS = 15_000;
 const BOUNCE_BUZZ_MS = 70;
 
 export type ThrowStart = {
-  sides: number;
-  count: number;
+  groups: readonly DiceGroup[];
   /** The rolled faces when they are known already; otherwise `land` gives them later. */
-  faces?: readonly number[];
-  kept?: number;
+  landing?: readonly LandedGroup[];
 };
 
-type Run = { id: number; sides: number; count: number };
-type Landing = { faces: readonly number[]; kept?: number };
+type Run = { id: number; groups: readonly DiceGroup[] };
 
 function useReduceMotion() {
   const [reduce, setReduce] = useState(false);
@@ -40,26 +37,26 @@ export function useDiceThrow() {
   const [run, setRun] = useState<Run | null>(null);
   const nextId = useRef(0);
   const toss = useRef<DiceThrow | null>(null);
-  const landing = useRef<Landing | null>(null);
+  const landing = useRef<readonly LandedGroup[] | null>(null);
 
-  const start = useCallback(({ sides, count, faces, kept }: ThrowStart) => {
+  const start = useCallback(({ groups, landing: landed }: ThrowStart) => {
     if (reduceMotion) return false;
     toss.current = null;
-    landing.current = faces ? { faces, kept } : null;
-    setRun({ id: ++nextId.current, sides, count });
+    landing.current = landed ?? null;
+    setRun({ id: ++nextId.current, groups });
     return true;
   }, [reduceMotion]);
 
-  const land = useCallback((faces: readonly number[], kept?: number) => {
-    landing.current = { faces, kept };
-    toss.current?.land(faces, kept);
+  const land = useCallback((landed: readonly LandedGroup[]) => {
+    landing.current = landed;
+    toss.current?.land(landed);
   }, []);
 
   const cancel = useCallback(() => setRun(null), []);
 
   const attach = useCallback((throwing: DiceThrow | null) => {
     toss.current = throwing;
-    if (throwing && landing.current) throwing.land(landing.current.faces, landing.current.kept);
+    if (throwing && landing.current) throwing.land(landing.current);
   }, []);
 
   return useMemo(() => ({
@@ -73,16 +70,16 @@ export type DiceToss = ReturnType<typeof useDiceThrow>;
 const radians = (value: Animated.Value) =>
   value.interpolate({ inputRange: [-1000, 1000], outputRange: ["-1000rad", "1000rad"], extrapolate: "extend" });
 
+type Shown = {
+  id: number; sides: number; label: string; dropped: boolean;
+  position: Animated.ValueXY; angle: Animated.Value; labelAngle: Animated.Value;
+};
+
 function DiceLayer({ run, onThrow, onDone }: { run: Run; onThrow: (throwing: DiceThrow | null) => void; onDone: () => void }) {
   const { width, height } = useWindowDimensions();
-  const [dice] = useState(() => Array.from({ length: run.count }, () => ({
-    position: new Animated.ValueXY({ x: -DIE_PX, y: -DIE_PX }),
-    angle: new Animated.Value(0),
-    labelAngle: new Animated.Value(0),
-  })));
-  const [faces, setFaces] = useState<{ face: number; kept: boolean }[]>([]);
+  const [throwing] = useState(() => new DiceThrow({ width, height, groups: run.groups }));
+  const [shown, setShown] = useState<readonly Shown[]>([]);
   const [opacity] = useState(() => new Animated.Value(1));
-  const [throwing] = useState(() => new DiceThrow({ width, height, sides: run.sides, count: run.count, size: DIE_PX }));
   useEffect(() => throwing.resize(width, height), [throwing, width, height]);
 
   useEffect(() => {
@@ -99,14 +96,25 @@ function DiceLayer({ run, onThrow, onDone }: { run: Run; onThrow: (throwing: Dic
         lastBuzz = now;
         void Haptics.selectionAsync();
       }
-      throwing.dice.forEach((die, index) => {
-        dice[index].position.setValue({ x: die.x - DIE_PX / 2, y: die.y - DIE_PX / 2 });
-        dice[index].angle.setValue(die.angle);
-        dice[index].labelAngle.setValue(die.labelAngle);
+      const half = throwing.size / 2;
+      // Animated values carry the motion; a render happens only when a die joins, leaves or shows another face.
+      setShown((before) => {
+        let changed = before.length !== throwing.dice.length;
+        const next = throwing.dice.map((die, index) => {
+          const old = before.find((entry) => entry.id === die.id);
+          const dropped = !die.kept && throwing.settled;
+          const entry = old ?? {
+            id: die.id, sides: die.sides, label: die.label, dropped,
+            position: new Animated.ValueXY(), angle: new Animated.Value(0), labelAngle: new Animated.Value(0),
+          };
+          entry.position.setValue({ x: die.x - half, y: die.y - half });
+          entry.angle.setValue(die.angle);
+          entry.labelAngle.setValue(die.labelAngle);
+          if (!old || before[index] !== old || old.label !== die.label || old.dropped !== dropped) changed = true;
+          return old && (old.label !== die.label || old.dropped !== dropped) ? { ...old, label: die.label, dropped } : entry;
+        });
+        return changed ? next : before;
       });
-      const shown = throwing.dice.map((die) => ({ face: die.face, kept: die.kept || !throwing.settled }));
-      setFaces((before) => (before.length === shown.length && before.every((entry, index) =>
-        entry.face === shown[index].face && entry.kept === shown[index].kept) ? before : shown));
       if (!throwing.settled) {
         frame = requestAnimationFrame(draw);
         return;
@@ -122,35 +130,37 @@ function DiceLayer({ run, onThrow, onDone }: { run: Run; onThrow: (throwing: Dic
       clearTimeout(fade);
       onThrow(null);
     };
-  }, [throwing, dice, opacity, onThrow, onDone]);
+  }, [throwing, opacity, onThrow, onDone]);
 
-  const shape = dieShape(run.sides);
+  const size = throwing.size;
   return (
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]} accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      {dice.map((die, index) => (
-        <Animated.View key={index} style={[styles.die, { opacity: faces[index]?.kept === false ? 0.4 : 1,
-          transform: die.position.getTranslateTransform() }]}>
-          <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate: radians(die.angle) }] }]}>
-            <Svg width={DIE_PX} height={DIE_PX} viewBox="0 0 24 24">
-              <Path d={shape.outline} fill={color.surface2} stroke={color.ink} strokeWidth={1} strokeLinejoin="round" />
-              {shape.facets.map((facet) => (
-                <Path key={facet} d={facet} fill="none" stroke={color.ink2} strokeWidth={0.5} strokeLinejoin="round" />
-              ))}
-            </Svg>
+      {shown.map((die) => {
+        const shape = dieShape(die.sides);
+        return (
+          <Animated.View key={die.id} style={[styles.die, { width: size, height: size, opacity: die.dropped ? 0.4 : 1,
+            transform: die.position.getTranslateTransform() }]}>
+            <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate: radians(die.angle) }] }]}>
+              <Svg width={size} height={size} viewBox="0 0 24 24">
+                <Path d={shape.outline} fill={color.surface2} stroke={color.ink} strokeWidth={1} strokeLinejoin="round" />
+                {shape.facets.map((facet) => (
+                  <Path key={facet} d={facet} fill="none" stroke={color.ink2} strokeWidth={0.5} strokeLinejoin="round" />
+                ))}
+              </Svg>
+            </Animated.View>
+            <Animated.View style={[StyleSheet.absoluteFill, styles.center, { transform: [{ rotate: radians(die.labelAngle) }] }]}>
+              <Text style={[styles.face, { fontSize: Math.round(size * 0.29), lineHeight: Math.round(size * 0.34) }]}>{die.label}</Text>
+            </Animated.View>
           </Animated.View>
-          <Animated.View style={[StyleSheet.absoluteFill, styles.center, { transform: [{ rotate: radians(die.labelAngle) }] }]}>
-            <Text style={styles.face}>{faces[index]?.face ?? ""}</Text>
-          </Animated.View>
-        </Animated.View>
-      ))}
+        );
+      })}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  die: { position: "absolute", top: 0, left: 0, width: DIE_PX, height: DIE_PX },
+  die: { position: "absolute", top: 0, left: 0 },
   center: { alignItems: "center", justifyContent: "center" },
-  face: { fontFamily: font.monoMedium, fontSize: 22, lineHeight: 26, color: color.ink, fontVariant: ["tabular-nums"] },
+  face: { fontFamily: font.monoMedium, color: color.ink, fontVariant: ["tabular-nums"] },
 });
-

@@ -87,7 +87,8 @@ export function DiceTray({ request: pending, preset, sheet, motion, toss, autoRo
       setRolling(false);
       navigator.vibrate?.(sides === 20 && (kept === 20 || kept === 1) ? [60, 50, 120] : 45);
     };
-    const thrown = toss.start({ sides, count: final.rolls.length, faces: final.rolls, kept: keptIndex(final.rolls, final.mode), onSettled: land });
+    const thrown = toss.start({ groups: [{ sides, count: final.rolls.length }],
+      landing: [{ sides, faces: final.rolls, kept: keptIndex(final.rolls, final.mode) }], onSettled: land });
     if (!thrown) landing.current = window.setTimeout(land, TUMBLE_MS);
   };
 

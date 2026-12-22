@@ -1282,8 +1282,8 @@ button.as-toast {
   position: absolute;
   top: 0;
   left: 0;
-  width: 76px;
-  height: 76px;
+  width: var(--die);
+  height: var(--die);
   will-change: transform;
   transition: opacity 0.2s ease-out;
 }
@@ -1318,7 +1318,7 @@ button.as-toast {
   display: flex;
   align-items: center;
   justify-content: center;
-  font: 500 22px/1 var(--font-mono);
+  font: 500 calc(var(--die) * 0.29) / 1 var(--font-mono);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }

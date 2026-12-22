@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { DiceThrow, dieShape } from "../dice/throw";
+import type { DiceGroup, LandedGroup } from "../dice/throw";
 
-const DIE_PX = 76;
 /** How long the landed dice stay on screen before they fade. */
 const SHOW_MS = 1600;
 const FADE_MS = 300;
@@ -10,44 +11,42 @@ const WAIT_MS = 15_000;
 const BOUNCE_BUZZ_MS = 70;
 
 export type ThrowStart = {
-  sides: number;
-  count: number;
+  groups: readonly DiceGroup[];
   /** The rolled faces when they are known already; otherwise `land` gives them later. */
-  faces?: readonly number[];
-  kept?: number;
+  landing?: readonly LandedGroup[];
   /** Runs once the dice come to rest on their faces. */
   onSettled?: () => void;
 };
 
-type Run = { id: number; sides: number; count: number };
+type Run = { id: number; groups: readonly DiceGroup[] };
 
 /** Dice thrown across the whole screen. `start` returns false when the player asked for reduced motion. */
 export function useDiceThrow() {
   const [run, setRun] = useState<Run | null>(null);
   const nextId = useRef(0);
   const toss = useRef<DiceThrow | null>(null);
-  const landing = useRef<{ faces: readonly number[]; kept?: number } | null>(null);
+  const landing = useRef<readonly LandedGroup[] | null>(null);
   const settled = useRef<(() => void) | undefined>(undefined);
 
-  const start = useCallback(({ sides, count, faces, kept, onSettled }: ThrowStart) => {
+  const start = useCallback(({ groups, landing: landed, onSettled }: ThrowStart) => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
     toss.current = null;
-    landing.current = faces ? { faces, kept } : null;
+    landing.current = landed ?? null;
     settled.current = onSettled;
-    setRun({ id: ++nextId.current, sides, count });
+    setRun({ id: ++nextId.current, groups });
     return true;
   }, []);
 
-  const land = useCallback((faces: readonly number[], kept?: number) => {
-    landing.current = { faces, kept };
-    toss.current?.land(faces, kept);
+  const land = useCallback((landed: readonly LandedGroup[]) => {
+    landing.current = landed;
+    toss.current?.land(landed);
   }, []);
 
   const cancel = useCallback(() => setRun(null), []);
 
   const attach = useCallback((throwing: DiceThrow | null) => {
     toss.current = throwing;
-    if (throwing && landing.current) throwing.land(landing.current.faces, landing.current.kept);
+    if (throwing && landing.current) throwing.land(landing.current);
   }, []);
   const onSettled = useCallback(() => settled.current?.(), []);
 
@@ -59,17 +58,22 @@ export function useDiceThrow() {
 
 export type DiceToss = ReturnType<typeof useDiceThrow>;
 
+type Shown = { id: number; sides: number };
+const sameDice = (shown: readonly Shown[], dice: readonly Shown[]) =>
+  shown.length === dice.length && shown.every((die, index) => die.id === dice[index].id);
+
 function DiceLayer({ run, onThrow, onSettled, onDone }: {
   run: Run;
   onThrow: (throwing: DiceThrow | null) => void;
   onSettled: () => void;
   onDone: () => void;
 }) {
-  const dice = useRef<(HTMLDivElement | null)[]>([]);
+  const nodes = useRef(new Map<number, HTMLDivElement>());
+  const [throwing] = useState(() => new DiceThrow({ width: innerWidth, height: innerHeight, groups: run.groups }));
+  const [shown, setShown] = useState<readonly Shown[]>([]);
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    const throwing = new DiceThrow({ width: innerWidth, height: innerHeight, sides: run.sides, count: run.count, size: DIE_PX });
     onThrow(throwing);
     const onResize = () => throwing.resize(innerWidth, innerHeight);
     addEventListener("resize", onResize);
@@ -88,16 +92,19 @@ function DiceLayer({ run, onThrow, onSettled, onDone }: {
         lastBuzz = now;
         navigator.vibrate?.(8);
       }
-      throwing.dice.forEach((die, index) => {
-        const node = dice.current[index];
-        if (!node) return;
-        node.style.transform = `translate3d(${die.x - DIE_PX / 2}px, ${die.y - DIE_PX / 2}px, 0)`;
+      // A landing can bring dice the throw lacked: render them before placing them.
+      setShown((before) => (sameDice(before, throwing.dice) ? before : throwing.dice.map(({ id, sides }) => ({ id, sides }))));
+      const half = throwing.size / 2;
+      for (const die of throwing.dice) {
+        const node = nodes.current.get(die.id);
+        if (!node) continue;
+        node.style.transform = `translate3d(${die.x - half}px, ${die.y - half}px, 0)`;
         (node.firstElementChild as SVGElement).style.transform = `rotate(${die.angle}rad)`;
         const face = node.lastElementChild as HTMLElement;
         face.style.transform = `rotate(${die.labelAngle}rad)`;
-        if (face.textContent !== String(die.face)) face.textContent = String(die.face);
+        if (face.textContent !== die.label) face.textContent = die.label;
         node.classList.toggle("is-dropped", !die.kept && throwing.settled);
-      });
+      }
       if (!throwing.settled) {
         frame = requestAnimationFrame(draw);
         return;
@@ -115,7 +122,7 @@ function DiceLayer({ run, onThrow, onSettled, onDone }: {
       removeEventListener("resize", onResize);
       onThrow(null);
     };
-  }, [run, onThrow, onSettled]);
+  }, [throwing, onThrow, onSettled]);
 
   useEffect(() => {
     if (!leaving) return;
@@ -123,18 +130,20 @@ function DiceLayer({ run, onThrow, onSettled, onDone }: {
     return () => clearTimeout(timer);
   }, [leaving, onDone]);
 
-  const shape = dieShape(run.sides);
   return (
-    <div className={`dice-throw${leaving ? " is-leaving" : ""}`} aria-hidden="true">
-      {Array.from({ length: run.count }, (_, index) => (
-        <div key={index} className="dice-throw__die" ref={(node) => { dice.current[index] = node; }}>
-          <svg className="dice-throw__art" viewBox="0 0 24 24">
-            <path className="dice-throw__body" d={shape.outline} />
-            {shape.facets.map((facet) => <path key={facet} className="dice-throw__facet" d={facet} />)}
-          </svg>
-          <span className="dice-throw__face" />
-        </div>
-      ))}
+    <div className={`dice-throw${leaving ? " is-leaving" : ""}`} style={{ "--die": `${throwing.size}px` } as CSSProperties} aria-hidden="true">
+      {shown.map(({ id, sides }) => {
+        const shape = dieShape(sides);
+        return (
+          <div key={id} className="dice-throw__die" ref={(node) => { if (node) nodes.current.set(id, node); else nodes.current.delete(id); }}>
+            <svg className="dice-throw__art" viewBox="0 0 24 24">
+              <path className="dice-throw__body" d={shape.outline} />
+              {shape.facets.map((facet) => <path key={facet} className="dice-throw__facet" d={facet} />)}
+            </svg>
+            <span className="dice-throw__face" />
+          </div>
+        );
+      })}
     </div>
   );
 }

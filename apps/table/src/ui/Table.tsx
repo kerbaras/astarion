@@ -27,7 +27,7 @@ import { clock, useElapsed } from "./clock";
 import { Composer } from "./Composer";
 import { DiceTray } from "./DiceTray";
 import { useDiceThrow } from "./DiceThrow";
-import { keptIndex } from "../dice/throw";
+import { landedGroups } from "../dice/throw";
 import type { RollPreset } from "./DiceTray";
 import { HandoutViewer, MapFrame, MapsList } from "./Handouts";
 import { readDeviceSetting, writeDeviceSetting } from "../sources/device-settings";
@@ -136,7 +136,7 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
   // A hosted roll is rolled by the table: the dice tumble until this seat's result comes back, then land on it.
   const awaitingRoll = useRef<{ seen: Set<string>; sides: number; count: number } | null>(null);
   const throwHostedRoll = ({ sides, count }: { sides: number; count: number }) => {
-    if (!toss.start({ sides, count })) return;
+    if (!toss.start({ groups: [{ sides, count }] })) return;
     const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
     awaitingRoll.current = { seen, sides, count };
   };
@@ -149,10 +149,11 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     }
     const fresh = state.feed.filter((entry): entry is Extract<FeedEntry, { kind: "roll_result" }> =>
       entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
-    const group = thrownDice(fresh, myName, awaiting.sides, awaiting.count);
-    if (group === undefined) return;
+    const groups = thrownDice(fresh, myName, awaiting.sides, awaiting.count);
+    if (groups === undefined) return;
     awaitingRoll.current = null;
-    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    const landing = landedGroups(groups ?? []);
+    if (landing.length) toss.land(landing);
     else toss.cancel();
   }, [state.feed, myName, toss]);
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;

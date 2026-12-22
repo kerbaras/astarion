@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { useCaption } from "@astarion/table/caption";
 import { rollCheck } from "@astarion/table/dice";
-import { keptIndex } from "@astarion/table/dice-throw";
+import { keptIndex, landedGroups } from "@astarion/table/dice-throw";
 import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
 import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle, thrownDice } from "@astarion/table/rolls";
 import type { TableSource } from "@astarion/table/sources/source";
@@ -152,10 +152,11 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     }
     const fresh = state.feed.filter((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
       entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
-    const group = thrownDice(fresh, name, awaiting.sides, awaiting.count);
-    if (group === undefined) return;
+    const groups = thrownDice(fresh, name, awaiting.sides, awaiting.count);
+    if (groups === undefined) return;
     awaitingRoll.current = null;
-    if (group?.faces) toss.land(group.faces, keptIndex(group.faces, group.mode));
+    const landing = landedGroups(groups ?? []);
+    if (landing.length) toss.land(landing);
     else toss.cancel();
   }, [state.feed, name, toss]);
 
@@ -163,7 +164,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     if (hostedRoll) {
       const { sides, count } = hostedRoll.dice;
-      if (!answer && toss.start({ sides, count })) {
+      if (!answer && toss.start({ groups: [{ sides, count }] })) {
         const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
         awaitingRoll.current = { seen, sides, count };
       }
@@ -171,7 +172,10 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       if (!accepted && !answer) toss.cancel();
     } else if (request) {
       const rolled = answer ? { rolls: [Number(answer)] } : rollCheck(request.sides, request.mode, request.modifier);
-      if (!answer) toss.start({ sides: request.sides, count: rolled.rolls.length, faces: rolled.rolls, kept: keptIndex(rolled.rolls, request.mode) });
+      if (!answer) {
+        toss.start({ groups: [{ sides: request.sides, count: rolled.rolls.length }],
+          landing: [{ sides: request.sides, faces: rolled.rolls, kept: keptIndex(rolled.rolls, request.mode) }] });
+      }
       await source.send({
         kind: "roll", playerId: seat.id, inputId: inputId(), turn: state.turn, requestId: request.id,
         sides: request.sides, rolls: rolled.rolls, modifier: request.modifier, ...(request.mode && { mode: request.mode }),
