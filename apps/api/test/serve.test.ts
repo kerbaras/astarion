@@ -157,6 +157,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const holdPerson = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "¿Qué tirada de salvación pide Hold Person?" }, ada.token);
   assert.match(holdPerson.answer, /^Hold Person: .*wisdom saving throw/);
+  const fireBolt = await request(game + "/messages", 200,
+    { kind: "query", turn: first.turn, text: "¿Qué hace Rayo de fuego?" }, ada.token);
+  assert.match(fireBolt.answer, /^Fire Bolt: /);
   const condition = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "¿Bea tiene alguna condición?" }, ada.token);
   assert.equal(condition.answer, "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones.");

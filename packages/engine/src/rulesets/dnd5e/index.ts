@@ -416,6 +416,7 @@ export const dnd5eRuleset = {
           aliases: ["Ability checks", "Saving throws", "Pruebas de característica", "Tiradas de salvación"],
           text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." },
         ...dnd5eCatalog.spells.map((data) => ({ id: data.id, kind: "spell" as const, title: data.name,
+          ...Object.hasOwn(SPELL_LABELS, data.id) && { aliases: [SPELL_LABELS[data.id]] },
           text: data.description.join("\n"), source: "SRD 5.1", data })),
         ...dnd5eCatalog.monsters.map((data) => ({ id: data.id, kind: "creature" as const, title: data.name,
           text: [...data.traits, ...data.actions].join("\n"), source: "SRD 5.1", data })),
