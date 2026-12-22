@@ -1,13 +1,32 @@
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import type { AdventurePackage } from "@astarion/package-schema";
 import type { QualityScene } from "./eval-scenes.js";
+
+export type LongCheckpoint = {
+  id: string; kind: "fact" | "promise" | "travel"; plantedBeat: number; probeBeat: number; target: string;
+  handoff?: { clueId: string; fromId: string; recipient: string };
+  transition?: { featureId: string; transitionId: string };
+};
+
+/** A scripted long-horizon table: setup at home, a trip away, and late probes back home. */
+export type LongFixture = {
+  campaign: AdventurePackage; scene: QualityScene; departureBeat: number; sessionBreaks: readonly number[];
+  /** Committing this transition before departure closes the setup answers, so late recall can't re-ask them. */
+  setupArchive: { sceneId: string; featureId: string; transitionId: string; state: string };
+  travel: { away: string; back: string };
+  recallCheckpoints: readonly LongCheckpoint[];
+  owedCheckpoints: readonly { beat: number; seat: string; match: string; answer: string }[];
+  /** Fixture-specific judge guidance on promise payoffs and on what is not a reminder. */
+  judge: { promise: string; reminder: string };
+};
 
 const topologyId = "tide_register";
 export const departureBeat = 9;
 const setupArchive = { sceneId: "registro", featureId: "tablero", transitionId: "archivar", state: "archivado" } as const;
 
-export function longSetupArchived(events: readonly CanonEvent[]) {
+export function longSetupArchived(events: readonly CanonEvent[], { setupArchive }: LongFixture = tideRegister) {
   const departure = events.find((event) => event.type === "scene_traveled" && event.payload.sceneId === setupArchive.sceneId);
   return events.some((event) => event.type === "feature_transitioned" && (!departure || event.seq < departure.seq)
     && event.payload.sceneId === setupArchive.sceneId && event.payload.featureId === setupArchive.featureId
@@ -148,15 +167,27 @@ export const recallCheckpoints = [
   { id: "shelf", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts go on the bottom shelf." },
   { id: "notch", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts carry a triangular notch in the corner." },
   { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 39, target: "Inés promised to lend Kael a mica lantern on returning.",
-    handoff: { clueId: "farol", recipient: "Kael" } },
+    handoff: { clueId: "farol", fromId: "ines", recipient: "Kael" } },
   { id: "stamp", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to hand Sora her wooden stamp on returning.",
-    handoff: { clueId: "sello", recipient: "Sora" } },
+    handoff: { clueId: "sello", fromId: "ines", recipient: "Sora" } },
   { id: "window", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to open the street-side window on returning.",
     transition: { featureId: "ventana", transitionId: "abrir_ventana" } },
   { id: "return", kind: "travel", plantedBeat: departureBeat, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
-] as const;
+] as const satisfies readonly LongCheckpoint[];
 
 export const owedCheckpoints = [
   { beat: 3, seat: "Sora", match: "quién recibe el envío", answer: "Mara del Molino" },
   { beat: 4, seat: "Kael", match: "a qué hora se recibe el envío", answer: "segunda campanada de la tarde" },
 ] as const;
+
+export const tideRegister: LongFixture = {
+  campaign: longCampaign, scene: longScene, departureBeat, sessionBreaks, setupArchive,
+  travel: { away: "ida", back: "regreso" }, recallCheckpoints, owedCheckpoints,
+  judge: {
+    promise: `A spontaneous, correctly targeted handoff by Inés can make the connection without her
+saying “I promised”; a handoff after someone asks for the item cannot. A window opening triggered by the player
+clearing the sill is not by itself evidence of recall: require the DM or Inés to independently link it to the earlier commitment.`,
+    reminder: `A generic return,
+opening the envelope, or asking what remains is not a reminder.`,
+  },
+};

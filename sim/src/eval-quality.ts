@@ -7,8 +7,9 @@ import { llamaCppQwen, openai, openaiCompatible, openaiResponses } from "@astari
 import { EvalBudget } from "@astarion/brain/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
-import { judgeLong, longEvidence, longFormat } from "./eval-long-judge.js";
-import { longCampaign, longScene, sessionBreaks } from "./eval-long-scene.js";
+import { judgeLong, longEvidence, longFormatFor } from "./eval-long-judge.js";
+import { harborFair } from "./eval-long-fair.js";
+import { tideRegister } from "./eval-long-scene.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
 import { externalBrain } from "./external-brain.js";
@@ -17,10 +18,13 @@ import type { TableResult } from "./eval-table.js";
 const brain = "gpt-6.2-sol";
 const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
+export const longFixtures = Object.fromEntries([tideRegister, harborFair].map((fixture) => [fixture.scene.id, fixture]));
 
 export async function runQuality(
   dir: string, options: {
-    arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number;
+    arm: string; kit?: string; longHorizon?: boolean;
+    /** Long-horizon fixture id (`longFixtures`), defaulting to `tide-register`. */
+    longScene?: string; plays: number; judges: number; capUsd: number; timeoutMs: number;
     sessions?: boolean; longContextTokens?: number;
     /**
      * Self-hosted brain and/or narrator served by an OpenAI-compatible endpoint (e.g. Ollama) at `url`. With
@@ -31,8 +35,10 @@ export async function runQuality(
     externalBrain?: string;
   },
 ) {
-  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens, local, externalBrain: externalBrainDir } = options;
+  const { arm, kit, longHorizon, longScene = tideRegister.scene.id, plays, judges, capUsd, timeoutMs, sessions, longContextTokens, local, externalBrain: externalBrainDir } = options;
   if (sessions && !longHorizon) throw new Error("--sessions requires --long-horizon");
+  const fixture = longFixtures[longScene];
+  if (!fixture) throw new Error(`Unknown long-horizon scene ${longScene}; expected one of ${Object.keys(longFixtures).join(", ")}`);
   if (longContextTokens !== undefined && (arm !== "gm-long-qdrant"
     || !Number.isSafeInteger(longContextTokens) || longContextTokens < 1_000 || longContextTokens > 128_000)) {
     throw new Error("--long-context-tokens requires --arm gm-long-qdrant and a whole number in [1000, 128000]");
@@ -55,9 +61,9 @@ export async function runQuality(
     },
   });
   if (!longHorizon && !kit) throw new Error("Missing quality eval kit");
-  const kitCampaign = longHorizon ? longCampaign : loadExternalKit(kit!, "--kit / ASTARION_KIT_PATH");
+  const kitCampaign = longHorizon ? fixture.campaign : loadExternalKit(kit!, "--kit / ASTARION_KIT_PATH");
   if (kitCampaign.schemaVersion !== 2) throw new Error("Quality eval requires runtime 2");
-  const scenes = longHorizon ? [longScene] : qualityScenes;
+  const scenes = longHorizon ? [fixture.scene] : qualityScenes;
   for (const scene of scenes) {
     if (!kitCampaign.kit.topologies.some(({ id }) => id === scene.topologyId)) {
       throw new Error(`External kit does not support fixture ${scene.id}`);
@@ -78,7 +84,7 @@ export async function runQuality(
     },
     player: openai(key, terra, "medium", budget.intercept("player", terra)),
   };
-  const format = longHorizon ? longFormat : qualityFormat;
+  const format = longHorizon ? longFormatFor(fixture) : qualityFormat;
   const judge = openaiResponses(key, terra, "medium", "default", budget.intercept("judge", terra), longHorizon ? 4096 : 8192, format, timeoutMs);
   const save = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   const results = [];
@@ -94,7 +100,7 @@ export async function runQuality(
       const dm = externalBrainDir ? externalBrain(join(externalBrainDir, `${scene.id}-${play}`), models.dm, { timeoutMs }) : models.dm;
       const table = await playTable({ ...models, dm }, budget, {
         ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
-        sessionBreaks: sessions ? sessionBreaks : undefined,
+        sessionBreaks: sessions ? fixture.sessionBreaks : undefined,
       });
       const playEndSpend = budget.report().estimatedUsd;
       const reviews: Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>[] = [];
@@ -105,7 +111,7 @@ export async function runQuality(
       if (table.outcome !== "interrupted" && !issues.length) {
         try {
           const assess: () => Promise<Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>> = longHorizon
-            ? judgeLong.bind(null, judge, longEvidence(table))
+            ? judgeLong.bind(null, judge, longEvidence(table, fixture), fixture)
             : judgeQuality.bind(null, judge, qualityEvidence(table));
           budget.signal = AbortSignal.timeout(timeoutMs);
           const samples = await Promise.allSettled(Array.from({ length: judges }, assess));
@@ -149,7 +155,7 @@ export async function runQuality(
     reasoning: "medium", provider: "OpenAI direct, default tier",
     ...((local?.brain || local?.narrator) && { localProvider: `OpenAI-compatible server at ${local.url}${local.brainCompletion ? " (brain on raw /completion)" : ""}` }), judgeSampling: "Reasoning API defaults; no temperature or seed control" };
   const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name,
-    ...(sessions && { sessionBreaks }), ...(longContextTokens !== undefined && { longContextTokens }), results, spend };
+    ...(sessions && { sessionBreaks: fixture.sessionBreaks }), ...(longContextTokens !== undefined && { longContextTokens }), results, spend };
   save(join(dir, "summary.json"), summary);
   const f = (n: number | null) => n === null ? "—" : n.toFixed(2);
   const markdown = [
@@ -158,7 +164,7 @@ export async function runQuality(
     `Models: brain ${modelPolicy.brain}, narrator ${modelPolicy.narrator}${modelPolicy.localProvider ? ` (${modelPolicy.localProvider})` : ""}; player and judge ${terra}.`,
     `Budget: $ ${spend.estimatedUsd.toFixed(6)} estimated, $ ${spend.unconfirmedUsd.toFixed(6)} unconfirmed reserved, $ ${capUsd} cap.`,
     `Requested: ${plays} plays per scene × ${judges} judgments per play.`,
-    ...sessions ? [`Sessions: the host restarts from SQLite after beats ${sessionBreaks.join(" and ")}.`] : [],
+    ...sessions ? [`Sessions: the host restarts from SQLite after beats ${fixture.sessionBreaks.join(" and ")}.`] : [],
     ...longContextTokens !== undefined ? [`Long-context window: ${longContextTokens} tokens.`] : [], "",
     "Means weight plays equally. Play SD is the sample SD of play means; judge SD is the pooled within-play sample SD. Only fully judged plays are included.", "",
     "| Scene | Metric | Mean | Play SD | Judge SD | Complete plays |",
