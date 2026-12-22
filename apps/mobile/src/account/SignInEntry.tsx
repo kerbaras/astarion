@@ -1,32 +1,15 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useSignIn, useSignUp } from "@clerk/expo";
+import { useClerk, useSignIn, useSignUp } from "@clerk/expo";
 import { useSSO } from "@clerk/expo/experimental";
 import { Entrada, EntradaCiro } from "../design/Entrada";
 import { color, space, type } from "../design/tokens";
 import { Button, Field } from "../design/ui";
 import { useAccount } from "./account";
+import { failureCode, isClerkFailure, loadPasswordSettings, passwordRule, signInMessage } from "./clerk";
+import type { PasswordSettings } from "./clerk";
 import { GitHubMark, GoogleMark } from "./providers";
-
-type ClerkFailure = { code?: string; message?: string; longMessage?: string; errors?: { code?: string; longMessage?: string; message?: string }[] };
-
-const failureCode = (error: ClerkFailure) => error.errors?.[0]?.code ?? error.code;
-const isClerkFailure = (cause: unknown): cause is ClerkFailure =>
-  typeof cause === "object" && cause !== null && Array.isArray((cause as ClerkFailure).errors);
-
-/** What a Clerk error means for someone signing in, in the table's voice. */
-export function signInMessage(error: ClerkFailure) {
-  switch (failureCode(error)) {
-    case "form_code_incorrect": return "Ese código no es. Revisá el último mail que te llegó.";
-    case "verification_expired": return "El código venció. Pedí uno nuevo.";
-    case "form_param_format_invalid": return "Ese mail no parece válido.";
-    case "form_password_pwned": return "Esa contraseña apareció en una filtración. Elegí otra.";
-    case "form_password_length_too_short": return "La contraseña es muy corta. Usá al menos 8 caracteres.";
-    case "too_many_requests": return "Demasiados intentos. Esperá un momento y probá de nuevo.";
-    default: return error.errors?.[0]?.longMessage ?? error.longMessage ?? "No pudimos iniciar sesión. Probá de nuevo.";
-  }
-}
 
 type Step = { flow: "sign-in" | "sign-up"; ask: "code" | "password" } | null;
 
@@ -40,12 +23,14 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
   const { startSSOFlow } = useSSO();
+  const { frontendApi } = useClerk();
   const [email, setEmail] = useState("");
   const [step, setStep] = useState<Step>(null);
   const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [passwordSettings, setPasswordSettings] = useState<PasswordSettings>();
 
   const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
@@ -97,6 +82,7 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
       if (failure) return signInMessage(failure);
       if (signUp.status === "complete") return finish(signUp);
       if (signUp.missingFields.includes("password")) {
+        setPasswordSettings(await loadPasswordSettings(frontendApi));
         setStep({ flow: "sign-up", ask: "password" });
         return null;
       }
@@ -122,11 +108,12 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
     setError("");
   };
 
+  const rule = passwordRule(passwordSettings);
   const shown = step?.ask === "password"
-    ? "Tu mail quedó verificado. Elegí una contraseña para tu cuenta."
+    ? `Tu mail quedó verificado. Elegí una contraseña ${rule ?? "para tu cuenta"}.`
     : step ? `Te mandamos un código a ${email.trim()}.` : lead;
   const primary = step?.ask === "password"
-    ? { label: "Crear la cuenta", ready: password.length >= 8, press: choosePassword }
+    ? { label: "Crear la cuenta", ready: password.length > 0, press: choosePassword }
     : step ? { label: "Entrar", ready: otp.trim().length >= 6, press: verify }
     : { label: "Mandarme un código", ready: email.includes("@"), press: send };
 
@@ -142,7 +129,7 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
       )}>
       <EntradaCiro state="Narrador" />
       {step?.ask === "password" ? (
-        <Field key="password" label="Contraseña" value={password} onChangeText={setPassword} placeholder="Al menos 8 caracteres"
+        <Field key="password" label="Contraseña" value={password} onChangeText={setPassword}
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword"
           returnKeyType="go" onSubmitEditing={() => void choosePassword()} />
       ) : step ? (
