@@ -195,4 +195,6 @@ test("a question about how to roll a check answers with the rule, not the sheet 
   }
   assert.match(answerSystemQuery(sheet, "¿Cuáles son mis atributos? ¿Cómo se tira una prueba de Fuerza?", [], rules),
     /^Ada: Fuerza: 10 \(\+0\)\. Ability checks and saving throws/);
+  assert.match(answerSystemQuery({ ...sheet, attributes: [...sheet.attributes, { id: "dex", label: "Destreza", value: 14, detail: "+2" }] },
+    "¿Cómo se tira una prueba de Fuerza? ¿Cómo se tira una prueba de Destreza?", [], rules), /^Ability checks and saving throws/);
 });

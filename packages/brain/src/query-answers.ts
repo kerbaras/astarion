@@ -157,10 +157,9 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   if (namedRule) return formatRule(namedRule);
   const searched = () => searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
     question, { limit: 1 }).map(formatRule).join(" ");
-  const clause = checkProcedure.exec(fold(question))?.[0];
-  const procedure = clause ? searched() : "";
-  // A rule answers the how-to-roll clause, so only the rest of the question asks about the sheet.
-  const sheetText = procedure && clause ? words(fold(question).replace(clause, " ")) : text;
+  const procedure = checkProcedure.test(fold(question)) ? searched() : "";
+  // A rule answers the how-to-roll clauses, so only the rest of the question asks about the sheet.
+  const sheetText = procedure ? words(fold(question).replace(new RegExp(checkProcedure, "gu"), " ")) : text;
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const own = bare(sheet.name);
