@@ -37,6 +37,8 @@ export type SystemTable = {
   rollName?(action: string, args: Record<string, JsonValue>): string | undefined;
   describeRoll?(action: string, outcome: JsonValue): { label: string; faces: number[]; kept: number; result: string } | undefined;
   creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
+  /** Catalog creatures the Game Master may spawn, each with the lowest place danger tier it may appear at. */
+  bestiary?: readonly { id: string; name: string; tier: number }[];
   prepare?(state: Projection, actorId: string, action: string, args: Record<string, JsonValue>): Record<string, JsonValue>;
   turn?(state: JsonValue, sessionId: string): { spentAction: boolean; pendingAction?: string; initiative: { id: string; initiative: number }[] } | undefined;
   enemyAction?(actor: SystemSheet, target: SystemSheet): { action: string; args: Record<string, JsonValue> } | undefined;

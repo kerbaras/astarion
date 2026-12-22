@@ -1,6 +1,5 @@
 import { presentHeroes, projectScene, rulesetFor } from "@astarion/engine";
 import type { CanonEvent, Command, Projection, RollRequest } from "@astarion/engine";
-import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { CombatRecorder } from "./combat-driver.js";
 
 export const systemTable = (ref: Projection["run"]["ruleset"]) => rulesetFor(ref)?.system?.table;
@@ -17,8 +16,7 @@ function systemFoe(state: Projection, sessionId: string, targetId: string) {
   const table = systemTable(state.run.ruleset);
   if (!npc || npc.disposition === "defeated" || !table?.turn) return undefined;
   if (table.sheets(state).some(({ id }) => id === targetId)) return { block: undefined };
-  const kit = state.run.campaignPackage as CampaignPackageV2 | undefined;
-  const monsterId = kit?.kit.npcs.find(({ id }) => id === targetId)?.monsterId;
+  const monsterId = state.sceneWorld?.npcs.get(targetId)?.monsterId;
   const block = table.creature?.(npc.id, npc.name, monsterId ?? npc.id);
   return block && { block };
 }

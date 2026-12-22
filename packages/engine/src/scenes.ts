@@ -13,6 +13,7 @@ import type { Atlas } from "./locations.js";
 import { createTableBook } from "./tables.js";
 import { createTriggerBook } from "./triggers.js";
 import type { TriggerBook } from "./triggers.js";
+import type { MonsterRankId } from "./rulesets/d20/constants.js";
 import type { TableBook } from "./tables.js";
 import { leaveCombat } from "./turns.js";
 
@@ -36,6 +37,8 @@ type ClockState = NonNullable<Scene["clocks"]>[number] & {
   progress: number; advancedBy?: Provenance; filledBy?: Provenance;
 };
 type NpcState = Kit["npcs"][number] & {
+  /** The d20 rank a monster the Game Master spawned fights at. */
+  rank?: MonsterRankId;
   disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
   promises?: NpcPromise[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];

@@ -1,4 +1,4 @@
-import { projectScene, routeBlocker, sceneEditCommandSchema } from "@astarion/engine";
+import { projectScene, routeBlocker, sceneEditCommandSchema, spawnableMonsters } from "@astarion/engine";
 import type { Projection } from "@astarion/engine";
 import { z } from "zod";
 import type { ChimeInCues } from "@astarion/narrator/chime-in";
@@ -149,13 +149,15 @@ Devolvé ÚNICAMENTE un JSON válido (sin markdown ni texto extra) con esta form
     "freeCues": ["detalles ambientales/visibles 100% públicos que el Narrador puede sumar libremente sin cambiar estado (máx 4)"],
     "gatedCues": [{"id": "id_corto", "trigger": "qué dispara la atención", "requiredCheck": "ej. PER CD 12", "secret": "qué se revela solo con tirada/acción"}]
   },
-  "sceneEdits": [{"type": "revise_scene" | "create_scene" | "change_location_scene", "...": "ver abajo"}]
+  "sceneEdits": [{"type": "revise_scene" | "create_scene" | "change_location_scene" | "create_location" | "spawn", "...": "ver abajo"}]
 }
 Cambios de escena (sceneEdits, máx ${MAX_SCENE_EDITS}; [] si el mundo no tiene por qué cambiar). Sos quien mueve el mundo fuera de cámara:
 - Proponelos cuando algo ya narrado o en canon (una entrada forzada, un robo, una muerte, una amenaza provocada, un PNJ que huye a avisar) debería cambiar cómo reacciona el mundo y ninguna escena de world.hiddenForGmOnly.sceneMap lo refleja todavía. Nunca para dar pistas, anunciarle algo a la mesa ni adelantar lo que decide una tirada.
 - {"type": "revise_scene", "sceneId", "set": {"question", "sensoryFrame", "description", "mood", "gmNotes"}, "addNpcIds", "addFeatures", "addPressureCues", "reason"}: ajusta una escena existente, también la actual; todo es opcional salvo sceneId y reason, y nada se borra.
 - {"type": "create_scene", "sceneId": "id_nuevo_snake_case", "locationId", "name", "question", "description", "mood", "gmNotes", "npcIds", "features", "pressureCues", "reason"}: crea una escena nueva en una locación; queda inactiva hasta que la actives.
 - {"type": "change_location_scene", "locationId", "sceneId", "reason"}: activa otra escena de una locación con partyHere:false (si la creás, va después del create_scene).
+- {"type": "create_location", "locationId", "name", "fromLocationId", "connection", "travelHours", "dangerTier", "scene": {"sceneId", "name", "question", "description", "mood", "gmNotes", "npcIds", "features", "pressureCues"}, "reason"}: abre un lugar fuera del mapa, unido en los dos sentidos a fromLocationId, con su escena inicial; dangerTier (1 a 5) es a lo sumo uno más que el de fromLocationId.
+- {"type": "spawn", "kind": "npc", "sceneId", "npc": {"id", "name", "archetype", "want", "fear", "boundary", "voice"}, "reason"}: pone en una escena a alguien que el kit no tiene. Con "kind": "monster" es una criatura hostil: en sceneMap.spawnableHere (la escena del grupo), con ranks agregá "rank" (uno de esos, o ninguno para el más alto del tier) y con monsters, "monsterId" de esa lista; en otra escena vale el dangerTier de su locación. El motor rechaza un monstruo más fuerte de lo que permite ese tier.
 - features: [{"id", "name", "initialState", "states": ["..."], "transitions": [{"id", "from", "to", "action", "finding"}]}]; npcIds solo de sceneMap.npcIds; pressureCues son amenazas que el Director suelta si la escena se estanca.
 - description y mood son públicos cuando el grupo está ahí; gmNotes queda oculto. reason es una frase breve. El motor valida cada cambio y descarta el que no aplique.
 Reglas estrictas de prioridad y canon:
@@ -488,11 +490,12 @@ function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, kno
   const partyLocationId = sceneId ? world?.atlas.sceneLocation.get(sceneId) : undefined;
   const sceneMap = world && {
     currentSceneId: sceneId,
-    locations: [...world.atlas.locations.values()].map(({ definition: { id, name }, currentSceneId }) => ({
-      id, name, currentSceneId, partyHere: id === partyLocationId,
+    locations: [...world.atlas.locations.values()].map(({ definition: { id, name, dangerTier = 1 }, currentSceneId }) => ({
+      id, name, dangerTier, currentSceneId, partyHere: id === partyLocationId,
       scenes: [...world.atlas.sceneLocation].filter(([, locationId]) => locationId === id).map(([scene]) => scene),
     })),
     npcIds: [...world.npcs.keys()],
+    ...(sceneId && world.scenes.has(sceneId) && { spawnableHere: spawnableMonsters(state, sceneId) }),
   };
   return {
     publicSnapshot,

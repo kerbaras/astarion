@@ -5,10 +5,11 @@ import type { SceneWorld } from "./scenes.js";
 
 type SceneCreated = Extract<CanonEvent, { type: "scene_created" }>;
 type SceneRevised = Extract<CanonEvent, { type: "scene_revised" }>;
+type LocationCreated = Extract<CanonEvent, { type: "location_created" }>;
 type Scene = SceneWorld["topology"]["scenes"][number];
 type Feature = Scene["features"][number];
 
-function authoringWorld(state: Projection, event: SceneCreated | SceneRevised) {
+function authoringWorld(state: Projection, event: SceneCreated | SceneRevised | LocationCreated) {
   const world = state.sceneWorld;
   if (!world) throw new Error("Scene authoring requires an adventure kit");
   if (event.rng.length !== 0) throw new Error(`Wrong RNG draw count at event ${event.seq}`);
@@ -43,26 +44,70 @@ function cueMoves(seq: number, cues: readonly string[]) {
   return cues.map((cue, index) => ({ id: `cue-${seq}-${index + 1}`, kind: "cue" as const, cue }));
 }
 
-/** Adds an improvised scene to a location. It stays off the map until a location scene change makes it current. */
-export function applySceneCreated(state: Projection, event: SceneCreated) {
-  const world = authoringWorld(state, event);
-  const {
-    sceneId, locationId, name, question, sensoryFrame, description, mood, gmNotes,
-    npcIds = [], features = [], pressureCues = [],
-  } = event.payload;
+type NewScene = Omit<SceneCreated["payload"], "locationId" | "reason">;
+
+function checkNewScene(world: SceneWorld, { sceneId, npcIds = [], features = [] }: NewScene) {
   if (world.scenes.has(sceneId)) throw new Error(`Scene ${sceneId} already exists`);
-  const location = world.atlas.locations.get(locationId);
-  if (!location) throw new Error(`Unknown location: ${locationId}`);
   checkNpcs(world, npcIds);
   checkFeatures(features);
-  const { regionId, x, y } = location.definition;
+}
+
+function addScene(world: SceneWorld, seq: number, locationId: string, {
+  sceneId, name, question, sensoryFrame, description, mood, gmNotes, npcIds = [], features = [], pressureCues = [],
+}: NewScene) {
+  const { regionId, x, y } = world.atlas.locations.get(locationId)!.definition;
   const definition: Scene = {
     id: sceneId, name, regionId, x, y, question, npcIds, features, locationId,
     ...(sensoryFrame && { sensoryFrame }), ...(description && { description }), ...(mood && { mood }),
-    ...(gmNotes && { gmNotes }), ...(pressureCues.length && { pressureMoves: cueMoves(event.seq, pressureCues) }),
+    ...(gmNotes && { gmNotes }), ...(pressureCues.length && { pressureMoves: cueMoves(seq, pressureCues) }),
   };
   world.scenes.set(sceneId, sceneState(definition));
   world.atlas.sceneLocation.set(sceneId, locationId);
+}
+
+/** Adds an improvised scene to a location. It stays off the map until a location scene change makes it current. */
+export function applySceneCreated(state: Projection, event: SceneCreated) {
+  const world = authoringWorld(state, event);
+  const { locationId } = event.payload;
+  checkNewScene(world, event.payload);
+  if (!world.atlas.locations.has(locationId)) throw new Error(`Unknown location: ${locationId}`);
+  addScene(world, event.seq, locationId, event.payload);
+  state.seq = event.seq;
+}
+
+/**
+ * Adds a place off the authored map with its opening scene, joined both ways to the place it is reached from: a
+ * connection on the map, and travel routes from each of that place's authored scenes and back. It may be at most one
+ * danger tier harder than where it is reached from.
+ */
+export function applyLocationCreated(state: Projection, event: LocationCreated) {
+  const world = authoringWorld(state, event);
+  const { atlas, topology } = world;
+  const { locationId, name, fromLocationId, connection, travelHours, dangerTier, scene } = event.payload;
+  const from = atlas.locations.get(fromLocationId);
+  if (!from) throw new Error(`Unknown location: ${fromLocationId}`);
+  if (atlas.locations.has(locationId)) throw new Error(`Location ${locationId} already exists`);
+  const fromTier = from.definition.dangerTier ?? 1;
+  if (dangerTier > fromTier + 1) {
+    throw new Error(`A place reached from ${fromLocationId} (danger tier ${fromTier}) can be danger tier ${fromTier + 1} at most`);
+  }
+  checkNewScene(world, scene);
+  const exits = new Set([from.definition.initialSceneId,
+    ...topology.scenes.filter(({ id }) => atlas.sceneLocation.get(id) === fromLocationId).map(({ id }) => id)]);
+  const routes = [...exits].map((exit) => ({ id: `${exit}__${scene.sceneId}`, from: exit, to: scene.sceneId }));
+  routes.push({ id: `${scene.sceneId}__${fromLocationId}`, from: scene.sceneId, to: from.definition.initialSceneId });
+  const taken = routes.find(({ id }) => topology.routes.some((route) => route.id === id));
+  if (taken) throw new Error(`Route ${taken.id} already exists`);
+  const connectionId = `${fromLocationId}__${locationId}`;
+  if (atlas.connections.some(({ id }) => id === connectionId)) throw new Error(`Connection ${connectionId} already exists`);
+  const { regionId, x, y } = from.definition;
+  atlas.locations.set(locationId, {
+    definition: { id: locationId, name, regionId, x: x + 0.5, y: y + 0.5, initialSceneId: scene.sceneId, dangerTier },
+    currentSceneId: scene.sceneId,
+  });
+  atlas.connections.push({ id: connectionId, between: [fromLocationId, locationId], kind: connection, ...(travelHours && { travelHours }) });
+  world.topology = { ...topology, routes: [...topology.routes, ...routes.map((route) => ({ ...route, method: "travel" as const, requires: [] }))] };
+  addScene(world, event.seq, locationId, scene);
   state.seq = event.seq;
 }
 

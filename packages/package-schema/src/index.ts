@@ -14,7 +14,7 @@ export type { KitAsset } from "./assets.js";
 export { campaignPackageV2Schema, kitTopologySchema, npcLootSchema, npcWaresSchema } from "./kit.js";
 export type { CampaignPackageV2, NpcLoot, NpcWares, StakesCheckDefinition } from "./kit.js";
 export {
-  CONNECTION_KINDS, MEDIA_AUDIENCES, kitConnectionSchema, kitEntitySchema, kitLocationSchema, locationGraph, placeImageSchema,
+  CONNECTION_KINDS, MAX_DANGER_TIER, MEDIA_AUDIENCES, dangerTierSchema, kitConnectionSchema, kitEntitySchema, kitLocationSchema, locationGraph, placeImageSchema,
   sceneConditionSchema, sceneTriggerSchema,
 } from "./locations.js";
 export type {
