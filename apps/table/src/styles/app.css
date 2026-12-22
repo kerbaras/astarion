@@ -128,6 +128,7 @@ ol {
   --stage-left: var(--rail-w);
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .table--docked {
