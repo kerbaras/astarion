@@ -18,7 +18,7 @@ export type ThrowStart = {
   onSettled?: () => void;
 };
 
-type Run = { id: number; groups: readonly DiceGroup[] };
+type Run = { id: number; groups: readonly DiceGroup[]; leaving?: boolean };
 
 /** Dice thrown across the whole screen. `start` returns false when the player asked for reduced motion. */
 export function useDiceThrow() {
@@ -42,7 +42,8 @@ export function useDiceThrow() {
     toss.current?.land(landed);
   }, []);
 
-  const cancel = useCallback(() => setRun(null), []);
+  const cancel = useCallback(() => setRun((run) => run && { ...run, leaving: true }), []);
+  const done = useCallback(() => setRun(null), []);
 
   const attach = useCallback((throwing: DiceThrow | null) => {
     toss.current = throwing;
@@ -51,9 +52,9 @@ export function useDiceThrow() {
   const onSettled = useCallback(() => settled.current?.(), []);
 
   return useMemo(() => ({
-    start, land, cancel, active: Boolean(run),
-    layer: run && <DiceLayer key={run.id} run={run} onThrow={attach} onSettled={onSettled} onDone={cancel} />,
-  }), [start, land, cancel, run, attach, onSettled]);
+    start, land, cancel, active: Boolean(run && !run.leaving),
+    layer: run && <DiceLayer key={run.id} run={run} onThrow={attach} onSettled={onSettled} onDone={done} />,
+  }), [start, land, cancel, done, run, attach, onSettled]);
 }
 
 export type DiceToss = ReturnType<typeof useDiceThrow>;
@@ -71,7 +72,8 @@ function DiceLayer({ run, onThrow, onSettled, onDone }: {
   const nodes = useRef(new Map<number, HTMLDivElement>());
   const [throwing] = useState(() => new DiceThrow({ width: innerWidth, height: innerHeight, groups: run.groups }));
   const [shown, setShown] = useState<readonly Shown[]>([]);
-  const [leaving, setLeaving] = useState(false);
+  const [settledLeaving, setLeaving] = useState(false);
+  const leaving = settledLeaving || Boolean(run.leaving);
 
   useEffect(() => {
     onThrow(throwing);

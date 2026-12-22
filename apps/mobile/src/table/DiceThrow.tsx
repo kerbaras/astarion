@@ -19,7 +19,7 @@ export type ThrowStart = {
   landing?: readonly LandedGroup[];
 };
 
-type Run = { id: number; groups: readonly DiceGroup[] };
+type Run = { id: number; groups: readonly DiceGroup[]; leaving?: boolean };
 
 function useReduceMotion() {
   const [reduce, setReduce] = useState(false);
@@ -52,7 +52,8 @@ export function useDiceThrow() {
     toss.current?.land(landed);
   }, []);
 
-  const cancel = useCallback(() => setRun(null), []);
+  const cancel = useCallback(() => setRun((run) => run && { ...run, leaving: true }), []);
+  const done = useCallback(() => setRun(null), []);
 
   const attach = useCallback((throwing: DiceThrow | null) => {
     toss.current = throwing;
@@ -60,9 +61,9 @@ export function useDiceThrow() {
   }, []);
 
   return useMemo(() => ({
-    start, land, cancel, active: Boolean(run),
-    layer: run && <DiceLayer key={run.id} run={run} onThrow={attach} onDone={cancel} />,
-  }), [start, land, cancel, run, attach]);
+    start, land, cancel, active: Boolean(run && !run.leaving),
+    layer: run && <DiceLayer key={run.id} run={run} onThrow={attach} onDone={done} />,
+  }), [start, land, cancel, done, run, attach]);
 }
 
 export type DiceToss = ReturnType<typeof useDiceThrow>;
@@ -81,12 +82,18 @@ function DiceLayer({ run, onThrow, onDone }: { run: Run; onThrow: (throwing: Dic
   const [shown, setShown] = useState<readonly Shown[]>([]);
   const [opacity] = useState(() => new Animated.Value(1));
   useEffect(() => throwing.resize(width, height), [throwing, width, height]);
+  const leave = useCallback(
+    () => Animated.timing(opacity, { toValue: 0, duration: FADE_MS, useNativeDriver: true }).start(onDone),
+    [opacity, onDone],
+  );
+  useEffect(() => {
+    if (run.leaving) leave();
+  }, [run.leaving, leave]);
 
   useEffect(() => {
     onThrow(throwing);
     let frame = 0, last = Date.now(), lastBuzz = 0;
     let fade: ReturnType<typeof setTimeout> | undefined;
-    const leave = () => Animated.timing(opacity, { toValue: 0, duration: FADE_MS, useNativeDriver: true }).start(onDone);
     const giveUp = setTimeout(leave, WAIT_MS);
     const draw = () => {
       const now = Date.now();
@@ -130,7 +137,7 @@ function DiceLayer({ run, onThrow, onDone }: { run: Run; onThrow: (throwing: Dic
       clearTimeout(fade);
       onThrow(null);
     };
-  }, [throwing, opacity, onThrow, onDone]);
+  }, [throwing, onThrow, leave]);
 
   const size = throwing.size;
   return (
