@@ -1,13 +1,13 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import { roomStatus } from "@astarion/table/sources/rooms";
+import { roomClosing, roomStatus } from "@astarion/table/sources/rooms";
 import type { Room } from "@astarion/table/sources/rooms";
 import { Button, Label } from "../design/ui";
 import { color, space, type } from "../design/tokens";
 
 export const enterTable = (link: string) => router.push({ pathname: "/mesa", params: { link } });
 
-/** The tables the account opened or sits at, each one a tap from its seat; the owner can close one still in the lobby. */
+/** The tables the account opened or sits at, each one a tap from its seat; the owner can close or end one. */
 export function RoomList({ rooms, origin, onClose }: { rooms: Room[]; origin: string; onClose?: (room: Room) => void }) {
   if (rooms.length === 0) return null;
   return (
@@ -20,8 +20,9 @@ export function RoomList({ rooms, origin, onClose }: { rooms: Room[]; origin: st
             <Text style={[type.rowTitleStrong, { color: color.ink }]}>{room.kit.title}</Text>
             <Text style={[type.meta, { color: color.ink2 }]}>{`${roomStatus(room)}${room.owner ? " · La abriste vos" : ""}`}</Text>
           </Pressable>
-          {onClose && room.owner && room.phase === "lobby" && (
-            <Button variant="link" accessibilityLabel={`Cerrar ${room.kit.title}`} onPress={() => onClose(room)}>Cerrar</Button>
+          {onClose && room.owner && (
+            <Button variant="link" accessibilityLabel={`${roomClosing(room).action} ${room.kit.title}`}
+              onPress={() => onClose(room)}>{roomClosing(room).action}</Button>
           )}
         </View>
       ))}

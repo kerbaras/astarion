@@ -452,6 +452,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     return { gameId, size, runtime };
   }
   const openGames = () => [...games.values()].filter((game) => !game.finished);
+  const gameLimit = () => new GameError(503, "El servidor llegó a su límite de mesas abiertas. Probá de nuevo en un rato.", "game_limit");
   /** A table this account opened or sits at, as its lists show it. */
   const roomSummary = (game: MultiplayerGame, room: Room, account: Account) => ({
     gameId: game.id, link: gameLink(game.id), kit: room.kit, models: room.models, phase: game.lobby().phase, ...game.seats(),
@@ -468,7 +469,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       if (open.filter((game) => game.room?.ownerId === account.id).length >= maxOpenRoomsPerAccount) {
         throw new GameError(429, `Ya tenés ${maxOpenRoomsPerAccount} mesas abiertas. Cerrá una antes de abrir otra.`, "room_limit");
       }
-      if (open.length >= maxOpenGames) throw new GameError(503, "This playtest server has reached its game limit.");
+      if (open.length >= maxOpenGames) throw gameLimit();
     };
     // Checked before hashing, so a refused request costs no scrypt, and again after, since other tables may open meanwhile.
     checkLimits();
@@ -536,9 +537,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
           const { size, runtime, topologyId, open } = await body(request, createInput);
-          if (openGames().length >= maxOpenGames) {
-            throw new GameError(503, "This playtest server has reached its game limit.");
-          }
+          if (openGames().length >= maxOpenGames) throw gameLimit();
           const lobby = createLobby(size, runtime, topologyId, false, open);
           gameId = lobby.gameId;
           return send(response, 201, lobby);
@@ -706,7 +705,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const { code } = await body(request, recoveryInput);
           return send(response, 200, seated(game.recover(code)));
         }
-        if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
+        if (route === "close" && method === "POST") return send(response, 200, game.closeTable());
         if ((route === "pause" || route === "resume") && method === "POST") {
           return send(response, 200, game.setPaused(route === "pause"));
         }

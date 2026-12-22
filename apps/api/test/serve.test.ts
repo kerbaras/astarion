@@ -1035,6 +1035,37 @@ test("typed table: accepted input is confirmed once, readiness can pass, and que
   assert.deepEqual(rounds, [[{ playerId: first.playerId, text: input.text }]]);
 });
 
+test("typed table: the host ends a started game once the turn is narrated, and the end survives a restart", async (t) => {
+  let unblock!: () => void;
+  const blocked = new Promise<void>((resolve) => { unblock = resolve; });
+  const model: DmModel = { async generate() { await blocked; return { text: "[[hero_1]] y [[hero_2]] esperan en el camino." }; } };
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const first = await setup(t, model, 15_000, undefined, false, dataDir);
+  const game = await first.create(2);
+  const mira = await game.join("Mira", "mago");
+  const luz = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  await game.act(1, "Miro el camino.", mira.token);
+  await game.act(1, "Espero a Mira.", luz.token);
+  await poll(() => game.state(), ({ phase }) => phase === "resolving");
+  await first.request(path + "/close", 409, {}, hostToken);
+  unblock();
+  await poll(() => game.state(), ({ phase }) => phase === "waiting");
+  await first.request(path + "/close", 401, {}, mira.token);
+  assert.deepEqual(await first.request(path + "/close", 200, {}, hostToken), { phase: "finished" });
+  const ended = await game.state();
+  assert.equal(ended.deadline, null);
+  assert.equal(ended.narration.at(-1).text, "El anfitrión terminó la partida.");
+  assert.deepEqual(ended.ending, { outcome: "closed", recap: [] });
+  await game.act(ended.turn, "Sigo caminando.", mira.token, 409);
+  await first.stop();
+  const resumed = await setup(t, model, 15_000, undefined, false, dataDir);
+  const replay = await resumed.request(path, 200, undefined, mira.token);
+  assert.equal(replay.phase, "finished");
+  assert.deepEqual(replay.narration, ended.narration);
+});
+
 test("typed table: closing an abandoned lobby requires the host and preserves private replay", async (t) => {
   const model: DmModel = { async generate() { throw new Error("A closed lobby must not call the model"); } };
   const dataDir = tempGameDir();

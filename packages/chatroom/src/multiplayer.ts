@@ -67,7 +67,7 @@ const presenceLifetime = 5_000;
 const lateCombatMove = "That turn's deadline has passed.";
 
 export type GameErrorCode = "invalid_password" | "invalid_seat" | "seat_taken" | "already_seated" | "sign_in" | "sign_in_table"
-  | "unknown_kit" | "room_limit";
+  | "unknown_kit" | "room_limit" | "game_limit" | "table_closed";
 
 export class GameError extends Error {
   constructor(readonly status: number, message: string, readonly code?: GameErrorCode) { super(message); }
@@ -1241,10 +1241,18 @@ export class MultiplayerGame {
     return { playerId, name: player.name, token: this.#playerToken(playerId) };
   }
 
-  closeLobby() {
-    if (this.#phase !== "lobby") throw new GameError(409, "Only an abandoned lobby can be closed.");
+  /** Ends the table for good, in the lobby or mid-game; its canon and receipts stay for replay. */
+  closeTable() {
+    if (this.#phase === "finished") throw new GameError(409, "La mesa ya está cerrada.", "table_closed");
+    if (this.#phase === "resolving") {
+      throw new GameError(409, "El DM está narrando. Terminá la partida cuando cierre el turno.");
+    }
+    const started = this.#phase !== "lobby";
+    this.#clearTimer();
+    this.#pausedAt = undefined;
+    this.#pauseKind = undefined;
     this.#phase = "finished";
-    this.#say("table", "El anfitrión cerró la mesa.");
+    this.#say("table", started ? "El anfitrión terminó la partida." : "El anfitrión cerró la mesa.");
     this.#save();
     this.#closeFinishedGame();
     return { phase: this.#phase };
