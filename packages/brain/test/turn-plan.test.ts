@@ -105,6 +105,31 @@ test("a spawn the engine would refuse goes back to the Brain before anyone quote
   assert.equal(plan.spawns?.[0]?.kind === "stock" && plan.spawns[0].wares[0]?.price, 1);
 });
 
+test("a trigger the engine would refuse goes back to the Brain to fix", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "¿Qué hace el sereno?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts > 1) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /subscriptions: el motor rechaza Unknown NPC: dragon/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["ask"],
+        intents: [{ id: "q", kind: "scene_question", actor: "bea", span, targetId: "guard",
+          questionOutcome: { status: "visible", description: "El sereno mira la reja de reojo." } }],
+        subscriptions: [{ id: "sereno_traidor", when: { on: "beat", every: 3 }, chance: 30, reason: "Espera su momento",
+          then: [{ do: "ambush", npcId: attempts === 1 ? "dragon" : "guard" }] }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ id: "ask", seat: "bea", text: span }] });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.subscriptions?.[0]?.then, [{ do: "ambush", npcId: "guard" }]);
+});
+
 test("clause bookkeeping preserves both seats without presenting disposition reasons as answers", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -3520,6 +3545,26 @@ test("the Game Master stocks a merchant on the spot within its price band, and t
   assert.equal(refused.results[0].status, "applied", "the stock spawned last turn is still for sale");
   assert.equal(state().party.get("ana")?.inventory.get("virotes"), 1);
   assert.equal(store.read().filter(({ type }) => type === "content_spawned").length, 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("the Game Master hides the mimic in the barrel a hero kicks, and closing the beat springs the fight", (t) => {
+  const kit = sluiceKit();
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "mimic", name: "Mímico", archetype: "Acechador", offers: [] });
+  kit.kit.topologies[0].scenes.find(({ id }) => id === "end")!.npcIds.push("mimic");
+  const { store, ctx, state, combat } = combatTable(t, 12, kit);
+  const context = () => buildPlanContext(state(), store.read(), ctx.sessionId, []);
+  assert.equal(context().scene?.npcs.some(({ id }) => id === "mimic"), false, "the mimic is somewhere else");
+  assert.deepEqual(context().tables?.nearbyNpcs?.map(({ id }) => id), ["mimic"], "but close enough for the Game Master to hide it here");
+  const kick: TurnPlanIntent = { id: "i1", actor: "ana", span: "Pateo el tonel", kind: "improvise",
+    improvisation: { id: "patear", name: "Patear el tonel", target: "any", roll: "none" } };
+  const sprung = executeTurnPlan(improvTurn(store, [kick], { subscriptions: [{ id: "mimico_tonel", when: { on: "beat", every: 1 },
+    then: [{ do: "ambush", npcId: "mimic" }], reason: "El tonel que patea Ana es el mímico" }] }), store, ctx);
+  assert.equal(sprung.subscriptionRejections, undefined);
+  assert.ok(combat()?.order.some(({ id }) => id === "mimic"), "the engine opened the fight against the mimic");
+  assert.match(outcomeText(store, ctx, sprung), /^Ana logra patear el tonel\. Acechador sale de su escondite y ataca\. Comienza el combate\./u);
+  assert.deepEqual(context().tables?.triggers, [], "spent once it went off");
+  assert.equal(context().tables?.beat, 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
 });
 

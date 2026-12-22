@@ -23,6 +23,7 @@ class TurnPlanDraft(_message.Message):
     SHOW_ASSET_ID_FIELD_NUMBER: _ClassVar[int]
     NARRATOR_CUE_FIELD_NUMBER: _ClassVar[int]
     SPAWNS_FIELD_NUMBER: _ClassVar[int]
+    SUBSCRIPTIONS_FIELD_NUMBER: _ClassVar[int]
     intents: _containers.RepeatedCompositeFieldContainer[TurnPlanIntent]
     dispositions: _containers.RepeatedCompositeFieldContainer[DraftDisposition]
     reply_answers: _containers.RepeatedCompositeFieldContainer[DraftReplyAnswer]
@@ -37,7 +38,8 @@ class TurnPlanDraft(_message.Message):
     show_asset_id: str
     narrator_cue: NarratorCue
     spawns: _containers.RepeatedCompositeFieldContainer[Spawn]
-    def __init__(self, intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[DraftDisposition, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[DraftReplyAnswer, _Mapping]]] = ..., declarations: _Optional[_Iterable[_Union[Declaration, _Mapping]]] = ..., clarification: _Optional[_Union[ClarificationDraft, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ...) -> None: ...
+    subscriptions: _containers.RepeatedCompositeFieldContainer[Subscription]
+    def __init__(self, intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[DraftDisposition, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[DraftReplyAnswer, _Mapping]]] = ..., declarations: _Optional[_Iterable[_Union[Declaration, _Mapping]]] = ..., clarification: _Optional[_Union[ClarificationDraft, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ..., subscriptions: _Optional[_Iterable[_Union[Subscription, _Mapping]]] = ...) -> None: ...
 
 class TurnPlan(_message.Message):
     __slots__ = ()
@@ -61,6 +63,7 @@ class TurnPlan(_message.Message):
     SHOW_ASSET_ID_FIELD_NUMBER: _ClassVar[int]
     NARRATOR_CUE_FIELD_NUMBER: _ClassVar[int]
     SPAWNS_FIELD_NUMBER: _ClassVar[int]
+    SUBSCRIPTIONS_FIELD_NUMBER: _ClassVar[int]
     run_id: str
     turn: int
     sequence: int
@@ -81,7 +84,8 @@ class TurnPlan(_message.Message):
     show_asset_id: str
     narrator_cue: NarratorCue
     spawns: _containers.RepeatedCompositeFieldContainer[Spawn]
-    def __init__(self, run_id: _Optional[str] = ..., turn: _Optional[int] = ..., sequence: _Optional[int] = ..., inputs: _Optional[_Iterable[_Union[PlanInput, _Mapping]]] = ..., intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[Disposition, _Mapping]]] = ..., message_replies: _Optional[_Iterable[_Union[MessageReply, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[ReplyAnswer, _Mapping]]] = ..., held_departures: _Optional[_Iterable[_Union[HeldDeparture, _Mapping]]] = ..., stay_vetoes: _Optional[_Iterable[_Union[StayVeto, _Mapping]]] = ..., clarification: _Optional[_Union[Clarification, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ...) -> None: ...
+    subscriptions: _containers.RepeatedCompositeFieldContainer[Subscription]
+    def __init__(self, run_id: _Optional[str] = ..., turn: _Optional[int] = ..., sequence: _Optional[int] = ..., inputs: _Optional[_Iterable[_Union[PlanInput, _Mapping]]] = ..., intents: _Optional[_Iterable[_Union[TurnPlanIntent, _Mapping]]] = ..., dispositions: _Optional[_Iterable[_Union[Disposition, _Mapping]]] = ..., message_replies: _Optional[_Iterable[_Union[MessageReply, _Mapping]]] = ..., reply_answers: _Optional[_Iterable[_Union[ReplyAnswer, _Mapping]]] = ..., held_departures: _Optional[_Iterable[_Union[HeldDeparture, _Mapping]]] = ..., stay_vetoes: _Optional[_Iterable[_Union[StayVeto, _Mapping]]] = ..., clarification: _Optional[_Union[Clarification, _Mapping]] = ..., decision: _Optional[str] = ..., consumed_input_ids: _Optional[_Iterable[str]] = ..., frustrated: _Optional[bool] = ..., scene_changes: _Optional[_Iterable[_Union[SceneChange, _Mapping]]] = ..., entity_moves: _Optional[_Iterable[_Union[EntityMove, _Mapping]]] = ..., table_actions: _Optional[_Union[TableActions, _Mapping]] = ..., show_asset_id: _Optional[str] = ..., narrator_cue: _Optional[_Union[NarratorCue, _Mapping]] = ..., spawns: _Optional[_Iterable[_Union[Spawn, _Mapping]]] = ..., subscriptions: _Optional[_Iterable[_Union[Subscription, _Mapping]]] = ...) -> None: ...
 
 class TurnPlanIntent(_message.Message):
     __slots__ = ()
@@ -542,6 +546,48 @@ class Spawn(_message.Message):
     wares: _containers.RepeatedCompositeFieldContainer[SpawnedWare]
     item: SpawnedItem
     def __init__(self, kind: _Optional[str] = ..., npc_id: _Optional[str] = ..., reason: _Optional[str] = ..., wares: _Optional[_Iterable[_Union[SpawnedWare, _Mapping]]] = ..., item: _Optional[_Union[SpawnedItem, _Mapping]] = ...) -> None: ...
+
+class Subscription(_message.Message):
+    __slots__ = ()
+    ID_FIELD_NUMBER: _ClassVar[int]
+    WHEN_FIELD_NUMBER: _ClassVar[int]
+    THEN_FIELD_NUMBER: _ClassVar[int]
+    CHANCE_FIELD_NUMBER: _ClassVar[int]
+    REPEAT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    when: TriggerWhen
+    then: _containers.RepeatedCompositeFieldContainer[TriggerAction]
+    chance: int
+    repeat: bool
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., when: _Optional[_Union[TriggerWhen, _Mapping]] = ..., then: _Optional[_Iterable[_Union[TriggerAction, _Mapping]]] = ..., chance: _Optional[int] = ..., repeat: _Optional[bool] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class TriggerWhen(_message.Message):
+    __slots__ = ()
+    ON_FIELD_NUMBER: _ClassVar[int]
+    EVERY_FIELD_NUMBER: _ClassVar[int]
+    LOCATION_ID_FIELD_NUMBER: _ClassVar[int]
+    SCENE_ID_FIELD_NUMBER: _ClassVar[int]
+    FEATURE_ID_FIELD_NUMBER: _ClassVar[int]
+    TABLE_ID_FIELD_NUMBER: _ClassVar[int]
+    on: str
+    every: int
+    location_id: str
+    scene_id: str
+    feature_id: str
+    table_id: str
+    def __init__(self, on: _Optional[str] = ..., every: _Optional[int] = ..., location_id: _Optional[str] = ..., scene_id: _Optional[str] = ..., feature_id: _Optional[str] = ..., table_id: _Optional[str] = ...) -> None: ...
+
+class TriggerAction(_message.Message):
+    __slots__ = ()
+    DO_FIELD_NUMBER: _ClassVar[int]
+    TABLE_ID_FIELD_NUMBER: _ClassVar[int]
+    NPC_ID_FIELD_NUMBER: _ClassVar[int]
+    do: str
+    table_id: str
+    npc_id: str
+    def __init__(self, do: _Optional[str] = ..., table_id: _Optional[str] = ..., npc_id: _Optional[str] = ...) -> None: ...
 
 class SpawnedWare(_message.Message):
     __slots__ = ()

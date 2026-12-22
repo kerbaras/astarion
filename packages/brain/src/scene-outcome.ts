@@ -579,6 +579,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!target || !here) return undefined;
       return beat(`${target.name} cambia ante el grupo`, arrivalFrame(target));
     }
+    case "npc_ambushed": {
+      const npc = world?.npcs.get(event.payload.npcId);
+      if (!npc) return undefined;
+      const fact = sentence(`${npc.name} sale de su escondite y ataca`);
+      return beat(fact, { confirmedResult: fact });
+    }
     default:
       return undefined;
   }
@@ -2089,6 +2095,7 @@ export function buildSceneOutcome(params: {
   }
   const followUpTypes = new Set<CanonEvent["type"]>([
     "quest_set", "location_scene_changed", "kit_table_rolled", "table_result_revealed", "effect_applied", "effect_ended",
+    "npc_ambushed",
   ]);
   const followUps = execution.committedSeqs.filter((seq) => followUpTypes.has(bySeq.get(seq)?.type ?? "run_started"));
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? [], ...followUps]) {

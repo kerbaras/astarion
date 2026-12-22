@@ -8,7 +8,7 @@ import {
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
-import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemTable } from "./system-table.js";
+import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemFoes, systemTable } from "./system-table.js";
 import { rulesetFor } from "@astarion/engine";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
@@ -60,6 +60,8 @@ export type PlanExecutionResult = {
   tableRejections?: TableActionRejection[];
   /** Goods or objects the Game Master spawned that the engine refused, with its reason. */
   spawnRejections?: { npcId: string; reason: string }[];
+  /** Triggers the Game Master added that the engine refused, with its reason. */
+  subscriptionRejections?: { triggerId: string; reason: string }[];
 };
 
 export type TableActionRejection = { action: keyof TableActions; reason: string };
@@ -646,6 +648,7 @@ export function executeTurnPlan(
   options: ExecutionOptions = {},
 ): PlanExecutionResult {
   const header = store.read()[0];
+  const planStartSeq = store.read().at(-1)?.seq ?? 0;
   const ruleset = header?.type === "run_started" ? rulesetFor(header.payload.ruleset) : d20Ruleset;
   const stepId = options.stepId ?? "plan";
   const results: IntentResult[] = [...(options.existingResults ?? [])];
@@ -655,6 +658,7 @@ export function executeTurnPlan(
   const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
   const spawnRejections: NonNullable<PlanExecutionResult["spawnRejections"]> = [];
+  const subscriptionRejections: NonNullable<PlanExecutionResult["subscriptionRejections"]> = [];
 
   const commandId = (intentId: string, subKey: string) => JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]);
   const recordIdempotent: IntentRecorder = Object.assign((
@@ -814,6 +818,14 @@ export function executeTurnPlan(
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       spawnRejections.push({ npcId: spawn.npcId, reason: error.message });
+    }
+  }
+  for (const [index, subscription] of (plan.subscriptions ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "subscribe", ...subscription }, `subscribe:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      subscriptionRejections.push({ triggerId: subscription.id, reason: error.message });
     }
   }
   for (const [index, { locationId, sceneId, reason }] of (plan.sceneChanges ?? []).entries()) {
@@ -1201,9 +1213,35 @@ export function executeTurnPlan(
       : "no hizo la maniobra pendiente antes de ceder la iniciativa";
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
+  if (state.sceneWorld) combatSeqs.push(...closeBeat(read, store, context.sessionId, recordIdempotent, committedSeqs, planStartSeq));
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
     ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
-    ...(tableRejections.length && { tableRejections }), ...(spawnRejections.length && { spawnRejections }) };
+    ...(tableRejections.length && { tableRejections }), ...(spawnRejections.length && { spawnRejections }),
+    ...(subscriptionRejections.length && { subscriptionRejections }) };
+}
+
+/** Closes the table beat: the engine fires what its triggers owe, and an NPC that ambushed the party this plan opens the fight. */
+function closeBeat(
+  read: () => Projection, store: CanonStore, sessionId: string, recordIdempotent: IntentRecorder, committedSeqs: number[],
+  planStartSeq: number,
+): number[] {
+  const closed = recordIdempotent({ type: "close_beat" }, "beat", "close");
+  // The close itself tells the table nothing; only what its triggers did is part of the plan's outcome.
+  if (committedSeqs.includes(closed.seq)) committedSeqs.splice(committedSeqs.indexOf(closed.seq), 1);
+  const present = hostileTargets(read(), sessionId);
+  const ambushes = store.read().filter((event): event is Extract<CanonEvent, { type: "npc_ambushed" }> => event.seq > planStartSeq
+    && event.type === "npc_ambushed" && event.sessionId === sessionId && present.has(event.payload.npcId));
+  if (!ambushes.length || read().sessions.get(sessionId)?.combat) return [];
+  // The ambush is told first, then the fight it opens.
+  for (const { seq } of ambushes) if (committedSeqs.includes(seq)) committedSeqs.splice(committedSeqs.indexOf(seq), 1);
+  const record: CombatRecorder = (command, key) => recordIdempotent(command, "beat", key);
+  const ambushers = [...new Set(ambushes.map(({ payload }) => payload.npcId))];
+  // A system table fights only what it has stat blocks for, and only if it runs turns; otherwise the ambush stays a hostile NPC.
+  const foes = systemTable(read().run.ruleset) ? systemFoes(read(), sessionId, ambushers) : ambushers;
+  const fight = !foes.length ? [] : systemTable(read().run.ruleset)
+    ? [...openSystemEncounter(read, sessionId, foes, record), ...advanceSystemCombat(read, sessionId, record)]
+    : [...openEncounter(read, sessionId, foes, record), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
+  return [...ambushes, ...fight].map(({ seq }) => seq);
 }
 
 /** Commits the promise a talk declares when its NPC is here and can still keep it: a prop it holds, or a feature with a change left. */
@@ -1408,7 +1446,7 @@ function adjudicateIntent(
       }
       const actorId = actor.id;
       if (!spec && intent.kind === "attack" && !combat && intent.targetId) {
-        const opened = openSystemEncounter(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        const opened = openSystemEncounter(read, sessionId, [intent.targetId], (command, key) => recordIdempotent(command, intent.id, key));
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       if (!spec || !Object.hasOwn(table.actions, spec.action)) throw new Error("Falta una acción válida del sistema.");
@@ -1424,7 +1462,7 @@ function adjudicateIntent(
       const targetId = request.args.targetId;
       if (!combat && typeof targetId === "string" && (intent.kind === "attack"
         || (table.offensiveActions?.includes(spec.action) && scene?.npcs.has(targetId)))) {
-        const opened = openSystemEncounter(read, sessionId, targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        const opened = openSystemEncounter(read, sessionId, [targetId], (command, key) => recordIdempotent(command, intent.id, key));
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       if (manualRolls) request.manual = [actorId];

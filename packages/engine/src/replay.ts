@@ -23,6 +23,7 @@ import {
 import { applyStakesOutcome, authorizeStakesRoll, declareCheckHelp, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { rulesetFor, systemRegistry } from "./system-registry.js";
 import { applyGeneratedWorld } from "./world-generation.js";
+import { applyBeatClosed, applyNpcAmbushed, applyTriggerFired, applyTriggerSubscribed, oweReactions, reactionDepth } from "./triggers.js";
 
 type CanonReducer = {
   parse: (input: unknown) => CanonEvent;
@@ -36,11 +37,13 @@ type KitEvent = Exclude<CanonEvent, RunStarted | WorldGenerated>;
 /** Applies a kit event, then owes the table rolls it triggers; until those are committed nothing else may be. */
 function applyKitEvent(state: Projection, event: KitEvent, ruleset?: Ruleset) {
   guardOwedTableWork(state, event);
+  const depth = reactionDepth(state);
   const locationBefore = partyPlace(state, event.sessionId).locationId;
   const sceneBefore = state.sessions.get(event.sessionId)?.sceneId;
   applyKitEventOnly(state, event, ruleset);
   if (sceneBefore !== state.sessions.get(event.sessionId)?.sceneId) revealDefaultAssets(state, event.sessionId, event.seq);
   oweTriggeredRolls(state, event, locationBefore, ruleset);
+  oweReactions(state, event, depth, { locationId: locationBefore, sceneId: sceneBefore });
 }
 
 function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset) {
@@ -70,6 +73,14 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return applySceneRevised(state, event);
     case "content_spawned":
       return applyContentSpawned(state, event);
+    case "trigger_subscribed":
+      return applyTriggerSubscribed(state, event);
+    case "beat_closed":
+      return applyBeatClosed(state, event);
+    case "trigger_fired":
+      return applyTriggerFired(state, event);
+    case "npc_ambushed":
+      return applyNpcAmbushed(state, event);
     case "entity_moved":
       acceptTableMove(state, event);
       return applyEntityMove(state, event);

@@ -211,7 +211,7 @@ export function lintAdventureKit(kit: Kit): string[] {
     const features = featuresByTopology.get(id)!;
     const routes = index(topology.routes, `route in topology ${id}`);
     issues.push(...lintLocations(topology, kit));
-    issues.push(...lintTables(topology));
+    issues.push(...lintTables(topology), ...lintTriggers(topology, kit));
     const assetIds = new Set<string>();
     for (const place of [...topology.scenes, ...topology.locations ?? []]) {
       for (const { id } of place.assets ?? []) {
@@ -440,6 +440,30 @@ function lintTables(topology: Topology): string[] {
       if (entry.kind !== "move_entity") continue;
       if (!entities.has(entry.entityId)) issues.push(`Table ${table.id} moves unknown entity ${entry.entityId}`);
       if (!locations.has(entry.toLocationId)) issues.push(`Table ${table.id} moves ${entry.entityId} to unknown location ${entry.toLocationId}`);
+    }
+  }
+  return issues;
+}
+
+function lintTriggers(topology: Topology, kit: Kit): string[] {
+  const issues: string[] = [];
+  const locations = new Set(locationGraph(topology).locations.map(({ id }) => id));
+  const scenes = new Map(topology.scenes.map((scene) => [scene.id, scene]));
+  const tables = new Set((topology.tables ?? []).map(({ id }) => id));
+  const npcs = new Set(kit.npcs.map(({ id }) => id));
+  const seen = new Set<string>();
+  for (const { id, when, then } of topology.triggers ?? []) {
+    if (seen.has(id)) issues.push(`Duplicate trigger in topology ${topology.id}: ${id}`);
+    seen.add(id);
+    if (when.on === "beat" && when.locationId && !locations.has(when.locationId)) issues.push(`Trigger ${id} counts beats at unknown location ${when.locationId}`);
+    if ((when.on === "scene_entered" || when.on === "feature_transitioned") && !scenes.has(when.sceneId)) issues.push(`Trigger ${id} watches unknown scene ${when.sceneId}`);
+    if (when.on === "feature_transitioned" && !scenes.get(when.sceneId)?.features.some((feature) => feature.id === when.featureId)) {
+      issues.push(`Trigger ${id} watches unknown feature ${when.featureId}`);
+    }
+    if (when.on === "table_rolled" && !tables.has(when.tableId)) issues.push(`Trigger ${id} watches unknown table ${when.tableId}`);
+    for (const action of then) {
+      if (action.do === "roll_table" && !tables.has(action.tableId)) issues.push(`Trigger ${id} rolls unknown table ${action.tableId}`);
+      if (action.do === "ambush" && !npcs.has(action.npcId)) issues.push(`Trigger ${id} ambushes with unknown NPC ${action.npcId}`);
     }
   }
   return issues;

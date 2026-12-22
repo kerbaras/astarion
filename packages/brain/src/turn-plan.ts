@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { activeEffects, agentEffectSchema, arrivalSceneId, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, openEnding, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
-  tablesInScope, spawnBlocker, spawnSchema, SPAWN_PRICE_BANDS, npcPurse } from "@astarion/engine";
+  tablesInScope, spawnBlocker, spawnSchema, SPAWN_PRICE_BANDS, npcPurse, subscriptionSchema, triggerProblem, partyPlace, DEFEATED_DISPOSITION, npcInScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -390,6 +390,7 @@ export const turnPlanDraftSchema = z.strictObject({
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
   entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   spawns: z.array(spawnSchema).max(4).optional(),
+  subscriptions: z.array(subscriptionSchema).max(2).optional(),
   tableActions: tableActionsSchema.optional(),
   showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
@@ -473,6 +474,7 @@ export const turnPlanSchema = z.strictObject({
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
   entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   spawns: z.array(spawnSchema).max(4).optional(),
+  subscriptions: z.array(subscriptionSchema).max(2).optional(),
   tableActions: tableActionsSchema.optional(),
   showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
@@ -573,6 +575,7 @@ Reglas estrictas:
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
 - locations lista otras locaciones con su escena actual. Si la ficción exige que el mundo se mueva fuera de escena (una amenaza avanza, un pueblo celebra o cae), proponé sceneChanges con locationId, sceneId de esa locación y reason breve. El motor valida y registra el cambio; usalo poco, nunca para la locación donde está el grupo ni para anunciarle nada a la mesa.
 - tables (si está) es solo para vos: el reloj del juego, las tablas que valen donde está el grupo, las tiradas recientes con su resultado (known:false si el grupo todavía no lo sabe) y los efectos activos. Para tirar una (roll_table) agregá a tableActions.rolls su tableId, o rumors:true cuando alguien sale a buscar rumores, con reason breve; reveal:true solo si la mesa se entera ya (un rumor que le cuentan). El motor tira el dado, rechaza tablas que no valen acá y no repite rumores ya oídos. Una tabla con rollsOn distinto de gather_rumors la tira el motor solo cuando pasa eso (un conjuro, un nuevo día, una llegada): nunca la pidas en rolls; su resultado ya aparece en las tiradas recientes. Cuando el grupo descubra un resultado oculto, revelalo con tableActions.reveals {rollSeq}. Una fila "invención del DM" (needsInvention) pide tableActions.inventions {rollSeq, effect {name, text, target actor|party|location, durationMinutes?, endsWhen?}}: un efecto acotado que respete su guía; el Rulekeeper lo valida antes de que el motor lo registre. Cuando se cumple el fin de un efecto (por ejemplo, quitar maldición), tableActions.endEffects {effectId, reason}. Cuando en la ficción pasa tiempo (un descanso largo, una noche, un viaje), tableActions.passTime {minutes, reason}: los efectos vencen solos y en cada amanecer el motor tira las tablas del día. El motor ya pasa las horas de viaje que el mapa le da a la ruta; en un viaje usá passTime solo si tarda más (acampan, se desvían), con el total.
+- Disparadores: tables.triggers son las reglas que el motor corre solo (when → then) y tables.beat cuenta los beats de la mesa (cada plan cierra uno). Si algo tiene que pasar después sin que nadie lo pida (una criatura escondida que salta cuando la tocan, una tabla que se tira cada tanto), agregalo con subscriptions {id, when, then, chance?, repeat?, reason}. when es {on:"beat", every, locationId?} (cada every beats; con locationId solo cuenta mientras el grupo está ahí, y al volver se pone al día con una sola tirada), {on:"scene_entered", sceneId}, {on:"feature_transitioned", sceneId, featureId} o {on:"table_rolled", tableId}. then son hasta 3 de {do:"roll_table", tableId} o {do:"ambush", npcId}: ese PNJ (de la escena o de tables.nearbyNpcs, los que están cerca sin verse) irrumpe hostil en la escena del grupo, venga de donde venga, y el motor abre la pelea. chance es el porcentaje de que salte cada vez; sin repeat salta una sola vez. Para que salte al cerrar este mismo beat (alguien patea el tonel donde se esconde el mímico), usá {on:"beat", every:1}. Las reacciones encadenan a lo sumo 3 niveles por beat. No repitas un disparador que ya está en tables.triggers ni uses ambush con un PNJ que no tiene por qué atacar.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes. Listá en involves cada persona y cada objeto propio que la maniobra involucra, con su id canónico; un objeto mágico, raro o con peso en la trama nunca es common_gear. Una improvisación no crea personas, objetos ni hechos: si el jugador llama o afecta a alguien que no figura en el contexto, o usa un objeto que su héroe no tiene, no la improvises (el equipo común de su oficio, como las hierbas de un sanador, sí lo tiene: usarlo o regalarlo es una improvisación con common_gear); usá scene_question con ese span y questionOutcome:{status:"unknown",reason:"…"} contando dentro de la ficción que no aparece. Buscar a alguien que no figura sí es una prueba de Percibir o Investigar: listalo en involves como sought_person sin id, y su finding cuenta lo que de verdad hay sin hacerlo aparecer. Un éxito no es «no está»: el finding distingue algo de la escena que de lejos se le parece y cuenta qué es en verdad (una silueta entre los árboles que resulta ser una rama, una sombra que resulta ser un poste), sin nuevos PNJ ni objetos con peso en la trama.
@@ -1208,6 +1211,10 @@ function tableView(state: Projection, sessionId: string) {
   const rolls = [...book.rolls.values()].filter((roll) => roll.sessionId === sessionId).slice(-RECENT_TABLE_ROLLS);
   return {
     clock: { day, hour },
+    beat: state.sceneWorld!.triggers.beat,
+    triggers: [...state.sceneWorld!.triggers.triggers.values()].filter(({ spentSeq }) => spentSeq === undefined)
+      .map(({ id, when, then, chance, repeat }) => ({ id, when, then, ...(chance && { chance }), ...(repeat && { repeat }) })),
+    nearbyNpcs: nearbyNpcs(state, sessionId),
     rollable: tablesInScope(state, sessionId).map(({ id, name, die, scope, triggers }) =>
       ({ id, name, die: `d${die}`, scope: scope.kind, ...(triggers?.length && { rollsOn: triggers.map(({ on }) => on) }) })),
     recentRolls: rolls.map((roll) => {
@@ -1225,6 +1232,21 @@ function tableView(state: Projection, sessionId: string) {
         ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
       })),
   };
+}
+
+/** Kit NPCs out of sight but close: in another scene of the party's location or one open connection away. */
+function nearbyNpcs(state: Projection, sessionId: string) {
+  const world = state.sceneWorld!;
+  const { sceneId, locationId } = partyPlace(state, sessionId);
+  if (!sceneId || !locationId) return [];
+  const near = new Set([locationId, ...world.atlas.connections
+    .filter(({ between, hidden }) => !hidden && between.includes(locationId)).flatMap(({ between }) => between)]);
+  const scenes = [...world.atlas.sceneLocation].filter(([id, location]) => id !== sceneId && near.has(location));
+  return [...world.npcs.values()].flatMap(({ id, name, archetype, disposition }) => {
+    if (disposition === DEFEATED_DISPOSITION || npcInScene(world, sessionId, sceneId, id)) return [];
+    const found = scenes.find(([scene]) => npcInScene(world, sessionId, scene, id));
+    return found ? [{ id, name, archetype, at: world.atlas.locations.get(found[1])?.definition.name ?? found[0] }] : [];
+  });
 }
 
 /** GM-only map of the other locations whose scene the Brain may switch with sceneChanges. */
@@ -2801,6 +2823,7 @@ export async function planTurn(
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? improvisedPremiseProblem(normalizedIntents, context)
           ?? spawnProblem(parsed.data.spawns, params.state)
+          ?? subscriptionProblem(parsed.data.subscriptions, params.state)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
@@ -2856,6 +2879,7 @@ export async function planTurn(
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
         ...(parsed.data.entityMoves?.length && { entityMoves: parsed.data.entityMoves }),
         ...(parsed.data.spawns?.length && { spawns: parsed.data.spawns }),
+        ...(parsed.data.subscriptions?.length && { subscriptions: parsed.data.subscriptions }),
         ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
         ...(parsed.data.showAssetId && { showAssetId: parsed.data.showAssetId }),
         ...(brainContext?.narratorCue && parsed.data.narratorCue && { narratorCue: parsed.data.narratorCue }),
@@ -2955,6 +2979,14 @@ function carriedItems(world: NonNullable<Projection["sceneWorld"]>, sessionId: s
 }
 
 /** The engine's refusal of a proposed spawn, so the Brain fixes it before an NPC quotes goods that never get stocked. */
+function subscriptionProblem(subscriptions: TurnPlanDraft["subscriptions"], state: Projection) {
+  const ids = subscriptions?.map(({ id }) => id) ?? [];
+  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (repeated) return `subscriptions: el id ${repeated} se repite; cada disparador necesita su propio id.`;
+  const blocker = state.sceneWorld && subscriptions?.map((subscription) => triggerProblem(state, subscription)).find(Boolean);
+  return blocker ? `subscriptions: el motor rechaza ${blocker}. Corregilo o quitá ese disparador.` : undefined;
+}
+
 function spawnProblem(spawns: TurnPlanDraft["spawns"], state: Projection) {
   const ids = spawns?.flatMap((spawn) => spawn.kind === "stock" ? spawn.wares.map(({ id }) => id) : [spawn.item.id]) ?? [];
   const repeated = ids.find((id, index) => ids.indexOf(id) !== index);

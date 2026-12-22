@@ -148,6 +148,20 @@ test("on 5e the Rulekeeper searches the SRD text and a ruleAnswer citing its sec
     [["applied", undefined, true]]);
 });
 
+test("on 5e an ambush opens the fight with its first turn started, and a foe with no stat block only turns hostile", (t) => {
+  const { store, ctx } = table5e(t);
+  const ambush = (turn: number, npcId: string) => executeTurnPlan({ runId: "table", turn, sequence: store.project().seq, inputs: [], intents: [],
+    subscriptions: [{ id: `${npcId}_ambush`, when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId }], reason: "Lurks" }] }, store, ctx);
+  const caretaker = ambush(1, "caretaker");
+  assert.equal(store.project().sessions.get("table")?.combat, undefined, "the table has no stat block for the caretaker");
+  assert.equal(store.project().sceneWorld!.npcs.get("caretaker")?.disposition, "hostile");
+  assert.equal(caretaker.combatSeqs?.length, 1, "only the ambush is told");
+  ambush(2, "giant_rat");
+  const combat = store.project().sessions.get("table")?.combat;
+  assert.ok(combat?.order.some(({ id }) => id === "giant_rat"));
+  assert.ok(combat?.actor, "the first turn is under way");
+});
+
 test("citations are public rules of the run's own system", () => {
   assert.equal(citesPublicRules(["srd.conditions.prone", "5e-check"], dnd5e), true);
   const creature = systemTable(dnd5e)!.rules!.find(({ kind }) => kind === "creature")!;

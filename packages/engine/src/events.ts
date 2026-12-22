@@ -1,8 +1,7 @@
 import {
   TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcLootSchema, npcSchema,
   rulesetRefSchema,
-  slotSchema, tableEffectSchema, tableSchema,
-} from "@astarion/package-schema";
+  slotSchema, tableEffectSchema, tableSchema, kitTriggerSchema } from "@astarion/package-schema";
 import { z } from "zod";
 import { checkOptionsSchema } from "./check-options.js";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
@@ -269,7 +268,10 @@ const passTime = z.strictObject({ minutes: z.int().positive().max(7 * 24 * 60), 
 export const tableRollCauseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request"), reason, occasion: z.literal("gather_rumors").optional() }),
   z.strictObject({ kind: z.literal("trigger"), on: z.enum(TABLE_TRIGGERS), eventSeq: z.int().positive() }),
+  z.strictObject({ kind: z.literal("reaction"), triggerId: idSchema, firedSeq: z.int().positive() }),
 ]);
+/** A trigger the Game Master adds mid-game: the kit trigger shape plus why. */
+export const subscriptionSchema = kitTriggerSchema.extend({ reason });
 export const directorCommandSchema = z.discriminatedUnion("type", [
   completeExplorationTurn.extend({ type: z.literal("complete_exploration_turn") }),
   setPressurePaused.extend({ type: z.literal("set_pressure_paused") }),
@@ -306,6 +308,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   createScene.extend({ type: z.literal("create_scene") }),
   reviseScene.extend({ type: z.literal("revise_scene") }),
   z.discriminatedUnion("kind", [spawnStock.extend({ type: z.literal("spawn") }), spawnItem.extend({ type: z.literal("spawn") })]),
+  subscriptionSchema.extend({ type: z.literal("subscribe") }),
+  z.strictObject({ type: z.literal("close_beat") }),
   moveEntity.extend({ type: z.literal("move_entity") }),
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
   showAsset.extend({ type: z.literal("show_asset") }),
@@ -416,6 +420,16 @@ const sceneAuthoringEvents = [
   z.strictObject({ ...envelope, type: z.literal("scene_created"), payload: createScene }),
   z.strictObject({ ...envelope, type: z.literal("scene_revised"), payload: reviseScene }),
   z.strictObject({ ...envelope, type: z.literal("content_spawned"), payload: spawnSchema }),
+  z.strictObject({ ...envelope, type: z.literal("trigger_subscribed"), payload: subscriptionSchema }),
+  z.strictObject({ ...envelope, type: z.literal("beat_closed"), payload: z.strictObject({ beat: z.int().positive() }) }),
+  z.strictObject({
+    ...envelope, type: z.literal("trigger_fired"),
+    payload: z.strictObject({ triggerId: idSchema, eventSeq: z.int().positive(), periods: z.int().positive(), passed: z.boolean() }),
+  }),
+  z.strictObject({
+    ...envelope, type: z.literal("npc_ambushed"),
+    payload: z.strictObject({ npcId: idSchema, sceneId: idSchema, triggerId: idSchema, firedSeq: z.int().positive() }),
+  }),
 ] as const;
 /** The commands that change the scene map: what an agent may propose to create, revise or switch scenes. */
 export const sceneEditCommandSchema = z.discriminatedUnion("type", [
@@ -493,6 +507,7 @@ export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type Spawn = z.infer<typeof spawnSchema>;
+export type Subscription = z.infer<typeof subscriptionSchema>;
 export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
 export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;
 export type Navigation = z.infer<typeof navigationSchema>;
