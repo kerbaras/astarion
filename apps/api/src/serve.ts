@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -218,22 +218,24 @@ const manualQuery = z.strictObject({
   title: z.string().trim().min(1).max(120),
   owner: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
 });
-const maxManualBytes = 32 * 1024 * 1024;
+const maxManualBytes = 8 * 1024 * 1024;
 const maxManualSections = 20_000;
+const maxManualsPerAccount = 20;
 
 /** A manual's UTF-8 text, as Markdown or as plain text (`pdftotext` output keeps its pages). */
 async function manualBody(request: IncomingMessage) {
   const type = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
   if (type !== "text/markdown" && type !== "text/plain") throw new GameError(415, "Send the manual as text/markdown or text/plain.");
+  const format = type === "text/markdown" ? "markdown" : "plain";
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > maxManualBytes) throw new GameError(413, "The manual is larger than 32 MB.");
+    if (size > maxManualBytes) throw new GameError(413, "The manual is larger than 8 MB.");
     chunks.push(chunk);
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    return { format, text: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)) } as const;
   } catch {
     throw new GameError(400, "The manual must be UTF-8 text.");
   }
@@ -361,7 +363,12 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     if (method === "PUT") {
       const { system, title } = query.data;
       if (title === undefined) throw new GameError(400, "Name the manual with ?title=.");
-      const sections = manualSections(id, title, await manualBody(request));
+      const shelved = library.list(owner);
+      if (shelved.length >= maxManualsPerAccount && !shelved.some((manual) => manual.id === id)) {
+        throw new GameError(409, `An account keeps at most ${maxManualsPerAccount} manuals; remove one first.`);
+      }
+      const { format, text } = await manualBody(request);
+      const sections = manualSections(id, title, text, format);
       if (!sections.length) throw new GameError(400, "The manual has no text.");
       if (sections.length > maxManualSections) throw new GameError(413, `The manual has more than ${maxManualSections} sections.`);
       const manual = library.put(owner, { id, system, title, importedAt: new Date().toISOString(), sections });
@@ -788,9 +795,6 @@ export async function serve(
   const mesaDir = process.env.ASTARION_MESA_DIR;
   const accounts = web ? accountsFromEnv(process.env, web.publicOrigin) : undefined;
   const kits = accounts ? kitCatalog(process.env.ASTARION_KITS_DIR, kitCampaign) : undefined;
-  const manualsDir = process.env.ASTARION_MANUALS_DIR;
-  if (manualsDir && !accounts) throw new Error("ASTARION_MANUALS_DIR necesita cuentas (Clerk): cada manual es de una cuenta.");
-  const manuals = manualsDir ? new ManualLibrary(manualsDir) : undefined;
   const elevenLabsKey = providerAccess("elevenlabs").key;
   const narratorVoiceId = process.env.ASTARION_NARRATOR_VOICE_ID?.trim() || undefined;
   const audit = fileAudit(path);
@@ -798,6 +802,12 @@ export async function serve(
   // Checking out games replaces the working copy, so the data directory is locked first.
   const dataDirLock = databaseUrl ? lockDataDir(dataDir) : undefined;
   const gamesDir = databaseUrl ? join(dataDir, "postgres-working-copy") : dataDir;
+  const manualsDir = process.env.ASTARION_MANUALS_DIR;
+  if (manualsDir && !accounts) throw new Error("ASTARION_MANUALS_DIR necesita cuentas (Clerk): cada manual es de una cuenta.");
+  if (manualsDir && databaseUrl && !relative(gamesDir, resolve(manualsDir)).startsWith("..")) {
+    throw new Error(`ASTARION_MANUALS_DIR no puede estar dentro de ${gamesDir}: se vacía al arrancar.`);
+  }
+  const manuals = manualsDir ? new ManualLibrary(manualsDir) : undefined;
   let storage: PostgresGameStore | undefined;
   let game: ReturnType<typeof createGameServer>;
   try {

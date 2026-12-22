@@ -10,22 +10,42 @@ export type ManualShelves = { shelf(owner: string): RulesShelf };
 
 const chunkLength = 2_000;
 
+/** Paragraphs joined up to about 2,000 characters; a longer paragraph is cut at the last space before the limit. */
+function chunked(text: string): string[] {
+  const chunks: string[] = [];
+  for (let paragraph of text.split(/\n\s*\n/u).map((part) => part.trim()).filter(Boolean)) {
+    while (paragraph.length > chunkLength) {
+      const cut = paragraph.lastIndexOf(" ", chunkLength);
+      const at = cut > 0 ? cut : chunkLength;
+      chunks.push(paragraph.slice(0, at).trim());
+      paragraph = paragraph.slice(at).trim();
+    }
+    const last = chunks.at(-1);
+    if (last !== undefined && last.length + paragraph.length < chunkLength) chunks[chunks.length - 1] = `${last}\n\n${paragraph}`;
+    else chunks.push(paragraph);
+  }
+  return chunks;
+}
+
 /**
- * Splits a manual into citable sections with ids under `manual.<id>`: by Markdown heading like the SRD when it has
- * headings, otherwise by page (form feeds, as `pdftotext` writes them) and paragraphs of about 2,000 characters.
+ * Splits a manual into citable sections of about 2,000 characters at most, with ids under `manual.<id>`: Markdown by
+ * heading like the SRD, a longer section in numbered parts; plain text by page (form feeds, as `pdftotext` writes
+ * them) and paragraph.
  */
-export function manualSections(id: string, title: string, text: string): RuleEntry[] {
+export function manualSections(id: string, title: string, text: string, format: "markdown" | "plain"): RuleEntry[] {
   const prefix = `manual.${id}`;
   const normalized = text.replace(/\r\n?/gu, "\n");
-  if (/^#{1,4} \S/mu.test(normalized)) return parseRulesText(normalized, title, { idPrefix: prefix, numberDuplicates: true });
+  if (format === "markdown") {
+    return parseRulesText(normalized, title, { idPrefix: prefix, numberDuplicates: true }).flatMap((entry) => {
+      const parts = entry.text.length > chunkLength ? chunked(entry.text) : [entry.text];
+      return parts.length < 2 ? [entry] : parts.map((part, n) => n ? {
+        ...entry, id: `${entry.id}-part${n + 1}`, title: `${entry.title} (${n + 1})`, text: part, source: `${entry.source} (${n + 1})`,
+      } : { ...entry, text: part });
+    });
+  }
   const pages = normalized.split("\f");
   return pages.flatMap((page, p) => {
-    const chunks: string[] = [];
-    for (const paragraph of page.split(/\n\s*\n/u).map((part) => part.trim()).filter(Boolean)) {
-      const last = chunks.at(-1);
-      if (last !== undefined && last.length + paragraph.length < chunkLength) chunks[chunks.length - 1] = `${last}\n\n${paragraph}`;
-      else chunks.push(paragraph);
-    }
+    const chunks = chunked(page);
     return chunks.map((chunk, n): RuleEntry => {
       const place = pages.length > 1 ? `p. ${p + 1}${chunks.length > 1 ? ` (${n + 1})` : ""}` : `§${n + 1}`;
       const key = pages.length > 1 ? `p${p + 1}-${n + 1}` : `${n + 1}`;

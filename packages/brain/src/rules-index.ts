@@ -45,6 +45,7 @@ export function parseRulesText(markdown: string, source: string,
   { idPrefix = "srd", numberDuplicates = false }: { idPrefix?: string; numberDuplicates?: boolean } = {}): RuleEntry[] {
   const sections: RuleEntry[] = [];
   const ids = new Set<string>();
+  const nextNumber = new Map<string, number>();
   const trail: string[] = [];
   let body: string[] = [];
   const flush = () => {
@@ -53,8 +54,11 @@ export function parseRulesText(markdown: string, source: string,
     if (!text || !trail.length) return;
     const path = `${idPrefix}.${trail.map(slug).join(".")}`;
     let id = path;
-    for (let n = 2; ids.has(id); n++) {
+    if (ids.has(id)) {
       if (!numberDuplicates) throw new Error(`Duplicate rules section ${id}`);
+      let n = nextNumber.get(path) ?? 2;
+      while (ids.has(`${path}-${n}`)) n++;
+      nextNumber.set(path, n + 1);
       id = `${path}-${n}`;
     }
     ids.add(id);

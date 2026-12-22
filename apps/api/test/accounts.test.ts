@@ -216,6 +216,10 @@ test("an account's manuals are its own: it or the host imports them, and only th
   assert.deepEqual(await listed(leo), ["lanterns"]);
   await read(await manual("/manuals/glimmer", { as: leo, method: "DELETE" }), 404);
   assert.deepEqual(await listed(ana), ["glimmer"]);
+  for (let n = 2; n <= 20; n++) await read(await manual(`/manuals/extra-${n}?title=Extra`, { as: leo, type: "text/plain", text: "Extra." }), 200);
+  await read(await manual("/manuals/extra-21?title=Extra", { as: leo, type: "text/plain", text: "Extra." }), 409);
+  await read(await manual("/manuals/extra-20?title=Extra", { as: leo, type: "text/plain", text: "Replaced." }), 200);
+  for (let n = 2; n <= 20; n++) await read(await manual(`/manuals/extra-${n}`, { as: leo, method: "DELETE" }), 200);
 
   const dirs = readdirSync(manualsDir);
   assert.equal(dirs.length, 2);

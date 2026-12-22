@@ -166,19 +166,27 @@ test("d20 games keep the manual lookup and get no rules_search", () => {
 
 const homebrew = "# Glimmerstone Rules\n## Glimmerstone\nA glimmerstone sheds bright light in a 20-foot radius and hums whenever a lie is spoken within 30 feet.";
 const anaManual: PrivateManual = { id: "glimmer", system: "dnd5e", title: "Ana's Homebrew", importedAt: "2026-12-22T00:00:00.000Z",
-  sections: manualSections("glimmer", "Ana's Homebrew", homebrew) };
+  sections: manualSections("glimmer", "Ana's Homebrew", homebrew, "markdown") };
 const glimmerstone = "manual.glimmer.glimmerstone-rules.glimmerstone";
 
 test("a manual splits by heading like the SRD, or by page and paragraph when it has none", () => {
-  assert.deepEqual(manualSections("m", "Book", "# A\n## B\nx\n## B\ny").map(({ id }) => id), ["manual.m.a.b", "manual.m.a.b-2"]);
+  assert.deepEqual(manualSections("m", "Book", "# A\n## B\nx\n## B\ny\n## B\nz", "markdown").map(({ id }) => id),
+    ["manual.m.a.b", "manual.m.a.b-2", "manual.m.a.b-3"]);
   assert.throws(() => parseRulesText("# A\n## B\nx\n## B\ny", "SRD 5.1"), /Duplicate rules section srd\.a\.b/u);
-  assert.deepEqual(manualSections("m", "Book", "First page.\r\n\r\nSame page.\fNext page.").map(({ id, title, source, text }) => [id, title, source, text]), [
+  assert.deepEqual(manualSections("m", "Book", "First page.\r\n\r\nSame page.\f# Not a heading in plain text.", "plain").map(({ id, title, source, text }) => [id, title, source, text]), [
     ["manual.m.p1-1", "p. 1", "Book › p. 1", "First page.\n\nSame page."],
-    ["manual.m.p2-1", "p. 2", "Book › p. 2", "Next page."],
+    ["manual.m.p2-1", "p. 2", "Book › p. 2", "# Not a heading in plain text."],
   ]);
-  assert.deepEqual(manualSections("m", "Book", `${"a".repeat(1_500)}\n\n${"b".repeat(1_500)}`).map(({ id, title }) => [id, title]),
+  assert.deepEqual(manualSections("m", "Book", `${"a".repeat(1_500)}\n\n${"b".repeat(1_500)}`, "plain").map(({ id, title }) => [id, title]),
     [["manual.m.1", "§1"], ["manual.m.2", "§2"]]);
-  assert.deepEqual(manualSections("m", "Book", " \n\f\n"), []);
+  assert.deepEqual(manualSections("m", "Book", " \n\f\n", "plain"), []);
+  // A long section is cited in parts, so its later rules are not cut off by rules_search's per-section limit.
+  const long = manualSections("m", "Book", `# Magic\n## Wands\n${"word ".repeat(900)}\n\nThe last rule.`, "markdown");
+  assert.deepEqual(long.map(({ id, title }) => [id, title]), [["manual.m.magic.wands", "Wands"], ["manual.m.magic.wands-part2", "Wands (2)"],
+    ["manual.m.magic.wands-part3", "Wands (3)"]]);
+  assert.ok(long.every(({ text }) => text.length <= 2_000));
+  assert.match(long.at(-1)!.text, /The last rule\.$/u);
+  assert.equal(manualSections("m", "Book", "# A\nx\n".repeat(50_000), "markdown").at(-1)!.id, "manual.m.a-50000");
 });
 
 test("an owner's manual is searched and cited only at that owner's tables on keyword search", async (t) => {
