@@ -195,7 +195,8 @@ function sendWeb(response: ServerResponse, type: string, content: string) {
   response.end(content);
 }
 
-async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
+/** Parses a JSON request body; a route with only optional fields passes `empty` to accept a bodyless POST. */
+async function body<S extends z.ZodType>(request: IncomingMessage, schema: S, empty?: z.input<S>): Promise<z.output<S>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -203,11 +204,14 @@ async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): P
     if (size > 4096) throw new GameError(413, "Request body is too large.");
     chunks.push(chunk);
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    throw new GameError(400, "Supply a JSON request body.");
+  const text = Buffer.concat(chunks).toString("utf8");
+  let raw: unknown = empty;
+  if (text || empty === undefined) {
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new GameError(400, "Supply a JSON request body.");
+    }
   }
   const result = schema.safeParse(raw);
   if (!result.success) throw new GameError(400, "Invalid fields; see GET / for the request format.");
@@ -708,7 +712,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           return send(response, 200, seated(game.recover(code)));
         }
         if (route === "close" && method === "POST") {
-          return send(response, 200, game.closeTable((await body(request, closeInput)).phase));
+          return send(response, 200, game.closeTable((await body(request, closeInput, {})).phase));
         }
         if ((route === "pause" || route === "resume") && method === "POST") {
           return send(response, 200, game.setPaused(route === "pause"));

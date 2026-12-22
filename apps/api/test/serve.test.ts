@@ -1076,7 +1076,8 @@ test("typed table: closing an abandoned lobby requires the host and preserves pr
   const path = `/games/${game.gameId}`;
   assert.equal((await game.state()).ending, null);
   await first.request(path + "/close", 401, {}, player.token);
-  await first.request(path + "/close", 200, {}, hostToken);
+  const bodyless = await fetch(first.base + path + "/close", { method: "POST", headers: { authorization: `Bearer ${hostToken}` } });
+  assert.equal(bodyless.status, 200, "the documented close needs no request body");
   await game.join("Luz", "sanador", 409);
   const ended = await game.state();
   assert.equal(ended.phase, "finished");
