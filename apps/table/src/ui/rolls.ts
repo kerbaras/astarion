@@ -1,7 +1,7 @@
 import { cryptoRandom } from "../dice/dice";
 import type { Random } from "../dice/dice";
 import { keptDie } from "../protocol/table";
-import type { HostedRoll, RollMode, RollTerm, TableEvent } from "../protocol/table";
+import type { HostedRoll, RollDiceGroup, RollMode, RollTerm, TableEvent } from "../protocol/table";
 import { STAT_NAMES } from "./seats";
 
 type RollLike = { sides: number; rolls: number[]; mode?: RollMode; terms?: RollTerm[]; modifier: number; total: number };
@@ -83,7 +83,7 @@ export function pickerReadout(face: number, sides: number, terms: RollTerm[]) {
 export function makeRollAnswer({ dice }: HostedRoll, random: Random = cryptoRandom) {
   const faces = Array.from({ length: dice.count }, () => random(dice.sides) + 1);
   const total = faces.reduce((sum, face) => sum + face, dice.terms.reduce((sum, term) => sum + term.value, 0));
-  return dice.keep ? faces.join(" ") : String(total);
+  return dice.keep || dice.count > 1 ? faces.join(" ") : String(total);
 }
 
 export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]) {
@@ -94,3 +94,21 @@ export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]
 
 /** The command for a roll: "Tirá Percibir", also when the host labels it "prueba de Percibir". */
 export const rollTitle = (label: string) => `Tirá ${label.replace(/^prueba de\s+/i, "")}`;
+
+type RollResult = Extract<TableEvent, { kind: "roll_result" }>;
+
+/**
+ * The dice a seat threw, among the roll results that came back since: every group of the
+ * first line, from the seat's own line on, holding a group with the thrown sides and count.
+ * A hit's damage can come on its own line under the target's name, so lines after the
+ * seat's own count too. `undefined` while the seat's result has not come back; `null` when
+ * it came without those dice or with only their sum.
+ */
+export function thrownDice(fresh: readonly RollResult[], who: string, sides: number, count: number): RollDiceGroup[] | null | undefined {
+  const own = fresh.findIndex((entry) => readRollResult(entry).who === who);
+  if (own < 0) return undefined;
+  const thrown = (group: RollDiceGroup) => group.sides === sides && group.count === count;
+  const line = fresh.slice(own).find((entry) => entry.dice.some(thrown));
+  // A sum alone gives the thrown dice no faces to land on.
+  return line?.dice.find(thrown)?.faces ? line.dice : null;
+}

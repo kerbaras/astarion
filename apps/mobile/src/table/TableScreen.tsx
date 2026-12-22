@@ -4,16 +4,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { useCaption } from "@astarion/table/caption";
 import { rollCheck } from "@astarion/table/dice";
+import { keptIndex, landedGroups } from "@astarion/table/dice-throw";
 import { clockText, hostedStatus, pauseName } from "@astarion/table/hosted-status";
-import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle } from "@astarion/table/rolls";
+import { makeRollAnswer, rollAnswerHint, rollFormula, rollTitle, thrownDice } from "@astarion/table/rolls";
 import type { TableSource } from "@astarion/table/sources/source";
 import { Avatar, Button, Label, NarratorMark, Status } from "../design/ui";
 import { color, radius, size, space, type } from "../design/tokens";
 import { CharacterSheet } from "./CharacterSheet";
+import { useDiceThrow } from "./DiceThrow";
 import { Feed } from "./Feed";
 import type { HandoutImage } from "./Feed";
 import { RollCard } from "./RollCard";
 import { inputId, useHostedControls, useTurnClock } from "./useHostedControls";
+import { useShake } from "./useShake";
 import { useTable } from "./useTable";
 import { MicIcon, SpeakerIcon } from "../voice/icons";
 import { Subtitles } from "../voice/Subtitles";
@@ -136,18 +139,56 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
   const caption = useCaption(passage ? { id: passage.id, text: passage.text, animate: false, audio: passage.audio } : null,
     narration.playhead);
 
+  // Rolled from the phone, the dice fly across the screen. A hosted roll is rolled by the table:
+  // the dice tumble until this seat's result comes back, then land on it.
+  const toss = useDiceThrow();
+  const awaitingRoll = useRef<{ rollId: string; seen: Set<string>; sides: number; count: number } | null>(null);
+  useEffect(() => {
+    const awaiting = awaitingRoll.current;
+    if (!awaiting) return;
+    if (!toss.active) {
+      awaitingRoll.current = null;
+      return;
+    }
+    const fresh = state.feed.filter((entry): entry is Extract<typeof entry, { kind: "roll_result" }> =>
+      entry.kind === "roll_result" && !awaiting.seen.has(entry.id));
+    const groups = thrownDice(fresh, name, awaiting.sides, awaiting.count);
+    // The table can ask for the next roll (a hit's damage) before it publishes this one: nothing to land on yet.
+    const asked = hosted?.roll?.rollId;
+    if (groups === undefined && !(asked && asked !== awaiting.rollId)) return;
+    awaitingRoll.current = null;
+    if (groups) toss.land(landedGroups(groups));
+    else toss.cancel();
+  }, [state.feed, hosted?.roll?.rollId, name, toss]);
+
   const roll = async (answer?: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     if (hostedRoll) {
-      await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
+      const { rollId, dice: { sides, count } } = hostedRoll;
+      if (!answer && toss.start({ groups: [{ sides, count }] })) {
+        const seen = new Set(state.feed.flatMap((entry) => (entry.kind === "roll_result" ? [entry.id] : [])));
+        awaitingRoll.current = { rollId, seen, sides, count };
+      }
+      const accepted = await controls.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer: answer ?? (hosted?.manualRolls ? makeRollAnswer(hostedRoll) : undefined) });
+      if (!accepted && !answer) toss.cancel();
     } else if (request) {
       const rolled = answer ? { rolls: [Number(answer)] } : rollCheck(request.sides, request.mode, request.modifier);
+      if (!answer) {
+        toss.start({ groups: [{ sides: request.sides, count: rolled.rolls.length }],
+          landing: [{ sides: request.sides, faces: rolled.rolls, kept: keptIndex(rolled.rolls, request.mode) }] });
+      }
       await source.send({
         kind: "roll", playerId: seat.id, inputId: inputId(), turn: state.turn, requestId: request.id,
         sides: request.sides, rolls: rolled.rolls, modifier: request.modifier, ...(request.mode && { mode: request.mode }),
       });
     }
   };
+
+  // Typing a real die's face turns shaking off, so the phone never answers for that die.
+  const [realDieFor, setRealDieFor] = useState<string | null>(null);
+  const rollKey = hostedRoll?.rollId ?? request?.id ?? null;
+  const shakeToRoll = rollKey !== null && realDieFor !== rollKey && !controls.sending && !toss.active;
+  useShake(shakeToRoll, () => void roll());
 
   const start = async () => {
     if (!source.start || starting) return;
@@ -162,7 +203,8 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     <RollCard key={hostedRoll.rollId} title={rollTitle(hostedRoll.label)} reason={hostedRoll.roll} terms={hostedRoll.dice.terms}
       formula={`${hostedRoll.dice.count > 1 ? hostedRoll.dice.count : ""}${rollFormula(hostedRoll.dice.sides, hostedRoll.dice.terms, 0)}`}
       single={hostedRoll.dice.count === 1 && !hostedRoll.dice.keep ? { sides: hostedRoll.dice.sides } : undefined}
-      manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} error={receiptError}
+      manual={Boolean(hosted?.manualRolls)} hint={rollAnswerHint(hostedRoll.dice)} sending={controls.sending} shake error={receiptError}
+      onReal={(real) => setRealDieFor(real ? hostedRoll.rollId : null)}
       onRoll={() => void roll()}
       onAnswer={(answer) => {
         const { count, keep, terms } = hostedRoll.dice;
@@ -172,7 +214,8 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
     <RollCard key={request.id} title={rollTitle(request.label)} terms={request.terms ?? []}
       reason={request.dc === undefined ? undefined : `Necesitás ${request.dc} o más.`}
       formula={rollFormula(request.sides, request.terms, request.modifier)}
-      single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false}
+      single={request.mode && request.mode !== "normal" ? undefined : { sides: request.sides }} manual sending={false} shake
+      onReal={(real) => setRealDieFor(real ? request.id : null)}
       onRoll={() => void roll()} onAnswer={(answer) => void roll(answer)} />
   ) : null;
 
@@ -290,6 +333,7 @@ export function TableScreen({ source, seat, asset = () => null, onLeave }: Props
       </View>
 
       <CharacterSheet sheet={sheet} visible={sheetOpen} onClose={() => setSheetOpen(false)} />
+      {toss.layer}
     </KeyboardAvoidingView>
   );
 }

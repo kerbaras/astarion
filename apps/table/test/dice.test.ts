@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { cryptoRandom, rollCheck, rollDice } from "../src/dice/dice.ts";
-import { requestMotion, ShakeDetector } from "../src/dice/shake.ts";
+import { GravityFilter, requestMotion, ShakeDetector } from "../src/dice/shake.ts";
 
 describe("rollDice", () => {
   it("adds the modifier to every die", () => {
@@ -66,4 +66,23 @@ it("requests motion permission on the DeviceMotionEvent constructor", async () =
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("GravityFilter", () => {
+  it("reads a phone at rest as still and a jolt as motion", () => {
+    const filter = new GravityFilter();
+    let still: number[] = [];
+    for (let i = 0; i < 40; i++) still = filter.sample(0, 9.81, 0);
+    for (const axis of still) expect(Math.abs(axis)).toBeLessThan(0.01);
+    const [x] = filter.sample(20, 9.81, 0);
+    expect(x).toBeGreaterThan(14);
+  });
+
+  it("lets a shake through to the detector with gravity on an axis", () => {
+    const filter = new GravityFilter();
+    const detector = new ShakeDetector();
+    for (let i = 0; i < 20; i++) filter.sample(0, 9.81, 0);
+    const shook = [25, -25, 25].some((x, i) => detector.sample(...filter.sample(x, 9.81, 0), 1000 + i * 100));
+    expect(shook).toBe(true);
+  });
 });

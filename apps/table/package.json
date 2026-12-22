@@ -15,6 +15,8 @@
     "./sources/replay": "./src/sources/replay.ts",
     "./sources/recording": "./src/sources/recording.ts",
     "./dice": "./src/dice/dice.ts",
+    "./dice-throw": "./src/dice/throw.ts",
+    "./shake": "./src/dice/shake.ts",
     "./hosted-status": "./src/ui/hosted-status.ts",
     "./rolls": "./src/ui/rolls.ts",
     "./seats": "./src/ui/seats.ts",

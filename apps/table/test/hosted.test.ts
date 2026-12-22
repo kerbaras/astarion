@@ -778,8 +778,11 @@ describe("Hosted Mesa", () => {
     }
   });
 
-  it("sends the modified total for ordinary phone dice or each face when the host keeps one", () => {
+  it("sends the modified total for one phone die and each face for several", () => {
     expect(makeRollAnswer(roll, () => 13)).toBe("17");
+    const damage = { ...roll, dice: { ...dice, count: 2 } };
+    const rolled = [3, 9];
+    expect(makeRollAnswer(damage, () => rolled.shift()!)).toBe("4 10");
     const advantage = { ...roll, dice: { ...dice, count: 2, keep: "highest" as const } };
     const faces = [7, 13];
     expect(makeRollAnswer(advantage, () => faces.shift()!)).toBe("8 14");

@@ -1263,3 +1263,62 @@ button.as-toast {
     max-width: 440px;
   }
 }
+
+/* ---------- Thrown dice: over every sheet, never in the way of a tap ---------- */
+.dice-throw {
+  position: fixed;
+  z-index: 55;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.3s ease-out;
+}
+
+.dice-throw.is-leaving {
+  opacity: 0;
+}
+
+.dice-throw__die {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--die);
+  height: var(--die);
+  will-change: transform;
+  transition: opacity 0.2s ease-out;
+}
+
+.dice-throw__die.is-dropped {
+  opacity: 0.4;
+}
+
+.dice-throw__art {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.dice-throw__body {
+  fill: var(--surface-2);
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.dice-throw__facet {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 0.5;
+  stroke-linejoin: round;
+}
+
+.dice-throw__face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 500 calc(var(--die) * 0.29) / 1 var(--font-mono);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

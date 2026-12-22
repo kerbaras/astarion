@@ -35,6 +35,20 @@ export class ShakeDetector {
   }
 }
 
+/**
+ * Splits gravity out of raw accelerometer samples (m/s²) with a low-pass
+ * filter, for sensors that only report acceleration including gravity.
+ */
+export class GravityFilter {
+  #gravity: [number, number, number] | null = null;
+
+  sample(x: number, y: number, z: number): [number, number, number] {
+    const g = this.#gravity ?? [x, y, z];
+    this.#gravity = [g[0] * 0.8 + x * 0.2, g[1] * 0.8 + y * 0.2, g[2] * 0.8 + z * 0.2];
+    return [x - this.#gravity[0], y - this.#gravity[1], z - this.#gravity[2]];
+  }
+}
+
 type MotionPermission = { requestPermission?: () => Promise<"granted" | "denied"> };
 
 /** Browsers only deliver motion events to secure contexts (HTTPS or localhost). */

@@ -4,10 +4,12 @@ import { STAT_IDS, keptDie } from "../protocol/table";
 import type { RollMode, RollRequest, RollTerm, Sheet as CharacterSheet, StatId } from "../protocol/table";
 import { DIE_SIDES, rollCheck, signed } from "../dice/dice";
 import type { DieRoll } from "../dice/dice";
+import { keptIndex } from "../dice/throw";
 import type { Motion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import { MODE_INFO } from "./glossary";
 import { RollHead, ShakeDie } from "./RollPrompt";
+import type { DiceToss } from "./DiceThrow";
 import { addsSentence, rollMath } from "./rolls";
 import { Sheet } from "./Sheet";
 import { STAT_NAMES } from "./seats";
@@ -27,6 +29,7 @@ type Props = {
   preset?: RollPreset;
   sheet?: CharacterSheet;
   motion: Motion;
+  toss: DiceToss;
   /** Roll as soon as the tray opens: the player shook the phone to open it. */
   autoRoll?: boolean;
   onRoll: (roll: DieRoll, terms: RollTerm[], requestId?: string) => Promise<void>;
@@ -34,7 +37,7 @@ type Props = {
 };
 
 /** A roll on the phone: one Ciro asked for, or a free one. The outcome is a number and a word. */
-export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, onRoll, onClose }: Props) {
+export function DiceTray({ request: pending, preset, sheet, motion, toss, autoRoll, onRoll, onClose }: Props) {
   // Keep showing the request after the DM resolves it, so the verdict stays on screen.
   const [request, setRequest] = useState(pending);
   const [sides, setSides] = useState(pending?.sides ?? preset?.sides ?? 20);
@@ -77,12 +80,16 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
     setRolling(true);
     setResult(null);
     navigator.vibrate?.([25, 40, 25]);
-    landing.current = window.setTimeout(() => {
+    const land = () => {
+      clearTimeout(landing.current);
       const kept = keptDie(final.rolls, final.mode);
       setResult(final);
       setRolling(false);
       navigator.vibrate?.(sides === 20 && (kept === 20 || kept === 1) ? [60, 50, 120] : 45);
-    }, TUMBLE_MS);
+    };
+    const thrown = toss.start({ groups: [{ sides, count: final.rolls.length }],
+      landing: [{ sides, faces: final.rolls, kept: keptIndex(final.rolls, final.mode) }], onSettled: land });
+    if (!thrown) landing.current = window.setTimeout(land, TUMBLE_MS);
   };
 
   useShake(motion.state === "on" && !locked, roll);
