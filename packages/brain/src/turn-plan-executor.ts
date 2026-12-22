@@ -648,6 +648,7 @@ export function executeTurnPlan(
   options: ExecutionOptions = {},
 ): PlanExecutionResult {
   const header = store.read()[0];
+  const planStartSeq = store.read().at(-1)?.seq ?? 0;
   const ruleset = header?.type === "run_started" ? rulesetFor(header.payload.ruleset) : d20Ruleset;
   const stepId = options.stepId ?? "plan";
   const results: IntentResult[] = [...(options.existingResults ?? [])];
@@ -1212,28 +1213,32 @@ export function executeTurnPlan(
       : "no hizo la maniobra pendiente antes de ceder la iniciativa";
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
-  if (state.sceneWorld) combatSeqs.push(...closeBeat(read, store, context.sessionId, recordIdempotent, committedSeqs));
+  if (state.sceneWorld) combatSeqs.push(...closeBeat(read, store, context.sessionId, recordIdempotent, committedSeqs, planStartSeq));
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
     ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
     ...(tableRejections.length && { tableRejections }), ...(spawnRejections.length && { spawnRejections }),
     ...(subscriptionRejections.length && { subscriptionRejections }) };
 }
 
-/** Closes the table beat: the engine fires what its triggers owe, and an NPC that ambushed the party opens the fight. */
+/** Closes the table beat: the engine fires what its triggers owe, and an NPC that ambushed the party this plan opens the fight. */
 function closeBeat(
   read: () => Projection, store: CanonStore, sessionId: string, recordIdempotent: IntentRecorder, committedSeqs: number[],
+  planStartSeq: number,
 ): number[] {
   const closed = recordIdempotent({ type: "close_beat" }, "beat", "close");
   // The close itself tells the table nothing; only what its triggers did is part of the plan's outcome.
   if (committedSeqs.includes(closed.seq)) committedSeqs.splice(committedSeqs.indexOf(closed.seq), 1);
   const present = hostileTargets(read(), sessionId);
-  const ambushes = store.read().filter((event): event is Extract<CanonEvent, { type: "npc_ambushed" }> => event.seq > closed.seq
+  const ambushes = store.read().filter((event): event is Extract<CanonEvent, { type: "npc_ambushed" }> => event.seq > planStartSeq
     && event.type === "npc_ambushed" && event.sessionId === sessionId && present.has(event.payload.npcId));
   if (!ambushes.length || read().sessions.get(sessionId)?.combat) return [];
-  const record: CombatRecorder = (command, key) => recordIdempotent(command, "beat", key);
   // The ambush is told first, then the fight it opens.
-  return [...ambushes, ...openEncounter(read, sessionId, [...new Set(ambushes.map(({ payload }) => payload.npcId))], record),
-    ...advanceCombat(read, sessionId, record, { allowSpecial: false })].map(({ seq }) => seq);
+  for (const { seq } of ambushes) if (committedSeqs.includes(seq)) committedSeqs.splice(committedSeqs.indexOf(seq), 1);
+  const record: CombatRecorder = (command, key) => recordIdempotent(command, "beat", key);
+  const ambushers = [...new Set(ambushes.map(({ payload }) => payload.npcId))];
+  const fight = systemTable(read().run.ruleset) ? openSystemEncounter(read, sessionId, ambushers[0], record)
+    : [...openEncounter(read, sessionId, ambushers, record), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
+  return [...ambushes, ...fight].map(({ seq }) => seq);
 }
 
 /** Commits the promise a talk declares when its NPC is here and can still keep it: a prop it holds, or a feature with a change left. */
