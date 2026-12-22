@@ -2956,6 +2956,9 @@ function carriedItems(world: NonNullable<Projection["sceneWorld"]>, sessionId: s
 
 /** The engine's refusal of a proposed spawn, so the Brain fixes it before an NPC quotes goods that never get stocked. */
 function spawnProblem(spawns: TurnPlanDraft["spawns"], state: Projection) {
+  const ids = spawns?.flatMap((spawn) => spawn.kind === "stock" ? spawn.wares.map(({ id }) => id) : [spawn.item.id]) ?? [];
+  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (repeated) return `spawns: el id ${repeated} se repite; cada objeto nuevo necesita su propio id.`;
   const world = state.sceneWorld;
   const blocker = world && spawns?.map((spawn) => spawnBlocker(world, spawn)).find(Boolean);
   return blocker ? `spawns: el motor rechaza ${blocker}. Corregilo o quitá ese spawn y lo que dependa de él.` : undefined;

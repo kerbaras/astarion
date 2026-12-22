@@ -85,21 +85,23 @@ test("a spawn the engine would refuse goes back to the Brain before anyone quote
   let attempts = 0;
   const plan = await planTurn({
     async generate(_system, messages) {
-      if (++attempts === 2) {
+      if (++attempts > 1) {
         const repair = messages.at(-1);
         assert.ok(repair?.role === "user");
-        assert.match(repair.text, /spawns: el motor rechaza pan costs 900 po, outside the provisiones band of 1-5 po/u);
+        assert.match(repair.text, attempts === 2 ? /spawns: el id pan se repite/u
+          : /spawns: el motor rechaza pan costs 900 po, outside the provisiones band of 1-5 po/u);
       }
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         consumedInputIds: ["ask"],
         intents: [{ id: "q", kind: "scene_question", actor: "bea", span, targetId: "guard",
           questionOutcome: { status: "visible", description: "El sereno ofrece pan de su morral." } }],
         spawns: [{ kind: "stock", npcId: "guard", reason: "Vende lo que lleva", wares: [
-          { id: "pan", name: "pan", price: attempts === 1 ? 900 : 1, category: "provisiones" }] }],
+          { id: "pan", name: "pan", price: attempts === 3 ? 1 : 900, category: "provisiones" }] },
+          ...attempts === 1 ? [{ kind: "item", npcId: "guard", reason: "Lleva su almuerzo", item: { id: "pan", name: "pan", quantity: 1 } }] : []],
       } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 3);
   assert.equal(plan.spawns?.[0]?.kind === "stock" && plan.spawns[0].wares[0]?.price, 1);
 });
 
