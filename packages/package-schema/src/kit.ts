@@ -97,6 +97,8 @@ export const npcWaresSchema = z.array(z.strictObject({
 }).refine(({ id }) => id !== "coins", "A ware cannot be coins")).min(1);
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
+  /** The archetype's grammatical gender, so text that names the NPC by role gives it its article: «a la encargada». */
+  gender: z.enum(["femenino", "masculino"]).optional(),
   voiceId: text.optional(),
   monsterId: idSchema.optional(),
   introduction: text.optional(),

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION, shownAssets } from "@astarion/engine";
 import type { CanonEvent, Command, Projection, RollAnswer, SceneEditCommand, ShownAsset, SystemSheet } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { STARTING_COINS, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { advanceSystemCombat, publicRollTerms, systemTable } from "@astarion/brain/system-table";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -21,7 +21,7 @@ import { explorationContext, explorationText } from "@astarion/brain/exploration
 import { d20Canon, DmAgent } from "@astarion/brain";
 import type { DmModel, DmTurn } from "@astarion/brain";
 import { narrateChimeIn } from "@astarion/narrator/chime-in";
-import { heldItems } from "@astarion/brain/loot";
+import { heldItems, storyItems } from "@astarion/brain/loot";
 import { splitSpokenSegments } from "@astarion/narrator/spoken-segments";
 import type { SpokenSegment } from "@astarion/narrator/spoken-segments";
 import { castNarration } from "@astarion/voices/narration-audio";
@@ -695,7 +695,7 @@ export class MultiplayerGame {
       type: "resolve_rule", action: "create_character",
       args: {
         id: playerId, name: displayName, job, ...(gender && { gender }),
-        ...starters[job], consumables: { pocion_vida: 1, pocion_mana: 0 },
+        ...starters[job], consumables: { pocion_vida: 1, pocion_mana: 0 }, coins: STARTING_COINS,
       },
     }, setup);
     if (event.type !== "rule_resolved") throw new Error("Expected d20 rule result");
@@ -856,7 +856,10 @@ export class MultiplayerGame {
         character: player,
     } : (() => {
       const { abilities: _abilities, ...character } = player;
-      return { sheet: playerSheet(player, inspirationBalance(state, player.id), heldItems(state, player.id)), character };
+      return {
+        sheet: playerSheet(player, inspirationBalance(state, player.id), heldItems(state, player.id)),
+        character, items: storyItems(state, player.id),
+      };
     })();
     const { active, currentActor, monsters, initiative } = view.combat;
     const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events, player.id);

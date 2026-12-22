@@ -3586,8 +3586,8 @@ test("a hero steals one named object the Game Master put on an NPC, and the rest
   assert.equal(stolen.results[0].status, "applied", JSON.stringify(stolen.results[0].rejection));
   assert.equal(state().party.get("bea")?.inventory.get("prototipo"), 1);
   assert.equal(coins(), before, "only the named object changes hands");
-  assert.match(outcomeText(store, ctx, stolen), /Bea le quita a mercader prototipo de resorte\./);
-  assert.equal(merchant()?.carries, undefined);
+  assert.match(outcomeText(store, ctx, stolen), /Bea le quita a mercader: prototipo de resorte\./);
+  assert.deepEqual(merchant()?.carries, [{ id: "coins", name: "monedas", quantity: 30 }]);
 
   const again = executeTurnPlan(improvTurn(store, [lift("Le birlo otro prototipo", "prototipo")]), store, ctx);
   assert.equal(again.results[0].stoleNothingFrom, "harbormaster");
@@ -3603,6 +3603,35 @@ test("a hero steals one named object the Game Master put on an NPC, and the rest
   }), store, ctx);
   assert.equal(later.results[0].status, "applied", "an object given after the purse was emptied can still be stolen");
   assert.equal(state().party.get("bea")?.inventory.get("llave_taller"), 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("a hero lifts only an NPC's purse by id, and the theft line names her with her article", (t) => {
+  const kit = economyKit();
+  const keeper = kit.kit.npcs.find(({ id }) => id === "harbormaster")!;
+  keeper.archetype = "Encargada del almacén";
+  keeper.gender = "femenino";
+  keeper.loot = [{ kind: "coins", amount: 30 }, { kind: "item", id: "llave_deposito", name: "Llave del depósito", quantity: 1 }];
+  const { store, ctx, state } = combatTable(t, 12, kit);
+  const coins = () => state().party.get("bea")?.inventory.get("coins") ?? 0;
+  const before = coins();
+  const carries = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).scene?.npcs.find(({ id }) => id === "harbormaster")?.carries;
+  const lift = (span: string, stealItemId: string): TurnPlanIntent => ({ id: "i1", actor: "bea", span, kind: "improvise",
+    targetId: "harbormaster", steal: true, stealItemId, improvisation: { id: "birlar", name: "Birlar", target: "any", roll: "none" } });
+  assert.deepEqual(carries(), [{ id: "coins", name: "monedas", quantity: 30 }, { id: "llave_deposito", name: "Llave del depósito", quantity: 1 }],
+    "the Game Master sees the purse, so it steals it instead of inventing one");
+
+  const purse = executeTurnPlan(improvTurn(store, [lift("Le birlo la bolsa de monedas", "coins")]), store, ctx);
+  assert.equal(purse.results[0].status, "applied", JSON.stringify(purse.results[0].rejection));
+  assert.equal(coins(), before + 30);
+  assert.equal(state().party.get("bea")?.inventory.get("llave_deposito"), undefined, "only the purse changes hands");
+  assert.match(outcomeText(store, ctx, purse), /Bea le quita a la encargada del almacén: 30 monedas\./);
+
+  const key = executeTurnPlan(improvTurn(store, [lift("Y ahora la llave", "llave_deposito")]), store, ctx);
+  assert.equal(key.results[0].status, "applied");
+  assert.equal(state().party.get("bea")?.inventory.get("llave_deposito"), 1);
+  assert.match(outcomeText(store, ctx, key), /Bea le quita a la encargada del almacén: Llave del depósito\./);
+  assert.equal(carries(), undefined);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
 });
 

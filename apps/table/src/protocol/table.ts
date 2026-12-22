@@ -44,7 +44,7 @@ export type Sheet = {
   stats: Record<StatId, number>;
   skills: Skill[];
   abilities: Ability[];
-  inventory: { weapons: Item[]; armor: Item[]; consumables: (Item & { count: number })[]; coins: number };
+  inventory: { weapons: Item[]; armor: Item[]; consumables: (Item & { count: number })[]; items?: (Item & { count: number })[]; coins: number };
   conditions: string[];
   down: boolean;
   system?: {

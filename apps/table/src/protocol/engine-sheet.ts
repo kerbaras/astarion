@@ -19,7 +19,9 @@ export function tableSystemSheet(hero: SystemSheet & { systemLabel: string }): S
   };
 }
 
-export function tableSheet(hero: Omit<CharacterSheet, "abilities">): Sheet {
+type StoryItem = { id: string; name: string; quantity: number };
+
+export function tableSheet(hero: Omit<CharacterSheet, "abilities"> & { items?: readonly StoryItem[] }): Sheet {
   const job = JOBS[hero.job];
   const tierSkills = Object.values(job.tierSkills).flat();
   const abilityIds = [...new Set([job.signatureSkill, ...hero.jobSkills, ...tierSkills])];
@@ -59,6 +61,7 @@ export function tableSheet(hero: Omit<CharacterSheet, "abilities">): Sheet {
         id, name, count: hero.inventory.consumables[id] ?? 0,
         detail: `Recupera ${dice(heal)} + ${bonus} ${resource === "hp" ? "PV" : "PM"}`,
       })),
+      items: hero.items?.map(({ id, name, quantity }) => ({ id, name, count: quantity })) ?? [],
       coins: hero.inventory.coins,
     },
     conditions: hero.conditions.map(({ kind }) => kind),
