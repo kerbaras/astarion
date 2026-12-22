@@ -515,6 +515,9 @@ export const JOB_SKILLS: Record<string, JobSkillSpec> = {
   },
 };
 
+/** Gold pieces (po) a new hero carries, enough for a first purchase of provisions or gear. */
+export const STARTING_COINS = 15;
+
 export type JobSpec = {
   readonly id: JobId;
   readonly name: string;
