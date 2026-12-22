@@ -36,8 +36,13 @@ export function lootItemNames(npcs: Iterable<{ loot?: NpcLoot; wares?: NpcWares 
 }
 
 /** The kit items a hero carries beyond the ruleset sheet, as "name × quantity" lines. */
-export function heldItems(state: Projection, playerId: string): string[] {
+/** The story objects a hero holds besides money: wares bought, objects stolen or taken from a body. */
+export function storyItems(state: Projection, playerId: string): { id: string; name: string; quantity: number }[] {
   const names = lootItemNames(state.sceneWorld?.npcs.values() ?? []);
   return [...state.party.get(playerId)?.inventory ?? []].flatMap(([id, quantity]) =>
-    id === "coins" || quantity <= 0 ? [] : [`${names.get(id) ?? id.replaceAll("_", " ")} × ${quantity}`]);
+    id === "coins" || quantity <= 0 ? [] : [{ id, name: names.get(id) ?? id.replaceAll("_", " "), quantity }]);
+}
+
+export function heldItems(state: Projection, playerId: string): string[] {
+  return storyItems(state, playerId).map(({ name, quantity }) => `${name} × ${quantity}`);
 }

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { STARTING_COINS, characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { JsonValue } from "@astarion/engine";
 import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -3988,7 +3988,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   state = await win(state);
   await t.test("victory awards each participant XP and coins", () => {
     assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [25, 25, 25]);
-    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1, 1]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1, 1].map((coins) => STARTING_COINS + coins));
   });
   const mageBefore = state.party[0];
   assert.ok(mageBefore.mp < mageBefore.maxMp, "the mage must spend MP before resting");
@@ -4037,7 +4037,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.deepEqual(state.submitted, []);
     assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "hostile" }]);
     assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50, 50]);
-    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2, 2]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2, 2].map((coins) => STARTING_COINS + coins));
     traceStep("6. Verify finished games reject actions and free capacity");
     await game.act(state.turn, "Sigo.", seats[0].token, 409);
     for (let i = 0; i < 8; i++) await create();
@@ -4085,7 +4085,7 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   assert.equal(state.turn, 18);
   assert.equal(state.sceneId, "gate");
   assert.deepEqual(state.party.map(({ xp, inventory }: { xp: number; inventory: { coins: number } }) =>
-    [xp, inventory.coins]), [[25, 1], [25, 1], [25, 1]]);
+    [xp, inventory.coins]), [[25, 1], [25, 1], [25, 1]].map(([xp, coins]) => [xp, STARTING_COINS + coins]));
   assert.equal(state.factions[0].attitude, "hostile");
   const ending = state.narration.at(-1);
   assert.equal(ending.kind, "dm");

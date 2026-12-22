@@ -283,7 +283,7 @@ export function npcPurse(world: SceneWorld, sessionId: string, sceneId: string, 
   const npc = npcInScene(world, sessionId, sceneId, npcId);
   if (!npc || npc.disposition === DEFEATED_DISPOSITION) return [];
   const loot = untakenLoot(npc, sessionId);
-  return itemId ? loot.filter((entry) => entry.kind === "item" && entry.id === itemId) : loot;
+  return itemId ? loot.filter((entry) => lootId(entry) === itemId) : loot;
 }
 
 /** The loot still on a body defeated in this scene. */

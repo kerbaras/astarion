@@ -4,11 +4,14 @@ import { identifiedNpc } from "./findings.js";
 import { systemTable } from "./system-table.js";
 import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import { contracted } from "@astarion/narrator/scene-outcome";
 import { mentionsTableTerm, tableTermPattern } from "@astarion/narrator/table-terms";
 
 export { mentionsTableTerm, tableTermPattern } from "@astarion/narrator/table-terms";
 
-type Npc = { name: string; archetype: string };
+type Npc = { name: string; archetype: string; gender?: "femenino" | "masculino" };
+const ARTICLES = { femenino: "la", masculino: "el" } as const;
+const leadingArticle = /^(?:el|la|los|las|un|una|unos|unas)\s/iu;
 export type HeardLine = { text: string; kind?: "dm" | "table"; recipients?: readonly string[] };
 
 function nameForms(name: string) {
@@ -97,11 +100,13 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     if (publicFacts.some(names) || identified.get(id)?.some(names)) known.add(id);
   }
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
-  const npcRole = ({ name, archetype }: Npc) => {
+  const npcRole = ({ name, archetype, gender }: Npc) => {
     const role = name.split(", ")[1] ?? archetype;
+    const withArticle = (label: string) => gender && !leadingArticle.test(label) ? `${ARTICLES[gender]} ${label}` : label;
     const safe = (label: string) => !unnamed.some((npc) =>
       nameForms(npc.name).some((term) => mentionsTableTerm(label, term))) && !mentionsPrivateNpcTerm(label);
-    if (safe(role)) return role.toLowerCase();
+    const label = withArticle(role.toLowerCase());
+    if (safe(label)) return label;
     if (/^(?:bestia|criatura|animal)\b/iu.test(name) && role.toLowerCase().startsWith(name.toLowerCase() + " ")) {
       const descriptor = `la criatura${role.slice(name.length)}`;
       if (safe(descriptor)) return descriptor.toLowerCase();
@@ -146,13 +151,20 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const attributedPattern = tableTermPattern([...authoredTerms, ...heroNames]);
   const replacementFor = (term: string, preserveHeroes: boolean) =>
     preserveHeroes && isHeroName(term) ? undefined : byTerm.get(term.toLowerCase());
-  const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => authoredTerms.length ? text.replace(pattern, (match, offset: number) => {
-    let replacement = replacementFor(match, preserveHeroes);
-    if (!replacement) return match;
-    if (replacement.startsWith("la criatura ") && /\bla\s+$/iu.test(text.slice(0, offset))) replacement = replacement.slice(3);
-    return offset === 0 && /^[\p{Lu}]/u.test(match)
-      ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
-  }) : text;
+  const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => {
+    if (!authoredTerms.length) return text;
+    let articled = false;
+    const redacted = text.replace(pattern, (match, offset: number) => {
+      let replacement = replacementFor(match, preserveHeroes);
+      if (!replacement) return match;
+      const article = /^(?:el|la) /u.exec(replacement)?.[0];
+      if (article && new RegExp(`\\b${article}\\s*$`, "iu").test(text.slice(0, offset))) replacement = replacement.slice(article.length);
+      else articled ||= article === "el ";
+      return offset === 0 && /^[\p{Lu}]/u.test(match)
+        ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
+    });
+    return articled ? contracted(redacted) : redacted;
+  };
   const privateNpcPattern = tableTermPattern(privateNpcTerms);
   const publicNpcText = (text: string) => privateNpcTerms.length ? text.replace(privateNpcPattern, "ese asunto") : text;
   const authoredText = (text: string) => redact(text, authoredPattern, false);

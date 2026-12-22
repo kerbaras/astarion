@@ -183,7 +183,7 @@ function weaponAttack(item: Item, sheet: Sheet) {
 }
 
 export function PackPanel({ sheet, onInfo, onUse }: { sheet: Sheet } & Actions) {
-  const { weapons, armor, consumables, coins } = sheet.inventory;
+  const { weapons, armor, consumables, items = [], coins } = sheet.inventory;
   const grouped = weapons.reduce<Item[][]>((groups, item) => {
     const group = groups.find(([first]) => first.id === item.id);
     if (group) group.push(item);
@@ -213,6 +213,14 @@ export function PackPanel({ sheet, onInfo, onUse }: { sheet: Sheet } & Actions) 
               <ListRow key={item.id} className={item.count === 0 ? "is-spent" : undefined} title={`${item.name} × ${item.count}`} meta={item.detail}
                 trailing={item.count > 0 && use("Usar", () => onUse(`Tomo una ${item.name.toLowerCase()} `))} />
             ))}
+          </div>
+        </>
+      )}
+      {items.length > 0 && (
+        <>
+          <SheetSection>Objetos</SheetSection>
+          <div className="rows">
+            {items.map((item) => <ListRow key={item.id} title={item.count > 1 ? `${item.name} × ${item.count}` : item.name} />)}
           </div>
         </>
       )}

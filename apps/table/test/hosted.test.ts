@@ -11,7 +11,7 @@ import { Feed, Ledger } from "../src/ui/ChatFeed";
 import { HostedRollTray, HostedStatus, rollCommand } from "../src/ui/HostedControls";
 import { makeRollAnswer, readRollResult } from "../src/ui/rolls";
 import { Table } from "../src/ui/Table";
-import { SheetPanel, Vitals, sheetCaption } from "../src/ui/Personaje";
+import { PackPanel, SheetPanel, Vitals, sheetCaption } from "../src/ui/Personaje";
 import * as tableHooks from "../src/hooks/useTable";
 
 const game = "game_" + "a".repeat(32);
@@ -325,10 +325,25 @@ describe("Hosted Mesa", () => {
       panels: {
         character: hero, sheet: { name: hero.name, job: "Mago", level: hero.level, xp: hero.xp, hp: hero.hp, maxHp: hero.maxHp,
           mp: hero.mp, maxMp: hero.maxMp, inspiration: 1, stats: [], skills: [], inventory: [] },
-        scene: { name: "Puerta", frame: "Silencio.", clues: [] },
+        scene: { name: "Puerta", frame: "Silencio.", clues: [] }, items: [],
       },
     };
   }
+
+  it("lists the story objects a hero bought or stole in the Bolso", () => {
+    const state = hostedState();
+    state.panels = { ...state.panels, items: [
+      { id: "carcaj", name: "Carcaj de cuero", quantity: 1 },
+      { id: "llave_deposito", name: "Llave del depósito", quantity: 2 },
+    ] };
+    const table = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    const markup = renderToStaticMarkup(createElement(PackPanel, {
+      sheet: table.sheets[seat.playerId], onInfo: () => {}, onRoll: () => {}, onUse: () => {},
+    }));
+    expect(markup).toContain("Objetos");
+    expect(markup).toContain("Carcaj de cuero");
+    expect(markup).toContain("Llave del depósito × 2");
+  });
 
   it("marks committed rolls historical only on the first poll and keeps roll IDs stable across reloads", async () => {
     vi.useFakeTimers();
