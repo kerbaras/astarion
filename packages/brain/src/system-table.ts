@@ -11,26 +11,41 @@ export function publicRollTerms(state: Projection, terms: RollRequest["terms"]):
   return terms.map((term) => ({ ...term, label: table?.rollLabel?.(term.label) ?? term.label }));
 }
 
-export function openSystemEncounter(read: () => Projection, sessionId: string, targetId: string, record: CombatRecorder) {
-  const state = read();
-  const scene = projectScene(state, sessionId);
-  const npc = scene?.npcs.get(targetId);
+/** What the table needs to put a scene NPC in a fight: nothing when it already has a sheet, else its stat block. */
+function systemFoe(state: Projection, sessionId: string, targetId: string) {
+  const npc = projectScene(state, sessionId)?.npcs.get(targetId);
+  const table = systemTable(state.run.ruleset);
+  if (!npc || npc.disposition === "defeated" || !table?.turn) return undefined;
+  if (table.sheets(state).some(({ id }) => id === targetId)) return { block: undefined };
   const kit = state.run.campaignPackage as CampaignPackageV2 | undefined;
   const monsterId = kit?.kit.npcs.find(({ id }) => id === targetId)?.monsterId;
-  const table = systemTable(state.run.ruleset)!;
-  if (!npc || npc.disposition === "defeated" || !table.turn) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
-  const sheets = table.sheets(state);
-  const heroes = presentHeroes(state, sessionId).filter((id) => sheets.some((sheet) => sheet.id === id && sheet.hp > 0));
+  const block = table.creature?.(npc.id, npc.name, monsterId ?? npc.id);
+  return block && { block };
+}
+
+function standingHeroes(state: Projection, sessionId: string) {
+  const sheets = systemTable(state.run.ruleset)?.sheets(state) ?? [];
+  return presentHeroes(state, sessionId).filter((id) => sheets.some((sheet) => sheet.id === id && sheet.hp > 0));
+}
+
+/** The NPCs the table can fight right now: it runs turns, has their sheets or stat blocks, and a hero is standing. */
+export function systemFoes(state: Projection, sessionId: string, targetIds: readonly string[]) {
+  return standingHeroes(state, sessionId).length ? targetIds.filter((id) => systemFoe(state, sessionId, id)) : [];
+}
+
+export function openSystemEncounter(read: () => Projection, sessionId: string, targetIds: readonly string[], record: CombatRecorder) {
+  const state = read();
+  const heroes = standingHeroes(state, sessionId);
+  const foes = targetIds.map((id) => ({ id, foe: systemFoe(state, sessionId, id) }));
+  if (!foes.length || foes.some(({ foe }) => !foe)) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
   if (!heroes.length) throw new Error("El combate requiere un héroe en pie.");
   const events: CanonEvent[] = [];
-  if (!sheets.some(({ id }) => id === targetId)) {
-    const block = table.creature?.(npc.id, npc.name, monsterId ?? npc.id);
-    if (!block) throw new Error("El objetivo no tiene una criatura disponible en esta escena.");
-    events.push(record({ type: "resolve_rule", action: "create_character",
-      args: block }, "create"));
+  for (const { id, foe } of foes) {
+    if (foe?.block) events.push(record({ type: "resolve_rule", action: "create_character", args: foe.block },
+      foes.length === 1 ? "create" : `create-${id}`));
   }
-  events.push(record({ type: "resolve_rule", action: "roll_initiative", args: { actors: [...heroes, targetId] } }, "initiative"));
-  const order = table.turn(read().systemState ?? null, sessionId)!.initiative;
+  events.push(record({ type: "resolve_rule", action: "roll_initiative", args: { actors: [...heroes, ...targetIds] } }, "initiative"));
+  const order = systemTable(state.run.ruleset)!.turn!(read().systemState ?? null, sessionId)!.initiative;
   events.push(record({ type: "start_combat", order }, "start"));
   return events;
 }

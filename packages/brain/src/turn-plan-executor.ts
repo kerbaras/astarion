@@ -8,7 +8,7 @@ import {
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
-import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemTable } from "./system-table.js";
+import { advanceSystemCombat, openSystemEncounter, publicRollTerms, systemFoes, systemTable } from "./system-table.js";
 import { rulesetFor } from "@astarion/engine";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
@@ -1236,8 +1236,11 @@ function closeBeat(
   for (const { seq } of ambushes) if (committedSeqs.includes(seq)) committedSeqs.splice(committedSeqs.indexOf(seq), 1);
   const record: CombatRecorder = (command, key) => recordIdempotent(command, "beat", key);
   const ambushers = [...new Set(ambushes.map(({ payload }) => payload.npcId))];
-  const fight = systemTable(read().run.ruleset) ? openSystemEncounter(read, sessionId, ambushers[0], record)
-    : [...openEncounter(read, sessionId, ambushers, record), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
+  // A system table fights only what it has stat blocks for, and only if it runs turns; otherwise the ambush stays a hostile NPC.
+  const foes = systemTable(read().run.ruleset) ? systemFoes(read(), sessionId, ambushers) : ambushers;
+  const fight = !foes.length ? [] : systemTable(read().run.ruleset)
+    ? [...openSystemEncounter(read, sessionId, foes, record), ...advanceSystemCombat(read, sessionId, record)]
+    : [...openEncounter(read, sessionId, foes, record), ...advanceCombat(read, sessionId, record, { allowSpecial: false })];
   return [...ambushes, ...fight].map(({ seq }) => seq);
 }
 
@@ -1443,7 +1446,7 @@ function adjudicateIntent(
       }
       const actorId = actor.id;
       if (!spec && intent.kind === "attack" && !combat && intent.targetId) {
-        const opened = openSystemEncounter(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        const opened = openSystemEncounter(read, sessionId, [intent.targetId], (command, key) => recordIdempotent(command, intent.id, key));
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       if (!spec || !Object.hasOwn(table.actions, spec.action)) throw new Error("Falta una acción válida del sistema.");
@@ -1459,7 +1462,7 @@ function adjudicateIntent(
       const targetId = request.args.targetId;
       if (!combat && typeof targetId === "string" && (intent.kind === "attack"
         || (table.offensiveActions?.includes(spec.action) && scene?.npcs.has(targetId)))) {
-        const opened = openSystemEncounter(read, sessionId, targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        const opened = openSystemEncounter(read, sessionId, [targetId], (command, key) => recordIdempotent(command, intent.id, key));
         return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       if (manualRolls) request.manual = [actorId];
