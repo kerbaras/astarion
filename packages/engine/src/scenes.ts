@@ -37,7 +37,7 @@ type NpcState = Kit["npcs"][number] & {
   disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
   promises?: NpcPromise[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
-  lootedBy?: (Provenance & { playerId: string; itemId?: string })[];
+  lootedBy?: (Provenance & { playerId: string; taken: string[] })[];
 };
 type Consequence = Kit["complications"][number] & { clockId: string; triggeredBy: Provenance };
 type SceneState = {
@@ -262,12 +262,12 @@ export function defeatedNpcInScene(world: SceneWorld, sessionId: string, sceneId
     && npc.changedBy.sceneId === sceneId ? npc : undefined;
 }
 
-/** What an NPC still carries in this session: nothing once someone took it all, minus each object taken alone. */
+const lootId = (entry: NpcLoot[number]) => entry.kind === "coins" ? "coins" : entry.id;
+
+/** What an NPC still carries in this session: its loot minus every entry someone already took. */
 function untakenLoot(npc: NpcState, sessionId: string): NpcLoot | [] {
-  const taken = npc.lootedBy?.filter((entry) => entry.sessionId === sessionId) ?? [];
-  if (!npc.loot || taken.some(({ itemId }) => !itemId)) return [];
-  const items = new Set(taken.map(({ itemId }) => itemId));
-  return npc.loot.filter((entry) => entry.kind !== "item" || !items.has(entry.id));
+  const taken = new Set(npc.lootedBy?.flatMap((entry) => entry.sessionId === sessionId ? entry.taken : []));
+  return npc.loot?.filter((entry) => !taken.has(lootId(entry))) ?? [];
 }
 
 /** The loot a living NPC present in this scene still carries, or only the object itemId when one is named. */
@@ -625,7 +625,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         || !isDeepStrictEqual(loot, carried)) {
         throw new Error(`Invalid ${event.type === "body_looted" ? "loot of body" : "theft from"} ${npcId}`);
       }
-      (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId, ...(itemId && { itemId }) });
+      (world.npcs.get(npcId)!.lootedBy ??= []).push({ ...provenance, playerId, taken: loot.map(lootId) });
       for (const entry of loot) {
         const [itemId, quantity] = entry.kind === "coins" ? ["coins", entry.amount] : [entry.id, entry.quantity];
         player.inventory.set(itemId, (player.inventory.get(itemId) ?? 0) + quantity);
