@@ -157,7 +157,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   if (namedRule) return formatRule(namedRule);
   const searched = () => searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
     question, { limit: 1 }).map(formatRule).join(" ");
-  if (checkProcedure.test(fold(question))) return searched();
+  const procedure = checkProcedure.test(fold(question)) ? searched() : "";
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const own = bare(sheet.name);
@@ -183,7 +183,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     }
     const attributes = asks(attributeLabels);
     for (const { id, label, value, detail } of sheet.attributes) {
-      if (attributes || asks([label, id ?? ""])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+      if (attributes || (!procedure && asks([label, id ?? ""]))) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
     }
     for (const { label, value } of sheet.facts) {
       if (asks([label])) answers.push(`${label}: ${value}.`);
@@ -194,7 +194,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     }
     const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? action;
     if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
-    if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
+    if (answers.length) return [`${sheet.name}: ${answers.join(" ")}`, procedure].filter(Boolean).join(" ");
   }
-  return asks(labels) ? "" : searched();
+  return procedure || (asks(labels) ? "" : searched());
 }

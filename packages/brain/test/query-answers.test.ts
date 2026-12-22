@@ -187,4 +187,7 @@ test("a question about how to roll a check answers with the rule, not the sheet 
     source: "SRD 5.1", text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." }];
   assert.match(answerSystemQuery(sheet, "¿Cómo se tira una prueba de Fuerza?", [], rules), /^Ability checks and saving throws/);
   assert.equal(answerSystemQuery(sheet, "¿Cuánto tengo de Fuerza?", [], rules), "Ada: Fuerza: 10 (+0).");
+  assert.match(answerSystemQuery(sheet, "¿Cuántos PV tengo? ¿Cómo se tira una prueba de Fuerza?", [], rules),
+    /^Ada: Tenés 8 de 8 puntos de vida\. Ability checks and saving throws/);
+  assert.equal(answerSystemQuery(sheet, "¿Cómo se tira una prueba de Fuerza?", [], []), "Ada: Fuerza: 10 (+0).");
 });
