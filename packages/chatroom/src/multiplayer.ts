@@ -13,7 +13,9 @@ import { advanceCombat } from "@astarion/brain/combat-driver";
 import type { CombatRecorder } from "@astarion/brain/combat-driver";
 import { resolveContextSystem } from "@astarion/brain/context";
 import type { ContextTranscript, DmContextSystem, DmContextSystemOption, SceneCompaction } from "@astarion/brain/context";
-import type { RulesSearch } from "@astarion/brain/rules-index";
+import { rulesTextFor } from "@astarion/brain/rules-index";
+import type { RulesSearch, RulesShelf } from "@astarion/brain/rules-index";
+import type { ManualShelves } from "@astarion/brain/manuals";
 import { describeVictoryOutcomes, resolveD20Tool } from "@astarion/brain/d20";
 import { explorationContext, explorationText } from "@astarion/brain/exploration";
 import { d20Canon, DmAgent } from "@astarion/brain";
@@ -259,6 +261,11 @@ export class MultiplayerGame {
   #journal?: Journal;
   /** Abandons the plan in flight so a message that arrived while the Brain planned joins this beat. */
   #replan?: () => void;
+  /** The rules text this table searches and cites: its owner's manuals with the public text, only the public text without an owner. */
+  #rulesShelf: RulesShelf = (ruleset) => {
+    const owner = this.#settings.room?.ownerId;
+    return owner && this.host.manuals ? this.host.manuals.shelf(owner)(ruleset) : rulesTextFor(ruleset);
+  };
 
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
@@ -266,6 +273,8 @@ export class MultiplayerGame {
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
       seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
       canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio; rulesSearch?: RulesSearch;
+      /** Manuals accounts brought; a table opened by an account searches its owner's and no one else's. */
+      manuals?: ManualShelves;
       mirror?: (db: DatabaseSync, created: boolean) => GameMirror } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
@@ -318,6 +327,7 @@ export class MultiplayerGame {
         model: this.#model,
         savedState: this.#savedContextState,
         rulesSearch: host.rulesSearch,
+        rulesShelf: this.#rulesShelf,
       });
       if (saved?.actions === undefined && this.#pending.size) {
         const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
@@ -2233,6 +2243,7 @@ export class MultiplayerGame {
           waitForHeldConfirmation: true,
           confirmHeld: this.#heldConfirmation(journal, plan.inputs),
           pendingDepartures,
+          rulesShelf: this.#rulesShelf,
           ...(carriedTripTime && { carriedTripTime }),
           ...(resumedRoll && { resumedRoll }),
         });

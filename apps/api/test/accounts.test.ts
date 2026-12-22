@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { createSign, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { DmModel } from "@astarion/brain";
+import { resolveContextSystem } from "@astarion/brain/context";
+import type { DmContextSystemInit } from "@astarion/brain/context";
+import { ManualLibrary } from "../src/manuals.js";
 import { clerkAccounts, clerkFrontendApi } from "../src/accounts.js";
 import { createGameServer, kitCatalog } from "../src/serve.js";
 import { gameLink } from "../src/game-link.js";
@@ -35,14 +38,15 @@ function mesaDir() {
   return dir;
 }
 
-async function setup(t: TestContext, dataDir = mkdtempSync(join(tmpdir(), "astarion-accounts-"))) {
+async function setup(t: TestContext, dataDir = mkdtempSync(join(tmpdir(), "astarion-accounts-")),
+  extra: Pick<Parameters<typeof createGameServer>[1], "manuals" | "contextSystem"> = {}) {
   const mesa = mesaDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, {
     dataDir, seed: 42, timeoutMs: 2_000, hostToken, web: true, mesaDir: mesa, audit: (event) => audit.push(event),
     accounts: clerkAccounts({ publishableKey, jwtKey: clerk.publicKey.export({ type: "spki", format: "pem" }).toString(),
       authorizedParties: [origin] }),
-    kits: kitCatalog(), models: { director: "openai/director-test", narrator: "openai/narrator-test" },
+    kits: kitCatalog(), models: { director: "openai/director-test", narrator: "openai/narrator-test" }, ...extra,
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   let closing: Promise<void> | undefined;
@@ -183,4 +187,50 @@ test("the host token still opens link-only tables next to accounts' tables", asy
   const home = await fetch(base + "/");
   assert.equal(home.status, 200);
   assert.match(await home.text(), /astarion-clerk-key/);
+});
+
+test("an account's manuals are its own: it or the host imports them, and only that account's tables read them", async (t) => {
+  const manualsDir = mkdtempSync(join(tmpdir(), "astarion-manuals-"));
+  t.after(() => rmSync(manualsDir, { recursive: true, force: true }));
+  const inits = new Map<string, DmContextSystemInit>();
+  const { base, call } = await setup(t, undefined, {
+    manuals: new ManualLibrary(manualsDir),
+    contextSystem: (init) => (inits.set(init.sessionId, init), resolveContextSystem(undefined, init)),
+  });
+  const ana = sessionToken("user_ana");
+  const leo = sessionToken("user_leo");
+  const manual = (path: string, { as, method = "PUT", type = "text/markdown; charset=utf-8", text }:
+    { as?: string; method?: string; type?: string; text?: string } = {}) =>
+    fetch(base + path, { method, body: text, headers: { ...(as && { authorization: `Bearer ${as}` }), ...(text && { "content-type": type }) } });
+  const homebrew = "# Glimmerstone Rules\n## Glimmerstone\nA glimmerstone hums whenever a lie is spoken within 30 feet.";
+
+  assert.equal((await read(await manual("/manuals/glimmer?title=Homebrew", { text: homebrew }), 401)).code, "sign_in");
+  assert.equal((await read(await manual("/manuals/glimmer?title=Homebrew", { as: ana, type: "application/pdf", text: "%PDF" }), 415)).error,
+    "Send the manual as text/markdown or text/plain.");
+  assert.deepEqual(await read(await manual("/manuals/glimmer?title=Ana%27s%20Homebrew", { as: ana, text: homebrew }), 200),
+    { id: "glimmer", system: "dnd5e", title: "Ana's Homebrew", importedAt: (await (await call("/manuals", { as: ana })).json()).manuals[0].importedAt, sections: 1 });
+  await read(await manual("/manuals/glimmer?title=Homebrew", { as: hostToken, text: homebrew }), 400);
+  await read(await manual("/manuals/lanterns?title=Leo%27s%20Notes&owner=user_leo", { as: hostToken, type: "text/plain", text: "Lanterns gutter in fey wind." }), 200);
+  const listed = async (as: string) => (await read(await call("/manuals", { as }), 200)).manuals.map(({ id }: { id: string }) => id);
+  assert.deepEqual(await listed(ana), ["glimmer"]);
+  assert.deepEqual(await listed(leo), ["lanterns"]);
+  await read(await manual("/manuals/glimmer", { as: leo, method: "DELETE" }), 404);
+  assert.deepEqual(await listed(ana), ["glimmer"]);
+
+  const dirs = readdirSync(manualsDir);
+  assert.equal(dirs.length, 2);
+  for (const dir of dirs) {
+    assert.match(dir, /^[0-9a-f]{32}$/u);
+    for (const file of readdirSync(join(manualsDir, dir))) assert.equal(statSync(join(manualsDir, dir, file)).mode & 0o777, 0o600);
+  }
+
+  const anaTable = (await read(await call("/games", { as: ana, body: { size: 2 } }), 201)).gameId;
+  const leoTable = (await read(await call("/games", { as: leo, body: { size: 2 } }), 201)).gameId;
+  const dnd5e = { id: "dnd5e", version: "1.0.0" };
+  const manualIds = (gameId: string) => inits.get(gameId)!.rulesShelf!(dnd5e)!.sections.flatMap(({ id }) => id.startsWith("manual.") ? [id] : []);
+  assert.deepEqual(manualIds(anaTable), ["manual.glimmer.glimmerstone-rules.glimmerstone"]);
+  assert.deepEqual(manualIds(leoTable), ["manual.lanterns.1"]);
+  await read(await manual("/manuals/glimmer", { as: ana, method: "DELETE" }), 200);
+  assert.deepEqual(manualIds(anaTable), []);
+  assert.ok(inits.get(anaTable)!.rulesShelf!(dnd5e)!.sections.some(({ id }) => id === "srd.conditions.prone"));
 });

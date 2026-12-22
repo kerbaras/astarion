@@ -7,8 +7,13 @@ import { EvalStop } from "./request-budget.js";
 import type { EvalBudget } from "./request-budget.js";
 import type { RuleEntry } from "./rules-manual.js";
 
-/** A system's openly licensed rules text, one entry per rules section. */
-export type RulesText = { system: string; source: string; sections: readonly RuleEntry[] };
+/**
+ * A system's rules text, one entry per rules section: its openly licensed text, plus, with `owner`, the manuals that
+ * account brought, which only its tables may read.
+ */
+export type RulesText = { system: string; source: string; sections: readonly RuleEntry[]; owner?: string };
+/** The rules text a table may search for its run's system. */
+export type RulesShelf = (ruleset: Projection["run"]["ruleset"]) => RulesText | undefined;
 
 export type RulesSearchMode = "hybrid" | "dense" | "keyword";
 export type RulesSearchResult = { sections: RuleEntry[]; mode: RulesSearchMode };
@@ -33,18 +38,26 @@ const slug = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLo
 
 /**
  * Splits a rules text into one entry per heading from `#` (chapter) to `####`; deeper headings stay inside their
- * entry. A section with subsections keeps its lead text as its own entry.
+ * entry. A section with subsections keeps its lead text as its own entry. Ids start with `idPrefix`; a repeated
+ * heading path throws unless `numberDuplicates` gives it a `-2`, `-3`… suffix.
  */
-export function parseRulesText(markdown: string, source: string): RuleEntry[] {
+export function parseRulesText(markdown: string, source: string,
+  { idPrefix = "srd", numberDuplicates = false }: { idPrefix?: string; numberDuplicates?: boolean } = {}): RuleEntry[] {
   const sections: RuleEntry[] = [];
+  const ids = new Set<string>();
   const trail: string[] = [];
   let body: string[] = [];
   const flush = () => {
     const text = body.join("\n").trim();
     body = [];
     if (!text || !trail.length) return;
-    const id = `srd.${trail.map(slug).join(".")}`;
-    if (sections.some((section) => section.id === id)) throw new Error(`Duplicate rules section ${id}`);
+    const path = `${idPrefix}.${trail.map(slug).join(".")}`;
+    let id = path;
+    for (let n = 2; ids.has(id); n++) {
+      if (!numberDuplicates) throw new Error(`Duplicate rules section ${id}`);
+      id = `${path}-${n}`;
+    }
+    ids.add(id);
     sections.push({ id, kind: "rule", title: trail.slice(1).join(" › ") || trail[0], text, source: `${source} › ${trail.join(" › ")}` });
   };
   for (const line of markdown.split("\n")) {
@@ -147,14 +160,15 @@ const candidates = 20;
 /**
  * Hybrid rules search on Qdrant: dense embeddings for meaning and BM25 sparse vectors for exact terms, fused by
  * reciprocal rank. Each system's text lives in a collection named after its content, built once and reused across
- * games. Searches fall back to keywords alone while Qdrant or embeddings are unavailable.
+ * games; a text with an owner's manuals gets a collection of its own, named after that owner too, so no other
+ * table's query ever reaches it. Searches fall back to keywords alone while Qdrant or embeddings are unavailable.
  */
 export function createRulesSearch(options: RulesSearchOptions): RulesSearch {
   const url = qdrantOrigin(options.url);
   if (!options.embed && !options.apiKey) throw new Error("Rules search requires OPENAI_API_KEY");
   const embed = options.embed ?? openaiEmbedder(options.apiKey!, options.budget);
   const using = options.using ?? "hybrid";
-  const ready = new Map<RulesText, Promise<string>>();
+  const ready = new WeakMap<RulesText, Promise<string>>();
   let warned = false;
 
   async function qdrant(method: string, path: string, value?: unknown) {
@@ -171,7 +185,8 @@ export function createRulesSearch(options: RulesSearchOptions): RulesSearch {
   async function build(text: RulesText) {
     const digest = createHash("sha256").update(JSON.stringify([embeddingModel, k1, b, titleWeight,
       text.sections.map(({ id, title, text }) => [id, title, text])])).digest("hex").slice(0, 16);
-    const collection = `/collections/astarion_rules_${slug(text.system).replaceAll("-", "_")}_${digest}`;
+    const owner = text.owner === undefined ? "" : `_owner_${createHash("sha256").update(text.owner).digest("hex").slice(0, 16)}`;
+    const collection = `/collections/astarion_rules_${slug(text.system).replaceAll("-", "_")}${owner}_${digest}`;
     let count: number | undefined;
     try {
       count = (await qdrant("GET", collection) as { points_count?: number }).points_count;

@@ -18,6 +18,7 @@
     "./langfuse": "./dist/src/langfuse.js",
     "./langfuse-import": "./dist/src/langfuse-import.js",
     "./loot": "./dist/src/loot.js",
+    "./manuals": "./dist/src/manuals.js",
     "./model": "./dist/src/model.js",
     "./player-panels": "./dist/src/player-panels.js",
     "./pricing": "./dist/src/pricing.js",
