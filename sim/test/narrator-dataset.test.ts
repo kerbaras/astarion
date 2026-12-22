@@ -18,7 +18,7 @@ const buyRope: PlanCase = {
 
 const draft = JSON.stringify({
   ambience: null,
-  segments: [{ kind: "narration", text: "Lu le compra Soga de cáñamo a herrera de anzuelos y cerraduras y paga 1 po." }],
+  segments: [{ kind: "narration", text: "Lu le compra Soga de cáñamo a la herrera de anzuelos y cerraduras y paga 1 po." }],
   callback: null, invitation: "¿Qué hacés, Lu?",
 });
 const approve = JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 } });

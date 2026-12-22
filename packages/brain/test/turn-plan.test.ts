@@ -2730,7 +2730,7 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   const facts = outcome.beats.map(({ fact }) => fact).join(" ");
   assert.equal(outcome.invitation?.choices.includes("Hablar con Sereno"), false);
   assert.doesNotMatch(facts, /\bXP\b|queda fuera de combate|El combate termina/iu);
-  assert.match(facts, /Centinela ya no se levanta/);
+  assert.match(facts, /La centinela ya no se levanta/);
 
   const search = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo");
   assert.equal(search.results[0].status, "applied");
@@ -3497,7 +3497,7 @@ test("a paid job reads as closed in the Brain's context when the party returns t
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
   assert.deepEqual(jobs(), [{
     id: "survey", sceneIds: ["yard"], payerId: "harbormaster", proof: "el plano", status: "paid",
-    paid: { presenter: "Ana", recipient: "centinela", amount: 25, proof: "el plano" },
+    paid: { presenter: "Ana", recipient: "la centinela", amount: 25, proof: "el plano" },
   }]);
   play("ana", { kind: "travel", routeId: "enter_travel" });
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
@@ -3651,7 +3651,7 @@ test("the Game Master hides the mimic in the barrel a hero kicks, and closing th
     then: [{ do: "ambush", npcId: "mimic" }], reason: "El tonel que patea Ana es el mímico" }] }), store, ctx);
   assert.equal(sprung.subscriptionRejections, undefined);
   assert.ok(combat()?.order.some(({ id }) => id === "mimic"), "the engine opened the fight against the mimic");
-  assert.match(outcomeText(store, ctx, sprung), /^Ana logra patear el tonel\. Acechador sale de su escondite y ataca\. Comienza el combate\./u);
+  assert.match(outcomeText(store, ctx, sprung), /^Ana logra patear el tonel\. El acechador sale de su escondite y ataca\. Comienza el combate\./u);
   assert.deepEqual(context().tables?.triggers, [], "spent once it went off");
   assert.equal(context().tables?.beat, 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
@@ -3804,6 +3804,26 @@ test("a hero lifts only an NPC's purse by id, and the theft line names her with 
   assert.match(outcomeText(store, ctx, key), /Bea le quita a la encargada del almacén: Llave del depósito\./);
   assert.equal(carries(), undefined);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(store.read())), d20Ruleset), state());
+});
+
+test("buy and theft lines give an NPC's role its article even when the kit sets no gender", (t) => {
+  const kit = economyKit();
+  const keeper = kit.kit.npcs.find(({ id }) => id === "harbormaster")!;
+  keeper.archetype = "Almacenero del puerto";
+  keeper.loot = [{ kind: "item", id: "llavero", name: "Llavero del almacén", quantity: 1 }];
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 5 }, ctx);
+
+  const bought = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "soga" }, "Le compro una soga");
+  assert.equal(bought.results[0].status, "applied", JSON.stringify(bought.results[0].rejection));
+  const stolen = executeTurnPlan(improvTurn(store, [{ id: "i1", actor: "bea", span: "Le birlo el llavero", kind: "improvise",
+    targetId: "harbormaster", steal: true, stealItemId: "llavero", improvisation: { id: "birlar", name: "Birlar", target: "any", roll: "none" } }]), store, ctx);
+  assert.equal(stolen.results[0].status, "applied", JSON.stringify(stolen.results[0].rejection));
+
+  const lines = `${outcomeText(store, ctx, bought)}\n${outcomeText(store, ctx, stolen)}`;
+  assert.match(lines, /Ana le compra soga de cáñamo al almacenero del puerto y paga 1 po\./);
+  assert.match(lines, /Bea intenta birlar con el almacenero del puerto y lo consigue\. Bea le quita al almacenero del puerto: Llavero del almacén\./);
+  assert.doesNotMatch(lines, /Capitana/, "the unrevealed name stays hidden");
 });
 
 test("a hero's character-sheet coins count toward a purchase and are spent with it", (t) => {
@@ -4174,7 +4194,7 @@ test("an NPC's repeated known answer confirms the canonical fact directly withou
     const first = await narrate(ask());
     assert.match(first.text, /«Primero giren la manija de bronce\.»/);
     const repeated = await narrate(ask(), first.motifIds);
-    assert.match(repeated.text, /Centinela confirma: Primero giren la manija de bronce\./);
+    assert.match(repeated.text, /La centinela confirma: Primero giren la manija de bronce\./);
     assert.doesNotMatch(repeated.text, /indicaciones anteriores/);
     assert.doesNotMatch(repeated.text, /«/);
   })();
@@ -4302,7 +4322,7 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.equal(rules("act").length, 0);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   const refusal = outcome.beats.find(({ ref }) => ref === "r:attack");
-  assert.deepEqual(refusal?.rejectedAction, { actor: "Ana", reason: "out_of_reach", target: "Centinela" });
+  assert.deepEqual(refusal?.rejectedAction, { actor: "Ana", reason: "out_of_reach", target: "La centinela" });
   assert.equal(refusal?.requiredText, undefined);
   assert.doesNotMatch(JSON.stringify(outcome), /\bzona\b|Esquivar|Pasar turno|combat:finish-turn/u);
 });
@@ -4431,7 +4451,7 @@ test("fear explains the blocked approach and the declared carry that depended on
   assert.equal(store.read().some(({ type }) => type === "combat_fled"), false);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ requiredText }) => requiredText), [
-    "el miedo hacia centinela le impide acercarse a Bea",
+    "el miedo hacia la centinela le impide acercarse a Bea",
     "no puede cargar a Bea para huir sin llegar antes a su zona",
   ]);
 });
@@ -5158,12 +5178,12 @@ test("an agreed escort is shown in arrival narration and remains available to th
   assert.match(outcome(agreement).beats[0].quote ?? "", /voy con ustedes/i);
   const journey = play("bea", { kind: "travel", routeId: "talk" });
   const arrival = outcome(journey);
-  assert.match(arrival.beats[0].fact, /junto a centinela/i);
+  assert.match(arrival.beats[0].fact, /junto a la centinela/i);
   const incomplete = {
     ambience: null, segments: [{ kind: "narration", text: "El grupo llega a la sala de cadenas." }],
     callback: null, invitation: null,
   };
-  assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a centinela/);
+  assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a la centinela/);
   const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
   assert.ok(context.scene?.npcs.some(({ id, escorting }) => id === "guard" && escorting));
   const reply = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" });
@@ -5205,7 +5225,7 @@ test("a present NPC can offer terms, refuse a gated question, keep their agenda 
   assert.equal(offer.results[0].status, "applied");
   assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [{ kind: "offer", offerId: "proof" }]);
   const offerBeat = outcome().beats.find(({ kind }) => kind === "utterance");
-  assert.equal(offerBeat?.fact, "Centinela propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
+  assert.equal(offerBeat?.fact, "La centinela propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
   assert.equal(offerBeat?.price, "Esperar inspección");
 
   play("bea", { kind: "talk", npcId: "guard", dialogueKind: "refusal_gated", clueId: "latch" });
@@ -5222,7 +5242,7 @@ test("a present NPC can offer terms, refuse a gated question, keep their agenda 
   assert.equal(repeat.results[0].repeatOf, utterances(store)[0].seq);
   const callback = outcome().beats;
   assert.deepEqual(callback.map(({ kind }) => kind), ["result"]);
-  assert.equal(callback[0].fact, "Centinela mantiene su propuesta.");
+  assert.equal(callback[0].fact, "La centinela mantiene su propuesta.");
   assert.doesNotMatch(callback[0].fact, /[«»]/);
 
   const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
@@ -5263,7 +5283,7 @@ test("the group hears one answer to a repeated question, then a callback instead
   const later = ask(3, ["cai", "ana"]);
   assert.equal(utterances(store).length, 1);
   assert.deepEqual(later.outcome.beats.map(({ kind }) => kind), ["result"]);
-  assert.match(later.outcome.beats[0].fact, /^Centinela se remite a lo que ya les dijo: El pestillo oculto/);
+  assert.match(later.outcome.beats[0].fact, /^La centinela se remite a lo que ya les dijo: El pestillo oculto/);
 });
 
 test("a threat becomes the NPC's authored social check and a plea without one meets the NPC's boundary", (t) => {
@@ -5367,7 +5387,7 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   assert.equal(store.read().filter(({ type }) => type === "body_looted").length, 1);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: named, delivered: [] });
   const fact = outcome.beats.map(({ fact }) => fact).join(" ");
-  assert.match(fact, /Ana toma del cuerpo de centinela: 12 monedas y Llave de la compuerta\./u);
+  assert.match(fact, /Ana toma del cuerpo de la centinela: 12 monedas y Llave de la compuerta\./u);
   assert.ok(outcome.beats.some(({ numbers }) => numbers.includes(12)));
 
   const again = play("bea", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo").results[0];

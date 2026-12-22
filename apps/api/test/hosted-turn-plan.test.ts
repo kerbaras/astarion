@@ -595,7 +595,7 @@ test("a hosted runtime 2 combat turn that times out hands the turn on and narrat
   const { narration } = await hostedFight(t, { timeoutMs: 300, idle: 1 });
   const timedOut = narration.indexOf("Se agotó el tiempo de este turno.");
   assert.ok(timedOut > 0);
-  assert.match(narration[timedOut + 1], /(?:recibe|evita) el ataque de centinela/iu);
+  assert.match(narration[timedOut + 1], /(?:recibe|evita) el ataque de la centinela/iu);
 });
 
 test("new hosted games default to runtime 2 on the canon-demo kit with a fresh seed; legacy checkpoints still restore", async (t) => {
