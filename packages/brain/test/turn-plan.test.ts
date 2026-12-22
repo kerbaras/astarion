@@ -3782,13 +3782,13 @@ test("a lone hero who makes noise to lure a beast in a dangerous wood gets one, 
   const draft = nothingComes(shout, "cuando aparezca, la ataco.");
   const answered = { ...draft,
     spawns: [{ kind: "monster", sceneId: "claro", rank: "E", npc: wolf, reason: "El grito llega a un lobo hambriento del bosque" }],
-    subscriptions: [{ id: "acude_al_grito", when: { on: "beat", every: 1 }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Oye el grito" }] };
+    subscriptions: [{ id: "acude_al_grito", when: { on: "beat", every: 1, locationId: "bosque_negro" }, then: [{ do: "ambush", npcId: "lobo" }], reason: "Oye el grito" }] };
   const { plan, sent, critiques } = await planHunt(store, ctx.sessionId, `${shout} cuando aparezca, la ataco.`, [draft, {
     ...answered, dispositions: undefined,
     intents: [...draft.intents, { id: "golpe", kind: "attack", actor: "ana", span: "cuando aparezca, la ataco.", targetId: "lobo" }],
   }, answered]);
   assert.equal(sent.length, 3, "a plan where nothing answers the lure in a danger tier 2 wood goes back to the Brain");
-  assert.match(sent[1], /Ana sale a cazar, acechar o provocar a una criatura .* peligro 2 .*sceneId:"claro", rank:"E"/su);
+  assert.match(sent[1], /Ana sale a cazar, acechar o provocar a una criatura .* peligro 2 .*sceneId:"claro", rank:"E".*locationId:"bosque_negro"/su);
   assert.match(sent[2], /intents: golpe ataca a lobo, que recién llega con este plan/u,
     "striking the beast before it arrives would open a fight the ambush budget never sizes");
   assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["unanswered_hunt", true]]);
