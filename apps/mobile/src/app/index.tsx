@@ -10,9 +10,6 @@ import { enterTable, RoomList } from "../table/RoomList";
 import { useAccount } from "../account/account";
 import { hostOrigin } from "../account/config";
 
-/** Reopening the app goes back to the table it was at, once per launch: leaving the table lands here. */
-let resumed = false;
-
 /** Inicio: the account's tables, the link the host shared, or a recorded game. */
 export default function Inicio() {
   const [text, setText] = useState("");
@@ -20,10 +17,9 @@ export default function Inicio() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const { configured, signedIn, token, signOut } = useAccount();
 
+  // Reopening the app goes back to the table it was at, once per launch: leaving the table lands here.
   useEffect(() => {
-    if (resumed) return;
-    resumed = true;
-    void lastTable.read().then((link) => link && enterTable(link));
+    void lastTable.resume().then((link) => link && enterTable(link));
   }, []);
 
   useFocusEffect(useCallback(() => {

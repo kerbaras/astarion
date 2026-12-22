@@ -132,7 +132,10 @@ export function HostedEntry({ link, onLeave }: { link: TableLink; onLeave: () =>
   };
 
   // Leaving the table, by Salir or Android Back, means the next launch opens home rather than this table.
-  useEffect(() => () => void lastTable.forget(link.gameId), [link.gameId]);
+  useEffect(() => {
+    lastTable.entered();
+    return () => void lastTable.forget(link.gameId);
+  }, [link.gameId]);
 
   const enterOnOpen = useEffectEvent(() => void enter(""));
   // Wait for Clerk to restore a saved session, so a returning player is not asked to sign in again.
