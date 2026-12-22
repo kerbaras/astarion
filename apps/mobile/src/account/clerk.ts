@@ -36,3 +36,38 @@ export function signInMessage(error: ClerkFailure) {
     default: return clerkReason(error) || "No pudimos iniciar sesión. Probá de nuevo.";
   }
 }
+
+/** The password rules of a Clerk instance (`user_settings.password_settings` in its Frontend API environment). */
+export type PasswordSettings = {
+  min_length?: number; require_numbers?: boolean; require_uppercase?: boolean; require_lowercase?: boolean; require_special_char?: boolean;
+};
+
+/** Reads the instance's password rules, or nothing when its environment can't be reached. */
+export async function loadPasswordSettings(frontendApi: string, fetchUrl: (url: string) => Promise<Response> = fetch) {
+  try {
+    const response = await fetchUrl(`https://${frontendApi}/v1/environment?_is_native=1`);
+    if (!response.ok) return undefined;
+    const environment = await response.json() as { user_settings?: { password_settings?: PasswordSettings } };
+    return environment.user_settings?.password_settings;
+  } catch {
+    return undefined;
+  }
+}
+
+const listed = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0];
+
+/** What a new password must have, to finish "Elegí una contraseña …", or null when the instance asks nothing. */
+export function passwordRule(settings: PasswordSettings | undefined) {
+  if (!settings) return null;
+  const needs = [
+    settings.require_numbers && "un número",
+    settings.require_uppercase && "una mayúscula",
+    settings.require_lowercase && "una minúscula",
+    settings.require_special_char && "un símbolo",
+  ].filter((need): need is string => Boolean(need));
+  const parts = [
+    settings.min_length ? `de al menos ${settings.min_length} caracteres` : null,
+    needs.length ? `con ${listed(needs)}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length ? parts.join(", ") : null;
+}

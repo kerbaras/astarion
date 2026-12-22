@@ -1,13 +1,14 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useSignIn, useSignUp } from "@clerk/expo";
+import { useClerk, useSignIn, useSignUp } from "@clerk/expo";
 import { useSSO } from "@clerk/expo/experimental";
 import { Entrada, EntradaCiro } from "../design/Entrada";
 import { color, space, type } from "../design/tokens";
 import { Button, Field } from "../design/ui";
 import { useAccount } from "./account";
-import { failureCode, isClerkFailure, signInMessage } from "./clerk-errors";
+import { failureCode, isClerkFailure, loadPasswordSettings, passwordRule, signInMessage } from "./clerk";
+import type { PasswordSettings } from "./clerk";
 import { GitHubMark, GoogleMark } from "./providers";
 
 type Step = { flow: "sign-in" | "sign-up"; ask: "code" | "password" } | null;
@@ -22,12 +23,14 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
   const { startSSOFlow } = useSSO();
+  const { frontendApi } = useClerk();
   const [email, setEmail] = useState("");
   const [step, setStep] = useState<Step>(null);
   const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [passwordSettings, setPasswordSettings] = useState<PasswordSettings>();
 
   const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
@@ -79,6 +82,7 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
       if (failure) return signInMessage(failure);
       if (signUp.status === "complete") return finish(signUp);
       if (signUp.missingFields.includes("password")) {
+        setPasswordSettings(await loadPasswordSettings(frontendApi));
         setStep({ flow: "sign-up", ask: "password" });
         return null;
       }
@@ -104,8 +108,9 @@ export function SignInEntry({ code, title, lead, onBack, onSignedIn }: {
     setError("");
   };
 
+  const rule = passwordRule(passwordSettings);
   const shown = step?.ask === "password"
-    ? "Tu mail quedó verificado. Elegí una contraseña para tu cuenta."
+    ? `Tu mail quedó verificado. Elegí una contraseña ${rule ?? "para tu cuenta"}.`
     : step ? `Te mandamos un código a ${email.trim()}.` : lead;
   const primary = step?.ask === "password"
     ? { label: "Crear la cuenta", ready: password.length > 0, press: choosePassword }
