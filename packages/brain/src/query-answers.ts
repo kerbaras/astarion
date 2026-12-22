@@ -181,7 +181,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     if (sheet.showVitals !== false && (status || asks(defenseLabels))) {
       answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
     }
-    const attributes = asks(attributeLabels);
+    const attributes = !procedure && asks(attributeLabels);
     for (const { id, label, value, detail } of sheet.attributes) {
       if (attributes || (!procedure && asks([label, id ?? ""]))) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
     }
@@ -193,7 +193,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
       if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
     }
     const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? action;
-    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
+    if (!procedure && asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
     if (answers.length) return [`${sheet.name}: ${answers.join(" ")}`, procedure].filter(Boolean).join(" ");
   }
   return procedure || (asks(labels) ? "" : searched());
