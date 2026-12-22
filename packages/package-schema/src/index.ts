@@ -24,6 +24,8 @@ export {
   EFFECT_TARGETS, TABLE_TRIGGERS, kitTableSchema, tableEffectSchema, tableEntryAt, tableEntrySchema, tableScopeSchema,
   tableShapeIssues, tableTriggerSchema,
 } from "./tables.js";
+export { REACTION_DEPTH_CAP, kitTriggerSchema, triggerActionSchema, triggerWhenSchema } from "./triggers.js";
+export type { KitTrigger, TriggerAction, TriggerWhen } from "./triggers.js";
 export type {
   EffectTarget, KitTable, TableEffect, TableEntry, TableScope, TableTrigger, TableTriggerKind,
 } from "./tables.js";

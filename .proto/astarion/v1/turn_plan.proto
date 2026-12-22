@@ -28,6 +28,7 @@ message TurnPlanDraft {
   optional string show_asset_id = 12;
   optional NarratorCue narrator_cue = 13;
   repeated Spawn spawns = 14;
+  repeated Subscription subscriptions = 15;
 }
 
 // A draft the engine accepted, bound to its run, turn, canon sequence and the table's inputs.
@@ -54,6 +55,7 @@ message TurnPlan {
   optional string show_asset_id = 18;
   optional NarratorCue narrator_cue = 19;
   repeated Spawn spawns = 20;
+  repeated Subscription subscriptions = 21;
 }
 
 message TurnPlanIntent {
@@ -339,6 +341,33 @@ message Spawn {
   string reason = 3;
   repeated SpawnedWare wares = 4;
   optional SpawnedItem item = 5;
+}
+
+// A rule the engine runs on its own from now on: when something happens, it rolls a table or springs an ambush.
+message Subscription {
+  string id = 1;
+  TriggerWhen when = 2;
+  repeated TriggerAction then = 3;
+  optional int32 chance = 4;
+  optional bool repeat = 5;
+  string reason = 6;
+}
+
+message TriggerWhen {
+  // beat | scene_entered | feature_transitioned | table_rolled
+  string on = 1;
+  optional int32 every = 2;
+  optional string location_id = 3;
+  optional string scene_id = 4;
+  optional string feature_id = 5;
+  optional string table_id = 6;
+}
+
+message TriggerAction {
+  // roll_table | ambush
+  string do = 1;
+  optional string table_id = 2;
+  optional string npc_id = 3;
 }
 
 message SpawnedWare {

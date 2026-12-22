@@ -6,6 +6,7 @@ import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import type { Ruleset } from "./ruleset.js";
 import { JOB_SKILLS } from "./rulesets/d20/constants.js";
+import { ambushEvent, triggerFiredEvent } from "./triggers.js";
 
 type Topology = CampaignPackageV2["kit"]["topologies"][number];
 type Event<T extends CanonEvent["type"]> = Extract<CanonEvent, { type: T }>;
@@ -53,7 +54,10 @@ export type OwedTableWork =
   | { kind: "roll"; tableId: string; on: TableTriggerKind; eventSeq: number; sessionId: string; actorId?: string; minute?: number }
   | { kind: "effect"; rollSeq: number }
   | { kind: "move"; rollSeq: number }
-  | { kind: "expire"; effectId: string };
+  | { kind: "expire"; effectId: string }
+  | { kind: "fire"; triggerId: string; eventSeq: number; periods: number; depth: number }
+  | { kind: "reaction_roll"; tableId: string; triggerId: string; firedSeq: number; depth: number }
+  | { kind: "ambush"; npcId: string; triggerId: string; firedSeq: number; depth: number };
 
 /** Replayed table state: the kit's tables, every roll, lasting effects and the game clock. */
 export type TableBook = {
@@ -115,6 +119,12 @@ export function heardEntries(state: Projection, tableId: string): Set<number> {
 }
 
 /** The die faces a roll can land on: all of them, or with `skipHeard` only those of entries not yet heard. */
+/** Whether the engine can roll this kit table now: it exists and has a face the party has not already heard. */
+export function canRollTable(state: Projection, tableId: string): boolean {
+  const rolled = state.sceneWorld?.tables.tables.get(tableId);
+  return rolled !== undefined && rollableFaces(state, rolled).length > 0;
+}
+
 function rollableFaces(state: Projection, rolled: KitTable): number[] {
   const heard = rolled.skipHeard ? heardEntries(state, rolled.id) : new Set<number>();
   return Array.from({ length: rolled.die }, (_, i) => i + 1).filter((face) => !heard.has(tableEntryAt(rolled, face)));
@@ -197,10 +207,17 @@ export function owedTableEvent(state: Projection, context: EventContext): CanonE
     }
     case "expire":
       return { ...envelope, type: "effect_ended", payload: { effectId: work.effectId, cause: { kind: "expired" } } };
+    case "fire":
+      return triggerFiredEvent(state, envelope, work);
+    case "reaction_roll":
+      return proposeTableRoll(state, { ...context, seq: envelope.seq }, table(state, work.tableId),
+        { kind: "reaction", triggerId: work.triggerId, firedSeq: work.firedSeq });
+    case "ambush":
+      return ambushEvent(state, envelope, work);
   }
 }
 
-function takeOwed(state: Projection, seq: number, matches: (work: OwedTableWork) => boolean) {
+export function takeOwed(state: Projection, seq: number, matches: (work: OwedTableWork) => boolean) {
   const tables = book(state);
   const [work] = tables.owed;
   if (!work || !matches(work)) throw new Error(`Event ${seq} is not the consequence the engine owed`);
@@ -211,7 +228,8 @@ function takeOwed(state: Projection, seq: number, matches: (work: OwedTableWork)
 export function guardOwedTableWork(state: Projection, event: CanonEvent) {
   const owed = state.sceneWorld?.tables.owed;
   if (!owed?.length) return;
-  const following = event.type === "kit_table_rolled" && event.payload.cause.kind === "trigger"
+  const following = event.type === "kit_table_rolled" && event.payload.cause.kind !== "request"
+    || event.type === "trigger_fired" || event.type === "npc_ambushed"
     || event.type === "effect_applied" && event.payload.source === "table"
     || event.type === "effect_ended" && event.payload.cause.kind === "expired"
     || event.type === "entity_moved" && event.payload.cause.kind === "table";
@@ -240,6 +258,9 @@ export function applyTableRoll(state: Projection, event: Event<"kit_table_rolled
     takeOwed(state, event.seq, (owed) => owed.kind === "roll" && owed.tableId === tableId && owed.on === cause.on
       && owed.eventSeq === cause.eventSeq && owed.sessionId === event.sessionId && owed.actorId === actorId);
     if (work.kind === "roll" && work.minute !== undefined) minute = work.minute;
+  } else if (cause.kind === "reaction") {
+    takeOwed(state, event.seq, (owed) => owed.kind === "reaction_roll" && owed.tableId === tableId
+      && owed.triggerId === cause.triggerId && owed.firedSeq === cause.firedSeq);
   } else {
     if (!tableInScope(state, event.sessionId, rolled)) throw new Error(`Table ${tableId} cannot be rolled where the party is`);
     if (cause.occasion && !rolled.triggers?.some(({ on }) => on === cause.occasion)) {

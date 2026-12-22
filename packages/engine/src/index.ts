@@ -24,7 +24,7 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
-export { agentEffectSchema, sceneEditCommandSchema, spawnSchema, SPAWN_PRICE_BANDS } from "./events.js";
+export { agentEffectSchema, sceneEditCommandSchema, spawnSchema, SPAWN_PRICE_BANDS, subscriptionSchema } from "./events.js";
 export type { SceneEditCommand } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
@@ -33,6 +33,8 @@ export type {
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
 export { spawnBlocker } from "./spawn.js";
+export { triggerProblem } from "./triggers.js";
+export type { ActiveTrigger } from "./triggers.js";
 export { availableAssets, shownAssets } from "./assets.js";
 export type { ShownAsset } from "./assets.js";
 export { FleeCarryOutOfRangeError } from "./flee.js";
@@ -200,6 +202,8 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "create_scene": return { ...envelope, type: "scene_created", payload };
       case "revise_scene": return { ...envelope, type: "scene_revised", payload };
       case "spawn": return { ...envelope, type: "content_spawned", payload };
+      case "subscribe": return { ...envelope, type: "trigger_subscribed", payload };
+      case "close_beat": return { ...envelope, type: "beat_closed", payload: { beat: (state.sceneWorld?.triggers.beat ?? 0) + 1 } };
       case "move_entity": return {
         ...envelope, type: "entity_moved",
         payload: entityMove(state, command.entityId, command.locationId, {

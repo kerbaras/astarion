@@ -11,6 +11,8 @@ import type { Projection } from "./projections.js";
 import { arrivalSceneId, createAtlas, navigationPathOpen, sceneLocation } from "./locations.js";
 import type { Atlas } from "./locations.js";
 import { createTableBook } from "./tables.js";
+import { createTriggerBook } from "./triggers.js";
+import type { TriggerBook } from "./triggers.js";
 import type { TableBook } from "./tables.js";
 import { leaveCombat } from "./turns.js";
 
@@ -65,6 +67,8 @@ export type SceneWorld = {
   atlas: Atlas;
   /** Kit roll tables, their logged results, lasting effects and the game clock. */
   tables: TableBook;
+  /** Kit-preset and Game Master triggers, and the count of closed table beats. */
+  triggers: TriggerBook;
   objective?: Kit["objectives"][number];
   narratorVoiceId?: string;
 };
@@ -110,6 +114,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     director: new Map(),
     atlas: createAtlas(topology),
     tables: createTableBook(topology),
+    triggers: createTriggerBook(topology),
   };
 }
 
