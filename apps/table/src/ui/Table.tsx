@@ -152,6 +152,14 @@ export function Table({ seat, source, recorded, draftScope, initialView, onLeave
     } else if (wide && panel === "mesa") setPanel(null);
   }, [docked, wide, panel]);
 
+  // And one that shrinks out of the desktop takes the side panel's Personaje or maps back to a sheet.
+  const shownRef = useRef(dockShown);
+  useEffect(() => {
+    const was = shownRef.current;
+    shownRef.current = dockShown;
+    if (!docked && (was === "personaje" || was === "mapas")) setPanel(was);
+  }, [docked, dockShown]);
+
   useEffect(() => {
     if (!viewKey) return;
     writeDeviceSetting(viewKey, view);
