@@ -1088,7 +1088,10 @@ export function executeTurnPlan(
   }
   if (passTime && trips && !tripTimePassed) {
     if (withheldTripTime(plan, results)) tableRejections.push({ action: "passTime", reason: "The party did not travel, so no travel time passes" });
-    else tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+    else if (!results.some(({ kind, status, intentId }) => kind === "travel" && status === "applied"
+      && recordIdempotent.previous(`table:time:${intentId}`, "commit"))) {
+      tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+    }
   }
 
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
