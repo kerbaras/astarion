@@ -273,3 +273,23 @@ test("the 5e sheet names abilities and conditions in Spanish, never by engine ke
     ["con", "Constitución"], ["int", "Inteligencia"], ["wis", "Sabiduría"], ["cha", "Carisma"]]);
   assert.deepEqual(sheet.conditions, ["Derribado", "Envenenado"]);
 });
+
+test("5e names its rolls in Spanish, never by engine key", () => {
+  const table = systemRegistry.get("dnd5e@1.0.0")!.system!.table!;
+  const labels = {
+    perception: "Percepción", sleight_of_hand: "Juego de manos", dex: "Destreza", "wis save": "Salvación de Sabiduría",
+    longsword: "Espada larga", "fire-bolt": "Rayo de fuego", "Magic Missile": "Proyectil mágico",
+    "Sacred Flame save": "Salvación contra Llama sagrada", "slashing damage": "Daño cortante",
+    "Fire Bolt damage": "Daño de Rayo de fuego", "death save": "Salvación contra la muerte", initiative: "Iniciativa",
+    modifier: "modificador", "damage modifier": "modificador de daño",
+  };
+  for (const [label, name] of Object.entries(labels)) assert.equal(table.rollLabel?.(label), name, label);
+  assert.equal(table.rollLabel?.("Ronda de la guardia"), undefined);
+  assert.equal(table.rollName?.("check", { actorId: "ada", skill: "perception", dc: 12 }), "Percepción");
+  assert.equal(table.rollName?.("check", { actorId: "ada", ability: "str", dc: 12 }), "Fuerza");
+  assert.equal(table.rollName?.("saving_throw", { actorId: "ada", ability: "dex", dc: 12 }), "Salvación de Destreza");
+  assert.equal(table.rollName?.("attack", { actorId: "ada", attackId: "longsword" }), "Espada larga");
+  assert.equal(table.rollName?.("attack", { actorId: "rat", attackId: "bite" }), "Ataque");
+  assert.equal(table.rollName?.("cast_spell", { actorId: "ada", spellId: "fire-bolt" }), "Rayo de fuego");
+  assert.equal(table.rollName?.("death_save", { actorId: "ada" }), "Salvación contra la muerte");
+});

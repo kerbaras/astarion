@@ -17,6 +17,11 @@ type DisplayDice = Pick<DiceRollResult, "count" | "sides" | "faces" | "total"> &
 };
 type RollLine = { text: string; dice?: DisplayDice[] };
 
+/** What a system roll without its own name is called at the table. */
+const ROLL_NAMES: Record<string, string> = {
+  check: "Prueba", saving_throw: "Salvación", attack: "Ataque", cast_spell: "Conjuro", death_save: "Salvación contra la muerte",
+};
+
 function line(text: string, ...dice: DisplayDice[]): RollLine {
   return dice.length ? { text, dice } : { text };
 }
@@ -223,7 +228,7 @@ export function tableRollResults(events: readonly CanonEvent[], after: number, s
       const faces = outcome.roll.faces ?? [face];
       const result = action === "attack" ? (outcome.hit ? `impacto, ${outcome.total ?? outcome.amount ?? "—"} daño` : "fallo")
         : outcome.success === undefined ? "" : outcome.success ? "éxito" : "fallo";
-      return [{ seq: event.seq, ...line(`${actor} · ${action}: ${total}${result && ` → ${result}`}`,
+      return [{ seq: event.seq, ...line(`${actor} · ${system.rollName?.(action, args) ?? ROLL_NAMES[action] ?? "Tirada"}: ${total}${result && ` → ${result}`}`,
         ...(system.die ? [{ count: faces.length, sides: system.die, faces, total: face }] : [])) }];
     }
     const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome | FleeOutcome;

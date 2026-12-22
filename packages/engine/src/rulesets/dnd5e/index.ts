@@ -5,7 +5,7 @@ import type { JsonValue, Ruleset, SystemContext } from "../../ruleset.js";
 import { applyDamage, conditionImmune, d20, freshDeath, has, heal, incapacitated, maxHp, modifier, proficiency } from "./mechanics.js";
 import { actions, SKILL_ABILITIES } from "./schemas.js";
 import { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
-import type { Ability, Character, Condition } from "./schemas.js";
+import type { Ability, Character, Condition, DamageType } from "./schemas.js";
 
 export { abilityModifier, proficiencyBonus } from "./mechanics.js";
 export { dnd5eCatalog, fromDnd5eMonster, withDnd5eClass } from "./catalog.js";
@@ -330,6 +330,64 @@ const CONDITION_LABELS: Record<Condition, string> = {
   poisoned: "Envenenado", prone: "Derribado", restrained: "Apresado", stunned: "Aturdido", unconscious: "Inconsciente",
 };
 
+const SKILL_LABELS: Record<keyof typeof SKILL_ABILITIES, string> = {
+  acrobatics: "Acrobacias", animal_handling: "Trato con animales", arcana: "Conocimiento arcano", athletics: "Atletismo",
+  deception: "Engaño", history: "Historia", insight: "Perspicacia", intimidation: "Intimidación", investigation: "Investigación",
+  medicine: "Medicina", nature: "Naturaleza", perception: "Percepción", performance: "Interpretación", persuasion: "Persuasión",
+  religion: "Religión", sleight_of_hand: "Juego de manos", stealth: "Sigilo", survival: "Supervivencia",
+};
+
+const DAMAGE_LABELS: Record<DamageType, string> = {
+  acid: "ácido", bludgeoning: "contundente", cold: "por frío", fire: "por fuego", force: "de fuerza", lightning: "por relámpago",
+  necrotic: "necrótico", piercing: "perforante", poison: "por veneno", psychic: "psíquico", radiant: "radiante",
+  slashing: "cortante", thunder: "por trueno",
+};
+
+const WEAPON_LABELS: Record<string, string> = { longsword: "Espada larga", dagger: "Daga", quarterstaff: "Bastón" };
+const SPELL_LABELS: Record<string, string> = {
+  "fire-bolt": "Rayo de fuego", "magic-missile": "Proyectil mágico", "sacred-flame": "Llama sagrada", "inflict-wounds": "Infligir heridas",
+};
+const ROLL_LABELS: Record<string, string> = {
+  initiative: "Iniciativa", "death save": "Salvación contra la muerte", "hit die": "Dado de golpe",
+  modifier: "modificador", "damage modifier": "modificador de daño", Constitution: "Constitución",
+};
+
+/** A starter spell, by catalog id or English name, as the table calls it. */
+const spellLabel = (spell: string) =>
+  get(SPELL_LABELS, dnd5eCatalog.spells.find(({ id, name }) => id === spell || name === spell)?.id ?? "");
+
+/** Names a 5e roll or bonus by its engine label: a skill, an ability, a weapon, a spell, "<ability or spell> save" or "<type or spell> damage". */
+function rollLabel(label: string): string | undefined {
+  const named = get(ROLL_LABELS, label) ?? get(SKILL_LABELS, label) ?? get(ABILITY_LABELS, label)
+    ?? get(WEAPON_LABELS, label) ?? spellLabel(label);
+  if (named) return named;
+  const [, subject = "", kind] = /^(.+) (save|damage)$/u.exec(label) ?? [];
+  const spell = spellLabel(subject);
+  if (kind === "save") {
+    const ability = get(ABILITY_LABELS, subject);
+    return ability ? `Salvación de ${ability}` : spell && `Salvación contra ${spell}`;
+  }
+  if (kind === "damage") {
+    const type = get(DAMAGE_LABELS, subject);
+    return type ? `Daño ${type}` : spell && `Daño de ${spell}`;
+  }
+}
+
+/** Names a resolved 5e roll from its action: the skill or ability checked, the save, the weapon or the spell. */
+function rollName(action: string, args: Record<string, JsonValue>): string | undefined {
+  const named = (key: string) => {
+    const value = args[key];
+    return typeof value === "string" ? rollLabel(value) : undefined;
+  };
+  switch (action) {
+    case "check": return named("skill") ?? named("ability");
+    case "saving_throw": return typeof args.ability === "string" ? rollLabel(`${args.ability} save`) : undefined;
+    case "attack": return named("attackId") ?? "Ataque";
+    case "cast_spell": return named("spellId") ?? "Conjuro";
+    case "death_save": return ROLL_LABELS["death save"];
+  }
+}
+
 const classes = {
   guerrero: { id: "fighter", label: "Guerrero" },
   asesino: { id: "rogue", label: "Pícaro" },
@@ -375,6 +433,8 @@ export const dnd5eRuleset = {
               dice: { count: 1, sides: caster ? 6 : role === "asesino" ? 4 : 8 }, addAbility: true }] } },
         }) };
       },
+      rollLabel,
+      rollName,
       creature(id, name, catalogId) {
         const entry = dnd5eCatalog.monsters.find((monster) => monster.id === catalogId);
         return entry && { character: fromDnd5eMonster(entry, id, name) };

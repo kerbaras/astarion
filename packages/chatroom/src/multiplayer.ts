@@ -600,7 +600,8 @@ export class MultiplayerGame {
       pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
         rollId, playerId: request.roller, label: knowledge?.publicRollLabel(request.label) ?? request.label,
         roll: formatRoll(request), instructions: rollInstructions(request),
-        dice: { count: request.count, sides: request.sides, keep: request.keep, terms: request.terms },
+        dice: { count: request.count, sides: request.sides, keep: request.keep, terms: request.terms.map((term) =>
+          ({ ...term, label: systemTable(state.run.ruleset)?.rollLabel?.(term.label) ?? term.label })) },
       })),
     };
   }
@@ -1017,7 +1018,7 @@ export class MultiplayerGame {
       const encounter = view.combat.active ? view.combat.monsters.filter(({ id }) => view.combat.initiative.includes(id)) : [];
       return { kind: "query", turn: this.#turn, answer: "systemLabel" in player
         ? answerSystemQuery(player, input.text, [...otherNames, ...view.npcs.map(({ name }) => name),
-          ...encounter.map(({ name }) => name)], table?.rules ?? [])
+          ...encounter.map(({ name }) => name)], table?.rules ?? [], (action) => table?.rollLabel?.(action))
           || "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones."
         : answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }

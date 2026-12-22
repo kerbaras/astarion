@@ -147,7 +147,10 @@ export function answerQuery(sheet: QuerySheet, question: string, otherNames: rea
   return [...own, ...rules].join(" ");
 }
 
-export function answerSystemQuery(sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[]): string {
+export function answerSystemQuery(
+  sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[],
+  actionLabel: (action: string) => string | undefined = () => undefined,
+): string {
   const text = words(question);
   const namedRule = rules.filter(({ kind }) => kind !== "creature")
     .flatMap((entry) => [entry.title, entry.id, ...entry.aliases ?? []].map((label) => ({ entry, label: words(label) })))
@@ -194,7 +197,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     for (const { label, remaining, max } of sheet.resources) {
       if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
     }
-    const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? action;
+    const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? actionLabel(action) ?? action;
     if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
     if (answers.length) return [`${sheet.name}: ${answers.join(" ")}`, procedure].filter(Boolean).join(" ");
   }
