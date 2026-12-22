@@ -280,11 +280,13 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
   const first = await state();
   const sheet = first.panels.character;
   assert.equal(sheet.systemLabel, "Blades in the Dark");
-  assert.equal(sheet.job, "Lurk");
+  assert.equal(sheet.job, "Acechador");
   assert.equal(sheet.showVitals, false);
   assert.equal(sheet.attributes.length, 12);
-  assert.deepEqual(sheet.attributes.find(({ label }: { label: string }) => label === "prowl"),
-    { label: "prowl", value: 2, detail: "prowess" });
+  assert.deepEqual(sheet.attributes.find(({ id }: { id: string }) => id === "prowl"),
+    { id: "prowl", label: "Merodear", value: 2, detail: "Destreza" });
+  assert.doesNotMatch(JSON.stringify(sheet.attributes.map(({ label, detail }: { label: string; detail: string }) => [label, detail])),
+    /hunt|study|survey|tinker|finesse|prowl|skirmish|wreck|attune|command|consort|sway|insight|prowess|resolve/);
   assert.deepEqual(sheet.facts, ["Daño leve", "Daño moderado", "Daño grave"].map((label) => ({ label, value: "—" })));
   assert.deepEqual(sheet.resources.slice(0, 2), [
     { label: "Estrés", remaining: 0, max: 9 }, { label: "Trauma", remaining: 0, max: 4 },

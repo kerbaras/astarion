@@ -30,10 +30,10 @@ describe("Hosted Mesa", () => {
   it("renders a hosted Blades sheet without hit points or defense", () => {
     const state = hostedState();
     state.panels.character = {
-      id: seat.playerId, name: seat.name, kind: "character", job: "Lurk", level: 0, hp: 1, maxHp: 1,
+      id: seat.playerId, name: seat.name, kind: "character", job: "Acechador", level: 0, hp: 1, maxHp: 1,
       defense: 0, defenseLabel: "", inspiration: 0, dead: false, caido: false, zone: "cuerpo_a_cuerpo",
       systemLabel: "Blades in the Dark", showVitals: false,
-      attributes: [{ label: "prowl", value: 2, detail: "prowess" }], actions: ["prowl"], conditions: [],
+      attributes: [{ id: "prowl", label: "Merodear", value: 2, detail: "Destreza" }], actions: ["prowl"], conditions: [],
       facts: [{ label: "Daño leve", value: "Magullado" }],
       resources: [{ label: "Estrés", remaining: 2, max: 9 }, { label: "Trauma", remaining: 0, max: 4 }],
     };
@@ -43,13 +43,13 @@ describe("Hosted Mesa", () => {
     const onInfo = vi.fn();
     const html = renderToStaticMarkup(createElement(SheetPanel, { sheet, onInfo, onRoll: vi.fn(), onUse: vi.fn(), party: [], seats: [] }));
     expect(html).toContain("Blades in the Dark");
-    expect(html).toMatch(/Prowl<\/span><span class="as-row__meta">prowess<\/span><\/span><span class="as-row__trail"><span class="as-row__figure">2</);
+    expect(html).toMatch(/Merodear<\/span><span class="as-row__meta">Destreza<\/span><\/span><span class="as-row__trail"><span class="as-row__figure">2</);
     expect(html).toContain("Magullado");
     expect(html).toMatch(/Estrés<\/span>.*2\/9/);
     expect(html).toMatch(/Trauma<\/span>.*0\/4/);
     expect(html).not.toContain("Puntos de vida");
     const vitals = renderToStaticMarkup(createElement(Vitals, { sheet }));
-    expect(sheetCaption(sheet)).toBe("Lurk");
+    expect(sheetCaption(sheet)).toBe("Acechador");
     expect(vitals).not.toMatch(/Defensa|Puntos de vida|nivel/);
   });
 

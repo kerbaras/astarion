@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerQuery } from "../src/query-answers.js";
+import { answerQuery, answerSystemQuery } from "../src/query-answers.js";
 
 const sheet: Parameters<typeof answerQuery>[0] = {
   hp: 7, maxHp: 12, mp: 3, maxMp: 10,
@@ -162,4 +162,16 @@ test("a question with no rules answer gets no canned help menu", () => {
 
 test("permission to roll for a scene action is not a rules reference request", () => {
   assert.doesNotMatch(answerQuery(sheet, "¿Puedo tirar algo para ver mejor? Tengo Percibir"), /tirás un d20/u);
+});
+
+test("a Blades sheet names its actions in Spanish, never by engine id", () => {
+  const blades: Parameters<typeof answerSystemQuery>[0] = {
+    id: "ada", name: "Ada", kind: "character", job: "Acechador", level: 0, hp: 1, maxHp: 1, defense: 0, defenseLabel: "",
+    inspiration: 0, dead: false, showVitals: false, facts: [], resources: [], conditions: [],
+    attributes: [{ id: "prowl", label: "Merodear", value: 2, detail: "Destreza" }, { id: "finesse", label: "Maniobrar", value: 1, detail: "Destreza" }],
+    actions: ["prowl", "finesse"],
+  };
+  const answer = answerSystemQuery(blades, "¿Qué acciones tengo?", [], []);
+  assert.match(answer, /Acciones: Merodear y Maniobrar\./);
+  assert.doesNotMatch(answer, /prowl|finesse/);
 });

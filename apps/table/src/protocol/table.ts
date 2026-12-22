@@ -51,7 +51,7 @@ export type Sheet = {
     label: string;
     defenseLabel: string;
     showVitals?: false;
-    attributes: { label: string; value: number; detail?: string }[];
+    attributes: { id?: string; label: string; value: number; detail?: string }[];
     facts: { label: string; value: string }[];
     resources: { label: string; remaining: number; max: number }[];
   };

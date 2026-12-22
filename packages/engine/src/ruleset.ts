@@ -12,7 +12,8 @@ export type SystemSheet = {
   id: string; name: string; kind: "character" | "monster"; job: string; level: number;
   hp: number; maxHp: number; defense: number; defenseLabel: string; inspiration: number; dead: boolean;
   showVitals?: false;
-  attributes: { label: string; value: number; detail?: string }[];
+  /** `label` and `detail` are what players read; `id` is the engine's name for the rating, when it has one. */
+  attributes: { id?: string; label: string; value: number; detail?: string }[];
   facts: { label: string; value: string }[];
   resources: { label: string; remaining: number; max: number }[];
   conditions: string[];

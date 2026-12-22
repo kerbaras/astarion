@@ -187,7 +187,8 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
     for (const { label, remaining, max } of sheet.resources) {
       if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
     }
-    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+    const actionName = (action: string) => sheet.attributes.find(({ id }) => id === action)?.label ?? action;
+    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions.map(actionName))}.`);
     if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   }
   return asks(labels) ? "" : searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
