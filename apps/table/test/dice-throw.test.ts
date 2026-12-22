@@ -159,6 +159,11 @@ describe("thrownDice", () => {
     expect(thrownDice([hit], "Ana", 20, 1)).toMatchObject([{ sides: 20, faces: [15] }, { sides: 8, faces: [5] }]);
   });
 
+  it("has nothing to land on when the thrown dice came back as a sum", () => {
+    const summed = result("s", "Goblin: 2d10: 12 + 3 → pierde 15 PV", { count: 2, sides: 10, faces: null, total: 12 });
+    expect(thrownDice([attack, summed], "Ana", 10, 2)).toBeNull();
+  });
+
   it("waits for the seat's own result and ignores another seat's", () => {
     const other = result("o", "Luz · Prueba de Fuerza: 1d20: 9 = 9 vs CD 12 → fallo", { count: 1, sides: 20, faces: [9], total: 9 });
     expect(thrownDice([other], "Ana", 20, 1)).toBeUndefined();
